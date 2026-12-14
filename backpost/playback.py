@@ -487,7 +487,7 @@ def cli(args) -> int:
 def add_arguments(parser) -> None:
     parser.add_argument("target", nargs="?", help="a recording path, or a match GUID in <data_dir>\\live-streams")
     parser.add_argument("--accept", metavar="GUID|path",
-                        help="write <stem>.golden.json from a fresh headless replay (after the lead's review)")
+                        help="write <stem>.golden.json from a fresh headless replay (after the replay was checked)")
     parser.add_argument("--speed", type=float, default=1.0, help="playback speed (default 1)")
     parser.add_argument("--port", type=int, default=None,
                         help=f"fake Stats API port (default {DEFAULT_PORT}, else a free port the OS assigns)")
@@ -763,7 +763,7 @@ def verify(rec, tmp) -> list[str]:
 
 
 def accept(rec, tmp) -> Path:
-    """Write `<stem>.golden.json` from a fresh headless run of `rec` (the lead's call after reviewing the summary);
+    """Write `<stem>.golden.json` from a fresh headless run of `rec` (run once the summary was checked);
     error log lines of that run are printed, never stored."""
     summary, lines = _run(rec, tmp)
     for line in lines:

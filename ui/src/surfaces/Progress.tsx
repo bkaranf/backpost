@@ -1077,7 +1077,7 @@ function TrendLoading({label, shown, list}: {label: string; shown: boolean; list
   );
 }
 
-interface Drawn98 {
+interface DrawnTrend {
   id: string;
   answer: ProgressTrend;
   fade?: boolean;
@@ -1098,8 +1098,8 @@ function TrendCard(
   const answer = !lateTrendHold && trend && trend.key === statKey ? trend : null;
   const idOf = (t: ProgressTrend): string => `${t.key}|${t.playlist}|${t.range}|${str(t.band)}`;
   const answerId = answer ? idOf(answer) : '';
-  const [view, setView] = useState<Drawn98 | null>(() => (answer ? {id: answerId, answer, fade: !isSwitch} : null));
-  const [ghost, setGhost] = useState<Drawn98 | null>(null);
+  const [view, setView] = useState<DrawnTrend | null>(() => (answer ? {id: answerId, answer, fade: !isSwitch} : null));
+  const [ghost, setGhost] = useState<DrawnTrend | null>(null);
 
   useEffect(() => {
     if (!ghost) {

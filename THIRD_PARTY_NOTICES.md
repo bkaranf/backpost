@@ -1650,7 +1650,7 @@ XZ Utils Licensing
 ### PyInstaller (#8, #9)
 
 `pyinstaller-6.22.3.dist-info/licenses/COPYING.txt`: the bootloader is under the GPL with the Bootloader Exception
-(no obligation on the app); the run-time hooks are under the Apache License 2.0. The installed EXEs (build 0.1.6264)
+(no obligation on the app); the run-time hooks are under the Apache License 2.0. The installed EXEs
 hold three run-time hooks, all from PyInstaller itself (`PyInstaller/hooks/rthooks.dat`): `pyi_rth_inspect`,
 `pyi_rth_multiprocessing` and `pyi_rth_pkgutil`. No run-time hook of pyinstaller-hooks-contrib 2026.8 ships (its
 `rthooks.dat` names only modules that the build does not hold); its other hooks run only at build time.

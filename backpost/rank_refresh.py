@@ -9,5 +9,5 @@ from __future__ import annotations
 
 
 def lock_path(db_path) -> str:
-    """The owner tool's per-database lock (tools/medians_pull.py; the engine's --rank-refresh left)."""
+    """The per-database lock of the rank data pull (tools/medians_pull.py; the engine's --rank-refresh left)."""
     return str(db_path) + ".rank-refresh.lock"

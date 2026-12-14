@@ -8,7 +8,7 @@ after each session close (`start_read`). Three parts:
 - `read_folder` / `read_file`: the file side. Read-only on the game's folder: every file is opened with shared
   read, write and delete access (the game holds Launch.log open and renames it at its next launch), streamed line by
   line; a last line with no newline (the game is still writing it) is left for the next read.
-- `store`: the database side. `queue_row` (the lead's rule) turns a queue start into the stored rows; a unique key
+- `store`: the database side. `queue_row` (the core rule) turns a queue start into the stored rows; a unique key
   makes a second read of the same log add nothing.
 
 Secrets: the log holds an auth exchange code (the command line, near line 3) and join lines with a DSRToken. Only
@@ -191,7 +191,7 @@ def parse_lines(lines: Iterable[str], log_file: str = "Launch.log", log_key: str
     return result
 
 
-# --- the core rule (written by the lead) -------------------------------------------------------------------------
+# --- the core rule ------------------------------------------------------------------------------------------------
 
 def queue_row(parsed: QueueStart) -> list[dict] | None:
     """The rule that turns one parsed queue start into the stored rating rows.

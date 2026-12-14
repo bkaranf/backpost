@@ -1046,8 +1046,8 @@ class Overlay:
         return self._look
 
     def _current_look(self) -> dict:
-        """What every chords op carries: the look (_read_look, under the config stamp) and 0245's "device", read fresh
-        on every call, so a hint never keeps the device of the last Settings change."""
+        """What every chords op carries: the look (_read_look, under the config stamp) and the input "device", read
+        fresh on every call, so a hint never keeps the device of the last Settings change."""
         return {"report_pad": "", **self._read_look(), "device": self._device()}
 
     def _push_look(self) -> None:

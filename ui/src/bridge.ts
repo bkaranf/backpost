@@ -1309,8 +1309,9 @@ export function ready(): Promise<Api> {
 
 // ---- The one wrapper for every bridge call (the app bundle and the overlay bundle)
 // Every call to window.pywebview.api goes through `call` (or `callWith`). The wrapper never throws: it races the call
-// with a timer, checks the answer's shape, hands what happened to `settle` (the lead's rule) and returns its typed
-// result. A failure is logged to console.error once per method and kind (again only after that method answered ok).
+// with a timer, checks the answer's shape, hands what happened to `settle` (the one rule for every outcome) and
+// returns its typed result. A failure is logged to console.error once per method and kind (again only after that
+// method answered ok).
 
 /** Why a call gave no data. */
 export type FailKind = 'timeout' | 'bridge_missing' | 'error' | 'bad_shape';
@@ -1346,7 +1347,7 @@ export interface CallContext {
   lastGoodAt: number | null;
 }
 
-// The timeout and error rule (lead). TIMEOUT_MS: how long each method may take before the timer outcome (a key "*"
+// The timeout and error rule. TIMEOUT_MS: how long each method may take before the timer outcome (a key "*"
 // for the rest; 0 means no timer). settle: the CallResult of each RawOutcome.
 // Contract: settle is pure, never throws, and gives ok only with data of the right shape.
 // - Polls answer from a read-only database in well under a second (measured: under 0.9 s, also

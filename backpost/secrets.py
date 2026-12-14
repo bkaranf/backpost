@@ -1,4 +1,4 @@
-"""The ballchasing.com token store, for the owner's tools only (tools/medians_pull.py).
+"""The ballchasing.com token store, for the developer's tools only (tools/medians_pull.py).
 The product never pulls and Settings has no token row; a stored token is ignored by every product surface. The
 token is DPAPI-encrypted (current Windows user) in %LOCALAPPDATA%\\Backpost\\ballchasing.token, next to epic.tokens.
 It is never logged, never sent to the page and never written to config.yaml. `migrate` moves an old plaintext
@@ -54,7 +54,7 @@ def load_token() -> str:
         if not _warned:
             _warned = True
             _say(f"warning: ballchasing token store unreadable ({type(exc).__name__}); set it again "
-                 "(owner tool: ballchasing_token in config.yaml)")
+                 "(ballchasing_token in config.yaml)")
         return ""
 
 

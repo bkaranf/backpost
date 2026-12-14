@@ -9,6 +9,11 @@ the release notes, with the SHA256 of each file.
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-14
+
+### Changed
+- Notes, one help text and one log line reworded; no change in what the app does.
+
 ## [0.1.0] - 2026-12-13
 
 The first public beta.
