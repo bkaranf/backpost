@@ -1,0 +1,5 @@
+subtr-actor-py==1.4.0
+pyyaml==6.0.3
+websockets==17.2
+pywebview==6.2.1
+pystray==0.19.5

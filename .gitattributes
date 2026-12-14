@@ -1,0 +1,22 @@
+# Text files are stored LF and stay LF on every checkout, whatever core.autocrlf says (GitHub's Windows runner
+# checks out with core.autocrlf=true; the suite reads some files as bytes and refuses CR). A CRLF file is stored LF on
+# its next `git add`.
+* text=auto eol=lf
+# Windows batch files need CRLF for cmd.exe: stored LF, written CRLF on checkout.
+*.cmd text eol=crlf
+*.bat text eol=crlf
+*.png binary
+*.jpg binary
+*.mp4 binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.woff2 binary
+*.exe binary
+*.dll binary
+*.pyd binary
+*.zip binary
+*.gz binary
+*.nupkg binary
+*.replay binary
+*.db binary

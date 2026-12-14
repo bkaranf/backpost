@@ -1,0 +1,213 @@
+{
+  "_comment": "the states of the match card (ui/src/surfaces/MatchCard.tsx). The UI smoke tool (private) draws each one in backpost/static/app/app.html on its stub api and reads the kept ids. A state's `latest` is null (no match) or `replay` / `live` merged with its `set` keys; `stats` names a list below (absent: no stats); `highlights` names a list of `highlights` below as latest.insights.highlights (null: the field is null; absent: no insights); `empty` adds empty-state strings to the reply; `closed` clicks the live toggle once; a live state takes its live rows and headline from a stored live report (a private test fixture), as the tool's live Home check does. `expect` maps an id to its visible text, or to null when the node must be hidden. No coach line, roast or Fix; the line under the result is the first highlight (#latest-lead in #latest-title), the highlight tiles (#latest-highlights) come first in the stats section, a stat a tile shows is not a stat tile again.",
+  "replay": {
+    "game_id": 105,
+    "url": "#match/105",
+    "own": 3,
+    "opp": 1,
+    "won": true,
+    "weekday": "Sun",
+    "time": "21:23",
+    "played": "5:00 played",
+    "mode": "3v3",
+    "team": "blue",
+    "playlist": "Ranked Standard 3v3",
+    "arena": "Neo Tokyo Arcade",
+    "band_label": "Champion I"
+  },
+  "live": {
+    "game_id": null,
+    "url": null,
+    "name": null,
+    "replay": false,
+    "match_guid": "LIVEROW0001",
+    "note": "Replay coming",
+    "missing": false,
+    "time": "10:54",
+    "playlist_id": 13,
+    "playlist": "Ranked Standard",
+    "mode": "3v3",
+    "result": "Loss",
+    "won": false,
+    "own": 1,
+    "opp": 2,
+    "score": "1-2",
+    "report_url": null,
+    "live_metrics": [],
+    "goals_live": []
+  },
+  "highlights": {
+    "site-keys": [{"key": "positioning.percent_behind_ball", "label": "Time behind the ball", "short": "Behind ball", "unit": "%", "precision": 0, "direction": "higher", "value": 79, "value_text": "79%", "own_mean": 71, "own_mean_text": "71%", "own_n": 20, "own_diff": 8, "own_diff_text": "+8", "own_good": true, "band": "champion", "band_label": "Champion", "band_median": 73, "band_median_text": "73%", "band_date": "2026-11-14T03:00:00", "band_replay_dates": {"from": "2025-05-01", "median": "2026-04-27", "to": "2026-09-30"}, "band_diff": 6, "band_diff_text": "+6", "band_good": true, "good": true, "measure_keys": ["positioning.percent_behind_ball"]}, {"key": "boost.percent_zero_boost", "label": "Time at zero boost", "short": "Zero boost", "unit": "%", "precision": 0, "direction": "lower", "value": 28, "value_text": "28%", "own_mean": 20, "own_mean_text": "20%", "own_n": 20, "own_diff": 8, "own_diff_text": "+8", "own_good": false, "band": null, "band_label": null, "band_median": null, "band_median_text": null, "band_date": null, "band_replay_dates": null, "band_diff": null, "band_diff_text": null, "band_good": null, "good": false, "measure_keys": ["boost.percent_zero_boost"]}, {"key": "movement.percent_supersonic_speed", "label": "Time at supersonic", "short": "Supersonic", "unit": "%", "precision": 0, "direction": "higher", "value": 14, "value_text": "14%", "own_mean": null, "own_mean_text": null, "own_n": 3, "own_diff": null, "own_diff_text": null, "own_good": null, "band": "champion", "band_label": "Champion", "band_median": 10, "band_median_text": "10%", "band_date": "2026-11-14T03:00:00", "band_replay_dates": null, "band_diff": 4, "band_diff_text": "+4", "band_good": true, "good": true, "measure_keys": ["movement.percent_supersonic_speed"]}],
+    "three": [
+      {"key": "percent_behind_ball", "label": "Time behind the ball", "short": "Behind ball", "unit": "%", "precision": 0, "direction": "higher", "value": 79, "value_text": "79%", "own_mean": 71, "own_mean_text": "71%", "own_n": 20, "own_diff": 8, "own_diff_text": "+8", "own_good": true, "band": "champion", "band_label": "Champion", "band_median": 73, "band_median_text": "73%", "band_date": "2026-11-14T03:00:00", "band_replay_dates": {"from": "2025-05-01", "median": "2026-04-27", "to": "2026-09-30"}, "band_diff": 6, "band_diff_text": "+6", "band_good": true, "good": true},
+      {"key": "percent_zero_boost", "label": "Time at zero boost", "short": "Zero boost", "unit": "%", "precision": 0, "direction": "lower", "value": 28, "value_text": "28%", "own_mean": 20, "own_mean_text": "20%", "own_n": 20, "own_diff": 8, "own_diff_text": "+8", "own_good": false, "band": null, "band_label": null, "band_median": null, "band_median_text": null, "band_date": null, "band_replay_dates": null, "band_diff": null, "band_diff_text": null, "band_good": null, "good": false},
+      {"key": "percent_supersonic_speed", "label": "Time at supersonic", "short": "Supersonic", "unit": "%", "precision": 0, "direction": "higher", "value": 14, "value_text": "14%", "own_mean": null, "own_mean_text": null, "own_n": 3, "own_diff": null, "own_diff_text": null, "own_good": null, "band": "champion", "band_label": "Champion", "band_median": 10, "band_median_text": "10%", "band_date": "2026-11-14T03:00:00", "band_replay_dates": null, "band_diff": 4, "band_diff_text": "+4", "band_good": true, "good": true}
+    ],
+    "one": [
+      {"key": "bcpm", "label": "Boost collected per minute", "short": "Boost/min", "unit": "/min", "precision": 0, "direction": "higher", "value": 416, "value_text": "416/min", "own_mean": 474, "own_mean_text": "474/min", "own_n": 20, "own_diff": -58, "own_diff_text": "−58/min", "own_good": false, "band": "champion", "band_label": "Champion", "band_median": 406, "band_median_text": "406/min", "band_date": "2026-11-14T03:00:00", "band_replay_dates": null, "band_diff": 10, "band_diff_text": "+10/min", "band_good": true, "good": false}
+    ],
+    "none": [],
+    "hostile": [
+      {"key": "percent_behind_ball", "label": "<img src=x onerror=\"window.__matchCardHacked=1\">", "short": "<img src=x onerror=\"window.__matchCardHacked=1\">", "unit": "%", "precision": 0, "direction": "higher", "value": 79, "value_text": "79%", "own_mean": 71, "own_mean_text": "71%", "own_n": 20, "own_diff": 8, "own_diff_text": "+8", "own_good": true, "band": null, "band_label": null, "band_median": null, "band_median_text": null, "band_date": null, "band_replay_dates": null, "band_diff": null, "band_diff_text": null, "band_good": null, "good": true}
+    ]
+  },
+  "stats": {
+    "band": [
+      {"label": "Shots", "value": "3", "ref": "2", "ref_label": "Champion I", "ref_mode": "3v3", "bar": 0.6, "tick": 0.4, "delta": "your last 10: 2.5", "ref_legend": "Champion I · 3v3 median"},
+      {"label": "Score", "value": "412", "ref": "324", "ref_label": "Champion I", "ref_mode": "3v3", "bar": 0.69, "tick": 0.54, "delta": "your last 10: 378", "ref_legend": "Champion I · 3v3 median"},
+      {"label": "Saves", "value": "1", "ref": "1", "ref_label": "Champion I", "ref_mode": "3v3", "bar": 0.25, "tick": 0.25, "delta": "your last 10: 1.6", "ref_legend": "Champion I · 3v3 median"},
+      {"label": "Behind ball", "value": "68%", "ref": "71%", "ref_label": "Champion I", "ref_mode": "3v3", "bar": 0.68, "tick": 0.71, "delta": "your last 10: 71%", "ref_legend": "Champion I · 3v3 median"},
+      {"label": "Supersonic", "value": "14%", "ref": "16%", "ref_label": "Champion I", "ref_mode": "3v3", "bar": 0.57, "tick": 0.63, "delta": "your last 10: 11%", "ref_legend": "Champion I · 3v3 median"}
+    ],
+    "gc": [
+      {"label": "Shots", "value": "3", "ref": "4", "ref_label": "GC avg", "bar": 0.6, "tick": 0.8, "delta": "your last 10: 2.5", "ref_legend": "Grand Champ avg"},
+      {"label": "Score", "value": "412", "ref": "520", "ref_label": "GC avg", "bar": 0.69, "tick": 0.87, "delta": "your last 10: 378", "ref_legend": "Grand Champ avg"},
+      {"label": "Saves", "value": "1", "ref": "2", "ref_label": "GC avg", "bar": 0.25, "tick": 0.5, "delta": "your last 10: 1.6", "ref_legend": "Grand Champ avg"},
+      {"label": "Behind ball", "value": "68%", "ref": "72%", "ref_label": "GC avg", "bar": 0.68, "tick": 0.72, "delta": "your last 10: 71%", "ref_legend": "Grand Champ avg"}
+    ]
+  },
+  "states": {
+    "rows-table": {"_comment": "the lead line, the other highlights as up to 2 tiles, then the card's stats as rows (this match, your usual, your rank band, each with its difference) without the highlighted stats, and one legend line per baseline.", "latest": "replay", "stats": "band", "highlights": "site-keys", "set": {"table": {"band": "champion", "band_label": "Champion", "own_label": "Champion I", "mode": "3v3", "scope": "3v3", "window": 20, "rows": [{"key": "core.shots", "label": "Shots", "short": "Shots", "unit": "", "value_text": "3", "bar": 0.5, "usual_text": "2.5", "usual_diff_text": "+0.5", "band_text": "2", "band_diff_text": "+1"}, {"key": "core.score", "label": "Score", "short": "Score", "unit": "", "value_text": "412", "bar": 0.5, "usual_text": "378", "usual_diff_text": "+34", "band_text": "324", "band_diff_text": "+88"}, {"key": "core.saves", "label": "Saves", "short": "Saves", "unit": "", "value_text": "1", "bar": 0.5, "usual_text": "1.6", "usual_diff_text": "−0.6", "band_text": "1", "band_diff_text": "0"}, {"key": "positioning.percent_behind_ball", "label": "Percent behind the ball", "short": "Behind ball", "unit": "%", "value_text": "79%", "bar": 0.5, "usual_text": "71%", "usual_diff_text": "+8", "band_text": "73%", "band_diff_text": "+6"}, {"key": "movement.percent_supersonic_speed", "label": "Percent at supersonic speed", "short": "Supersonic", "unit": "%", "value_text": "14%", "bar": 0.5, "usual_text": null, "usual_diff_text": null, "band_text": "16%", "band_diff_text": "−2"}]}}, "expect": {"latest-res": "Win 3-1", "latest-title": "Behind ball 79% +8 vs your usual", "latest-highlights": "Zero boost 28% Your usual 20% +8 Supersonic 14% Champion 10% +4", "latest-stats": "Stat This match Your usual Champion Shots 3 2.5 +0.5 2 +1 Score 412 378 +34 324 +88 Saves 1 1.6 −0.6 1 0", "latest-legend": "Your usual: your average in your last 20 3v3 games before this match Champion: the median Champion 3v3 player", "open-latest": "Open match"}},
+    "no-match": {
+      "latest": null, "empty": {"no_matches": "No matches yet"},
+      "expect": {"latest-kicker": "Latest match", "latest-meta": null, "latest-res": null, "latest-rank": null, "latest-title": "No matches yet", "latest-empty": "Your first Ranked 1v1, 2v2 or 3v3 match shows here when it ends.", "latest-lead": null, "latest-highlights": null, "open-latest": null, "latest-stats": null, "latest-legend": null}
+    },
+    "win": {
+      "latest": "replay", "stats": "band", "highlights": "three", 
+      "expect": {"latest-kicker": "Latest match", "latest-empty": null, "latest-meta": "Ranked 3v3 Sun 21:23 5:00 played", "latest-res": "Win 3-1", "latest-rank": "Champion I", "latest-title": "Behind ball 79% +8 vs your usual", "latest-lead": "Behind ball 79% +8 vs your usual", "open-latest": "Open match", "latest-stats": "Shots 3 Champion I: 2 your last 10: 2.5 Score 412 Champion I: 324 your last 10: 378 Saves 1 Champion I: 1 your last 10: 1.6", "latest-legend": "Bar is you. Tick is a typical Champion I."}
+    },
+    "loss": {
+      "latest": "replay", "stats": "band", "highlights": "one", 
+      "set": {"own": 1, "opp": 4, "won": false},
+      "expect": {"latest-res": "Loss 1-4", "latest-rank": "Champion I", "latest-title": "Boost/min 416/min −58/min vs your usual", "open-latest": "Open match"}
+    },
+    "draw": {
+      "latest": "replay", "stats": "band", "highlights": "three",
+      "set": {"own": 2, "opp": 2, "won": null},
+      "expect": {"latest-res": "2-2", "latest-title": null, "latest-lead": null, "latest-highlights": null, "open-latest": "Open match"}
+    },
+    "no-highlight": {
+      "latest": "replay", "stats": "band", "highlights": "none",
+      "expect": {"latest-res": "Win 3-1", "latest-title": null, "latest-lead": null, "latest-highlights": "No stat differed much from your usual.", "open-latest": "Open match"}
+    },
+    "highlights-null": {
+      "latest": "replay", "stats": "band", "highlights": null,
+      "expect": {"latest-res": "Win 3-1", "latest-title": null, "latest-highlights": null, "open-latest": "Open match", "latest-legend": "Bar is you. Tick is a typical Champion I."}
+    },
+    "coach-keys-empty": {
+      "_comment": "a payload from an older engine keeps the coach keys with empty values; the card reads none of them.",
+      "latest": "replay", "stats": "band", "highlights": "three",
+      "set": {"headline": null, "fix": null, "verdict": {"line": null, "sub": "2nd of 6 on score (412) · 1 save"}, "voice": null},
+      "expect": {"latest-kicker": "Latest match", "latest-title": "Behind ball 79% +8 vs your usual", "open-latest": "Open match"}
+    },
+    "coach-keys-old": {
+      "_comment": "an older payload that still carries coach text: none of it shows.",
+      "latest": "replay", "stats": "band", "highlights": "one",
+      "set": {"headline": "Double commit on 2 of 3", "fix": "Sit back post.", "verdict": {"line": "You won the kickoffs", "sub": ""}, "voice": {"pill": "Three past them."}},
+      "app_voice": {"latest_kicker": "Your last game", "empty": {}, "text": {}, "notes": {}},
+      "expect": {"latest-kicker": "Latest match", "latest-title": "Boost/min 416/min −58/min vs your usual"}
+    },
+    "stats-band": {
+      "latest": "replay", "stats": "band",
+      "expect": {"latest-stats": "Shots 3 Champion I: 2 your last 10: 2.5 Score 412 Champion I: 324 your last 10: 378 Saves 1 Champion I: 1 your last 10: 1.6 Behind ball 68% Champion I: 71% your last 10: 71% Supersonic 14% Champion I: 16% your last 10: 11%", "latest-legend": "Bar is you. Tick is a typical Champion I."}
+    },
+    "stats-gc": {
+      "latest": "replay", "stats": "gc",
+      "expect": {"latest-stats": "Shots 3 GC avg: 4 your last 10: 2.5 Score 412 GC avg: 520 your last 10: 378 Saves 1 GC avg: 2 your last 10: 1.6 Behind ball 68% GC avg: 72% your last 10: 71%", "latest-legend": "Bar is you. Tick is the GC average."}
+    },
+    "no-stats": {
+      "latest": "replay", "highlights": "one",
+      "expect": {"latest-res": "Win 3-1", "latest-title": "Boost/min 416/min −58/min vs your usual", "latest-stats": null, "latest-legend": null, "open-latest": "Open match"}
+    },
+    "live-open": {
+      "latest": "live",
+      "_comment": "no replay word on the card in any state: the note is neither caption nor title.",
+      "expect": {"latest-meta": "Ranked 3v3 10:54", "latest-res": "Loss 1-2", "latest-title": null, "latest-lead": null, "open-latest": "Hide details", "latest-stats": null},
+      "expanded": "true"
+    },
+    "live-closed": {
+      "latest": "live", "closed": true,
+      "expect": {"latest-meta": "Ranked 3v3 10:54", "latest-res": "Loss 1-2", "latest-title": null, "open-latest": "Show details", "latest-stats": null},
+      "expanded": "false"
+    },
+    "live-not-available": {
+      "_comment": "a finished live-only match whose replay never came; no replay word.",
+      "latest": "live", "set": {"note": "No replay", "missing": true},
+      "expect": {"latest-meta": "Ranked 3v3 10:54", "latest-res": "Loss 1-2", "latest-title": null, "open-latest": "Hide details"},
+      "expanded": "true"
+    },
+    "live-analysing": {
+      "_comment": "every replay note stays off the card (Replay coming, Reading replay, No replay, Skipped: ...).",
+      "latest": "live", "set": {"note": "Skipped: Ended early (2:01)"},
+      "expect": {"latest-meta": "Ranked 3v3 10:54", "latest-res": "Loss 1-2", "latest-title": null},
+      "expanded": "true"
+    },
+    "live-coach-keys": {
+      "_comment": "a headline, a verdict line or a stored pill in the payload shows nowhere; nor the note.",
+      "latest": "live",
+      "set": {"headline": "Caught upfield on 2 of 2", "verdict": {"line": "You lost the kickoffs and the rotations", "sub": ""}, "voice": {"pill": "The back line was a turnstile."}},
+      "expect": {"latest-meta": "Ranked 3v3 10:54", "latest-res": "Loss 1-2", "latest-title": null, "open-latest": "Hide details", "latest-stats": null},
+      "expanded": "true"
+    },
+    "live-no-note": {
+      "latest": "live",
+      "set": {"note": null},
+      "expect": {"latest-meta": "Ranked 3v3 10:54", "latest-res": "Loss 1-2", "latest-title": null, "open-latest": "Hide details"},
+      "expanded": "true"
+    },
+    "live-highlights-ignored": {
+      "_comment": "highlights belong to a game with a replay; a live-only card draws none even when a payload carries them.",
+      "latest": "live", "highlights": "three",
+      "expect": {"latest-title": null, "latest-lead": null, "latest-highlights": null},
+      "expanded": "true"
+    },
+    "hostile-label": {
+      "_comment": "a stat label made of markup is drawn as its own characters. The lead line and the tile draw the short name, so the short name carries the markup with the handler.",
+      "latest": "replay", "stats": "band", "highlights": "hostile",
+      "expect": {"latest-title": "<img src=x onerror=\"window.__matchCardHacked=1\"> 79% +8 vs your usual", "latest-highlights": "<img src=x onerror=\"window.__matchCardHacked=1\"> 79% Your usual 71% +8"}
+    },
+    "new-highest": {
+      "latest": "replay",
+      "stats": "band",
+      "highlights": "three",
+      "expect": {
+        "latest-kicker": "Latest match",
+        "latest-meta": "Ranked 3v3 Sun 21:23 5:00 played",
+        "latest-res": "Win 3-1",
+        "latest-rank": "Champion I",
+        "latest-title": "Behind ball 79% +8 vs your usual",
+        "latest-lead": "Behind ball 79% +8 vs your usual",
+        "open-latest": "Open match",
+        "latest-stats": "Shots 3 Champion I: 2 your last 10: 2.5 Score 412 Champion I: 324 your last 10: 378 Saves 1 Champion I: 1 your last 10: 1.6",
+        "latest-legend": "Bar is you. Tick is a typical Champion I.",
+        "latest-new": "New highest Score 412 Goals 3 Shots 3"
+      },
+      "_comment": "the new highests are this match's own numbers (game 105: Score 412 and Shots 3 as its stat rows show, Goals 3 of the team's 3).",
+      "set": {
+        "records_new": {
+          "items": [
+            {
+              "key": "core.score",
+              "label": "Score",
+              "text": "412",
+              "game_id": 105
+            },
+            {
+              "key": "core.goals",
+              "label": "Goals",
+              "text": "3",
+              "game_id": 105
+            },
+            {
+              "key": "core.shots",
+              "label": "Shots",
+              "text": "3",
+              "game_id": 105
+            }
+          ],
+          "label": "New highest"
+        }
+      }
+    }
+  }
+}

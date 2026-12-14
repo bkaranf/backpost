@@ -1,0 +1,238 @@
+/* The Shortcuts card (Hotkeys.tsx) in Settings' left column.
+   Under 1200 px (one page column, the card is wide): one 3-column grid (Action, Key or mouse button, Controller
+   button), minmax(0,1fr) 248px 248px, gap 40 px. From 1200 px (half the page): each action is one block, its name and
+   state on one line, the two slots side by side under it (two equal tracks, 24 px apart). A slot is its cap (filling
+   the track), a 96 px secondary button, then a line with Clear, Reset and "Was ...". A pending cap's line is the
+   accent, a refused one the error colour. Type tokens: ui/src/tokens.css; control states: ui/src/states.css. */
+
+[data-ui-surface="settings"] .hk{display:flex;flex-direction:column;gap:var(--spacing-3);min-width:0}
+[data-ui-surface="settings"] .hk-grid{display:flex;flex-direction:column;min-width:0}
+
+/* one grid for the head line and each action. Under 1200 px (one page column, the card is wide): Action, Key or mouse
+   button, Controller button, as before. */
+[data-ui-surface="settings"] .hk-head,
+[data-ui-surface="settings"] .hk-row{
+display:grid;
+grid-template-columns:minmax(0,1fr) 248px 248px;
+column-gap:40px;
+}
+[data-ui-surface="settings"] .hk-head{
+padding-bottom:var(--spacing-2);
+border-bottom:1px solid var(--color-border-emphasized);
+font-size:var(--fs-caption);
+line-height:var(--lh-caption);
+font-weight:var(--font-weight-medium);
+color:var(--color-text-secondary);
+text-align:left;
+}
+[data-ui-surface="settings"] .hk-rows{display:flex;flex-direction:column}
+[data-ui-surface="settings"] .hk-row{
+row-gap:var(--spacing-2);
+align-items:start;
+padding:var(--spacing-3) 0;
+box-sizing:border-box;
+}
+[data-ui-surface="settings"] .hk-row + .hk-row{border-top:1px solid var(--color-border)}
+
+/* ---- the action's name and its state */
+[data-ui-surface="settings"] .hk-top{
+display:flex;
+flex-direction:column;
+align-items:flex-start;
+gap:2px;
+min-width:0;
+}
+[data-ui-surface="settings"] .hk-name{
+max-width:100%;
+min-width:0;
+font-size:var(--fs-row);
+line-height:var(--lh-row);
+font-weight:var(--font-weight-semibold);
+color:var(--color-text-primary);
+white-space:nowrap;
+overflow:hidden;
+text-overflow:ellipsis;
+}
+[data-ui-surface="settings"] .hk-mark{
+display:inline-flex;
+align-items:center;
+gap:6px;
+flex:none;
+font-size:var(--fs-row);
+line-height:var(--lh-row);
+font-weight:var(--font-weight-medium);
+color:var(--color-text-secondary);
+white-space:nowrap;
+}
+/* the word stays quiet when all is well: the check carries the colour (the theme's status green, settings.css) */
+[data-ui-surface="settings"] .hk-mark.hm-ok,
+[data-ui-surface="settings"] .hk-mark.hm-off{color:var(--color-text-secondary)}
+[data-ui-surface="settings"] .hk-mark.hm-plain{color:var(--color-text-primary);font-weight:var(--font-weight-semibold)}
+[data-ui-surface="settings"] .hk-mark.hm-warn{color:var(--color-text-warning)}
+[data-ui-surface="settings"] .hk-mark.hm-problem{color:var(--color-error)}
+[data-ui-surface="settings"] .hk-off-note{
+font-size:var(--fs-row);
+line-height:var(--lh-row);
+color:var(--color-text-secondary);
+}
+
+/* ---- one slot: the cap and its button, then the line with Clear, Reset and the earlier value */
+[data-ui-surface="settings"] .hk-slot{
+display:flex;
+flex-direction:column;
+gap:6px;
+min-width:0;
+}
+[data-ui-surface="settings"] .hk-slot-ctl{
+display:flex;
+align-items:center;
+gap:12px;
+}
+[data-ui-surface="settings"] .hk-key{
+box-sizing:border-box;
+display:inline-flex;
+align-items:center;
+justify-content:center;
+flex:1 1 auto;
+min-width:0;
+height:34px;
+padding:0 var(--spacing-2);
+border:1px solid var(--color-border-emphasized);
+border-radius:7px;
+background:var(--color-background-surface);
+font-family:inherit;
+font-size:var(--fs-caption);
+line-height:var(--lh-caption);
+font-weight:var(--font-weight-semibold);
+color:var(--color-text-primary);
+text-align:center;
+white-space:nowrap;
+overflow:hidden;
+text-overflow:ellipsis;
+}
+[data-ui-surface="settings"] .hk-key[data-slot]{
+height:auto;
+min-height:34px;
+padding-top:var(--spacing-1);
+padding-bottom:var(--spacing-1);
+white-space:normal;
+overflow-wrap:normal;
+word-break:keep-all;
+}
+[data-ui-surface="settings"] .hk-key[data-unset="true"]{
+border-style:dashed;
+background:transparent;
+font-weight:var(--font-weight-medium);
+color:var(--color-text-secondary);
+}
+[data-ui-surface="settings"] .hk-row[data-off="true"] .hk-slot:not([data-pending="true"]) .hk-key:not([data-recording="true"]),
+[data-ui-surface="settings"] .hk-row[data-state="taken"] .hk-key[data-slot="key"]{
+color:var(--color-text-secondary);
+}
+/* a value that waits for Apply: the cap's line goes bright; a refused one goes red */
+[data-ui-surface="settings"] .hk-slot[data-pending="true"] .hk-key{border-color:var(--color-accent);color:var(--color-text-primary)}
+[data-ui-surface="settings"] .hk-slot[data-refused="true"] .hk-key{border-color:var(--color-error)}
+[data-ui-surface="settings"] .hk-rec{
+border-style:dashed;
+border-color:var(--color-accent);
+color:var(--color-text-primary);
+}
+[data-ui-surface="settings"] .hk-btn{display:inline-flex;flex:none;width:96px}
+[data-ui-surface="settings"] .hk-btn > button{width:100%;justify-content:center}
+
+[data-ui-surface="settings"] .hk-slot-foot{
+display:flex;
+align-items:center;
+justify-content:space-between;
+gap:var(--spacing-2);
+min-height:var(--lh-caption);
+font-size:var(--fs-caption);
+line-height:var(--lh-caption);
+}
+[data-ui-surface="settings"] .hk-acts{display:inline-flex;align-items:center;gap:var(--spacing-3);flex:none}
+[data-ui-surface="settings"] .hk-act{
+font-size:var(--fs-caption);
+line-height:var(--lh-caption);
+font-weight:var(--font-weight-medium);
+color:var(--color-text-secondary);
+text-decoration:underline;
+text-decoration-color:var(--color-border-emphasized);
+text-underline-offset:2px;
+border-radius:var(--radius-inner);
+white-space:nowrap;
+}
+@media (hover:hover){
+[data-ui-surface="settings"] .hk-act:hover:not(:disabled){color:var(--color-text-primary);text-decoration-color:currentColor}
+}
+[data-ui-surface="settings"] .hk-act:disabled{opacity:var(--backpost-disabled-opacity);cursor:default}
+[data-ui-surface="settings"] .hk-was{
+min-width:0;
+margin-left:auto;
+color:var(--color-text-secondary);
+white-space:nowrap;
+overflow:hidden;
+text-overflow:ellipsis;
+}
+
+/* ---- help, taken and refusal lines spanning the block */
+[data-ui-surface="settings"] .hk-hint,
+[data-ui-surface="settings"] .hk-err{
+grid-column:1 / -1;
+font-size:var(--fs-caption);
+line-height:var(--lh-caption);
+overflow-wrap:anywhere;
+text-wrap:pretty;
+}
+[data-ui-surface="settings"] .hk-hint{color:var(--color-text-secondary)}
+[data-ui-surface="settings"] .hk-err{
+display:flex;
+align-items:flex-start;
+gap:var(--spacing-2);
+color:var(--color-error);
+font-weight:var(--font-weight-medium);
+}
+[data-ui-surface="settings"] .hk-err > .hm-ico{margin-top:1px;color:var(--color-error)}
+[data-ui-surface="settings"] .hk-err > span{min-width:0}
+
+/* ---- foot: 1 px divider, the note left, "Reset all to defaults" and "Apply" right */
+[data-ui-surface="settings"] .hk-foot{
+display:flex;
+flex-wrap:wrap;
+align-items:center;
+justify-content:space-between;
+gap:var(--spacing-2) var(--spacing-3);
+padding-top:var(--spacing-3);
+border-top:1px solid var(--color-border);
+}
+[data-ui-surface="settings"] .hk-note{
+flex:1 1 200px;
+min-width:0;
+font-size:var(--fs-caption);
+line-height:var(--lh-caption);
+color:var(--color-text-secondary);
+text-wrap:pretty;
+}
+[data-ui-surface="settings"] .hk-note[data-pending="true"]{color:var(--color-text-primary)}
+[data-ui-surface="settings"] .hk-note.hk-mark{flex:1 1 200px;font-size:var(--fs-caption);line-height:var(--lh-caption)}
+[data-ui-surface="settings"] .hk-foot-btns{display:flex;align-items:center;gap:var(--spacing-2);flex:none}
+[data-ui-surface="settings"] .hk-foot > .hk-err{flex-basis:100%}
+
+/* from 1200 px the card is half the page: each action is one block, its name and state on one line, the two slots
+   side by side under it */
+@media (min-width:1200px){
+[data-ui-surface="settings"] .hk-head,
+[data-ui-surface="settings"] .hk-row{grid-template-columns:minmax(0,1fr) minmax(0,1fr);column-gap:var(--spacing-6)}
+[data-ui-surface="settings"] .hk-head > :first-child{display:none}
+[data-ui-surface="settings"] .hk-top{
+grid-column:1 / -1;
+flex-direction:row;
+flex-wrap:wrap;
+align-items:center;
+justify-content:space-between;
+gap:0 var(--spacing-3);
+}
+[data-ui-surface="settings"] .hk-name{flex:1 1 0}
+[data-ui-surface="settings"] .hk-off-note{flex-basis:100%}
+/* the note takes two lines here; the one-line "Applied" and the two-line notes keep one foot height */
+[data-ui-surface="settings"] .hk-note{display:flex;align-items:center;min-height:calc(2 * var(--lh-caption))}
+}

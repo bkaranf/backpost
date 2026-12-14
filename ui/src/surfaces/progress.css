@@ -1,0 +1,584 @@
+/* The Progress page. CompareRow and Seg rules are scoped under bare [data-ui-surface] so Session shares them.
+   Every other selector starts at [data-ui-surface="progress"]. Type sizes use tokens.css tokens only. */
+
+/* ---- shared with Session and the match view: segmented track and Compare with row */
+[data-ui-surface] .pg-seg{
+display:inline-flex;
+gap:2px;
+padding:3px;
+border:1px solid var(--color-border);
+border-radius:var(--radius-element);
+background:var(--color-background-surface);
+}
+[data-ui-surface] .pg-seg [role="tab"]{
+display:inline-flex;
+align-items:center;
+height:30px;
+padding:0 var(--spacing-3);
+font-size:var(--fs-row);
+line-height:var(--lh-row);
+font-weight:var(--font-weight-medium);
+color:var(--color-text-secondary);
+white-space:nowrap;
+border-radius:var(--radius-inner);
+}
+[data-ui-surface] .pg-seg [role="tab"][aria-selected="true"]{
+color:var(--color-text-primary);
+font-weight:var(--font-weight-semibold);
+box-shadow:inset 0 0 0 1px var(--color-border-emphasized);
+}
+/* Compare with row */
+[data-ui-surface] .pg-cmp{
+display:flex;
+flex-wrap:wrap;
+justify-content:flex-end;
+align-items:center;
+flex:1 0 100%;
+gap:var(--spacing-2) 12px;
+margin:18px 0 16px;
+}
+[data-ui-surface] .pg-cmp-l{
+font-size:var(--fs-row);
+line-height:var(--lh-row);
+font-weight:var(--font-weight-medium);
+color:var(--color-text-secondary);
+}
+[data-ui-surface] .pg-bands{
+flex:none;
+flex-wrap:nowrap;
+background:var(--color-background-card);
+border-radius:10px;
+padding:4px;
+gap:2px;
+}
+[data-ui-surface] .pg-bands [role="tab"]{
+height:auto;
+padding:6px 12px;
+border-radius:7px;
+gap:var(--spacing-2);
+font-size:var(--fs-row);
+line-height:var(--lh-row);
+font-weight:var(--font-weight-semibold);
+color:var(--cmp-col,var(--color-text-secondary));
+}
+[data-ui-surface] .pg-bands [role="tab"][aria-selected="true"]{
+background-color:var(--color-background-surface);
+color:var(--cmp-col,var(--color-text-primary));
+box-shadow:inset 0 0 0 1px var(--color-border-emphasized);
+}
+[data-ui-surface] .pg-bands [role="tab"].pg-cmp-own{
+--cmp-own:color-mix(in srgb, var(--cmp-col) 20%, transparent);
+background-image:linear-gradient(var(--cmp-own),var(--cmp-own));
+color:color-mix(in srgb, var(--cmp-col) 70%, var(--color-text-primary));
+}
+[data-ui-surface] .pg-cmp-dot{
+flex:none;
+width:8px;
+height:8px;
+border-radius:50%;
+background:currentColor;
+}
+[data-ui-surface] .pg-cmp-note{
+flex:1 0 100%;
+margin-top:calc(-1 * var(--spacing-1));
+text-align:right;
+font-size:var(--fs-caption);
+line-height:var(--lh-caption);
+font-weight:var(--font-weight-medium);
+color:var(--color-text-secondary);
+}
+
+/* ---- Progress page root */
+[data-ui-surface="progress"] [hidden]{display:none !important}
+[data-ui-surface="progress"]{min-width:0}
+[data-ui-surface="progress"] .pg{
+display:flex;
+flex-direction:column;
+gap:var(--spacing-4);
+min-width:0;
+font-family:var(--font-family-body);
+font-size:var(--fs-row);
+line-height:var(--lh-row);
+color:var(--color-text-primary);
+font-variant-numeric:tabular-nums;
+/* Band fill 13% and edge 55% of the active rank colour */
+--band-fill:color-mix(in srgb, var(--band-colour) 13%, transparent);
+--band-edge:color-mix(in srgb, var(--band-colour) 55%, transparent);
+--pg-control:32px;
+/* The title and the tools on one row, as tall as the chip group (.pg-pick: 4 px padding and a 1 px
+   border around a 6 px + row line + 6 px chip) */
+--pg-trend-head:calc(2 * (4px + 1px) + 2 * 6px + var(--lh-row));
+--pg-trend-body:calc(var(--spacing-1) + var(--lh-row) + 18px + var(--pg-trend-chart));
+}
+[data-ui-surface="progress"] .pg :where(p,h2,h3,ul){margin:0;padding:0}
+
+/* ---- head */
+[data-ui-surface="progress"] .pg-head{
+display:flex;
+flex-wrap:wrap;
+align-items:center;
+justify-content:space-between;
+gap:var(--spacing-3) var(--spacing-5);
+}
+[data-ui-surface="progress"] .pg-cap{
+display:flex;
+flex-wrap:wrap;
+align-items:baseline;
+gap:0 var(--spacing-4);
+font-size:var(--fs-caption);
+line-height:var(--lh-caption);
+font-weight:var(--font-weight-medium);
+color:var(--color-text-secondary);
+}
+[data-ui-surface="progress"] .pg-cap-name{
+font-size:var(--fs-body);
+line-height:var(--lh-body);
+font-weight:var(--font-weight-semibold);
+color:var(--color-text-primary);
+}
+[data-ui-surface="progress"] .pg-ctrls{display:flex;flex-wrap:wrap;align-items:center;gap:var(--spacing-3)}
+
+/* ---- cards */
+[data-ui-surface="progress"] :is(.pg-card,.pg-state){
+background:var(--color-background-surface);
+border:1px solid var(--color-border);
+border-radius:var(--radius-container);
+}
+[data-ui-surface="progress"] .pg-state{
+display:flex;
+flex-direction:column;
+align-items:center;
+gap:var(--spacing-2);
+text-align:center;
+}
+[data-ui-surface="progress"] .pg-state-h{
+font-size:var(--fs-highlight);
+line-height:var(--lh-highlight);
+font-weight:var(--font-weight-semibold);
+color:var(--color-text-primary);
+text-wrap:balance;
+}
+[data-ui-surface="progress"] .pg-state-note{font-size:var(--fs-body);line-height:var(--lh-body);color:var(--color-text-secondary)}
+[data-ui-surface="progress"] .pg-state > button{margin-top:var(--spacing-2)}
+
+/* ---- The rank row under Rank, Win rate and Games: title and line left on the cards' edge, the buttons right,
+   the replay note under the buttons; with no rank numbers a grey line stands where the buttons would be */
+[data-ui-surface="progress"] .pg{
+/* the rank buttons (.pg-bands: 4 px padding, a 6 px + row line + 6 px tab, 1 px edges) */
+--pg-bands-h:calc(2 * 4px + 2 * 6px + var(--lh-row) + 2px);
+--pg-rank-cmp-h:max(var(--lh-title) + var(--spacing-1) + var(--lh-caption), var(--pg-bands-h));
+}
+[data-ui-surface="progress"] .pg-rank-cmp{
+display:flex;
+flex-wrap:wrap;
+align-items:center;
+justify-content:space-between;
+gap:var(--spacing-2) var(--spacing-5);
+min-width:0;
+}
+[data-ui-surface="progress"] .pg-rc-words{display:flex;flex-direction:column;gap:var(--spacing-1);min-width:0}
+[data-ui-surface="progress"] .pg-rc-sub{
+font-size:var(--fs-caption);
+line-height:var(--lh-caption);
+font-weight:var(--font-weight-medium);
+color:var(--color-text-secondary);
+}
+[data-ui-surface="progress"] .pg-rc-tools{
+display:flex;
+flex-direction:column;
+align-items:flex-end;
+gap:var(--spacing-1);
+min-width:0;
+margin-left:auto;
+}
+[data-ui-surface="progress"] .pg-rc-none{
+display:flex;
+align-items:center;
+min-height:var(--pg-bands-h);
+font-size:var(--fs-row);
+line-height:var(--lh-row);
+font-weight:var(--font-weight-medium);
+color:var(--color-text-secondary);
+}
+[data-ui-surface="progress"] .pg-rank-cmp .pg-cmp-note{flex:none;margin-top:0}
+[data-ui-surface="progress"] .pg-skel-cmp{display:block;height:var(--pg-rank-cmp-h)}
+
+/* ---- body */
+[data-ui-surface="progress"] .pg-body{display:flex;flex-direction:column;gap:var(--spacing-4);min-width:0}
+[data-ui-surface="progress"] .pg-row3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--spacing-4)}
+[data-ui-surface="progress"] .pg-card{display:flex;flex-direction:column;gap:var(--spacing-1);min-width:0}
+[data-ui-surface="progress"] .pg-top{
+display:flex;
+flex-wrap:wrap;
+align-items:baseline;
+justify-content:space-between;
+gap:0 var(--spacing-3);
+}
+[data-ui-surface="progress"] .pg-h2,
+[data-ui-surface="progress"] .pg-h3{
+font-size:var(--fs-title);
+line-height:var(--lh-title);
+font-weight:var(--font-weight-semibold);
+color:var(--color-text-primary);
+}
+[data-ui-surface="progress"] .pg-aside{
+font-size:var(--fs-caption);
+line-height:var(--lh-caption);
+font-weight:var(--font-weight-medium);
+color:var(--color-text-secondary);
+}
+[data-ui-surface="progress"] .pg-top > .pg-aside{display:inline-flex;flex-wrap:wrap;gap:0 var(--spacing-3)}
+[data-ui-surface="progress"] .pg-share{white-space:nowrap;font-weight:var(--font-weight-semibold);color:var(--color-text-primary)}
+[data-ui-surface="progress"] .pg-card > .pg-top-key{margin-top:auto;padding-top:var(--spacing-2)}
+[data-ui-surface="progress"] .pg-card > .pg-top-key + .pg-plot{margin-top:0;padding-top:var(--spacing-1)}
+[data-ui-surface="progress"] .pg-hero{
+margin-top:var(--spacing-2);
+font-size:var(--fs-hero);
+line-height:var(--lh-hero);
+font-weight:var(--font-weight-bold);
+letter-spacing:-0.02em;
+}
+[data-ui-surface="progress"] #pg-record .pg-hero,
+[data-ui-surface="progress"] #pg-activity .pg-hero{
+font-size:var(--fs-highlight);
+line-height:var(--lh-highlight);
+font-weight:var(--font-weight-semibold);
+letter-spacing:-0.01em;
+}
+[data-ui-surface="progress"] .pg-unit{
+font-size:var(--fs-title);
+line-height:var(--lh-title);
+font-weight:var(--font-weight-semibold);
+letter-spacing:0;
+color:var(--color-text-secondary);
+}
+[data-ui-surface="progress"] .pg-sub{
+display:flex;
+flex-wrap:wrap;
+gap:0 var(--spacing-3);
+font-size:var(--fs-caption);
+line-height:var(--lh-caption);
+font-weight:var(--font-weight-medium);
+color:var(--color-text-secondary);
+}
+[data-ui-surface="progress"] .pg-ok{color:var(--pr);font-weight:var(--font-weight-semibold)}
+[data-ui-surface="progress"] .pg-warn{color:var(--dg);font-weight:var(--font-weight-semibold)}
+[data-ui-surface="progress"] .pg-same{color:var(--color-text-secondary)}
+[data-ui-surface="progress"] .pg-zero{color:var(--color-text-secondary);font-weight:var(--font-weight-semibold)}
+[data-ui-surface="progress"] .pg-better{color:var(--pr)}
+[data-ui-surface="progress"] .pg-worse{color:var(--dg)}
+[data-ui-surface="progress"] .pg-plain{color:var(--color-text-primary)}
+
+/* ---- empty / gap states inside cards */
+[data-ui-surface="progress"] .pg-none{
+display:flex;
+flex-direction:column;
+justify-content:center;
+gap:var(--spacing-1);
+flex:1;
+min-height:96px;
+}
+[data-ui-surface="progress"] .pg-row3 .pg-none{min-height:206px}
+[data-ui-surface="progress"] .pg-none-h{
+font-size:var(--fs-body);
+line-height:var(--lh-body);
+font-weight:var(--font-weight-semibold);
+color:var(--color-text-primary);
+}
+[data-ui-surface="progress"] .pg-none-note{font-size:var(--fs-row);line-height:var(--lh-row);color:var(--color-text-secondary)}
+[data-ui-surface="progress"] .pg-gap{
+display:flex;
+align-items:center;
+justify-content:center;
+min-height:134px;
+margin-top:auto;
+font-size:var(--fs-row);
+line-height:var(--lh-row);
+color:var(--color-text-secondary);
+border-top:1px dashed var(--color-border);
+}
+
+/* ---- charts */
+[data-ui-surface="progress"] .pg-plot{min-width:0;margin-top:var(--spacing-3)}
+[data-ui-surface="progress"] .pg-card > .pg-plot{margin-top:auto;padding-top:var(--spacing-3)}
+[data-ui-surface="progress"] .pg-plot svg{display:block;overflow:visible}
+[data-ui-surface="progress"] .pg-t{
+font-family:var(--font-family-body);
+font-size:var(--fs-caption);
+line-height:var(--lh-caption);
+font-weight:var(--font-weight-medium);
+font-variant-numeric:tabular-nums;
+fill:var(--color-text-secondary);
+}
+[data-ui-surface="progress"] .pg-grid{stroke:var(--color-border);stroke-width:1}
+[data-ui-surface="progress"] .pg-line{fill:none;stroke:var(--color-text-secondary);stroke-width:2;stroke-linejoin:round;stroke-linecap:round}
+[data-ui-surface="progress"] .pg-dot{fill:var(--color-text-primary);stroke:var(--color-background-surface);stroke-width:2}
+[data-ui-surface="progress"] .pg-bar{fill:var(--color-text-secondary)}
+[data-ui-surface="progress"] .pg-line.pg-tone.pg-plain{stroke:var(--color-text-primary)}
+[data-ui-surface="progress"] .pg-line.pg-tone.pg-better{stroke:var(--pr)}
+[data-ui-surface="progress"] .pg-line.pg-tone.pg-worse{stroke:var(--dg)}
+[data-ui-surface="progress"] .pg-dot-better{fill:var(--pr)}
+[data-ui-surface="progress"] .pg-dot-worse{fill:var(--dg)}
+[data-ui-surface="progress"] .pg-band rect{fill:var(--band-fill)}
+[data-ui-surface="progress"] .pg-band-edge{stroke:var(--band-edge);stroke-width:1;shape-rendering:crispEdges}
+[data-ui-surface="progress"] .pg-gutter-h{fill:var(--band-colour);font-weight:var(--font-weight-semibold)}
+[data-ui-surface="progress"] .pg-latest{
+font-weight:var(--font-weight-bold);
+fill:var(--color-text-primary);
+stroke:var(--color-background-surface);
+stroke-width:5px;
+paint-order:stroke;
+stroke-linejoin:round;
+}
+
+/* ---- hover readout */
+[data-ui-surface="progress"] .pg-hit{position:relative;border-radius:var(--radius-inner);cursor:crosshair;touch-action:pan-y}
+[data-ui-surface="progress"] .pg-hit:focus{outline:none}
+[data-ui-surface="progress"] .pg-hit:focus-visible{
+outline:var(--focus-outline-width,2px) var(--focus-outline-style,solid) var(--focus-outline-color);
+outline-offset:4px;
+}
+[data-ui-surface="progress"] .pg-guide{stroke:var(--color-border-emphasized);stroke-width:1}
+[data-ui-surface="progress"] .pg-mark{fill:var(--color-text-primary);stroke:var(--color-background-surface);stroke-width:2}
+[data-ui-surface="progress"] .pg-bar-on{fill:var(--color-text-primary)}
+[data-ui-surface="progress"] .pg-read{
+position:absolute;
+top:0;
+left:0;
+z-index:1;
+display:flex;
+flex-direction:column;
+padding:var(--spacing-1) var(--spacing-2);
+white-space:nowrap;
+background:var(--color-background-card);
+border:1px solid var(--color-border-emphasized);
+border-radius:var(--radius-element);
+pointer-events:none;
+}
+[data-ui-surface="progress"] .pg-read-v{font-size:var(--fs-row);line-height:var(--lh-row);font-weight:var(--font-weight-semibold);color:var(--color-text-primary)}
+[data-ui-surface="progress"] :is(.pg-read-n,.pg-read-l){font-size:var(--fs-caption);line-height:var(--lh-caption);font-weight:var(--font-weight-medium);color:var(--color-text-secondary)}
+
+/* ---- Items 1, 2, 5: Stat trend head, 5 segmented buttons, Find a stat */
+[data-ui-surface="progress"] .pg-trend-head{
+display:flex;
+flex-wrap:wrap;
+align-items:center;
+justify-content:space-between;
+gap:12px;
+}
+[data-ui-surface="progress"] .pg-trend-tools{
+display:flex;
+flex-wrap:wrap;
+align-items:center;
+gap:12px;
+}
+[data-ui-surface="progress"] .pg-pick{
+display:inline-flex;
+flex-wrap:wrap;
+gap:2px;
+padding:4px;
+background:var(--color-background-card);
+border:1px solid var(--color-border);
+border-radius:10px;
+}
+[data-ui-surface="progress"] .pg-chip{
+display:inline-flex;
+align-items:center;
+padding:6px 12px;
+font-size:var(--fs-row);
+line-height:var(--lh-row);
+font-weight:var(--font-weight-semibold);
+color:var(--color-text-secondary);
+white-space:nowrap;
+border:none;
+border-radius:7px;
+}
+[data-ui-surface="progress"] .pg-chip[aria-pressed="true"]{
+background:var(--color-background-surface);
+color:var(--color-text-primary);
+box-shadow:inset 0 0 0 1px var(--color-border-emphasized);
+}
+[data-ui-surface="progress"] .pg-trend-sub{
+margin:4px 0 18px;
+font-size:var(--fs-row);
+line-height:var(--lh-row);
+color:var(--color-text-secondary);
+}
+[data-ui-surface="progress"] .pg-trend-val{
+font-weight:var(--font-weight-semibold);
+color:var(--color-text-primary);
+}
+[data-ui-surface="progress"] .pg-find{position:relative;flex:0 1 230px;min-width:230px}
+[data-ui-surface="progress"] .pg-search{
+display:flex;
+align-items:center;
+gap:var(--spacing-2);
+padding:6px 12px;
+border:1px solid var(--color-border-emphasized);
+border-radius:8px;
+color:var(--color-text-secondary);
+cursor:text;
+}
+[data-ui-surface="progress"] .pg-search:focus-within{
+outline:var(--focus-outline-width,2px) var(--focus-outline-style,solid) var(--focus-outline-color);
+outline-offset:1px;
+}
+[data-ui-surface="progress"] .pg-search svg{flex:none;width:16px;height:16px;fill:currentColor}
+[data-ui-surface="progress"] .pg-search input{
+all:unset;
+flex:1;
+min-width:0;
+font-family:var(--font-family-body);
+font-size:var(--fs-row);
+line-height:var(--lh-row);
+color:var(--color-text-primary);
+}
+[data-ui-surface="progress"] .pg-search input::placeholder{color:var(--color-text-secondary)}
+/* The list stays inside the Stat trend card (StatPicker sets its max-height to the card's inner bottom edge) and
+   scrolls under a fixed head row: Stat, Mean, Last 20, Change */
+[data-ui-surface="progress"] .pg-find-pop{
+--pg-find-head:calc(var(--spacing-2) + var(--lh-caption) + var(--spacing-1) + 1px);
+position:absolute;
+top:calc(100% + var(--spacing-1));
+right:0;
+z-index:3;
+display:flex;
+flex-direction:column;
+width:max(100%,440px);
+overflow-y:auto;
+overscroll-behavior:contain;
+scrollbar-width:thin;
+/* a row the keys reach stands whole under the head; no bottom padding, where a row would show cut */
+scroll-padding-top:var(--pg-find-head);
+padding:0 var(--spacing-2);
+background:var(--color-background-card);
+border:1px solid var(--color-border-emphasized);
+border-radius:var(--radius-element);
+box-shadow:var(--shadow-pop);
+}
+[data-ui-surface="progress"] .pg-find-head{
+position:sticky;
+top:0;
+z-index:1;
+flex:none;
+display:grid;
+grid-template-columns:minmax(0,1fr) 72px 64px 72px;
+gap:12px;
+padding:var(--spacing-2) var(--spacing-2) var(--spacing-1);
+font-size:var(--fs-caption);
+line-height:var(--lh-caption);
+font-weight:var(--font-weight-medium);
+color:var(--color-text-secondary);
+background:var(--color-background-card);
+border-bottom:1px solid var(--color-border);
+}
+[data-ui-surface="progress"] .pg-find-head > :is(:nth-child(2),:nth-child(4)){text-align:right}
+[data-ui-surface="progress"] .pg-find-list{display:flex;flex-direction:column}
+[data-ui-surface="progress"] .pg-find-none{
+padding:var(--spacing-2);
+font-size:var(--fs-row);
+line-height:var(--lh-row);
+color:var(--color-text-secondary);
+}
+[data-ui-surface="progress"] .pg-opt{
+display:grid;
+grid-template-columns:minmax(0,1fr) 72px 64px 72px;
+align-items:center;
+gap:12px;
+flex:none;
+height:20px;
+padding:0 var(--spacing-2);
+font-size:var(--fs-row);
+line-height:var(--lh-row);
+color:var(--color-text-primary);
+border-radius:var(--radius-inner);
+cursor:pointer;
+}
+[data-ui-surface="progress"] .pg-opt.pg-lit{background:var(--backpost-hover)}
+[data-ui-surface="progress"] .pg-opt[aria-selected="true"] .pg-opt-l{font-weight:var(--font-weight-semibold)}
+[data-ui-surface="progress"] .pg-opt-l{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+[data-ui-surface="progress"] .pg-opt-val{text-align:right;font-weight:var(--font-weight-semibold);white-space:nowrap}
+[data-ui-surface="progress"] .pg-opt-spark{display:block;width:64px;height:20px}
+[data-ui-surface="progress"] .pg-opt-spark polyline{
+fill:none;
+stroke:var(--color-text-secondary);
+stroke-width:1.5;
+stroke-linecap:round;
+stroke-linejoin:round;
+}
+[data-ui-surface="progress"] .pg-opt-chg{text-align:right;font-weight:var(--font-weight-semibold);white-space:nowrap}
+
+/* ---- Stat trend cross-fade */
+[data-ui-surface="progress"] .pg-trend-body{position:relative;display:flex;flex-direction:column;transition:opacity var(--dur-fast) var(--ease-out)}
+[data-ui-surface="progress"] .pg-trend-body[aria-busy="true"]{opacity:.6}
+[data-ui-surface="progress"] .pg-trend-layer{display:flex;flex-direction:column}
+[data-ui-surface="progress"] .pg-trend-in{animation:pg-fade-in var(--dur-base) var(--ease-out) both}
+[data-ui-surface="progress"] .pg-trend-out{position:absolute;top:0;left:0;right:0;pointer-events:none;animation:pg-fade-out var(--dur-fast) var(--ease-in) both}
+@keyframes pg-fade-in{from{opacity:0}to{opacity:1}}
+@keyframes pg-fade-out{from{opacity:1}to{opacity:0}}
+@media (prefers-reduced-motion:reduce){
+[data-ui-surface="progress"] :is(.pg-trend-in,.pg-trend-out){animation:none}
+[data-ui-surface="progress"] .pg-trend-out{display:none}
+}
+[data-ui-surface="progress"] .pg-trend .pg-plot{margin-top:0}
+[data-ui-surface="progress"] .pg-trend-err{display:flex;flex-direction:column;align-items:flex-start;gap:var(--spacing-2);min-height:96px;justify-content:center}
+[data-ui-surface="progress"] .pg-trend .pg-none > button{align-self:flex-start;margin-top:var(--spacing-2)}
+
+/* ---- You and <rank> ledger card */
+[data-ui-surface="progress"] .pg-band-sub{
+margin:4px 0 18px;
+font-size:var(--fs-row);
+line-height:var(--lh-row);
+color:var(--color-text-secondary);
+}
+
+/* ---- Moving (two stacked plain Ledger tables) */
+[data-ui-surface="progress"] .pg-moving{gap:0}
+[data-ui-surface="progress"] .pg-mv-sub{
+margin:4px 0 18px;
+font-size:var(--fs-row);
+line-height:var(--lh-row);
+color:var(--color-text-secondary);
+}
+[data-ui-surface="progress"] .pg-mv-sec{display:flex;flex-direction:column;min-width:0}
+[data-ui-surface="progress"] .pg-mv-sec + .pg-mv-sec{margin-top:28px}
+[data-ui-surface="progress"] .pg-mv-h3{
+font-size:var(--fs-body);
+line-height:var(--lh-body);
+font-weight:var(--font-weight-semibold);
+color:var(--color-text-primary);
+margin-bottom:8px;
+}
+[data-ui-surface="progress"] .pg-mv-none{
+padding:8px 0 10px;
+font-size:var(--fs-row);
+line-height:var(--lh-row);
+color:var(--color-text-secondary);
+}
+
+/* ---- First paint loading skeletons only */
+[data-ui-surface="progress"] .pg-skel-page{display:flex;flex-direction:column;gap:var(--spacing-4)}
+[data-ui-surface="progress"] .pg-skel-page .backpost-skeleton{border-radius:var(--radius-container)}
+[data-ui-surface="progress"] .pg-skel-top{height:calc(2 * var(--spacing-5) + var(--lh-title) + var(--spacing-2) + var(--lh-hero) + var(--lh-caption) + var(--spacing-3) + var(--pg-chart) + 3 * var(--spacing-1) + var(--lh-caption) + var(--spacing-1))}
+[data-ui-surface="progress"] .pg-skel-trend{
+height:calc(2 * var(--spacing-5) + var(--pg-trend-head) + var(--spacing-1) + var(--pg-trend-body));
+}
+[data-ui-surface="progress"] .pg-skel{display:flex;flex-direction:column;align-items:flex-start;gap:var(--spacing-2);height:var(--pg-trend-body)}
+/* the list's wait draws the title alone in the head: the box takes the rest of the tools row */
+[data-ui-surface="progress"] .pg-skel-list{height:calc(var(--pg-trend-head) - var(--lh-title) + var(--pg-trend-body))}
+[data-ui-surface="progress"] .pg-skel-chips{width:60%;height:var(--pg-control);margin:var(--spacing-2) 0 var(--spacing-3)}
+[data-ui-surface="progress"] .pg-skel-line{width:280px;max-width:100%;height:var(--lh-row)}
+[data-ui-surface="progress"] .pg-skel-plot{align-self:stretch;flex:1 1 0;min-height:0;margin-top:var(--spacing-1)}
+
+[data-ui-surface="progress"] .pg-fade{position:relative;min-width:0}
+[data-ui-surface="progress"] .pg-fade-live{min-width:0}
+
+@media (max-width:1100px){
+[data-ui-surface="progress"] .pg-row3{gap:var(--spacing-3)}
+}
+@media (max-width:900px){
+[data-ui-surface="progress"] .pg-row3{grid-template-columns:minmax(0,1fr)}
+}
+@media (forced-colors:active){
+[data-ui-surface="progress"] :is(.pg-hit:focus-visible,.pg-search:focus-within){outline-color:Highlight}
+}

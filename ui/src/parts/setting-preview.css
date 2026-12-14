@@ -1,0 +1,521 @@
+/* Settings row preview panel (SettingPreview.tsx).
+   Scoped to [data-ui-surface="settings"]. Uses existing tokens (--band-colour, --color-border-emphasized,
+   --shadow-pop, --ease-out, --radius-inner, --spacing-3). Nested rounded surfaces: outer radius = inner + padding.
+   Transitions name opacity and transform only (never transition: all). Hover highlight lives inside @media (hover: hover).
+   The violet tint, the one exception to the grey scheme: the panel (both layouts), its hovered row and its "Now" chip
+   read as a preview. Fills --pv-tint (panel and row) and --pv-tint-chip; edge, row bar and chip ring in the band
+   colour (--band-colour). The pictures inside the panel keep their own colours.
+   An open row's fill hides the divider lines that touch it (--st-line), and keeps even space above and below. */
+
+[data-ui-surface="settings"]{
+--pv-tint:#2B293A;
+--pv-tint-chip:#4D467C;
+}
+
+[data-ui-surface="settings"] .st{position:relative}
+
+[data-ui-surface="settings"] .st-card:has(.st-row.has-pv){overflow:clip}
+[data-ui-surface="settings"] .st-card:has(.st-row.has-pv) > .st-rows{margin-inline:calc(-1 * var(--spacing-5))}
+[data-ui-surface="settings"] .st-card:has(.st-row.has-pv) > .st-rows > .st-row{padding-inline:var(--spacing-5)}
+[data-ui-surface="settings"] .st-card:has(.st-row.has-pv) > .st-rows > .st-row + .st-row{
+border-image:linear-gradient(to right,transparent var(--spacing-5),var(--st-line,var(--color-border)) var(--spacing-5),
+  var(--st-line,var(--color-border)) calc(100% - var(--spacing-5)),transparent calc(100% - var(--spacing-5))) 1 0 0 0;
+}
+[data-ui-surface="settings"] .st-row.has-pv{position:relative}
+[data-ui-surface="settings"] .st-row.st-field.has-pv{justify-content:center}
+/* The row starts at the card's outer edge; the fill starts 1 px in, inside the card's border, so the clip shows the
+   whole 2 px bar. The two lines that touch an open row are not drawn: they turn transparent and stay 1 px, so nothing
+   moves. The last row's fill ends 12 px under its content, the same space as above it. */
+@media (hover:hover){
+[data-ui-surface="settings"] .st-row.has-pv.is-pv-active,
+[data-ui-surface="settings"] .st-row.has-pv.is-pv-active + .st-row{--st-line:transparent}
+[data-ui-surface="settings"] .st-row.has-pv.is-pv-active::before{
+content:'';
+position:absolute;
+inset:0 0 0 1px;
+border-radius:0;
+background:var(--pv-tint);
+box-shadow:inset 2px 0 0 0 var(--band-colour);
+pointer-events:none;
+z-index:0;
+}
+[data-ui-surface="settings"] .st-row.has-pv.is-pv-active:first-child::before{top:calc(-1 * var(--spacing-3))}
+[data-ui-surface="settings"] .st-row.has-pv.is-pv-active:last-child::before{bottom:calc(-1 * var(--spacing-3))}
+[data-ui-surface="settings"] .st-row.has-pv.is-pv-active > *{position:relative;z-index:1}
+}
+[data-ui-surface="settings"] .st-row.has-pv.is-pv-active:focus-within::before{
+content:'';
+position:absolute;
+inset:0 0 0 1px;
+border-radius:0;
+background:var(--pv-tint);
+box-shadow:inset 2px 0 0 0 var(--band-colour);
+pointer-events:none;
+z-index:0;
+}
+[data-ui-surface="settings"] .st-row.has-pv.is-pv-active:focus-within:first-child::before{
+top:calc(-1 * var(--spacing-3));
+}
+[data-ui-surface="settings"] .st-row.has-pv.is-pv-active:focus-within:last-child::before{
+bottom:calc(-1 * var(--spacing-3));
+}
+[data-ui-surface="settings"] .st-row.has-pv.is-pv-active:focus-within,
+[data-ui-surface="settings"] .st-row.has-pv.is-pv-active:focus-within + .st-row{--st-line:transparent}
+[data-ui-surface="settings"] .st-row.has-pv.is-pv-active:focus-within > *{position:relative;z-index:1}
+
+/* ---- panel: enters with opacity + translateY(4px) -> 0 in 150 ms ease-out; leaves with opacity alone in 100 ms ---- */
+[data-ui-surface="settings"] .pv{
+position:absolute;
+z-index:20;
+box-sizing:border-box;
+pointer-events:none;
+opacity:0;
+transform:translateY(4px);
+transition:opacity 150ms var(--ease-out),transform 150ms var(--ease-out);
+}
+/* Twin panel (2 columns): square page-colour mask so nothing of the partner card peeks through corner wedges;
+   inside it .pv-k carries the card's 1 px border and --radius-container (12 px) flush on the partner card's box. */
+[data-ui-surface="settings"] .pv.pv-twin{
+background:var(--backpost-page);
+overflow:hidden;
+}
+[data-ui-surface="settings"] .pv-k{
+position:absolute;
+inset:0;
+border:1px solid var(--band-colour);
+border-radius:var(--radius-container);
+background:var(--pv-tint);
+overflow:hidden;
+}
+[data-ui-surface="settings"] .pv-c{
+position:absolute;
+inset:0;
+padding:calc(var(--spacing-5) - 1px);
+display:flex;
+flex-direction:column;
+gap:var(--spacing-4);
+overflow-y:auto;
+}
+[data-ui-surface="settings"] .pv-body{
+flex:1 1 auto;
+display:flex;
+flex-direction:column;
+justify-content:center;
+min-height:0;
+}
+/* One-column panel (< 1200 px): opens under or above the hovered row, card-wide. */
+[data-ui-surface="settings"] .pv.pv-one{
+display:flex;
+flex-direction:column;
+padding:var(--spacing-5);
+border:1px solid var(--band-colour);
+border-radius:var(--radius-container);
+background:var(--pv-tint);
+box-shadow:var(--shadow-pop);
+overflow-y:auto;
+}
+[data-ui-surface="settings"] .pv.pv-one > .pv-in{
+flex:1 1 auto;
+}
+[data-ui-surface="settings"] .pv.pv-one .pv-body{
+justify-content:safe center;
+}
+[data-ui-surface="settings"] .pv-in{
+width:100%;
+margin:0 auto;
+display:flex;
+flex-direction:column;
+gap:var(--spacing-4);
+}
+[data-ui-surface="settings"] .pv-title{
+margin:0;
+font-size:var(--fs-title);
+line-height:var(--lh-title);
+font-weight:var(--font-weight-semibold);
+letter-spacing:-0.01em;
+color:var(--color-text-primary);
+white-space:nowrap;
+overflow:hidden;
+text-overflow:ellipsis;
+}
+[data-ui-surface="settings"] .pv[data-state="open"]{
+opacity:1;
+transform:translateY(0);
+}
+[data-ui-surface="settings"] .pv[data-state="closing"]{
+opacity:0;
+transform:translateY(0);
+pointer-events:none;
+transition:opacity 100ms var(--ease-out),transform 100ms var(--ease-out);
+}
+@media (prefers-reduced-motion:reduce){
+[data-ui-surface="settings"] .pv,
+[data-ui-surface="settings"] .pv[data-state="closing"]{
+transition:none;
+transform:none;
+}
+}
+
+/* ---- figures: stacked left (side, 2 columns) or across (1 column: 2 or 3 tracks) ---- */
+[data-ui-surface="settings"] .pv-pair{
+display:grid;
+grid-template-columns:repeat(2,minmax(0,1fr));
+gap:var(--spacing-5);
+}
+[data-ui-surface="settings"] .pv-pair.is-three{
+grid-template-columns:repeat(3,minmax(0,1fr));
+}
+[data-ui-surface="settings"] .pv-pair.is-side{
+display:flex;
+flex-direction:column;
+gap:var(--spacing-5);
+}
+[data-ui-surface="settings"] .pv-fig{
+display:flex;
+flex-direction:column;
+gap:var(--spacing-2);
+min-width:0;
+margin:0;
+}
+[data-ui-surface="settings"] .pv-pair.is-side .pv-fig{
+flex-direction:row;
+gap:var(--spacing-5);
+}
+[data-ui-surface="settings"] .pv-txt{
+display:flex;
+flex-direction:column;
+gap:var(--spacing-2);
+min-width:0;
+margin-top:-4px;
+}
+[data-ui-surface="settings"] .pv-lab{
+display:flex;
+align-items:center;
+gap:var(--spacing-2);
+font-size:var(--fs-caption);
+line-height:var(--lh-caption);
+font-weight:var(--font-weight-semibold);
+color:var(--color-text-primary);
+}
+[data-ui-surface="settings"] .pv-pair.is-side .pv-lab{
+font-size:var(--fs-row);
+line-height:var(--lh-row);
+}
+[data-ui-surface="settings"] .pv-now{
+padding:0 7px;
+border-radius:var(--radius-full);
+background:var(--pv-tint-chip);
+box-shadow:inset 0 0 0 1px var(--band-colour);
+font-size:var(--fs-caption);
+line-height:var(--lh-caption);
+font-weight:var(--font-weight-semibold);
+color:var(--color-text-primary);
+white-space:nowrap;
+}
+[data-ui-surface="settings"] .pv-cap{
+font-size:var(--fs-caption);
+line-height:var(--lh-caption);
+color:var(--color-text-secondary);
+text-wrap:pretty;
+}
+
+/* ---- 16:9 game viewport and 1920 x 1080 stage ---- */
+[data-ui-surface="settings"] .pv-vp{
+position:relative;
+flex:none;
+width:100%;
+aspect-ratio:16 / 9;
+overflow:hidden;
+border-radius:var(--radius-inner);
+background:#000;
+box-shadow:inset 0 0 0 1px var(--color-border);
+}
+[data-ui-surface="settings"] .pv-vp::after,
+[data-ui-surface="settings"] .pv-band::after{
+content:'';
+position:absolute;
+inset:0;
+border-radius:inherit;
+box-shadow:inset 0 0 0 1px var(--backpost-hover);
+pointer-events:none;
+z-index:2;
+}
+[data-ui-surface="settings"] .pv-vp.is-now::after,
+[data-ui-surface="settings"] .pv-band.is-now::after{
+box-shadow:inset 0 0 0 1px var(--color-text-secondary);
+}
+[data-ui-surface="settings"] .pv-stage{
+position:absolute;
+left:0;
+top:0;
+width:1920px;
+height:1080px;
+transform-origin:0 0;
+pointer-events:none;
+user-select:none;
+}
+[data-ui-surface="settings"] .pv-media{
+position:absolute;
+left:0;
+top:0;
+width:1920px;
+height:1080px;
+display:block;
+object-fit:cover;
+}
+/* A clip shrunk to half its crop or less: its frames drawn filtered into a canvas at the box's device pixels
+   (SettingPreview.tsx), under the stage. Once the canvas holds a frame the stage's video steps back; the overlay stays
+   on top. */
+[data-ui-surface="settings"] .pv-frame{
+position:absolute;
+inset:0;
+width:100%;
+height:100%;
+display:block;
+}
+[data-ui-surface="settings"] .pv-vp[data-frame="filtered"] > .pv-stage > .pv-media{opacity:0}
+
+/* The steps after a match (OverlaySteps): two layers fill the picture box, the report's crop under the pill's. The
+   game step is the report's crop with nothing over it. The pill's layer shows at the pill step only, at once, and
+   covers the game's own banner. The report shows at the report step only: as the pill goes at once it fades in over
+   200 ms (no zoom, no slide), so the two are never drawn together; at the loop it goes at once. With reduced motion
+   (no pv-steps-fade) every step swaps at once. */
+[data-ui-surface="settings"] .pv-layer{
+position:absolute;
+inset:0;
+}
+/* the playing picture's poster until its canvas holds a frame (the clip's first frame, same 1920 x 1080 shape) */
+[data-ui-surface="settings"] .pv-poster{background:center / cover no-repeat}
+[data-ui-surface="settings"] .pv-layer-pill{opacity:0}
+[data-ui-surface="settings"] .pv-layer-pill[data-shown]{opacity:1}
+[data-ui-surface="settings"] .pv-vp[data-step] .pv-over-sheet{opacity:0}
+[data-ui-surface="settings"] .pv-vp[data-step="report"] .pv-over-sheet{opacity:1}
+[data-ui-surface="settings"] .pv-vp.pv-steps-fade[data-step="report"] .pv-over-sheet{transition:opacity 200ms ease-out}
+@media (prefers-reduced-motion:reduce){
+[data-ui-surface="settings"] .pv-vp.pv-steps-fade[data-step="report"] .pv-over-sheet{transition:none}
+}
+
+/* ---- real overlay placements on the 1920 x 1080 stage ---- */
+[data-ui-surface="settings"] .pv-over{
+position:absolute;
+pointer-events:none;
+}
+[data-ui-surface="settings"] .pv-over-lobby{
+left:1584px;
+top:132px;
+width:312px;
+opacity:1;
+}
+[data-ui-surface="settings"] .pv-over-lobby.pv-fade-in{
+opacity:1;
+transition:none;
+}
+[data-ui-surface="settings"] .pv-over-lobby.pv-fade-out{
+opacity:0;
+transition:opacity 250ms linear;
+}
+@media (prefers-reduced-motion:reduce){
+[data-ui-surface="settings"] .pv-over-lobby.pv-fade-out{transition:none}
+}
+[data-ui-surface="settings"] .pv-over-sheet{
+left:1176px;
+top:130px;
+width:720px;
+height:820px;
+}
+/* The pill's box (backpost/debrief_ui.py PILL_READY_COMPACT); its host inside takes the whole box (pill.css) */
+[data-ui-surface="settings"] .pv-over-pill{
+left:1536px;
+top:24px;
+width:360px;
+height:96px;
+}
+
+/* ---- Journal row: the app's tab band, no video clip ---- */
+[data-ui-surface="settings"] .pv-band{
+position:relative;
+flex:none;
+width:100%;
+aspect-ratio:16 / 9;
+overflow:hidden;
+border-radius:var(--radius-inner);
+background:var(--backpost-page);
+box-shadow:inset 0 0 0 1px var(--color-border);
+}
+[data-ui-surface="settings"] .pv-band-stage{
+position:absolute;
+left:0;
+top:0;
+width:540px;
+height:160px;
+transform-origin:0 0;
+pointer-events:none;
+user-select:none;
+}
+[data-ui-surface="settings"] .pv-tbar{
+display:flex;
+align-items:stretch;
+height:48px;
+padding-left:16px;
+border-bottom:1px solid var(--color-border);
+background:var(--backpost-page);
+}
+[data-ui-surface="settings"] .pv-wm{
+display:inline-flex;
+align-items:center;
+gap:8px;
+margin-right:16px;
+font-size:var(--fs-body);
+line-height:var(--lh-body);
+font-weight:var(--font-weight-semibold);
+color:var(--color-text-primary);
+white-space:nowrap;
+}
+[data-ui-surface="settings"] .pv-seg{
+display:flex;
+gap:2px;
+}
+[data-ui-surface="settings"] .pv-tab{
+display:inline-flex;
+align-items:center;
+padding:0 10px;
+font-size:var(--fs-row);
+line-height:var(--lh-row);
+font-weight:var(--font-weight-semibold);
+color:var(--color-text-secondary);
+white-space:nowrap;
+}
+[data-ui-surface="settings"] .pv-tab.is-cur{
+color:var(--color-text-primary);
+box-shadow:inset 0 -2px 0 0 var(--color-text-primary);
+}
+[data-ui-surface="settings"] .pv-band-page{
+padding:14px 16px;
+font-size:var(--fs-title);
+line-height:var(--lh-title);
+font-weight:var(--font-weight-semibold);
+color:var(--color-text-secondary);
+}
+
+/* ---- Backup facts panels (no figures): label | value rows and folder tree ---- */
+[data-ui-surface="settings"] .pv-info{
+display:flex;
+flex-direction:column;
+gap:var(--spacing-4);
+}
+[data-ui-surface="settings"] .pv-pi{
+display:flex;
+flex-direction:column;
+}
+[data-ui-surface="settings"] .pv-pi-row{
+display:grid;
+grid-template-columns:128px minmax(0,1fr);
+column-gap:var(--spacing-5);
+align-items:baseline;
+padding:var(--spacing-3) 0;
+}
+[data-ui-surface="settings"] .pv-pi-row:first-child{padding-top:0}
+[data-ui-surface="settings"] .pv-pi-row:last-child{padding-bottom:0}
+[data-ui-surface="settings"] .pv-pi-row + .pv-pi-row{border-top:1px solid var(--color-border)}
+[data-ui-surface="settings"] .pv-pi-k{
+font-size:var(--fs-caption);
+line-height:var(--lh-caption);
+color:var(--color-text-secondary);
+}
+[data-ui-surface="settings"] .pv-pi-v{
+font-size:var(--fs-row);
+line-height:var(--lh-row);
+min-width:0;
+overflow-wrap:anywhere;
+text-wrap:pretty;
+}
+[data-ui-surface="settings"] .pv-pi-strong{font-weight:var(--font-weight-semibold)}
+[data-ui-surface="settings"] .pv-mu{color:var(--color-text-secondary)}
+[data-ui-surface="settings"] .pv-tree{
+padding:var(--spacing-3) var(--spacing-4);
+border:1px solid var(--color-border);
+border-radius:var(--radius-element);
+background:var(--color-background-card);
+font-size:var(--fs-caption);
+line-height:var(--lh-caption);
+font-variant-numeric:tabular-nums;
+}
+[data-ui-surface="settings"] .pv-tree-path{
+font-size:var(--fs-caption);
+line-height:var(--lh-caption);
+font-weight:var(--font-weight-semibold);
+padding-bottom:var(--spacing-2);
+margin-bottom:var(--spacing-1);
+border-bottom:1px solid var(--color-border);
+overflow-wrap:anywhere;
+}
+[data-ui-surface="settings"] .pv-tree-empty{
+color:var(--color-text-secondary);
+}
+[data-ui-surface="settings"] .pv-tree-list{
+margin-left:5px;
+border-left:1px solid var(--color-border-emphasized);
+}
+[data-ui-surface="settings"] .pv-tree-row{
+position:relative;
+display:grid;
+grid-template-columns:128px minmax(0,1fr) auto;
+column-gap:var(--spacing-4);
+align-items:center;
+height:20px;
+padding-left:14px;
+}
+[data-ui-surface="settings"] .pv-tree-row::before{
+content:'';
+position:absolute;
+left:0;
+top:10px;
+width:8px;
+border-top:1px solid var(--color-border-emphasized);
+}
+[data-ui-surface="settings"] .pv-tree-row.is-newest{font-weight:var(--font-weight-semibold)}
+[data-ui-surface="settings"] .pv-tree-sub{
+height:20px;
+padding-left:30px;
+display:flex;
+align-items:center;
+gap:var(--spacing-4);
+color:var(--color-text-secondary);
+}
+
+/* ---- one-column facts panels: a hover panel never scrolls. data-fit="tight" (Settings.tsx picks it when the normal
+   layout fits on neither side of the row): less padding, key over value with no dividers, the facts in two columns
+   (Back up every night) or the tree left of the facts (Backup folder), tree rows on their 18 px line. ---- */
+[data-ui-surface="settings"] .pv.pv-one[data-layout="info"]{overflow:hidden}
+[data-ui-surface="settings"] .pv.pv-one[data-fit="tight"]{padding:var(--spacing-3) var(--spacing-4)}
+[data-ui-surface="settings"] .pv.pv-one[data-fit="tight"] > .pv-in{gap:var(--spacing-2)}
+[data-ui-surface="settings"] .pv.pv-one[data-fit="tight"] .pv-pi-row,
+[data-ui-surface="settings"] .pv.pv-one[data-fit="tight"] .pv-pi-row:last-child{
+display:flex;
+flex-direction:column;
+align-items:stretch;
+padding:var(--spacing-2) 0 0;
+}
+[data-ui-surface="settings"] .pv.pv-one[data-fit="tight"] .pv-pi-row + .pv-pi-row{border-top:none}
+[data-ui-surface="settings"] .pv.pv-one[data-fit="tight"] .pv-pi-row:first-child{padding-top:0}
+[data-ui-surface="settings"] .pv.pv-one[data-fit="tight"][data-preview-key="backup"] .pv-pi{
+display:grid;
+grid-template-columns:repeat(2,minmax(0,1fr));
+grid-template-rows:repeat(4,auto);
+grid-auto-flow:column;
+column-gap:var(--spacing-6);
+}
+[data-ui-surface="settings"] .pv.pv-one[data-fit="tight"][data-preview-key="backup"] .pv-pi-row:nth-child(4n+1){
+padding-top:0;
+}
+[data-ui-surface="settings"] .pv.pv-one[data-fit="tight"][data-preview-key="backup_dir"] .pv-info{
+display:grid;
+grid-template-columns:repeat(2,minmax(0,1fr));
+column-gap:var(--spacing-6);
+align-items:start;
+}
+[data-ui-surface="settings"] .pv.pv-one[data-fit="tight"] .pv-tree{padding:var(--spacing-2) var(--spacing-3)}
+[data-ui-surface="settings"] .pv.pv-one[data-fit="tight"] .pv-tree-path{padding-bottom:var(--spacing-1)}
+[data-ui-surface="settings"] .pv.pv-one[data-fit="tight"] .pv-tree-row,
+[data-ui-surface="settings"] .pv.pv-one[data-fit="tight"] .pv-tree-sub{height:18px}
+[data-ui-surface="settings"] .pv.pv-one[data-fit="tight"] .pv-tree-row::before{top:9px}

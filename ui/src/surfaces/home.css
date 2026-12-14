@@ -1,0 +1,298 @@
+/* The rest of Home: the status card, the Last session card and Recent matches. Every selector starts at a
+   surface host ([data-ui-surface="home-setup"], "home-session", "home-recent"), so nothing here reaches the old page.
+   Spacing, radii and colours are the Neutral theme's tokens. Every size is a token
+   of the scale (tokens.css --fs-* with its --lh-*): card title 20/28, highlight 24/32 (the run's W/L), body 16/24 (a
+   stat value), row 14/20 (the rows and lines of the cards), caption 13/18 (captions, notes, baselines). The result
+   colours (--pr, --dg) mark only a win, a loss and a rank change; a Setup tone takes the theme's status colours.
+   The control states (hover, pressed, focus ring, hand cursor, disabled look) are ui/src/states.css's.
+   Unlayered, so it wins over the theme. No text is cut here: a long line wraps inside its own column. */
+
+/* Astryx components set their own display, which would beat the hidden attribute. */
+[data-ui-surface^="home-"] [hidden]{display:none !important}
+
+/* ---- shared */
+[data-ui-surface^="home-"] .hm{
+display:flex;
+flex-direction:column;
+min-width:0;
+font-family:var(--font-family-body);
+font-size:var(--fs-row);
+line-height:var(--lh-row);
+color:var(--color-text-primary);
+}
+/* :where() keeps this reset weightless, so a class rule below can pad a list item */
+[data-ui-surface^="home-"] .hm :where(p,h2,ul,li){margin:0;padding:0;list-style:none}
+[data-ui-surface^="home-"] .hm-h{
+font-size:var(--fs-title);
+line-height:var(--lh-title);
+font-weight:var(--font-weight-semibold);
+letter-spacing:-0.01em;
+color:var(--color-text-primary);
+}
+/* a caption of parts: separate spans with a gap, never a middle dot */
+[data-ui-surface^="home-"] .hm-cap{
+display:flex;
+flex-wrap:wrap;
+gap:0 var(--spacing-3);
+font-size:var(--fs-caption);
+line-height:var(--lh-caption);
+font-weight:var(--font-weight-medium);
+color:var(--color-text-secondary);
+font-variant-numeric:tabular-nums;
+}
+[data-ui-surface^="home-"] .hm-ico{display:block;flex:none;width:16px;height:16px}
+/* the tone of a row: its icon takes the colour, its word says the same thing (the theme's status colours, not
+   the win green and loss red) */
+[data-ui-surface^="home-"] .hm-ok > .hm-ico{color:var(--color-success)}
+[data-ui-surface^="home-"] .hm-problem > .hm-ico{color:var(--color-error)}
+[data-ui-surface^="home-"] .hm-warn > .hm-ico{color:var(--color-icon-warning)}
+[data-ui-surface^="home-"] .hm-off > .hm-ico{color:var(--color-text-secondary)}
+
+/* ---- The status card: only when something needs the player. With no card the host
+   leaves the rail's grid, so no empty gap stays above Last session. */
+[data-ui-surface="home-setup"]:not(:has(#status-card, [role="alert"])){display:none}
+[data-ui-surface="home-setup"] .hs{gap:var(--spacing-2)}
+[data-ui-surface="home-setup"] .hs-rows{display:grid;gap:var(--spacing-2)}
+[data-ui-surface="home-setup"] .hs-rows + .hs-rows{padding-top:var(--spacing-2);border-top:1px solid var(--color-border)}
+/* one line: mark, name, state word, the action at the right; its muted lines run under the name, across the card */
+[data-ui-surface="home-setup"] .hs-line{
+display:grid;
+grid-template-columns:16px auto minmax(0,1fr) auto;
+column-gap:var(--spacing-2);
+align-items:center;
+min-width:0;
+}
+[data-ui-surface="home-setup"] .hs-line > .hm-ico{grid-column:1}
+/* break-word, not anywhere: the name's narrowest width is its longest word, so "Updates" never splits */
+[data-ui-surface="home-setup"] .hs-line > .hs-name{grid-column:2;font-weight:var(--font-weight-semibold);overflow-wrap:break-word}
+[data-ui-surface="home-setup"] .hs-line > .hm-h.hs-name{font-size:var(--fs-title);line-height:var(--lh-title)}
+[data-ui-surface="home-setup"] .hs-line > .hs-word{
+grid-column:3;
+font-weight:var(--font-weight-semibold);
+color:var(--color-text-secondary);
+font-variant-numeric:tabular-nums;
+text-align:right;
+overflow-wrap:break-word;
+}
+[data-ui-surface="home-setup"] .hm-problem > .hs-word{color:var(--color-error)}
+[data-ui-surface="home-setup"] .hs-act{grid-column:4;display:flex;align-items:center}
+[data-ui-surface="home-setup"] .hs-line > .hs-detail{
+grid-column:2 / -1;
+font-size:var(--fs-caption);
+line-height:var(--lh-caption);
+color:var(--color-text-secondary);
+font-variant-numeric:tabular-nums;
+overflow-wrap:anywhere;
+text-wrap:pretty;
+}
+/* --hs-tip-wait: the hover wait before the icon's label shows. A wait, not a motion: it stays under reduced motion.
+   tokens.css has no token for a wait yet (a shared --delay-tip), so it is named once, here. */
+[data-ui-surface="home-setup"] .hs-open{position:relative;flex:none;display:flex;--hs-tip-wait:400ms}
+/* the icon's label: under the icon, right-aligned in the card; in after the hover wait or on keyboard focus, out at once */
+[data-ui-surface="home-setup"] .hs-tip{
+position:absolute;
+top:calc(100% + var(--spacing-1));
+right:0;
+z-index:2;
+padding:var(--spacing-1) var(--spacing-2);
+border:1px solid var(--color-border);
+border-radius:var(--radius-element);
+background:var(--color-background-surface);
+color:var(--color-text-primary);
+font-size:var(--fs-caption);
+line-height:var(--lh-caption);
+font-weight:var(--font-weight-medium);
+white-space:nowrap;
+pointer-events:none;
+visibility:hidden;
+opacity:0;
+}
+/* The fade is the motion token's (0 ms under reduced motion), after the hover wait; the
+   visibility step has no length, so it names no curve */
+@media (hover: hover){
+[data-ui-surface="home-setup"] .hs-open:hover > .hs-tip{visibility:visible;opacity:1;transition:opacity var(--dur-fast) var(--ease-out) var(--hs-tip-wait),visibility 0s var(--hs-tip-wait)}
+}
+[data-ui-surface="home-setup"] .hs-open:has(:focus-visible) > .hs-tip{visibility:visible;opacity:1}
+[data-ui-surface="home-setup"] #engine-action{flex:none}
+[data-ui-surface="home-setup"] .hs-acts{display:flex;margin-top:var(--spacing-1)}
+[data-ui-surface="home-setup"] #home-setup-open{min-height:32px}
+
+/* ---- Last session card */
+/* No session yet, no card: the host leaves the rail's grid, so no empty gap stays */
+[data-ui-surface="home-session"]:not(:has(#home-session)){display:none}
+/* One block per line, except the rank chips: they share the W/L line while they have 160 px beside it, and go
+   under it when they do not */
+[data-ui-surface="home-session"] .hl-body{
+display:flex;
+flex-wrap:wrap;
+align-items:flex-start;
+gap:var(--spacing-1) var(--spacing-3);
+min-width:0;
+}
+[data-ui-surface="home-session"] .hl-body > *{flex:1 1 100%;min-width:0}
+[data-ui-surface="home-session"] .hl-body > .hl-wl{flex:none}
+[data-ui-surface="home-session"] .hl-body > .hl-chips{flex:1 1 160px;align-self:center}
+[data-ui-surface="home-session"] .hl-hint{
+font-size:var(--fs-row);
+line-height:var(--lh-row);
+color:var(--color-text-secondary);
+text-wrap:pretty;
+}
+/* The Off line reads as the card's message, not as a second caption: primary ink, no colour, icon or button */
+[data-ui-surface="home-session"] #home-session-off{color:var(--color-text-primary)}
+/* the run's record: the card's one big line (highlight 24/32 semibold; the page's hero number is the match card's) */
+[data-ui-surface="home-session"] .hl-wl{
+font-size:var(--fs-highlight);
+line-height:var(--lh-highlight);
+font-weight:var(--font-weight-semibold);
+letter-spacing:-0.02em;
+font-variant-numeric:tabular-nums;
+color:var(--color-text-primary);
+}
+/* only on a count above zero (Home.tsx); a zero count ("0W", "0L") is the quiet grey */
+[data-ui-surface="home-session"] .hl-w{color:var(--pr)}
+[data-ui-surface="home-session"] .hl-l{color:var(--dg)}
+[data-ui-surface="home-session"] .hl-zero{color:var(--color-text-secondary)}
+/* The rail is short: chips at a 2 px / 8 px inset, so two rank chips share a line */
+[data-ui-surface="home-session"] .hl-chips{display:flex;flex-wrap:wrap;gap:6px}
+[data-ui-surface="home-session"] .hl-chip{
+max-width:100%;
+padding:2px var(--spacing-2);
+border:1px solid var(--color-border);
+border-radius:var(--radius-full);
+background:var(--color-background-surface);
+font-size:var(--fs-caption);
+line-height:var(--lh-caption);
+font-weight:var(--font-weight-medium);
+overflow-wrap:anywhere;
+}
+[data-ui-surface="home-session"] .hl-num{font-weight:var(--font-weight-semibold);font-variant-numeric:tabular-nums}
+/* The MMR after the rank, muted ("2v2 Diamond I 900 +10") */
+[data-ui-surface="home-session"] .hl-mmr{color:var(--color-text-secondary);font-variant-numeric:tabular-nums}
+[data-ui-surface="home-session"] .hl-up{color:var(--pr)}
+[data-ui-surface="home-session"] .hl-down{color:var(--dg)}
+[data-ui-surface="home-session"] .hl-flat{color:var(--color-text-secondary)}
+[data-ui-surface="home-session"] .hl-acts{display:flex;margin-top:var(--spacing-1)}
+/* Four stats of the run, means per game (StatSummary.tsx); compact tiles (label, value, baseline) split by a
+   rule, no box, so the rail fits a 1280 x 800 window without a scroll (two rows of two in the rail) */
+[data-ui-surface="home-session"] .hl-sub{
+font-size:var(--fs-caption);
+line-height:var(--lh-caption);
+font-weight:var(--font-weight-medium);
+color:var(--color-text-secondary);
+}
+/* auto columns: a value never breaks (16 px "54.4 km/h"), so its column is at least that wide; the labels and
+   baselines wrap in the rest.
+   Each tile is a subgrid of four rows: name, value, baseline,
+   "Mean of K of N games". So the parts of the tiles of one row line up (a name that wraps keeps its value level with
+   its neighbours'), the K-of-N line sits under the baseline as on the Session page, and a tile without it keeps no
+   empty line under its name (the fourth row has no height while no tile of the row holds one). */
+[data-ui-surface="home-session"] .ss-tiles{display:grid;grid-template-columns:repeat(4,auto);gap:0;margin:0}
+[data-ui-surface="home-session"] .ss-tile{
+display:grid;
+grid-row:span 4;
+grid-template-rows:subgrid;
+row-gap:0;
+padding:0 var(--spacing-2);
+border-left:1px solid var(--color-border);
+}
+[data-ui-surface="home-session"] .ss-tile > dt{grid-row:1;align-self:end}
+[data-ui-surface="home-session"] .ss-tile > dd{grid-row:2}
+[data-ui-surface="home-session"] .ss-tile > dd.ss-base{grid-row:3}
+[data-ui-surface="home-session"] .ss-tile > dd.ss-of{grid-row:4}
+[data-ui-surface="home-session"] .ss-tile:first-child{padding-left:0;border-left:0}
+[data-ui-surface="home-session"] .ss-tile:last-child{padding-right:0}
+/* In the 360 px rail a quarter of the card is about 70 px, so "Big pads collected" or "Boost collected" took two
+   lines. Where the stats block is narrower than 560 px the tiles go two by two (about 150 px each): every name of the
+   default set (stat_list.DEFAULT_KEYS, short names) is one line and the values of a row share one line. Wider (the one
+   column page under 1180 px) the four tiles stay in one row. */
+[data-ui-surface="home-session"] .ss{container-type:inline-size}
+@container (max-width:559px){
+[data-ui-surface="home-session"] .ss-tiles{grid-template-columns:repeat(2,minmax(0,1fr))}
+[data-ui-surface="home-session"] .ss-tile:nth-child(odd){padding-left:0;border-left:0}
+[data-ui-surface="home-session"] .ss-tile:nth-child(even){padding-right:0}
+/* the space between the two rows of tiles: inside the tiles of the second row (a gap of the outer grid would also
+   fall between the rows of each tile's subgrid) */
+[data-ui-surface="home-session"] .ss-tile:nth-child(n+3){padding-top:var(--spacing-3)}
+}
+/* a word of a name is never split (break-word, not anywhere) */
+[data-ui-surface="home-session"] .ss-tile dt{font-size:var(--fs-caption);line-height:var(--lh-caption);color:var(--color-text-secondary);overflow-wrap:break-word}
+[data-ui-surface="home-session"] .ss-tile dd{
+margin:0;
+white-space:nowrap;
+font-size:var(--fs-body);
+line-height:var(--lh-body);
+font-weight:var(--font-weight-semibold);
+font-variant-numeric:tabular-nums;
+color:var(--color-text-primary);
+}
+
+/* ---- Recent matches (in the rail, compact; one element, no results strip): one grid for the list, each row
+   a subgrid, so the columns line up down the list */
+[data-ui-surface="home-recent"] .hr{gap:var(--spacing-2)}
+[data-ui-surface="home-recent"] .hr-top{
+display:flex;
+flex-wrap:wrap;
+align-items:center;
+justify-content:space-between;
+gap:var(--spacing-2) var(--spacing-4);
+}
+[data-ui-surface="home-recent"] .hr-list{
+display:grid;
+grid-template-columns:max-content max-content minmax(0,1fr);
+column-gap:var(--spacing-3);
+/* the row's own padding sits outside the text column, so the text lines up with the heading */
+margin:0 calc(-1 * var(--spacing-2));
+}
+[data-ui-surface="home-recent"] .hr-item{display:grid;grid-template-columns:subgrid;grid-column:1 / -1}
+[data-ui-surface="home-recent"] .hr-item + .hr-item{border-top:1px solid var(--color-border)}
+/* The row is a plain button (.backpost-plain .backpost-row): the browser look, the hover and
+   pressed fills, the focus ring and the hand cursor are ui/src/states.css's; here only its place and its inset (no
+   fill, border or cursor of its own, so the shared states show) */
+[data-ui-surface="home-recent"] .hr-row{
+display:grid;
+grid-template-columns:subgrid;
+grid-column:1 / -1;
+align-items:center;
+gap:0;
+column-gap:var(--spacing-3);
+width:100%;
+min-height:28px;
+padding:var(--spacing-1) var(--spacing-2);
+text-align:left;
+white-space:normal;
+border-radius:var(--radius-element);
+}
+[data-ui-surface="home-recent"] .hr-when{color:var(--color-text-secondary);font-variant-numeric:tabular-nums;white-space:nowrap}
+[data-ui-surface="home-recent"] .hr-res{
+display:flex;
+flex-wrap:wrap;
+align-items:baseline;
+gap:0 var(--spacing-2);
+font-weight:var(--font-weight-semibold);
+font-variant-numeric:tabular-nums;
+}
+[data-ui-surface="home-recent"] .hr-mark{width:1em;font-weight:var(--font-weight-bold)}
+[data-ui-surface="home-recent"] .hr-w{color:var(--pr)}
+[data-ui-surface="home-recent"] .hr-l{color:var(--dg)}
+[data-ui-surface="home-recent"] .hr-n{color:var(--color-text-secondary)}
+[data-ui-surface="home-recent"] .hr-what{
+display:flex;
+flex-wrap:wrap;
+align-items:baseline;
+gap:0 var(--spacing-3);
+min-width:0;
+}
+[data-ui-surface="home-recent"] .hr-what > span{min-width:0;overflow-wrap:anywhere}
+[data-ui-surface="home-recent"] .hr-place{color:var(--color-text-secondary)}
+/* The band baseline after each value (muted), named once in the legend line; "Mean of K of N games" under
+   the baseline (its row of the tile's subgrid, above) */
+[data-ui-surface="home-session"] .ss-tile dd:is(.ss-base,.ss-of){white-space:normal;font-size:var(--fs-caption);line-height:var(--lh-caption);font-weight:var(--font-weight-normal);color:var(--color-text-secondary)}
+/* The difference sits on the value line, 8 px after the value (parts/Diff.tsx: its weight, figures and
+   side colour). Longhands: a font shorthand would reset what the part sets. */
+[data-ui-surface="home-session"] .ss-tile dd .ss-diff{
+margin-left:var(--spacing-2);
+font-size:var(--fs-caption);
+line-height:var(--lh-caption);
+}
+[data-ui-surface="home-session"] .ss-legend{margin:var(--spacing-1) 0 0;font-size:var(--fs-caption);line-height:var(--lh-caption);color:var(--color-text-secondary)}

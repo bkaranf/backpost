@@ -1,0 +1,33 @@
+/* Backpost app window: the host page's own base. The whole window is the React shell, drawn into #app, which
+   is the shell's surface host: its look is ui/src/shell/shell.css on the Astryx Neutral dark tokens. What stays here
+   is only what a page needs before and around the bundle: the page step under everything (Neutral dark 5, #111111, the
+   same value as the native window background in backpost/app.py, so the first paint matches), Figtree, the element
+   base the surfaces were built on, and the one range control that has no surface rule. No brand token, no navy, no
+   Barlow, no global button rule. Values are the Neutral dark theme's by value: this sheet sits outside the theme. */
+
+/* The no-select rule pywebview would inject as an inline <style> (the CSP refuses it; app.py text_select=True) */
+body { -webkit-user-select: none; user-select: none; cursor: default; }
+
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+html { color-scheme: dark; background: #111111; }
+body { display: flex; flex-direction: column; overflow: hidden; color: #ffffff; background: #111111;
+  font: 400 14px/20px Figtree, 'Segoe UI', system-ui, sans-serif; -webkit-font-smoothing: antialiased; font-synthesis: none; }
+h1, h2, p { margin: 0; }
+h1 { font-size: 28px; line-height: 36px; font-weight: 600; }
+h2 { font-size: 20px; line-height: 28px; font-weight: 600; overflow-wrap: anywhere; }
+ul { list-style: none; margin: 0; padding: 0; }
+a { color: inherit; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
+[hidden] { display: none !important; }
+
+/* A control with no focus rule of its own gets the theme's focus ring (Astryx --focus-outline-*: 2 px, the accent) */
+:where(button, a, input, summary):focus-visible { outline: 2px solid var(--color-accent, #f1f1f1); outline-offset: 2px; }
+
+/* A range input (the Settings sliders): a 4 px track, primary ink up to the thumb */
+input[type="range"] { -webkit-appearance: none; appearance: none; width: 100%; height: 20px; margin: 0; background: transparent; cursor: pointer; }
+input[type="range"]::-webkit-slider-runnable-track { height: 4px; border-radius: 6px;
+  background: linear-gradient(to right, #ffffff var(--fill, 0%), #525252 var(--fill, 0%)); }
+input[type="range"]::-webkit-slider-thumb { -webkit-appearance: none; width: 20px; height: 20px; margin-top: -8px; border-radius: 50%;
+  background: #111111; border: 1px solid #525252; box-shadow: inset 0 0 0 4px #ffffff;
+  transition: box-shadow 120ms cubic-bezier(.2,0,0,1), border-color 120ms cubic-bezier(.2,0,0,1); }
+@media (hover: hover) { input[type="range"]:hover::-webkit-slider-thumb { border-color: #9e9e9e; box-shadow: inset 0 0 0 5px #ffffff; } }

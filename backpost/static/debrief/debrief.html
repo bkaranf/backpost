@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <!-- The content security policy. Everything is denied but what the page loads itself:
+       script-src 'self'  ../ui/overlay.js (no inline script, no handler attribute, no eval of the page's own)
+       style-src 'self'   debrief.css with its two imports, ../ui/base.css and ../ui/overlay.css (React sets styles through the style
+                          object, which the policy does not cover; nothing injects a style element or attribute)
+       font-src 'self'    the Figtree files beside the bundle's stylesheet (no Barlow)
+       No image, media, frame, object, worker or connection source is allowed: the page uses none. base-uri and form-action
+       close the two holes default-src does not cover. The host cancels every navigation (backpost/debriefwin.py). -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+  <title>Backpost debrief</title>
+  <link rel="stylesheet" href="debrief.css">
+  <!-- The stylesheets both windows share, then the overlay bundle's own -->
+  <link rel="stylesheet" href="../ui/base.css">
+  <link rel="stylesheet" href="../ui/overlay.css">
+  <script src="../ui/overlay.js" defer></script>
+</head>
+<body data-surface="pill" data-state="ready">
+  <!-- The four surfaces are React (ui/src/surfaces: Pill.tsx, Sheet.tsx, Scrim.tsx, Lobby.tsx), each mounted in
+       its host [data-ui-surface]; ui/src/overlay-host.ts keeps the host contract. Each window draws the one surface
+       its hash names. -->
+  <div class="scrim" data-ui-surface="scrim"></div>
+  <div class="pill" id="ready" data-layer="ready"><div data-ui-surface="pill"></div></div>
+  <div class="sheet" data-ui-surface="sheet"></div>
+  <div class="lobby" data-ui-surface="lobby"></div>
+</body>
+</html>

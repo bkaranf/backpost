@@ -1,0 +1,1156 @@
+{
+ "_comment": "the states of the Session page (ui/src/surfaces/Session.tsx). tools/ui_smoke_pages.mjs draws each one in backpost/static/app/app.html on its stub api, at 1280 x 800 and at the app's minimum 1000 x 700. `open` says how the page is reached (\"session\": the tab; \"session:9\": window.backpostOpenSession(9)). `set` replaces whole api answers by name; `merge` lays keys over the answer after `set`. `pending` lists api calls that never answer, `fail` calls that reject. `expect` maps a selector to its visible text (innerText, white space collapsed), or to null when nothing may show there. `attr` maps a selector to attributes (`disabled` reads the control). `count` maps a selector to how many of it show. `calls` are the api calls made (name: list of argument lists). `still`: nothing may move and no bar without a value may show. `steps` are clicks (`click`), typed text (`fill` + `text`), new answers (`fx`), a page opened again (`open`); a step's `then` holds the same checks right after it, its `calls` only the calls that step made; `leaves`: the step leaves the page; `shot`: a second picture after it. `min` holds what differs at 1000 x 700. `mark`: a node that must survive the same answer coming again. A `set` value that starts with @ names a top-level key of this file (runs, ready, long, many); `merge` then lays the state's own keys over that answer.",
+ "open": "session",
+ "mark": "#s-title",
+ "runs": {"ok": true, "sessions": [{"id": 11, "state": "empty"}, {"id": 9, "state": "ready"}]},
+ "ready": {"ok": true, "id": 9, "state": "ready", "started_at": "2026-10-15T20:40:00", "ended_at": "2026-10-15T21:40:00", "date": "Thu 15 Oct, 20:42", "day": "Thu 15 Oct", "duration": "54 min", "span": "20:42 to 21:36", "progress": null, "matches": 6, "wins": 4, "losses": 2, "mmr": [{"mode": "3v3", "playlist": "Ranked Standard", "rank_label": "Champion I", "band_label": "Champion", "before": 1012, "after": 1032, "change": 20}, {"mode": "2v2", "playlist": "Ranked Doubles", "band_label": "Diamond III", "before": 955, "after": 946, "change": -9}, {"mode": "1v1", "playlist": "Ranked Duel", "band_label": "Platinum III", "before": null, "after": 888, "change": null}], "cards": [{"game_id": 201, "time": "20:42", "replay": true, "playlist_id": 13, "duration_s": 300, "playlist": "Ranked Standard", "mode": "3v3", "result": "Win", "score": "3-1", "own": 3, "opp": 1, "metrics": [], "goals_for": [], "overtime": false, "report_url": "#match/201", "highlights": [{"key": "percent_behind_ball", "label": "Time behind the ball", "short": "Behind ball", "unit": "%", "precision": 0, "direction": "higher", "value": 79, "value_text": "79%", "own_mean": 71, "own_mean_text": "71%", "own_n": 20, "own_diff": 8, "own_diff_text": "+8", "own_good": true, "band": "champion", "band_label": "Champion", "band_median": 73, "band_median_text": "73%", "band_date": "2026-11-14T03:00:00", "band_replay_dates": null, "band_diff": 6, "band_diff_text": "+6", "band_good": true, "good": true}]}, {"game_id": 202, "time": "20:51", "replay": true, "playlist_id": 13, "duration_s": 300, "playlist": "Ranked Standard", "mode": "3v3", "result": "Loss", "score": "1-3", "own": 1, "opp": 3, "metrics": [], "goals_for": [], "overtime": false, "report_url": "#match/202"}, {"game_id": 203, "time": "21:02", "replay": true, "playlist_id": 13, "duration_s": 300, "playlist": "Ranked Standard", "mode": "3v3", "result": "Win", "score": "5-2", "own": 5, "opp": 2, "metrics": [], "goals_for": [], "overtime": true, "report_url": "#match/203"}, {"game_id": null, "match_guid": "LIVE0001", "time": "21:11", "replay": false, "note": "No replay", "playlist_id": 13, "duration_s": null, "playlist": "Ranked Standard", "counted": true, "mode": null, "result": "Win", "score": "2-1", "own": 2, "opp": 1, "metrics": [], "report_url": null, "live_metrics": [{"label": "Score", "value": "312", "ref_label": "Champion I", "ref": "364", "delta": "-52 · below", "bar": 0.43, "tick": 0.5}], "goals_live": [{"kind": "for", "clock": "4:12 left", "scorer": "Player One", "assister": "Mate One", "speed_kmh": 96.4}]}, {"game_id": 205, "time": "21:20", "replay": true, "playlist_id": 11, "duration_s": 300, "playlist": "Ranked Doubles", "mode": "2v2", "result": "Abandoned", "score": "0-1", "own": 0, "opp": 1, "metrics": [], "goals_for": [], "overtime": false, "report_url": "#match/205"}, {"game_id": 206, "time": "21:30", "replay": true, "playlist_id": 13, "duration_s": 300, "playlist": "Ranked Standard", "mode": "3v3", "result": "Loss", "score": "2-3", "own": 2, "opp": 3, "metrics": [], "goals_for": [{"n": 1, "num": 1, "pin": "3:30", "scorer": "Opp"}], "overtime": false, "report_url": "#match/206"}], "best": {"label": "Saves", "k": 4, "n": 5}, "band_strip": [], "band_label": "Champion I", "own_label": "Champion I", "history_note": null, "text": {"tag_for": "Your team", "tag_against": "Against"}},
+ "long": {"ok": true, "id": 12, "state": "ready", "started_at": "2026-10-15T20:40:00", "ended_at": "2026-10-15T21:40:00", "date": "Wed 30 Sep, 23:10", "day": "Wed 30 Sep", "duration": "54 min", "span": "23:10 to 23:59", "progress": null, "matches": 3, "wins": 1, "losses": 2, "mmr": [{"mode": "3v3", "playlist": "Ranked Standard 3v3 Tournament Qualifier", "rank_label": "Supersonic Legend", "before": 1876, "after": 1901, "change": 25}, {"mode": "2v2", "playlist": "<b>x</b>", "band_label": "<b>x</b>", "before": 1500, "after": 1500, "change": 0}], "cards": [{"game_id": 301, "time": "23:10", "replay": true, "playlist_id": 34, "duration_s": 300, "playlist": "Ranked Standard 3v3 Tournament Qualifier", "mode": null, "result": "Loss", "score": "10-12", "own": 10, "opp": 12, "metrics": [], "goals_for": [], "overtime": true, "report_url": "#match/301", "highlights": [{"key": "percent_behind_ball", "label": "Time behind the ball", "short": "Behind ball", "unit": "%", "precision": 0, "direction": "higher", "value": 79, "value_text": "79%", "own_mean": 71, "own_mean_text": "71%", "own_n": 20, "own_diff": 8, "own_diff_text": "+8", "own_good": true, "band": "champion", "band_label": "Champion", "band_median": 73, "band_median_text": "73%", "band_date": "2026-11-14T03:00:00", "band_replay_dates": null, "band_diff": 6, "band_diff_text": "+6", "band_good": true, "good": true}]}, {"game_id": null, "match_guid": "LIVE0301", "time": "23:40", "replay": false, "note": "Skipped: The replay could not be read", "playlist_id": null, "duration_s": null, "playlist": "<b>x</b>", "counted": true, "mode": null, "result": "Loss", "score": "10-12", "own": 10, "opp": 12, "metrics": [], "report_url": null, "live_metrics": [{"label": "Score", "value": "312", "ref_label": "Champion I", "ref": "364", "delta": "-52 · below", "bar": 0.43, "tick": 0.5}, {"label": "Shots", "value": "3", "ref_label": "Champion I", "ref": "2.9", "delta": "+0.1", "bar": 0.5, "tick": 0.48}, {"label": "Supersonic", "value": "14%", "ref_label": "Champion I", "ref": "16%", "delta": "−2 · below", "bar": 0.42, "tick": 0.5}], "goals_live": [], "ended_early": true}, {"game_id": 302, "time": "23:59", "replay": true, "playlist_id": null, "duration_s": 300, "playlist": "<b>x</b>", "mode": null, "result": "Win", "score": "12-10", "own": 12, "opp": 10, "metrics": [], "goals_for": [], "overtime": false, "report_url": "#match/302"}], "best": {"label": "WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW Time behind the ball in your own defensive third", "k": 1, "n": 1}, "band_strip": [], "band_label": "Grand Champion III / Supersonic Legend", "own_label": "Champion I", "history_note": "Replays older than the last 20 matches were gone from the Rocket League servers, so 14 games of this session have no report.", "text": {"tag_for": "Your team", "tag_against": "Against"}},
+ "many": {"ok": true, "id": 14, "state": "ready", "started_at": "2026-10-15T20:40:00", "ended_at": "2026-10-15T21:40:00", "date": "Thu 15 Oct, 20:42", "day": "Thu 15 Oct", "duration": "54 min", "span": "19:07 to 20:45", "progress": null, "matches": 14, "wins": 9, "losses": 5, "mmr": [{"mode": "3v3", "playlist": "Ranked Standard", "rank_label": "Champion I", "band_label": "Champion", "before": 1012, "after": 1032, "change": 20}, {"mode": "2v2", "playlist": "Ranked Doubles", "band_label": "Diamond III", "before": 955, "after": 946, "change": -9}, {"mode": "1v1", "playlist": "Ranked Duel", "band_label": "Platinum III", "before": null, "after": 888, "change": null}], "cards": [{"game_id": 401, "time": "19:07", "replay": true, "playlist_id": 13, "duration_s": 300, "playlist": "Ranked Standard", "mode": "3v3", "result": "Win", "score": "3-2", "own": 3, "opp": 2, "metrics": [], "goals_for": [], "overtime": false, "report_url": "#match/401", "highlights": [{"key": "percent_behind_ball", "label": "Time behind the ball", "short": "Behind ball", "unit": "%", "precision": 0, "direction": "higher", "value": 79, "value_text": "79%", "own_mean": 71, "own_mean_text": "71%", "own_n": 20, "own_diff": 8, "own_diff_text": "+8", "own_good": true, "band": "champion", "band_label": "Champion", "band_median": 73, "band_median_text": "73%", "band_date": "2026-11-14T03:00:00", "band_replay_dates": null, "band_diff": 6, "band_diff_text": "+6", "band_good": true, "good": true}]}, {"game_id": 402, "time": "19:14", "replay": true, "playlist_id": 13, "duration_s": 300, "playlist": "Ranked Standard", "mode": "3v3", "result": "Win", "score": "5-4", "own": 5, "opp": 4, "metrics": [], "goals_for": [], "overtime": false, "report_url": "#match/402"}, {"game_id": 403, "time": "19:21", "replay": true, "playlist_id": 13, "duration_s": 300, "playlist": "Ranked Standard", "mode": "3v3", "result": "Loss", "score": "1-2", "own": 1, "opp": 2, "metrics": [], "goals_for": [], "overtime": false, "report_url": "#match/403"}, {"game_id": 404, "time": "19:28", "replay": true, "playlist_id": 13, "duration_s": 300, "playlist": "Ranked Standard", "mode": "3v3", "result": "Win", "score": "4-3", "own": 4, "opp": 3, "metrics": [], "goals_for": [], "overtime": false, "report_url": "#match/404"}, {"game_id": 405, "time": "19:35", "replay": true, "playlist_id": 13, "duration_s": 300, "playlist": "Ranked Standard", "mode": "3v3", "result": "Win", "score": "1-0", "own": 1, "opp": 0, "metrics": [], "goals_for": [], "overtime": false, "report_url": "#match/405"}, {"game_id": 406, "time": "19:42", "replay": true, "playlist_id": 13, "duration_s": 300, "playlist": "Ranked Standard", "mode": "3v3", "result": "Loss", "score": "2-3", "own": 2, "opp": 3, "metrics": [], "goals_for": [], "overtime": false, "report_url": "#match/406"}, {"game_id": 407, "time": "19:49", "replay": true, "playlist_id": 13, "duration_s": 300, "playlist": "Ranked Standard", "mode": "3v3", "result": "Win", "score": "5-4", "own": 5, "opp": 4, "metrics": [], "goals_for": [], "overtime": false, "report_url": "#match/407"}, {"game_id": 408, "time": "19:56", "replay": true, "playlist_id": 13, "duration_s": 300, "playlist": "Ranked Standard", "mode": "3v3", "result": "Win", "score": "2-1", "own": 2, "opp": 1, "metrics": [], "goals_for": [], "overtime": false, "report_url": "#match/408"}, {"game_id": 409, "time": "20:03", "replay": true, "playlist_id": 13, "duration_s": 300, "playlist": "Ranked Standard", "mode": "3v3", "result": "Loss", "score": "3-4", "own": 3, "opp": 4, "metrics": [], "goals_for": [], "overtime": false, "report_url": "#match/409"}, {"game_id": 410, "time": "20:10", "replay": true, "playlist_id": 13, "duration_s": 300, "playlist": "Ranked Standard", "mode": "3v3", "result": "Win", "score": "1-0", "own": 1, "opp": 0, "metrics": [], "goals_for": [], "overtime": false, "report_url": "#match/410"}, {"game_id": 411, "time": "20:17", "replay": true, "playlist_id": 13, "duration_s": 300, "playlist": "Ranked Standard", "mode": "3v3", "result": "Win", "score": "3-2", "own": 3, "opp": 2, "metrics": [], "goals_for": [], "overtime": false, "report_url": "#match/411"}, {"game_id": 412, "time": "20:24", "replay": true, "playlist_id": 13, "duration_s": 300, "playlist": "Ranked Standard", "mode": "3v3", "result": "Loss", "score": "4-5", "own": 4, "opp": 5, "metrics": [], "goals_for": [], "overtime": false, "report_url": "#match/412"}, {"game_id": 413, "time": "20:31", "replay": true, "playlist_id": 13, "duration_s": 300, "playlist": "Ranked Standard", "mode": "3v3", "result": "Win", "score": "2-1", "own": 2, "opp": 1, "metrics": [], "goals_for": [], "overtime": false, "report_url": "#match/413"}, {"game_id": 414, "time": "20:38", "replay": true, "playlist_id": 13, "duration_s": 300, "playlist": "Ranked Standard", "mode": "3v3", "result": "Win", "score": "4-3", "own": 4, "opp": 3, "metrics": [], "goals_for": [], "overtime": false, "report_url": "#match/414"}], "best": {"label": "Saves", "k": 4, "n": 5}, "band_strip": [], "band_label": "Champion I", "own_label": "Champion I", "history_note": null, "text": {"tag_for": "Your team", "tag_against": "Against"}},
+ "two_modes": {"mmr": [{"mode": "2v2", "playlist": "Ranked Doubles", "band": "diamond2", "band_label": "Diamond II", "before": 1010, "after": 1030, "change": 20, "wl": ["W", "L", "W"], "sparkline": [1010, 1001, 1030]}, {"mode": "3v3", "playlist": "Ranked Standard", "band": "plat3", "band_label": "Platinum III", "before": null, "after": 888, "change": null, "wl": ["L"], "sparkline": [900, 888]}], "best": {"metric": "saves", "label": "Saves", "value": "2.3", "median": "1.5", "k": 3, "n": 3}, "band_strip": [], "cards": [{"game_id": 7, "result": "Loss", "score": "1-3", "playlist": "Ranked Doubles", "time": "21:00", "duration_s": 300, "replay": true, "metrics": [{"label": "Saves", "value": "2", "gap": "on par"}], "highlights": [{"key": "percent_behind_ball", "label": "Time behind the ball", "short": "Behind ball", "unit": "%", "precision": 0, "direction": "higher", "value": 79, "value_text": "79%", "own_mean": 71, "own_mean_text": "71%", "own_n": 20, "own_diff": 8, "own_diff_text": "+8", "own_good": true, "band": "champion", "band_label": "Champion", "band_median": 73, "band_median_text": "73%", "band_date": "2026-11-14T03:00:00", "band_replay_dates": null, "band_diff": 6, "band_diff_text": "+6", "band_good": true, "good": true}]}], "ok": true, "id": 9, "wins": 1, "losses": 3, "matches": 4, "state": "ready", "text": {"tag_for": "Your team", "tag_against": "Against"}},
+ "ready_usual_filling": {"ok": true, "id": 9, "state": "ready", "started_at": "2026-10-15T20:40:00", "ended_at": "2026-10-15T21:40:00", "date": "Thu 15 Oct, 20:42", "day": "Thu 15 Oct", "duration": "54 min", "span": "20:42 to 21:36", "progress": null, "matches": 6, "wins": 4, "losses": 2, "mmr": [{"mode": "3v3", "playlist": "Ranked Standard", "rank_label": "Champion I", "band_label": "Champion", "before": 1012, "after": 1032, "change": 20}], "cards": [{"game_id": 201, "time": "20:42", "replay": true, "playlist_id": 13, "duration_s": 300, "playlist": "Ranked Standard", "mode": "3v3", "result": "Win", "score": "5-1", "own": 5, "opp": 1, "metrics": [], "goals_for": [], "overtime": false, "report_url": "#match/201", "highlights": [{"key": "percent_behind_ball", "label": "Time behind the ball", "short": "Behind ball", "unit": "%", "precision": 0, "direction": "higher", "value": 79, "value_text": "79%", "own_mean": 71, "own_mean_text": "71%", "own_n": 20, "own_diff": 8, "own_diff_text": "+8", "own_good": true, "band": "champion", "band_label": "Champion", "band_median": 73, "band_median_text": "73%", "band_date": "2026-11-14T03:00:00", "band_replay_dates": null, "band_diff": 6, "band_diff_text": "+6", "band_good": true, "good": true}]}, {"game_id": 202, "time": "20:51", "replay": true, "playlist_id": 13, "duration_s": 300, "playlist": "Ranked Standard", "mode": "3v3", "result": "Loss", "score": "6-7", "own": 6, "opp": 7, "metrics": [], "goals_for": [], "overtime": false, "report_url": "#match/202"}, {"game_id": 203, "time": "21:02", "replay": true, "playlist_id": 13, "duration_s": 300, "playlist": "Ranked Standard", "mode": "3v3", "result": "Win", "score": "4-2", "own": 4, "opp": 2, "metrics": [], "goals_for": [], "overtime": true, "report_url": "#match/203"}, {"game_id": null, "match_guid": "LIVE0001", "time": "21:11", "replay": false, "note": "No replay", "playlist_id": 13, "duration_s": null, "playlist": "Ranked Standard", "counted": true, "mode": null, "result": "Win", "score": "2-1", "own": 2, "opp": 1, "metrics": [], "report_url": null, "live_metrics": [{"label": "Score", "value": "312", "ref_label": "Champion I", "ref": "364", "delta": "-52 · below", "bar": 0.43, "tick": 0.5}], "goals_live": [{"kind": "for", "clock": "4:12 left", "scorer": "Player One", "assister": "Mate One", "speed_kmh": 96.4}]}, {"game_id": 205, "time": "21:20", "replay": true, "playlist_id": 13, "duration_s": 300, "playlist": "Ranked Standard", "mode": "3v3", "result": "Win", "score": "8-5", "own": 8, "opp": 5, "metrics": [], "goals_for": [], "overtime": false, "report_url": "#match/205"}, {"game_id": 206, "time": "21:30", "replay": true, "playlist_id": 13, "duration_s": 300, "playlist": "Ranked Standard", "mode": "3v3", "result": "Loss", "score": "5-6", "own": 5, "opp": 6, "metrics": [], "goals_for": [{"n": 1, "num": 1, "pin": "3:30", "scorer": "Opp"}], "overtime": false, "report_url": "#match/206"}], "best": {"label": "Saves", "k": 4, "n": 5}, "band_strip": [], "band_label": "Champion I", "own_label": "Champion I", "history_note": null, "text": {"tag_for": "Your team", "tag_against": "Against"}, "usual": {"ok": true, "mode": "2v2", "n": 20, "need": 10, "games": 5, "won": 3, "lost": 2, "new": [], "words": {"usual_title": "This session and your usual", "usual_legend": "Usual: your mean per game in your last {n} {mode} games before this session. This session: {games} {mode} {games_word} with replays, {won} won, {lost} lost.", "usual_thin": "Your usual needs {need} {mode} games before this session. You have {n}.", "usual_tonight": "This session", "usual_usual": "Usual", "usual_change": "Change", "new_highest": "New highest", "usual_game": "game", "usual_games": "games", "usual_against": "Against {band}", "usual_key_bar_b": "This session’s mean", "usual_key_bar": ", from your usual (0) to the bar’s end", "usual_key_band_b": "{band} {mode}", "usual_key_band": ", the band above your {own}: the median player in {n} public ranked {mode} replays", "usual_key_band_dates": ", replays of {from} to {to}", "usual_key_zero_b": "0", "usual_key_zero": " = your usual", "usual_key_range_b": "Your usual range", "usual_key_range": ", −1 to +1: two thirds of your usual games fall in it", "usual_key_unit_b": "1 on the scale", "usual_key_unit": " = one standard deviation of your usual games of that stat", "usual_axis": "lower than your usual  ←  0  →  higher than your usual", "usual_axis_zero": "0 usual", "usual_toward": "toward", "usual_past": "past", "usual_away": "away", "usual_at": "at the band", "usual_under": "{gap} under", "usual_over": "{gap} over", "usual_no_band": "no number", "usual_foot": "toward: between 0 and the band. past: beyond the band. away: the other side of 0. at the band: within 0.1 of your usual.", "usual_foot_none": "No {band} number: {stats}.", "usual_hover": "{stat}, each game of this session: {values}", "usual_left_one": "{n} {mode} game is not in this card.", "usual_left_many": "{n} {mode} games are not in this card.", "usual_no_replay_one": "{n} match with no replay stats is not in this card.", "usual_no_replay_many": "{n} matches with no replay stats are not in this card."}, "state": "ready", "rows": [{"key": "movement.avg_powerslide_duration", "label": "Average powerslide duration", "unit": "s", "tonight": 0.1207, "usual": 0.1417, "sd": 0.0137, "lo": 0.1211, "hi": 0.1499, "change": -0.0213, "tonight_text": "0.12 s", "usual_text": "0.14 s", "change_text": "−0.02 s", "z": 1.2248, "pos": -1.2248, "band_value": 0.1117, "band_text": "0.11 s", "band_pos": -1.5975, "direction": "toward", "direction_text": "toward", "gap_text": "0.01 s over", "dots": [{"value": 0.1205, "text": "0.12 s", "won": false, "game_id": 379}, {"value": 0.1087, "text": "0.11 s", "won": true, "game_id": 380}, {"value": 0.1336, "text": "0.13 s", "won": true, "game_id": 378}, {"value": 0.1076, "text": "0.11 s", "won": false, "game_id": 377}, {"value": 0.1087, "text": "0.11 s", "won": false, "game_id": 376}, {"value": 0.1184, "text": "0.12 s", "won": true, "game_id": 374}, {"value": 0.119, "text": "0.12 s", "won": true, "game_id": 373}, {"value": 0.1162, "text": "0.12 s", "won": false, "game_id": 372}], "short": "Powerslide length", "ssl_text": "0.11 s", "ssl_word": "Lower", "change_side": "toward", "rank_gap": 2.0013}, {"key": "movement.percent_supersonic_speed", "label": "Percent at supersonic speed", "unit": "%", "tonight": 14, "usual": 12, "sd": 2.363, "lo": 9.1351, "hi": 13.9085, "change": 2, "tonight_text": "14%", "usual_text": "12%", "change_text": "+2", "z": 0.9659, "pos": 0.9764, "band_value": 16.9066, "band_text": "17%", "band_pos": 2.1589, "direction": "toward", "direction_text": "toward", "gap_text": "3 under", "dots": [{"value": 16.7432, "text": "17%", "won": false, "game_id": 379}, {"value": 11.1134, "text": "11%", "won": true, "game_id": 380}, {"value": 9.2629, "text": "9%", "won": true, "game_id": 378}, {"value": 14.0145, "text": "14%", "won": false, "game_id": 377}, {"value": 14.093, "text": "14%", "won": false, "game_id": 376}, {"value": 13.0021, "text": "13%", "won": true, "game_id": 374}, {"value": 16.8242, "text": "17%", "won": true, "game_id": 373}, {"value": 14.9054, "text": "15%", "won": false, "game_id": 372}], "short": "Supersonic", "ssl_text": "19%", "ssl_word": "Higher", "change_side": "toward", "rank_gap": 1.8063}, {"key": "boost.amount_overfill", "label": "Boost lost to overfill", "unit": "", "tonight": 242, "usual": 161, "sd": 88.6012, "lo": 72.1718, "hi": 249.0996, "change": 81, "tonight_text": "242", "usual_text": "161", "change_text": "+81", "z": 0.9213, "pos": 0.9147, "band_value": 346.3955, "band_text": "346", "band_pos": 2.106, "direction": "toward", "direction_text": "toward", "gap_text": "105 under", "dots": [{"value": 338.8932, "text": "339", "won": false, "game_id": 379}, {"value": 211.6434, "text": "212", "won": true, "game_id": 380}, {"value": 129.1939, "text": "129", "won": true, "game_id": 378}, {"value": 207.0166, "text": "207", "won": false, "game_id": 377}, {"value": 244.3437, "text": "244", "won": false, "game_id": 376}, {"value": 274.9378, "text": "275", "won": true, "game_id": 374}, {"value": 446.9526, "text": "447", "won": true, "game_id": 373}, {"value": 82.5973, "text": "83", "won": false, "game_id": 372}], "short": "Overfill", "ssl_text": "360", "ssl_word": "Higher", "change_side": "away", "rank_gap": 1.6043}, {"key": "movement.avg_speed", "label": "Average speed", "unit": "km/h", "tonight": 54, "usual": 51, "sd": 2.3512, "lo": 49.026, "hi": 53.6493, "change": 3, "tonight_text": "54 km/h", "usual_text": "51 km/h", "change_text": "+3 km/h", "z": 0.9213, "pos": 0.9147, "band_value": 56.1973, "band_text": "56 km/h", "band_pos": 1.9386, "direction": "toward", "direction_text": "toward", "gap_text": "2 km/h under", "dots": [{"value": 55.0201, "text": "55 km/h", "won": false, "game_id": 379}, {"value": 52.2456, "text": "52 km/h", "won": true, "game_id": 380}, {"value": 50.1281, "text": "50 km/h", "won": true, "game_id": 378}, {"value": 54.7035, "text": "55 km/h", "won": false, "game_id": 377}, {"value": 52.9725, "text": "53 km/h", "won": false, "game_id": 376}, {"value": 55.3223, "text": "55 km/h", "won": true, "game_id": 374}, {"value": 54.2428, "text": "54 km/h", "won": true, "game_id": 373}, {"value": 53.8819, "text": "54 km/h", "won": false, "game_id": 372}], "short": "Average speed", "ssl_text": "58 km/h", "ssl_word": "Higher", "change_side": "toward", "rank_gap": 1.4031}, {"key": "movement.time_high_air", "label": "Time high in the air", "unit": "s", "tonight": 18, "usual": 13, "sd": 5.2848, "lo": 7.8934, "hi": 18.5079, "change": 5, "tonight_text": "18 s", "usual_text": "13 s", "change_text": "+5 s", "z": 0.9046, "pos": 0.9027, "band_value": 19.8441, "band_text": "20 s", "band_pos": 1.2129, "direction": "toward", "direction_text": "toward", "gap_text": "2 s under", "dots": [{"value": 21.8396, "text": "22 s", "won": false, "game_id": 379}, {"value": 21.687, "text": "22 s", "won": true, "game_id": 380}, {"value": 23.0811, "text": "23 s", "won": true, "game_id": 378}, {"value": 8.6404, "text": "9 s", "won": false, "game_id": 377}, {"value": 18.5722, "text": "19 s", "won": false, "game_id": 376}, {"value": 18.8722, "text": "19 s", "won": true, "game_id": 374}, {"value": 16.6468, "text": "17 s", "won": true, "game_id": 373}, {"value": 13.9143, "text": "14 s", "won": false, "game_id": 372}], "short": "High in the air", "ssl_text": "22 s", "ssl_word": "Higher", "change_side": "same", "rank_gap": 1.1961}, {"key": "boost.amount_stolen", "label": "Boost stolen", "unit": "", "tonight": 570, "usual": 445, "sd": 153.9315, "lo": 290.6157, "hi": 597.5087, "change": 125, "tonight_text": "570", "usual_text": "445", "change_text": "+125", "z": 0.8184, "pos": 0.8148, "band_value": 525.7374, "band_text": "526", "band_pos": 0.5272, "direction": "past", "direction_text": "past", "gap_text": "45 over", "dots": [{"value": 560.21, "text": "560", "won": false, "game_id": 379}, {"value": 464.7866, "text": "465", "won": true, "game_id": 380}, {"value": 435.6799, "text": "436", "won": true, "game_id": 378}, {"value": 685.9528, "text": "686", "won": false, "game_id": 377}, {"value": 678.2515, "text": "678", "won": false, "game_id": 376}, {"value": 671.361, "text": "671", "won": true, "game_id": 374}, {"value": 436.7013, "text": "437", "won": true, "game_id": 373}, {"value": 630.9115, "text": "631", "won": false, "game_id": 372}], "short": "Boost stolen", "ssl_text": "553", "ssl_word": "Higher", "change_side": "toward", "rank_gap": 0.9951}, {"key": "boost.percent_zero_boost", "label": "Percent at zero boost", "unit": "%", "tonight": 16, "usual": 20, "sd": 4.0982, "lo": 15.6326, "hi": 23.7912, "change": -4, "tonight_text": "16%", "usual_text": "20%", "change_text": "−4", "z": 0.7918, "pos": -0.7855, "band_value": 12.682, "band_text": "13%", "band_pos": -1.7322, "direction": "toward", "direction_text": "toward", "gap_text": "4 over", "dots": [{"value": 15.4123, "text": "15%", "won": false, "game_id": 379}, {"value": 14.1809, "text": "14%", "won": true, "game_id": 380}, {"value": 18.9877, "text": "19%", "won": true, "game_id": 378}, {"value": 18.3126, "text": "18%", "won": false, "game_id": 377}, {"value": 13.7825, "text": "14%", "won": false, "game_id": 376}, {"value": 20.9354, "text": "21%", "won": true, "game_id": 374}, {"value": 13.1563, "text": "13%", "won": true, "game_id": 373}, {"value": 17.5512, "text": "18%", "won": false, "game_id": 372}], "short": "Zero boost", "ssl_text": "10%", "ssl_word": "Lower", "change_side": "toward", "rank_gap": 0.7953}, {"key": "boost.count_stolen_big", "label": "Big pads stolen", "unit": "", "tonight": 3.4823, "usual": 2.5864, "sd": 1.3194, "lo": 1.2409, "hi": 3.8764, "change": 0.9267, "tonight_text": "3.5", "usual_text": "2.6", "change_text": "+0.9", "z": 0.713, "pos": 0.7103, "band_value": 3.991, "band_text": "4.0", "band_pos": 1.0876, "direction": "toward", "direction_text": "toward", "gap_text": "0.5 under", "dots": [{"value": 4.018, "text": "4.0", "won": false, "game_id": 379}, {"value": 2.9716, "text": "3.0", "won": true, "game_id": 380}, {"value": 2.9716, "text": "3.0", "won": true, "game_id": 378}, {"value": 4.018, "text": "4.0", "won": false, "game_id": 377}, {"value": 4.018, "text": "4.0", "won": false, "game_id": 376}, {"value": 5.0255, "text": "5.0", "won": true, "game_id": 374}, {"value": 2.0205, "text": "2.0", "won": true, "game_id": 373}, {"value": 2.9716, "text": "3.0", "won": false, "game_id": 372}], "short": "Big pads stolen", "ssl_text": "4.5", "ssl_word": "Higher", "change_side": "toward", "rank_gap": 0.5958}], "band": {"key": "grand-champion", "label": "Grand Champ", "own_label": "Champion III", "mode": "2v2", "n_replays": 200, "from": "2025-06-01", "to": "2026-04-26"}, "axis": 2.75, "fill": {"n": 5, "m": 8, "filling": true}, "bands": [{"key": "bronze", "label": "Bronze", "replays": 120, "numbers": true}, {"key": "silver", "label": "Silver", "replays": 150, "numbers": true}, {"key": "gold", "label": "Gold", "replays": 180, "numbers": true}, {"key": "platinum", "label": "Platinum", "replays": 200, "numbers": true}, {"key": "diamond", "label": "Diamond", "replays": 220, "numbers": true}, {"key": "champion", "label": "Champion", "replays": 240, "numbers": true}, {"key": "grand-champion", "label": "Grand Champ", "replays": 200, "numbers": true}, {"key": "ssl", "label": "SSL", "replays": 100, "numbers": true}]}},
+ "ready_usual": {
+  "ok": true,
+  "id": 9,
+  "state": "ready",
+  "started_at": "2026-10-15T20:40:00",
+  "ended_at": "2026-10-15T21:40:00",
+  "date": "Thu 15 Oct, 20:42", "day": "Thu 15 Oct",
+  "duration": "54 min",
+  "span": "20:42 to 21:36",
+  "progress": null,
+  "matches": 6,
+  "wins": 4,
+  "losses": 2,
+  "mmr": [
+   {
+    "mode": "3v3",
+    "playlist": "Ranked Standard",
+    "rank_label": "Champion I",
+    "band_label": "Champion",
+    "before": 1012,
+    "after": 1032,
+    "change": 20
+   }
+  ],
+  "cards": [
+   {
+    "game_id": 201,
+    "time": "20:42",
+    "replay": true,
+    "playlist_id": 13,
+    "duration_s": 300,
+    "playlist": "Ranked Standard",
+    "mode": "3v3",
+    "result": "Win",
+    "score": "5-1",
+    "own": 5,
+    "opp": 1,
+    "metrics": [],
+    "goals_for": [],
+    "overtime": false,
+    "report_url": "#match/201",
+    "highlights": [
+     {
+      "key": "percent_behind_ball",
+      "label": "Time behind the ball",
+      "short": "Behind ball",
+      "unit": "%",
+      "precision": 0,
+      "direction": "higher",
+      "value": 79,
+      "value_text": "79%",
+      "own_mean": 71,
+      "own_mean_text": "71%",
+      "own_n": 20,
+      "own_diff": 8,
+      "own_diff_text": "+8",
+      "own_good": true,
+      "band": "champion",
+      "band_label": "Champion",
+      "band_median": 73,
+      "band_median_text": "73%",
+      "band_date": "2026-11-14T03:00:00",
+      "band_replay_dates": null,
+      "band_diff": 6,
+      "band_diff_text": "+6",
+      "band_good": true,
+      "good": true
+     }
+    ]
+   },
+   {
+    "game_id": 202,
+    "time": "20:51",
+    "replay": true,
+    "playlist_id": 13,
+    "duration_s": 300,
+    "playlist": "Ranked Standard",
+    "mode": "3v3",
+    "result": "Loss",
+    "score": "6-7",
+    "own": 6,
+    "opp": 7,
+    "metrics": [],
+    "goals_for": [],
+    "overtime": false,
+    "report_url": "#match/202"
+   },
+   {
+    "game_id": 203,
+    "time": "21:02",
+    "replay": true,
+    "playlist_id": 13,
+    "duration_s": 300,
+    "playlist": "Ranked Standard",
+    "mode": "3v3",
+    "result": "Win",
+    "score": "4-2",
+    "own": 4,
+    "opp": 2,
+    "metrics": [],
+    "goals_for": [],
+    "overtime": true,
+    "report_url": "#match/203"
+   },
+   {
+    "game_id": null,
+    "match_guid": "LIVE0001",
+    "time": "21:11",
+    "replay": false,
+    "note": "No replay",
+    "playlist_id": 13,
+    "duration_s": null,
+    "playlist": "Ranked Standard",
+    "counted": true,
+    "mode": null,
+    "result": "Win",
+    "score": "2-1",
+    "own": 2,
+    "opp": 1,
+    "metrics": [],
+    "report_url": null,
+    "live_metrics": [
+     {
+      "label": "Score",
+      "value": "312",
+      "ref_label": "Champion I",
+      "ref": "364",
+      "delta": "-52 · below",
+      "bar": 0.43,
+      "tick": 0.5
+     }
+    ],
+    "goals_live": [
+     {
+      "kind": "for",
+      "clock": "4:12 left",
+      "scorer": "Player One",
+      "assister": "Mate One",
+      "speed_kmh": 96.4
+     }
+    ]
+   },
+   {
+    "game_id": 205,
+    "time": "21:20",
+    "replay": true,
+    "playlist_id": 13,
+    "duration_s": 300,
+    "playlist": "Ranked Standard",
+    "mode": "3v3",
+    "result": "Win",
+    "score": "8-5",
+    "own": 8,
+    "opp": 5,
+    "metrics": [],
+    "goals_for": [],
+    "overtime": false,
+    "report_url": "#match/205"
+   },
+   {
+    "game_id": 206,
+    "time": "21:30",
+    "replay": true,
+    "playlist_id": 13,
+    "duration_s": 300,
+    "playlist": "Ranked Standard",
+    "mode": "3v3",
+    "result": "Loss",
+    "score": "5-6",
+    "own": 5,
+    "opp": 6,
+    "metrics": [],
+    "goals_for": [
+     {
+      "n": 1,
+      "num": 1,
+      "pin": "3:30",
+      "scorer": "Opp"
+     }
+    ],
+    "overtime": false,
+    "report_url": "#match/206"
+   }
+  ],
+  "best": {
+   "label": "Saves",
+   "k": 4,
+   "n": 5
+  },
+  "band_strip": [],
+  "band_label": "Champion I",
+  "own_label": "Champion I",
+  "history_note": null,
+  "text": {
+   "tag_for": "Your team",
+   "tag_against": "Against"
+  },
+  "games": {"ok": true, "mode": "2v2", "n": 20, "need": 10, "games": [{"game_id": 201, "won": true, "own": 3, "opp": 2, "result": "Win"}, {"game_id": 202, "won": false, "own": 1, "opp": 4, "result": "Loss"}], "rows": [{"key": "movement.percent_high_air", "label": "Percent high in the air", "short": "High in the air", "unit": "%", "mean": 1, "mean_text": "4%", "usual": 1, "usual_text": "4%", "cells": [{"game_id": 201, "won": true, "value": 1, "text": "3%", "side": "toward"}, {"game_id": 202, "won": false, "value": 1, "text": "4%", "side": "away"}]}, {"key": "movement.percent_supersonic_speed", "label": "Percent at supersonic speed", "short": "Supersonic", "unit": "%", "mean": 1, "mean_text": "15%", "usual": 1, "usual_text": "13%", "cells": [{"game_id": 201, "won": true, "value": 1, "text": "17%", "side": "toward"}, {"game_id": 202, "won": false, "value": 1, "text": "13%", "side": "toward"}]}, {"key": "movement.count_powerslide", "label": "Powerslides", "short": "Powerslides", "unit": "", "mean": 1, "mean_text": "42", "usual": 1, "usual_text": "37", "cells": [{"game_id": 201, "won": true, "value": 1, "text": "47", "side": "away"}, {"game_id": 202, "won": false, "value": 1, "text": "37", "side": "away"}]}, {"key": "boost.count_stolen_small", "label": "Small pads stolen", "short": "Small pads stolen", "unit": "", "mean": 1, "mean_text": "8", "usual": 1, "usual_text": "5", "cells": [{"game_id": 201, "won": true, "value": 1, "text": "11", "side": "away"}, {"game_id": 202, "won": false, "value": 1, "text": "5", "side": "away"}]}, {"key": "movement.percent_low_air", "label": "Percent low in the air", "short": "Low in the air", "unit": "%", "mean": 1, "mean_text": "38%", "usual": 1, "usual_text": "37%", "cells": [{"game_id": 201, "won": true, "value": 1, "text": "39%", "side": "toward"}, {"game_id": 202, "won": false, "value": 1, "text": "37%", "side": "toward"}]}, {"key": "boost.amount_stolen", "label": "Boost stolen", "short": "Boost stolen", "unit": "", "mean": 1, "mean_text": "295", "usual": 1, "usual_text": "250", "cells": [{"game_id": 201, "won": true, "value": 1, "text": "340", "side": "away"}, {"game_id": 202, "won": false, "value": 1, "text": "250", "side": "away"}]}, {"key": "positioning.avg_distance_to_mates", "label": "Average distance to team-mates", "short": "Distance to mates", "unit": "m", "mean": 1, "mean_text": "29.5 m", "usual": 1, "usual_text": "29.9 m", "cells": [{"game_id": 201, "won": true, "value": 1, "text": "29.1 m", "side": "toward"}, {"game_id": 202, "won": false, "value": 1, "text": "29.9 m", "side": "toward"}]}, {"key": "movement.avg_powerslide_duration", "label": "Average powerslide duration", "short": "Powerslide length", "unit": "s", "mean": 1, "mean_text": "0.14 s", "usual": 1, "usual_text": "0.15 s", "cells": [{"game_id": 201, "won": true, "value": 1, "text": "0.13 s", "side": "away"}, {"game_id": 202, "won": false, "value": 1, "text": "0.15 s", "side": "away"}]}, {"key": "positioning.percent_neutral_third", "label": "Percent in the neutral third", "short": "Neutral third", "unit": "%", "mean": 1, "mean_text": "31%", "usual": 1, "usual_text": "30%", "cells": [{"game_id": 201, "won": true, "value": 1, "text": "32%", "side": "same"}, {"game_id": 202, "won": false, "value": 1, "text": "30%", "side": "away"}]}, {"key": "boost.percent_boost_0_25", "label": "Percent with 0 to 25 boost", "short": "0 to 25 boost", "unit": "%", "mean": 1, "mean_text": "47%", "usual": 1, "usual_text": "50%", "cells": [{"game_id": 201, "won": true, "value": 1, "text": "44%", "side": "toward"}, {"game_id": 202, "won": false, "value": 1, "text": "50%", "side": "toward"}]}, {"key": "boost.percent_boost_50_75", "label": "Percent with 50 to 75 boost", "short": "50 to 75 boost", "unit": "%", "mean": 1, "mean_text": "18%", "usual": 1, "usual_text": "17%", "cells": [{"game_id": 201, "won": true, "value": 1, "text": "19%", "side": "away"}, {"game_id": 202, "won": false, "value": 1, "text": "17%", "side": "away"}]}, {"key": "positioning.avg_distance_to_ball", "label": "Average distance to ball", "short": "Distance to ball", "unit": "m", "mean": 1, "mean_text": "28.2 m", "usual": 1, "usual_text": "28.6 m", "cells": [{"game_id": 201, "won": true, "value": 1, "text": "27.8 m", "side": "same"}, {"game_id": 202, "won": false, "value": 1, "text": "28.6 m", "side": "away"}]}, {"key": "positioning.avg_distance_to_ball_no_possession", "label": "Distance, their ball", "short": "Distance, their ball", "unit": "m", "mean": 1, "mean_text": "30.6 m", "usual": 1, "usual_text": "31.0 m", "cells": [{"game_id": 201, "won": true, "value": 1, "text": "30.2 m", "side": "toward"}, {"game_id": 202, "won": false, "value": 1, "text": "31.0 m", "side": "same"}]}]},
+  "usual": {
+   "ok": true,
+   "mode": "2v2",
+   "n": 20,
+   "need": 10,
+   "games": 8,
+   "won": 4,
+   "lost": 4,
+   "new": [],
+   "words": {
+    "usual_title": "This session and your usual",
+    "usual_legend": "Usual: your mean per game in your last {n} {mode} games before this session. This session: {games} {mode} {games_word} with replays, {won} won, {lost} lost.",
+    "usual_thin": "Your usual needs {need} {mode} games before this session. You have {n}.",
+    "usual_tonight": "This session",
+    "usual_usual": "Usual",
+    "usual_change": "Change",
+    "new_highest": "New highest",
+    "usual_game": "game",
+    "usual_games": "games",
+    "usual_against": "Against {band}",
+    "usual_key_bar_b": "This session’s mean",
+    "usual_key_bar": ", from your usual (0) to the bar’s end",
+    "usual_key_band_b": "{band} {mode}",
+    "usual_key_band": ", the band above your {own}: the median player in {n} public ranked {mode} replays",
+    "usual_key_band_dates": ", replays of {from} to {to}",
+    "usual_key_zero_b": "0",
+    "usual_key_zero": " = your usual",
+    "usual_key_range_b": "Your usual range",
+    "usual_key_range": ", −1 to +1: two thirds of your usual games fall in it",
+    "usual_key_unit_b": "1 on the scale",
+    "usual_key_unit": " = one standard deviation of your usual games of that stat",
+    "usual_axis": "lower than your usual  ←  0  →  higher than your usual",
+    "usual_axis_zero": "0 usual",
+    "usual_toward": "toward",
+    "usual_past": "past",
+    "usual_away": "away",
+    "usual_at": "at the band",
+    "usual_under": "{gap} under",
+    "usual_over": "{gap} over",
+    "usual_no_band": "no number",
+    "usual_foot": "toward: between 0 and the band. past: beyond the band. away: the other side of 0. at the band: within 0.1 of your usual.",
+    "usual_foot_none": "No {band} number: {stats}.",
+    "usual_hover": "{stat}, each game of this session: {values}",
+    "usual_left_one": "{n} {mode} game is not in this card.",
+    "usual_left_many": "{n} {mode} games are not in this card.", "usual_no_replay_one": "{n} match with no replay stats is not in this card.", "usual_no_replay_many": "{n} matches with no replay stats are not in this card."
+   },
+   "state": "ready",
+   "rows": [
+    {
+     "key": "movement.avg_powerslide_duration",
+     "short": "Powerslide length", "ssl_text": "0.11 s", "ssl_word": "Lower", "change_side": "toward", "rank_gap": 2.0013,
+     "label": "Average powerslide duration",
+     "unit": "s",
+     "tonight": 0.1207,
+     "usual": 0.1417,
+     "sd": 0.0137,
+     "lo": 0.1211,
+     "hi": 0.1499,
+     "change": -0.0213,
+     "tonight_text": "0.12 s",
+     "usual_text": "0.14 s",
+     "change_text": "−0.02 s",
+     "z": 1.2248,
+     "pos": -1.2248,
+     "band_value": 0.1117,
+     "band_text": "0.11 s",
+     "band_pos": -1.5975,
+     "direction": "toward",
+     "direction_text": "toward",
+     "gap_text": "0.01 s over",
+     "dots": [
+      {
+       "value": 0.1205,
+       "text": "0.12 s",
+       "won": false,
+       "game_id": 379
+      },
+      {
+       "value": 0.1087,
+       "text": "0.11 s",
+       "won": true,
+       "game_id": 380
+      },
+      {
+       "value": 0.1336,
+       "text": "0.13 s",
+       "won": true,
+       "game_id": 378
+      },
+      {
+       "value": 0.1076,
+       "text": "0.11 s",
+       "won": false,
+       "game_id": 377
+      },
+      {
+       "value": 0.1087,
+       "text": "0.11 s",
+       "won": false,
+       "game_id": 376
+      },
+      {
+       "value": 0.1184,
+       "text": "0.12 s",
+       "won": true,
+       "game_id": 374
+      },
+      {
+       "value": 0.119,
+       "text": "0.12 s",
+       "won": true,
+       "game_id": 373
+      },
+      {
+       "value": 0.1162,
+       "text": "0.12 s",
+       "won": false,
+       "game_id": 372
+      }
+     ]
+    },
+    {
+     "key": "movement.percent_supersonic_speed",
+     "short": "Supersonic", "ssl_text": "19%", "ssl_word": "Higher", "change_side": "toward", "rank_gap": 1.8063,
+     "label": "Percent at supersonic speed",
+     "unit": "%",
+     "tonight": 14,
+     "usual": 12,
+     "sd": 2.363,
+     "lo": 9.1351,
+     "hi": 13.9085,
+     "change": 2,
+     "tonight_text": "14%",
+     "usual_text": "12%",
+     "change_text": "+2",
+     "z": 0.9659,
+     "pos": 0.9764,
+     "band_value": 16.9066,
+     "band_text": "17%",
+     "band_pos": 2.1589,
+     "direction": "toward",
+     "direction_text": "toward",
+     "gap_text": "3 under",
+     "dots": [
+      {
+       "value": 16.7432,
+       "text": "17%",
+       "won": false,
+       "game_id": 379
+      },
+      {
+       "value": 11.1134,
+       "text": "11%",
+       "won": true,
+       "game_id": 380
+      },
+      {
+       "value": 9.2629,
+       "text": "9%",
+       "won": true,
+       "game_id": 378
+      },
+      {
+       "value": 14.0145,
+       "text": "14%",
+       "won": false,
+       "game_id": 377
+      },
+      {
+       "value": 14.093,
+       "text": "14%",
+       "won": false,
+       "game_id": 376
+      },
+      {
+       "value": 13.0021,
+       "text": "13%",
+       "won": true,
+       "game_id": 374
+      },
+      {
+       "value": 16.8242,
+       "text": "17%",
+       "won": true,
+       "game_id": 373
+      },
+      {
+       "value": 14.9054,
+       "text": "15%",
+       "won": false,
+       "game_id": 372
+      }
+     ]
+    },
+    {
+     "key": "boost.amount_overfill",
+     "short": "Overfill", "ssl_text": "360", "ssl_word": "Higher", "change_side": "away", "rank_gap": 1.6043,
+     "label": "Boost lost to overfill",
+     "unit": "",
+     "tonight": 242,
+     "usual": 161,
+     "sd": 88.6012,
+     "lo": 72.1718,
+     "hi": 249.0996,
+     "change": 81,
+     "tonight_text": "242",
+     "usual_text": "161",
+     "change_text": "+81",
+     "z": 0.9213,
+     "pos": 0.9147,
+     "band_value": 346.3955,
+     "band_text": "346",
+     "band_pos": 2.106,
+     "direction": "toward",
+     "direction_text": "toward",
+     "gap_text": "105 under",
+     "dots": [
+      {
+       "value": 338.8932,
+       "text": "339",
+       "won": false,
+       "game_id": 379
+      },
+      {
+       "value": 211.6434,
+       "text": "212",
+       "won": true,
+       "game_id": 380
+      },
+      {
+       "value": 129.1939,
+       "text": "129",
+       "won": true,
+       "game_id": 378
+      },
+      {
+       "value": 207.0166,
+       "text": "207",
+       "won": false,
+       "game_id": 377
+      },
+      {
+       "value": 244.3437,
+       "text": "244",
+       "won": false,
+       "game_id": 376
+      },
+      {
+       "value": 274.9378,
+       "text": "275",
+       "won": true,
+       "game_id": 374
+      },
+      {
+       "value": 446.9526,
+       "text": "447",
+       "won": true,
+       "game_id": 373
+      },
+      {
+       "value": 82.5973,
+       "text": "83",
+       "won": false,
+       "game_id": 372
+      }
+     ]
+    },
+    {
+     "key": "movement.avg_speed",
+     "short": "Average speed", "ssl_text": "58 km/h", "ssl_word": "Higher", "change_side": "toward", "rank_gap": 1.4031,
+     "label": "Average speed",
+     "unit": "km/h",
+     "tonight": 54,
+     "usual": 51,
+     "sd": 2.3512,
+     "lo": 49.026,
+     "hi": 53.6493,
+     "change": 3,
+     "tonight_text": "54 km/h",
+     "usual_text": "51 km/h",
+     "change_text": "+3 km/h",
+     "z": 0.9213,
+     "pos": 0.9147,
+     "band_value": 56.1973,
+     "band_text": "56 km/h",
+     "band_pos": 1.9386,
+     "direction": "toward",
+     "direction_text": "toward",
+     "gap_text": "2 km/h under",
+     "dots": [
+      {
+       "value": 55.0201,
+       "text": "55 km/h",
+       "won": false,
+       "game_id": 379
+      },
+      {
+       "value": 52.2456,
+       "text": "52 km/h",
+       "won": true,
+       "game_id": 380
+      },
+      {
+       "value": 50.1281,
+       "text": "50 km/h",
+       "won": true,
+       "game_id": 378
+      },
+      {
+       "value": 54.7035,
+       "text": "55 km/h",
+       "won": false,
+       "game_id": 377
+      },
+      {
+       "value": 52.9725,
+       "text": "53 km/h",
+       "won": false,
+       "game_id": 376
+      },
+      {
+       "value": 55.3223,
+       "text": "55 km/h",
+       "won": true,
+       "game_id": 374
+      },
+      {
+       "value": 54.2428,
+       "text": "54 km/h",
+       "won": true,
+       "game_id": 373
+      },
+      {
+       "value": 53.8819,
+       "text": "54 km/h",
+       "won": false,
+       "game_id": 372
+      }
+     ]
+    },
+    {
+     "key": "movement.time_high_air",
+     "short": "High in the air", "ssl_text": "22 s", "ssl_word": "Higher", "change_side": "same", "rank_gap": 1.1961,
+     "label": "Time high in the air",
+     "unit": "s",
+     "tonight": 18,
+     "usual": 13,
+     "sd": 5.2848,
+     "lo": 7.8934,
+     "hi": 18.5079,
+     "change": 5,
+     "tonight_text": "18 s",
+     "usual_text": "13 s",
+     "change_text": "+5 s",
+     "z": 0.9046,
+     "pos": 0.9027,
+     "band_value": 19.8441,
+     "band_text": "20 s",
+     "band_pos": 1.2129,
+     "direction": "toward",
+     "direction_text": "toward",
+     "gap_text": "2 s under",
+     "dots": [
+      {
+       "value": 21.8396,
+       "text": "22 s",
+       "won": false,
+       "game_id": 379
+      },
+      {
+       "value": 21.687,
+       "text": "22 s",
+       "won": true,
+       "game_id": 380
+      },
+      {
+       "value": 23.0811,
+       "text": "23 s",
+       "won": true,
+       "game_id": 378
+      },
+      {
+       "value": 8.6404,
+       "text": "9 s",
+       "won": false,
+       "game_id": 377
+      },
+      {
+       "value": 18.5722,
+       "text": "19 s",
+       "won": false,
+       "game_id": 376
+      },
+      {
+       "value": 18.8722,
+       "text": "19 s",
+       "won": true,
+       "game_id": 374
+      },
+      {
+       "value": 16.6468,
+       "text": "17 s",
+       "won": true,
+       "game_id": 373
+      },
+      {
+       "value": 13.9143,
+       "text": "14 s",
+       "won": false,
+       "game_id": 372
+      }
+     ]
+    },
+    {
+     "key": "boost.amount_stolen",
+     "short": "Boost stolen", "ssl_text": "553", "ssl_word": "Higher", "change_side": "toward", "rank_gap": 0.9951,
+     "label": "Boost stolen",
+     "unit": "",
+     "tonight": 570,
+     "usual": 445,
+     "sd": 153.9315,
+     "lo": 290.6157,
+     "hi": 597.5087,
+     "change": 125,
+     "tonight_text": "570",
+     "usual_text": "445",
+     "change_text": "+125",
+     "z": 0.8184,
+     "pos": 0.8148,
+     "band_value": 525.7374,
+     "band_text": "526",
+     "band_pos": 0.5272,
+     "direction": "past",
+     "direction_text": "past",
+     "gap_text": "45 over",
+     "dots": [
+      {
+       "value": 560.21,
+       "text": "560",
+       "won": false,
+       "game_id": 379
+      },
+      {
+       "value": 464.7866,
+       "text": "465",
+       "won": true,
+       "game_id": 380
+      },
+      {
+       "value": 435.6799,
+       "text": "436",
+       "won": true,
+       "game_id": 378
+      },
+      {
+       "value": 685.9528,
+       "text": "686",
+       "won": false,
+       "game_id": 377
+      },
+      {
+       "value": 678.2515,
+       "text": "678",
+       "won": false,
+       "game_id": 376
+      },
+      {
+       "value": 671.361,
+       "text": "671",
+       "won": true,
+       "game_id": 374
+      },
+      {
+       "value": 436.7013,
+       "text": "437",
+       "won": true,
+       "game_id": 373
+      },
+      {
+       "value": 630.9115,
+       "text": "631",
+       "won": false,
+       "game_id": 372
+      }
+     ]
+    },
+    {
+     "key": "boost.percent_zero_boost",
+     "short": "Zero boost", "ssl_text": "10%", "ssl_word": "Lower", "change_side": "toward", "rank_gap": 0.7953,
+     "label": "Percent at zero boost",
+     "unit": "%",
+     "tonight": 16,
+     "usual": 20,
+     "sd": 4.0982,
+     "lo": 15.6326,
+     "hi": 23.7912,
+     "change": -4,
+     "tonight_text": "16%",
+     "usual_text": "20%",
+     "change_text": "−4",
+     "z": 0.7918,
+     "pos": -0.7855,
+     "band_value": 12.682,
+     "band_text": "13%",
+     "band_pos": -1.7322,
+     "direction": "toward",
+     "direction_text": "toward",
+     "gap_text": "4 over",
+     "dots": [
+      {
+       "value": 15.4123,
+       "text": "15%",
+       "won": false,
+       "game_id": 379
+      },
+      {
+       "value": 14.1809,
+       "text": "14%",
+       "won": true,
+       "game_id": 380
+      },
+      {
+       "value": 18.9877,
+       "text": "19%",
+       "won": true,
+       "game_id": 378
+      },
+      {
+       "value": 18.3126,
+       "text": "18%",
+       "won": false,
+       "game_id": 377
+      },
+      {
+       "value": 13.7825,
+       "text": "14%",
+       "won": false,
+       "game_id": 376
+      },
+      {
+       "value": 20.9354,
+       "text": "21%",
+       "won": true,
+       "game_id": 374
+      },
+      {
+       "value": 13.1563,
+       "text": "13%",
+       "won": true,
+       "game_id": 373
+      },
+      {
+       "value": 17.5512,
+       "text": "18%",
+       "won": false,
+       "game_id": 372
+      }
+     ]
+    },
+    {
+     "key": "boost.count_stolen_big",
+     "short": "Big pads stolen", "ssl_text": "4.5", "ssl_word": "Higher", "change_side": "toward", "rank_gap": 0.5958,
+     "label": "Big pads stolen",
+     "unit": "",
+     "tonight": 3.4823,
+     "usual": 2.5864,
+     "sd": 1.3194,
+     "lo": 1.2409,
+     "hi": 3.8764,
+     "change": 0.9267,
+     "tonight_text": "3.5",
+     "usual_text": "2.6",
+     "change_text": "+0.9",
+     "z": 0.713,
+     "pos": 0.7103,
+     "band_value": 3.991,
+     "band_text": "4.0",
+     "band_pos": 1.0876,
+     "direction": "toward",
+     "direction_text": "toward",
+     "gap_text": "0.5 under",
+     "dots": [
+      {
+       "value": 4.018,
+       "text": "4.0",
+       "won": false,
+       "game_id": 379
+      },
+      {
+       "value": 2.9716,
+       "text": "3.0",
+       "won": true,
+       "game_id": 380
+      },
+      {
+       "value": 2.9716,
+       "text": "3.0",
+       "won": true,
+       "game_id": 378
+      },
+      {
+       "value": 4.018,
+       "text": "4.0",
+       "won": false,
+       "game_id": 377
+      },
+      {
+       "value": 4.018,
+       "text": "4.0",
+       "won": false,
+       "game_id": 376
+      },
+      {
+       "value": 5.0255,
+       "text": "5.0",
+       "won": true,
+       "game_id": 374
+      },
+      {
+       "value": 2.0205,
+       "text": "2.0",
+       "won": true,
+       "game_id": 373
+      },
+      {
+       "value": 2.9716,
+       "text": "3.0",
+       "won": false,
+       "game_id": 372
+      }
+     ]
+    }
+   ],
+   "band": {
+    "key": "grand-champion",
+    "label": "Grand Champ",
+    "own_label": "Champion III",
+    "mode": "2v2",
+    "n_replays": 200,
+    "from": "2025-06-01",
+    "to": "2026-04-26"
+   },
+   "axis": 2.75,
+   "bands": [{"key": "bronze", "label": "Bronze", "replays": 120, "numbers": true}, {"key": "silver", "label": "Silver", "replays": 150, "numbers": true}, {"key": "gold", "label": "Gold", "replays": 180, "numbers": true}, {"key": "platinum", "label": "Platinum", "replays": 200, "numbers": true}, {"key": "diamond", "label": "Diamond", "replays": 220, "numbers": true}, {"key": "champion", "label": "Champion", "replays": 240, "numbers": true}, {"key": "grand-champion", "label": "Grand Champ", "replays": 200, "numbers": true}, {"key": "ssl", "label": "SSL", "replays": 100, "numbers": true}],
+   "left_out": [
+    {
+     "mode": "3v3",
+     "games": 1
+    }
+   ]
+  }
+ },
+ "ready_usual_thin": {
+  "ok": true,
+  "id": 9,
+  "state": "ready",
+  "started_at": "2026-10-15T20:40:00",
+  "ended_at": "2026-10-15T21:40:00",
+  "date": "Thu 15 Oct, 20:42", "day": "Thu 15 Oct",
+  "duration": "54 min",
+  "span": "20:42 to 21:36",
+  "progress": null,
+  "matches": 6,
+  "wins": 4,
+  "losses": 2,
+  "mmr": [
+   {
+    "mode": "3v3",
+    "playlist": "Ranked Standard",
+    "rank_label": "Champion I",
+    "band_label": "Champion",
+    "before": 1012,
+    "after": 1032,
+    "change": 20
+   }
+  ],
+  "cards": [
+   {
+    "game_id": 201,
+    "time": "20:42",
+    "replay": true,
+    "playlist_id": 13,
+    "duration_s": 300,
+    "playlist": "Ranked Standard",
+    "mode": "3v3",
+    "result": "Win",
+    "score": "5-1",
+    "own": 5,
+    "opp": 1,
+    "metrics": [],
+    "goals_for": [],
+    "overtime": false,
+    "report_url": "#match/201",
+    "highlights": [
+     {
+      "key": "percent_behind_ball",
+      "label": "Time behind the ball",
+      "short": "Behind ball",
+      "unit": "%",
+      "precision": 0,
+      "direction": "higher",
+      "value": 79,
+      "value_text": "79%",
+      "own_mean": 71,
+      "own_mean_text": "71%",
+      "own_n": 20,
+      "own_diff": 8,
+      "own_diff_text": "+8",
+      "own_good": true,
+      "band": "champion",
+      "band_label": "Champion",
+      "band_median": 73,
+      "band_median_text": "73%",
+      "band_date": "2026-11-14T03:00:00",
+      "band_replay_dates": null,
+      "band_diff": 6,
+      "band_diff_text": "+6",
+      "band_good": true,
+      "good": true
+     }
+    ]
+   },
+   {
+    "game_id": 202,
+    "time": "20:51",
+    "replay": true,
+    "playlist_id": 13,
+    "duration_s": 300,
+    "playlist": "Ranked Standard",
+    "mode": "3v3",
+    "result": "Loss",
+    "score": "6-7",
+    "own": 6,
+    "opp": 7,
+    "metrics": [],
+    "goals_for": [],
+    "overtime": false,
+    "report_url": "#match/202"
+   },
+   {
+    "game_id": 203,
+    "time": "21:02",
+    "replay": true,
+    "playlist_id": 13,
+    "duration_s": 300,
+    "playlist": "Ranked Standard",
+    "mode": "3v3",
+    "result": "Win",
+    "score": "4-2",
+    "own": 4,
+    "opp": 2,
+    "metrics": [],
+    "goals_for": [],
+    "overtime": true,
+    "report_url": "#match/203"
+   },
+   {
+    "game_id": null,
+    "match_guid": "LIVE0001",
+    "time": "21:11",
+    "replay": false,
+    "note": "No replay",
+    "playlist_id": 13,
+    "duration_s": null,
+    "playlist": "Ranked Standard",
+    "counted": true,
+    "mode": null,
+    "result": "Win",
+    "score": "2-1",
+    "own": 2,
+    "opp": 1,
+    "metrics": [],
+    "report_url": null,
+    "live_metrics": [
+     {
+      "label": "Score",
+      "value": "312",
+      "ref_label": "Champion I",
+      "ref": "364",
+      "delta": "-52 · below",
+      "bar": 0.43,
+      "tick": 0.5
+     }
+    ],
+    "goals_live": [
+     {
+      "kind": "for",
+      "clock": "4:12 left",
+      "scorer": "Player One",
+      "assister": "Mate One",
+      "speed_kmh": 96.4
+     }
+    ]
+   },
+   {
+    "game_id": 205,
+    "time": "21:20",
+    "replay": true,
+    "playlist_id": 13,
+    "duration_s": 300,
+    "playlist": "Ranked Standard",
+    "mode": "3v3",
+    "result": "Win",
+    "score": "8-5",
+    "own": 8,
+    "opp": 5,
+    "metrics": [],
+    "goals_for": [],
+    "overtime": false,
+    "report_url": "#match/205"
+   },
+   {
+    "game_id": 206,
+    "time": "21:30",
+    "replay": true,
+    "playlist_id": 13,
+    "duration_s": 300,
+    "playlist": "Ranked Standard",
+    "mode": "3v3",
+    "result": "Loss",
+    "score": "5-6",
+    "own": 5,
+    "opp": 6,
+    "metrics": [],
+    "goals_for": [
+     {
+      "n": 1,
+      "num": 1,
+      "pin": "3:30",
+      "scorer": "Opp"
+     }
+    ],
+    "overtime": false,
+    "report_url": "#match/206"
+   }
+  ],
+  "best": {
+   "label": "Saves",
+   "k": 4,
+   "n": 5
+  },
+  "band_strip": [],
+  "band_label": "Champion I",
+  "own_label": "Champion I",
+  "history_note": null,
+  "text": {
+   "tag_for": "Your team",
+   "tag_against": "Against"
+  },
+  "usual": {
+   "ok": true,
+   "mode": "3v3",
+   "n": 6,
+   "need": 10,
+   "games": 5,
+   "new": [],
+   "words": {
+    "usual_title": "This session and your usual",
+    "usual_legend": "Usual: your mean per game in your last {n} {mode} games before this session. This session: {games} {mode} {games_word} with replays, {won} won, {lost} lost.",
+    "usual_thin": "Your usual needs {need} {mode} games before this session. You have {n}.",
+    "usual_tonight": "This session",
+    "usual_usual": "Usual",
+    "usual_change": "Change",
+    "new_highest": "New highest",
+    "usual_game": "game",
+    "usual_games": "games",
+    "usual_against": "Against {band}",
+    "usual_key_bar_b": "This session’s mean",
+    "usual_key_bar": ", from your usual (0) to the bar’s end",
+    "usual_key_band_b": "{band} {mode}",
+    "usual_key_band": ", the band above your {own}: the median player in {n} public ranked {mode} replays",
+    "usual_key_band_dates": ", replays of {from} to {to}",
+    "usual_key_zero_b": "0",
+    "usual_key_zero": " = your usual",
+    "usual_key_range_b": "Your usual range",
+    "usual_key_range": ", −1 to +1: two thirds of your usual games fall in it",
+    "usual_key_unit_b": "1 on the scale",
+    "usual_key_unit": " = one standard deviation of your usual games of that stat",
+    "usual_axis": "lower than your usual  ←  0  →  higher than your usual",
+    "usual_axis_zero": "0 usual",
+    "usual_toward": "toward",
+    "usual_past": "past",
+    "usual_away": "away",
+    "usual_at": "at the band",
+    "usual_under": "{gap} under",
+    "usual_over": "{gap} over",
+    "usual_no_band": "no number",
+    "usual_foot": "toward: between 0 and the band. past: beyond the band. away: the other side of 0. at the band: within 0.1 of your usual.",
+    "usual_foot_none": "No {band} number: {stats}.",
+    "usual_hover": "{stat}, each game of this session: {values}",
+    "usual_left_one": "{n} {mode} game is not in this card.",
+    "usual_left_many": "{n} {mode} games are not in this card.", "usual_no_replay_one": "{n} match with no replay stats is not in this card.", "usual_no_replay_many": "{n} matches with no replay stats are not in this card."
+   },
+   "state": "thin",
+   "rows": []
+  }
+ },
+ "states": {
+  "loading": {"expect": {"#s-title": null, ".sx-loading": "Loading the session", "#s-none": null, "#s-error": null, "#s-board": null}, "attr": {".sx-loading": {"role": "status"}}, "count": {".sx-loading .backpost-skeleton": 3}, "pending": ["sessions"]},
+  "none": {"set": {"sessions": {"ok": true, "sessions": []}}, "expect": {"#s-title": null, "#s-none": "No session yet Your session shows here when you close Rocket League.", "#s-error": null, "#s-progress": null, "#s-board": null}},
+  "only-empty-runs": {"set": {"sessions": {"ok": true, "sessions": [{"id": 3, "state": "empty"}]}}, "expect": {"#s-title": null, "#s-none": "No session yet Your session shows here when you close Rocket League."}, "calls": {"session": []}},
+  "call-fails": {"expect": {"#s-title": null, "#s-error": "Couldn't open this session. Backpost tries again.", "#s-none": null}, "fail": ["sessions"]},
+  "refused": {"set": {"sessions": "@runs", "session": {"ok": false, "error": "Session not found."}}, "expect": {"#s-title": null, "#s-error": "Session not found.", "#s-none": null}},
+  "refused-empty-error": {"set": {"sessions": "@runs", "session": {"ok": false}}, "expect": {"#s-title": null, "#s-error": "Couldn't open this session. Backpost tries again.", "#s-none": null}, "steps": [{"fx": {"set": {"session": "@ready"}}, "wait": 2400, "then": {"expect": {"#s-error": null, "#s-title": "4W 2L"}}}]},
+  "playing-empty": {"set": {"sessions": "@runs", "session": "@ready"}, "expect": {"#s-when": "Thu 15 Oct 20:40 to now", "#s-title": "Session", "#s-fix": null, "#s-res": null, "#s-progress": "Playing now All stats come when you close Rocket League. No matches finished yet. Each match you finish is listed here.", "#s-progress-h": "Playing now", "#s-progress-text": "All stats come when you close Rocket League.", "#s-progress-hint": "No matches finished yet. Each match you finish is listed here.", "#s-board": null}, "still": true, "count": {"#s-progress .sx-bar": 0, "#s-sign-in": 0}, "attr": {"#s-progress": {"data-state": "playing", "role": "status"}}, "merge": {"session": {"state": "playing", "ended_at": null, "span": null, "matches": 0, "wins": 0, "losses": 0, "mmr": [], "cards": [], "best": null}}},
+  "playing-some": {"set": {"sessions": "@runs", "session": {"ok": true, "id": 9, "state": "playing", "started_at": "2026-10-15T20:40:00", "ended_at": "2026-10-15T21:40:00", "date": "Thu 15 Oct, 20:42", "day": "Thu 15 Oct", "duration": "54 min", "span": "20:42 to 20:51", "progress": null, "matches": 2, "wins": 1, "losses": 1, "mmr": [{"mode": "3v3", "playlist": "Ranked Standard", "rank_label": "Champion I", "band_label": "Champion", "before": 1012, "after": 1032, "change": 20}], "cards": [{"game_id": null, "match_guid": "LIVE0101", "time": "20:42", "replay": false, "note": "Replay coming", "playlist_id": 13, "duration_s": null, "playlist": "Ranked Standard", "counted": true, "mode": null, "result": "Win", "score": "3-1", "own": 3, "opp": 1, "metrics": [], "report_url": null, "live_metrics": [{"label": "Score", "value": "312", "ref_label": "Champion I", "ref": "364", "delta": "-52 · below", "bar": 0.43, "tick": 0.5}], "goals_live": [{"kind": "for", "clock": "4:12 left", "scorer": "Player One", "assister": "Mate One", "speed_kmh": 96.4}]}, {"game_id": null, "match_guid": "LIVE0102", "time": "20:51", "replay": false, "note": "Replay coming", "playlist_id": 13, "duration_s": null, "playlist": "Ranked Standard", "counted": true, "mode": null, "result": "Loss", "score": "1-3", "own": 1, "opp": 3, "metrics": [], "report_url": null, "live_metrics": [], "goals_live": []}], "best": null, "band_strip": [], "band_label": "Champion I", "own_label": "Champion I", "history_note": null, "text": {"tag_for": "Your team", "tag_against": "Against"}}}, "expect": {"#s-when": "Session Thu 15 Oct 20:42 to 20:51 2 games so far", "#s-title": "1W 1L", "#s-fix": null, "#s-res": "3v3 Champion I 1,012 to 1,032 +20", "#s-progress": "Playing now All stats come when you close Rocket League.", "#s-board": "This session's matches Newest first 2 20:51 L 1-3 Ranked 3v3 Replay coming 1 20:42 W 3-1 Ranked 3v3 Replay coming", "#s-matches .sx-game:nth-child(1)": "2 20:51 L 1-3 Ranked 3v3 Replay coming", "#s-matches .sx-game:nth-child(2)": "1 20:42 W 3-1 Ranked 3v3 Replay coming"}, "still": true, "count": {"#s-progress .sx-bar": 0, "#s-matches button[data-live]": 1, "#s-matches button[data-game]": 0}, "steps": [{"click": "#s-matches button[data-live]", "leaves": true, "then": {"page": "matches", "attr": {"#m-live": {"data-live": "LIVE0101"}}, "count": {"#m-live": 1, "#m-tabs": 0, ".ml-detail": 0}, "expect": {"#m-live #m-result": "Win 3-1"}}}], "merge": {"matches": {"sessions": [{"label": "Thursday 15 Oct", "wins": 1, "losses": 1, "span": "20:42 to 20:51", "session": true, "rows": [{"replay": false, "match_guid": "LIVE0101", "game_id": null, "result": "Win", "score": "3-1", "own": 3, "opp": 1, "time": "20:42", "n": 1, "played_at": "2026-10-15 20:42", "playlist": "Ranked Standard", "mode": "3v3", "note": "Replay coming", "missing": false, "gsa": [1, 3, 2, 0], "live_metrics": [{"label": "Score", "value": "312", "ref_label": "Champion I", "ref": "364", "delta": "-52 · below", "bar": 0.43, "tick": 0.5}], "goals_live": [{"kind": "for", "clock": "4:12 left", "scorer": "Player One", "assister": "Mate One", "speed_kmh": 96.4}]}]}]}}},
+  "voiced-notes": {"set": {"sessions": "@runs", "session": {"ok": true, "id": 9, "state": "playing", "started_at": "2026-10-15T20:40:00", "ended_at": "2026-10-15T21:40:00", "date": "Thu 15 Oct, 20:42", "day": "Thu 15 Oct", "duration": "54 min", "span": "20:42 to 21:36", "progress": null, "matches": 2, "wins": 1, "losses": 1, "mmr": [], "cards": [{"game_id": null, "match_guid": "LIVE0101", "time": "20:42", "replay": false, "note": "Replay coming", "playlist_id": 13, "duration_s": null, "playlist": "Ranked Standard", "counted": true, "mode": null, "result": "Win", "score": "3-1", "own": 3, "opp": 1, "metrics": [], "report_url": null, "live_metrics": [{"label": "Score", "value": "312", "ref_label": "Champion I", "ref": "364", "delta": "-52 · below", "bar": 0.43, "tick": 0.5}], "goals_live": [{"kind": "for", "clock": "4:12 left", "scorer": "Player One", "assister": "Mate One", "speed_kmh": 96.4}]}, {"game_id": null, "match_guid": "LIVE0102", "time": "20:51", "replay": false, "note": "Replay coming", "playlist_id": 13, "duration_s": null, "playlist": "Ranked Standard", "counted": true, "mode": null, "result": "Loss", "score": "1-3", "own": 1, "opp": 3, "metrics": [], "report_url": null, "live_metrics": [], "goals_live": []}], "best": null, "band_strip": [], "band_label": "Champion I", "own_label": "Champion I", "history_note": null, "text": {"tag_for": "Your team", "tag_against": "Against"}}}, "expect": {"#s-matches .sx-game:nth-child(1)": "2 20:51 L 1-3 Ranked 3v3 Replay coming", "#s-matches .sx-game:nth-child(2)": "1 20:42 W 3-1 Ranked 3v3 Replay coming"}, "still": true, "merge": {"session": {}}},
+  "fetching": {"set": {"sessions": "@runs", "session": "@ready"}, "expect": {"#s-title": "1W 1L", "#s-progress": "Rocket League closed Downloading your replays"}, "count": {"#s-progress .sx-bar": 1, "#s-progress [role=progressbar]": 0}, "attr": {"#s-progress": {"data-state": "indeterminate", "role": "status"}}, "merge": {"session": {"state": "fetching", "progress": {"text": "Downloading your replays", "done": null, "total": null}, "matches": 2, "wins": 1, "losses": 1, "cards": [{"game_id": null, "match_guid": "LIVE0101", "time": "20:42", "replay": false, "note": "Replay coming", "playlist_id": 13, "duration_s": null, "playlist": "Ranked Standard", "counted": true, "mode": null, "result": "Win", "score": "3-1", "own": 3, "opp": 1, "metrics": [], "report_url": null, "live_metrics": [{"label": "Score", "value": "312", "ref_label": "Champion I", "ref": "364", "delta": "-52 · below", "bar": 0.43, "tick": 0.5}], "goals_live": [{"kind": "for", "clock": "4:12 left", "scorer": "Player One", "assister": "Mate One", "speed_kmh": 96.4}]}, {"game_id": null, "match_guid": "LIVE0102", "time": "20:51", "replay": false, "note": "Replay coming", "playlist_id": 13, "duration_s": null, "playlist": "Ranked Standard", "counted": true, "mode": null, "result": "Loss", "score": "1-3", "own": 1, "opp": 3, "metrics": [], "report_url": null, "live_metrics": [], "goals_live": []}], "best": null}}},
+  "analysing": {"set": {"sessions": "@runs", "session": "@ready"}, "expect": {"#s-title": "4W 2L", "#s-progress": "Rocket League closed Reading replays: 2 of 5"}, "attr": {"#s-progress": {"data-state": "working", "role": "status"}, "#s-progress [role=progressbar]": {"aria-valuenow": "2", "aria-valuemax": "5"}}, "merge": {"session": {"state": "analysing", "progress": {"text": "Reading replays: 2 of 5", "done": 2, "total": 5}}}},
+  "closing": {"set": {"sessions": "@runs", "session": "@ready"}, "expect": {"#s-title": "4W 2L", "#s-progress": "Rocket League closed Downloading your replays", "#s-progress-hint": null, "#s-res": "6 games Replays read for 5 of 6 matches 3v3 Champion I 1,012 to 1,032 +20 2v2 Diamond III 955 to 946 −9 1v1 Platinum III 888"}, "count": {"#s-progress .sx-bar": 1, "#s-progress [role=progressbar]": 0, "#s-matches .sx-game": 6}, "attr": {"#s-progress": {"data-state": "indeterminate", "role": "status"}}, "merge": {"session": {"state": "closing", "progress": {"text": "Downloading your replays", "done": null, "total": null}}}},
+  "building-to-ready": {"set": {"sessions": "@runs", "session": "@ready"}, "expect": {"#s-progress": "Rocket League closed Reading replays: 5 of 6"}, "attr": {"#s-progress [role=progressbar]": {"aria-valuenow": "5", "aria-valuemax": "6"}}, "merge": {"session": {"state": "analysing", "progress": {"text": "Reading replays: 5 of 6", "done": 5, "total": 6}}}, "steps": [{"fx": {"set": {"session": "@ready"}}, "wait": 2400, "shot": true, "then": {"expect": {"#s-progress": null, "#s-title": "4W 2L", "#s-res": "6 games Replays read for 5 of 6 matches 3v3 Champion I 1,012 to 1,032 +20 2v2 Diamond III 955 to 946 −9 1v1 Platinum III 888"}}}]},
+  "stalled": {"set": {"sessions": "@runs", "session": "@ready"}, "expect": {"#s-progress": "Rocket League closed Turn on replay download in Settings first."}, "count": {"#s-progress .sx-bar": 0}, "attr": {"#s-progress": {"data-state": "failed", "role": "status"}}, "merge": {"session": {"state": "fetching", "progress": {"text": "Turn on replay download in Settings first.", "done": null, "total": null, "stalled": true}, "matches": 2, "wins": 1, "losses": 1, "cards": [{"game_id": null, "match_guid": "LIVE0101", "time": "20:42", "replay": false, "note": "Replay coming", "playlist_id": 13, "duration_s": null, "playlist": "Ranked Standard", "counted": true, "mode": null, "result": "Win", "score": "3-1", "own": 3, "opp": 1, "metrics": [], "report_url": null, "live_metrics": [{"label": "Score", "value": "312", "ref_label": "Champion I", "ref": "364", "delta": "-52 · below", "bar": 0.43, "tick": 0.5}], "goals_live": [{"kind": "for", "clock": "4:12 left", "scorer": "Player One", "assister": "Mate One", "speed_kmh": 96.4}]}, {"game_id": null, "match_guid": "LIVE0102", "time": "20:51", "replay": false, "note": "Replay coming", "playlist_id": 13, "duration_s": null, "playlist": "Ranked Standard", "counted": true, "mode": null, "result": "Loss", "score": "1-3", "own": 1, "opp": 3, "metrics": [], "report_url": null, "live_metrics": [], "goals_live": []}], "best": null}}},
+  "close-failed": {"set": {"sessions": "@runs", "session": "@ready"}, "expect": {"#s-title": "4W 2L", "#s-progress": "Rocket League closed Couldn't read every replay. The stats below use the matches that worked.", "#s-matches .sx-top": "This session's matches Newest first"}, "count": {"#s-progress .sx-bar": 0, "#s-progress .ui-ico": 1}, "attr": {"#s-progress": {"data-state": "failed", "role": "status"}}, "merge": {"session": {"state": "error", "progress": {"text": "Couldn't read every replay. The stats below use the matches that worked.", "done": null, "total": null}}}},
+  "close-failed-no-text": {"set": {"sessions": "@runs", "session": "@ready"}, "expect": {"#s-progress": "Rocket League closed Couldn't read every replay. The stats below use the matches that worked."}, "count": {"#s-progress .sx-bar": 0, "#s-progress .ui-ico": 1}, "attr": {"#s-progress": {"data-state": "failed", "role": "status"}}, "merge": {"session": {"state": "error", "progress": {"text": "", "done": null, "total": null}}}},
+  "replay-words": {"_comment": "a word sheet, one live-only row per replay state (brand.REPLAY_*); newest first", "set": {"sessions": "@runs", "session": "@ready"}, "merge": {"session": {"cards": [{"game_id": null, "match_guid": "LIVE0001", "time": "21:10", "replay": false, "note": "Replay coming", "playlist_id": 13, "duration_s": null, "playlist": "Ranked Standard", "counted": true, "mode": null, "result": "Win", "score": "2-1", "own": 2, "opp": 1, "metrics": [], "report_url": null, "live_metrics": [{"label": "Score", "value": "312", "ref_label": "Champion I", "ref": "364", "delta": "-52 · below", "bar": 0.43, "tick": 0.5}], "goals_live": [{"kind": "for", "clock": "4:12 left", "scorer": "Player One", "assister": "Mate One", "speed_kmh": 96.4}]}, {"game_id": null, "match_guid": "LIVE0002", "time": "21:19", "replay": false, "note": "Reading replay", "playlist_id": 13, "duration_s": null, "playlist": "Ranked Standard", "counted": true, "mode": null, "result": "Win", "score": "2-1", "own": 2, "opp": 1, "metrics": [], "report_url": null, "live_metrics": [{"label": "Score", "value": "312", "ref_label": "Champion I", "ref": "364", "delta": "-52 · below", "bar": 0.43, "tick": 0.5}], "goals_live": [{"kind": "for", "clock": "4:12 left", "scorer": "Player One", "assister": "Mate One", "speed_kmh": 96.4}]}, {"game_id": null, "match_guid": "LIVE0003", "time": "21:28", "replay": false, "note": "No replay", "playlist_id": 13, "duration_s": null, "playlist": "Ranked Standard", "counted": true, "mode": null, "result": "Win", "score": "2-1", "own": 2, "opp": 1, "metrics": [], "report_url": null, "live_metrics": [{"label": "Score", "value": "312", "ref_label": "Champion I", "ref": "364", "delta": "-52 · below", "bar": 0.43, "tick": 0.5}], "goals_live": [{"kind": "for", "clock": "4:12 left", "scorer": "Player One", "assister": "Mate One", "speed_kmh": 96.4}]}, {"game_id": null, "match_guid": "LIVE0004", "time": "21:37", "replay": false, "note": "Skipped: Ended early (2:01)", "playlist_id": 13, "duration_s": null, "playlist": "Ranked Standard", "counted": true, "mode": null, "result": "Win", "score": "2-1", "own": 2, "opp": 1, "metrics": [], "report_url": null, "live_metrics": [{"label": "Score", "value": "312", "ref_label": "Champion I", "ref": "364", "delta": "-52 · below", "bar": 0.43, "tick": 0.5}], "goals_live": [{"kind": "for", "clock": "4:12 left", "scorer": "Player One", "assister": "Mate One", "speed_kmh": 96.4}]}], "matches": 4, "wins": 4, "losses": 0}}, "expect": {"#s-matches .sx-game:nth-child(4) .sx-game-note": "Replay coming", "#s-matches .sx-game:nth-child(3) .sx-game-note": "Reading replay", "#s-matches .sx-game:nth-child(2) .sx-game-note": "No replay", "#s-matches .sx-game:nth-child(1) .sx-game-note": "Skipped: Ended early (2:01)"}},
+  "ready": {"set": {"sessions": "@runs", "session": "@ready"}, "expect": {"#s-when": "Session Thu 15 Oct 20:42 to 21:36", "#s-title": "4W 2L", "#s-fix": null, "#s-res": "6 games Replays read for 5 of 6 matches 3v3 Champion I 1,012 to 1,032 +20 2v2 Diamond III 955 to 946 −9 1v1 Platinum III 888", "#s-progress": null, "#s-note": null, "#s-board .sx-keep": null, "#s-board .sx-next": null, "#s-matches .sx-top": "This session's matches Newest first", "#s-matches .sx-game:nth-child(1)": "6 21:30 L 2-3 Ranked 3v3", "#s-matches .sx-game:nth-child(2)": "5 21:20 – 0-1 Ranked 2v2", "#s-matches .sx-game:nth-child(3)": "4 21:11 W 2-1 Ranked 3v3 No replay", "#s-matches .sx-game:nth-child(4)": "3 21:02 W 5-2 Ranked 3v3 Overtime", "#s-matches .sx-game:nth-child(6)": "1 20:42 W 3-1 Ranked 3v3 Behind ball 79% +8 vs your usual", "#s-board .sx-goals": null, "#s-steps": null}, "count": {"#s-matches button[data-game]": 5, "#s-matches button[data-live]": 1}, "steps": [{"click": "#s-matches button[data-game=\"206\"]", "leaves": true, "then": {"page": "matches", "calls": {"match": [[206]]}}}]},
+  "ready-by-id": {"set": {"sessions": {"ok": true, "sessions": [{"id": 30, "state": "ready"}]}, "session": "@ready"}, "expect": {"#s-when": "Session Mon 12 Oct 20:42 to 21:36"}, "open": "session:7", "calls": {"session": [[30], [7]]}, "merge": {"session": {"id": 7, "date": "Mon 12 Oct, 19:00", "day": "Mon 12 Oct"}}},
+  "ready-no-pattern": {"set": {"sessions": "@runs", "session": {"ok": true, "id": 9, "state": "ready", "started_at": "2026-10-15T20:40:00", "ended_at": "2026-10-15T21:40:00", "date": "Thu 15 Oct, 20:42", "day": "Thu 15 Oct", "duration": "54 min", "span": "20:42 to 21:36", "progress": null, "matches": 2, "wins": 1, "losses": 1, "mmr": [{"mode": "3v3", "playlist": "Ranked Standard", "rank_label": "Champion I", "band_label": "Champion", "before": 1012, "after": 1032, "change": 20}], "cards": [{"game_id": 211, "time": "20:42", "replay": true, "playlist_id": 13, "duration_s": 300, "playlist": "Ranked Standard", "mode": "3v3", "result": "Win", "score": "3-1", "own": 3, "opp": 1, "metrics": [], "goals_for": [], "overtime": false, "report_url": "#match/211", "highlights": [{"key": "percent_behind_ball", "label": "Time behind the ball", "short": "Behind ball", "unit": "%", "precision": 0, "direction": "higher", "value": 79, "value_text": "79%", "own_mean": 71, "own_mean_text": "71%", "own_n": 20, "own_diff": 8, "own_diff_text": "+8", "own_good": true, "band": "champion", "band_label": "Champion", "band_median": 73, "band_median_text": "73%", "band_date": "2026-11-14T03:00:00", "band_replay_dates": null, "band_diff": 6, "band_diff_text": "+6", "band_good": true, "good": true}]}, {"game_id": 212, "time": "20:51", "replay": true, "playlist_id": 13, "duration_s": 300, "playlist": "Ranked Standard", "mode": "3v3", "result": "Loss", "score": "1-2", "own": 1, "opp": 2, "metrics": [], "goals_for": [], "overtime": false, "report_url": "#match/212"}], "best": null, "band_strip": [], "band_label": "Champion I", "own_label": "Champion I", "history_note": null, "text": {"tag_for": "Your team", "tag_against": "Against"}}}, "expect": {"#s-when": "Session Thu 15 Oct 20:42 to 21:36", "#s-title": "1W 1L", "#s-fix": null, "#s-res": "2 games Replays read for 2 of 2 matches 3v3 Champion I 1,012 to 1,032 +20"}},
+  "ready-clean-sheets": {"set": {"sessions": "@runs", "session": "@ready"}, "expect": {"#s-when": "Session Thu 15 Oct 20:42 to 21:36", "#s-title": "1W 0L", "#s-fix": null, "#s-res": "1 game Replays read for 1 of 1 match", "#s-board .sx-keep": null, "#s-board .sx-next": null, "#s-matches .sx-game:nth-child(1)": "1 20:42 W 3-0 Ranked 3v3 Behind ball 79% +8 vs your usual"}, "merge": {"session": {"matches": 1, "wins": 1, "losses": 0, "mmr": [], "cards": [{"game_id": 221, "time": "20:42", "replay": true, "playlist_id": 13, "duration_s": 300, "playlist": "Ranked Standard", "mode": "3v3", "result": "Win", "score": "3-0", "own": 3, "opp": 0, "metrics": [], "goals_for": [], "overtime": false, "report_url": "#match/221", "highlights": [{"key": "percent_behind_ball", "label": "Time behind the ball", "short": "Behind ball", "unit": "%", "precision": 0, "direction": "higher", "value": 79, "value_text": "79%", "own_mean": 71, "own_mean_text": "71%", "own_n": 20, "own_diff": 8, "own_diff_text": "+8", "own_good": true, "band": "champion", "band_label": "Champion", "band_median": 73, "band_median_text": "73%", "band_date": "2026-11-14T03:00:00", "band_replay_dates": null, "band_diff": 6, "band_diff_text": "+6", "band_good": true, "good": true}]}], "best": {"label": "Shots", "k": 1, "n": 1}, "band_label": ""}}},
+  "non-ranked": {"set": {"sessions": "@runs", "session": {"ok": true, "id": 9, "state": "ready", "started_at": "2026-10-15T20:40:00", "ended_at": "2026-10-15T21:40:00", "date": "Thu 15 Oct, 20:42", "day": "Thu 15 Oct", "duration": "54 min", "span": "20:42 to 21:11", "progress": null, "matches": 0, "wins": 0, "losses": 0, "mmr": [], "cards": [{"game_id": null, "match_guid": "LIVE0201", "time": "20:42", "replay": false, "note": "Not counted: Backpost reads Ranked 1v1, 2v2 and 3v3", "playlist_id": 3, "duration_s": null, "playlist": "Casual Standard", "counted": false, "mode": null, "result": "Win", "score": "4-2", "own": 4, "opp": 2, "metrics": [], "report_url": null, "live_metrics": [], "goals_live": []}, {"game_id": null, "match_guid": "LIVE0202", "time": "20:55", "replay": false, "note": "Not counted: Backpost reads Ranked 1v1, 2v2 and 3v3", "playlist_id": 6, "duration_s": null, "playlist": "Private Match", "counted": false, "mode": null, "result": "Loss", "score": "1-5", "own": 1, "opp": 5, "metrics": [], "report_url": null, "live_metrics": [{"label": "Score", "value": "312", "ref_label": "Champion I", "ref": "364", "delta": "-52 · below", "bar": 0.43, "tick": 0.5}], "goals_live": []}, {"game_id": null, "match_guid": "LIVE0203", "time": "21:11", "replay": false, "note": "Not counted: Backpost reads Ranked 1v1, 2v2 and 3v3", "playlist_id": 34, "duration_s": null, "playlist": "Playlist 34", "counted": false, "mode": null, "result": "Loss", "score": "0-3", "own": 0, "opp": 3, "metrics": [], "report_url": null, "live_metrics": [], "goals_live": [], "ended_early": true}], "best": null, "band_strip": [], "band_label": "Champion I", "own_label": "Champion I", "history_note": null, "text": {"tag_for": "Your team", "tag_against": "Against"}}}, "expect": {"#s-when": "Thu 15 Oct 20:42 to 21:11", "#s-title": "Session", "#s-fix": null, "#s-res": null, "#s-progress": null, "#s-matches .sx-game:nth-child(1)": "3 21:11 L 0-3 Ended early Playlist 34 Not counted: Backpost reads Ranked 1v1, 2v2 and 3v3", "#s-matches .sx-game:nth-child(2)": "2 20:55 L 1-5 Private Match Not counted: Backpost reads Ranked 1v1, 2v2 and 3v3", "#s-matches .sx-game:nth-child(3)": "1 20:42 W 4-2 Casual 3v3 Not counted: Backpost reads Ranked 1v1, 2v2 and 3v3"}, "count": {"#s-matches button": 1, "#s-matches div.sx-game-row": 2}},
+  "long": {"set": {"sessions": "@runs", "session": "@long"}, "expect": {"#s-when": "Session Wed 30 Sep 23:10 to 23:59", "#s-title": "1W 2L", "#s-fix": null, "#s-res": "3 games Replays read for 2 of 3 matches 3v3 Supersonic Legend 1,876 to 1,901 +25 2v2 <b>x</b> 1,500 to 1,500 ±0", "#s-note": "Replays older than the last 20 matches were gone from the Rocket League servers, so 14 games of this session have no report.", "#s-board .sx-keep": null, "#s-matches .sx-game:nth-child(1)": "3 23:59 W 12-10 <b>x</b>", "#s-matches .sx-game:nth-child(2)": "2 23:40 L 10-12 Ended early <b>x</b> Skipped: The replay could not be read", "#s-matches .sx-game:nth-child(3)": "1 23:10 L 10-12 Ranked 3v3 Overtime Behind ball 79% +8 vs your usual"}},
+  "many": {"set": {"sessions": "@runs", "session": "@many"}, "expect": {"#s-when": "Session Thu 15 Oct 19:07 to 20:45", "#s-title": "9W 5L", "#s-fix": null, "#s-res": "14 games Replays read for 14 of 14 matches 3v3 Champion I 1,012 to 1,032 +20 2v2 Diamond III 955 to 946 −9 1v1 Platinum III 888", "#s-matches .sx-game:nth-child(1)": "14 20:38 W 4-3 Ranked 3v3", "#s-matches .sx-game:nth-child(14)": "1 19:07 W 3-2 Ranked 3v3 Behind ball 79% +8 vs your usual"}, "count": {"#s-matches .sx-game": 14}},
+  "load-fails-later": {"set": {"sessions": "@runs", "session": "@ready"}, "expect": {"#s-title": "4W 2L", "#s-error": null}, "steps": [{"fx": {"fail": ["session"]}, "open": "session:9", "shot": true, "then": {"expect": {"#s-error": "Couldn't open this session. Backpost tries again.", "#s-title": "4W 2L"}}}, {"fx": {"fail": []}, "open": "session:9", "then": {"expect": {"#s-error": null, "#s-title": "4W 2L"}}}]},
+  "board-two-modes": {"set": {"sessions": "@runs", "session": "@two_modes"}, "expect": {"#s-title": "1W 3L", "#s-res": "4 games Replays read for 0 of 4 matches 2v2 Diamond II 1,010 to 1,030 +20 3v3 Platinum III 888", "#s-board": "This session's matches Newest first 1 21:00 L 1-3 Ranked 2v2 Behind ball 79% +8 vs your usual", "#s-board .sx-keep": null, "#s-matches .sx-game:nth-child(1)": "1 21:00 L 1-3 Ranked 2v2 Behind ball 79% +8 vs your usual", "#s-board .sx-goals": null}, "count": {"#s-matches button[data-game=\"7\"]": 1}},
+  "board-two-modes-no-best": {"set": {"sessions": "@runs", "session": "@two_modes"}, "expect": {"#s-board": "This session's matches Newest first 1 21:00 L 1-3 Ranked 2v2 Behind ball 79% +8 vs your usual", "#s-board .sx-keep": null}, "merge": {"session": {"best": null}}},
+  "board-two-modes-uncoached": {"set": {"sessions": "@runs", "session": "@two_modes"}, "expect": {"#s-title": "1W 3L", "#s-board": "This session's matches Newest first 1 21:00 L 1-3 Ranked 2v2 Behind ball 79% +8 vs your usual"}, "merge": {"session": {}}},
+  "board-two-modes-unproved": {"set": {"sessions": "@runs", "session": "@two_modes"}, "expect": {"#s-title": "1W 3L", "#s-res": "4 games Replays read for 0 of 4 matches 3v3 Platinum III 888"}, "merge": {"session": {"mmr": [{"mode": "3v3", "playlist": "Ranked Standard", "band": "plat3", "band_label": "Platinum III", "before": null, "after": 888, "change": null, "wl": ["L"], "sparkline": [900, 888]}]}}},
+  "usual": {"set": {"sessions": "@runs", "session": "@ready_usual"}, "expect": {"#s-cmp-l": "Compare with", "#s-usual .sv-h": "This session and your usual", "#s-usual .sv-legend": "8 games of 2v2 against your usual: your mean over the 20 games before. The 10 stats where SSL differs most from the other ranks.", "#s-usual-sort [data-sort=\"rank\"]": "Grand Champ", "#s-usual-sort [data-sort=\"toward\"]": "Largest move toward", "#s-usual-sort [data-sort=\"away\"]": "Largest move away", "#s-usual-table .lg-hrow": "Stat This session Usual Change Grand Champ SSL", "#s-usual-table .lg-brow[data-key=\"movement.avg_powerslide_duration\"]": "Powerslide length 0.12 s 0.14 s −0.02 s 0.11 s Lower 0.11 s", "#s-usual-table .lg-brow[data-key=\"movement.time_high_air\"] [data-col=\"change\"]": "+5 s", "#s-usual-foot": "Green: moved the way SSL sits. Red: moved the other way. Grey: about the same as your usual.", "#s-usual-new": null, "#s-usual-thin": null, "#s-usual-left": "1 3v3 game is not in this card.", "#s-stats .sx-h": "Stats per game", "#s-stats-key": "Green: on the side where SSL sits, against your usual. Red: on the other side. No tint: about the same as your usual.", "#s-cmp + #s-usual .sv-h": "This session and your usual", "#s-usual + #s-stats .sx-h": "Stats per game", "#s-stats + #s-matches .sx-h": "This session's matches"}, "count": {"#s-usual-table .lg-brow": 8, "#s-usual-table [role=\"columnheader\"]": 6, "#s-per-game .pgt-brow": 13, "#s-per-game .pgt-th-game": 2, "#s-bands .pg-cmp-dot": 1, "#s-bands .pg-you": 0, "#s-bands .pg-cmp-own": 0}, "attr": {"#s-bands [data-band=\"grand-champion\"]": {"aria-selected": "true"}}},
+  "usual-own": {"_comment": "the own rank comes from the progress answer (the session answer names none); the compare row marks it with pg-cmp-own (no .pg-you pill), the way Progress does, and the dot stays on the rank the ledger compares against", "set": {"sessions": "@runs", "session": "@ready_usual", "progress": {"ok": true, "playlist": "2v2", "own_band": "champion"}}, "expect": {"#s-cmp-l": "Compare with", "#s-bands [data-band=\"champion\"]": "Champion"}, "count": {"#s-bands .pg-you": 0, "#s-bands .pg-cmp-own": 1, "#s-bands .pg-cmp-dot": 1}, "attr": {"#s-bands [data-band=\"champion\"]": {"aria-label": "Champion, your rank", "title": "Champion, your rank"}, "#s-bands [data-band=\"grand-champion\"]": {"aria-selected": "true"}}, "steps": [{"_comment": "a click on the own rank picks it by its key: the session is asked for that rank", "click": "#s-bands [data-band=\"champion\"]", "then": {"calls": {"session": [[9, "champion"]]}, "attr": {"#s-bands [data-band=\"champion\"]": {"aria-selected": "true"}}}}]},
+  "usual-thin": {"set": {"sessions": "@runs", "session": "@ready_usual_thin"}, "expect": {"#s-usual .sv-h": "This session and your usual", "#s-usual-thin": "Your usual needs 10 3v3 games before this session. You have 6.", "#s-usual .sv-legend": null, "#s-usual-new": null, "#s-usual-sort": null, "#s-usual-foot": null, "#s-usual-left": null}, "count": {"#s-usual-table .lg-brow": 0}},
+  "usual-one": {"set": {"sessions": "@runs", "session": "@ready_usual"}, "merge": {"session": {"usual": {"ok": true, "mode": "2v2", "n": 14, "need": 10, "games": 1, "won": 0, "lost": 1, "new": [], "words": {"usual_title": "This session and your usual", "usual_legend": "Usual: your mean per game in your last {n} {mode} games before this session. This session: {games} {mode} {games_word} with replays, {won} won, {lost} lost.", "usual_thin": "Your usual needs {need} {mode} games before this session. You have {n}.", "usual_tonight": "This session", "usual_usual": "Usual", "usual_change": "Change", "new_highest": "New highest", "usual_game": "game", "usual_games": "games", "usual_against": "Against {band}", "usual_key_bar_b": "This session’s mean", "usual_key_bar": ", from your usual (0) to the bar’s end", "usual_key_band_b": "{band} {mode}", "usual_key_band": ", the band above your {own}: the median player in {n} public ranked {mode} replays", "usual_key_band_dates": ", replays of {from} to {to}", "usual_key_zero_b": "0", "usual_key_zero": " = your usual", "usual_key_range_b": "Your usual range", "usual_key_range": ", −1 to +1: two thirds of your usual games fall in it", "usual_key_unit_b": "1 on the scale", "usual_key_unit": " = one standard deviation of your usual games of that stat", "usual_axis": "lower than your usual  ←  0  →  higher than your usual", "usual_axis_zero": "0 usual", "usual_toward": "toward", "usual_past": "past", "usual_away": "away", "usual_at": "at the band", "usual_under": "{gap} under", "usual_over": "{gap} over", "usual_no_band": "no number", "usual_foot": "toward: between 0 and the band. past: beyond the band. away: the other side of 0. at the band: within 0.1 of your usual.", "usual_foot_none": "No {band} number: {stats}.", "usual_hover": "{stat}, each game of this session: {values}", "usual_left_one": "{n} {mode} game is not in this card.", "usual_left_many": "{n} {mode} games are not in this card.", "usual_no_replay_one": "{n} match with no replay stats is not in this card.", "usual_no_replay_many": "{n} matches with no replay stats are not in this card."}, "state": "ready", "rows": [{"key": "boost.amount_stolen", "label": "Boost stolen", "unit": "", "tonight": 751, "usual": 439, "sd": 146.8922, "lo": 291.0315, "hi": 584.8341, "change": 312, "tonight_text": "751", "usual_text": "439", "change_text": "+312", "z": 2.1258, "pos": 2.1222, "band_value": 525.7374, "band_text": "526", "band_pos": 0.5933, "direction": "past", "direction_text": "past", "gap_text": "226 over", "dots": [{"value": 751.2857, "text": "751", "won": false, "game_id": 364}], "short": "Boost stolen", "ssl_text": "553", "ssl_word": "Higher", "change_side": "toward", "rank_gap": 2.0013}, {"key": "positioning.time_infront_ball", "label": "Time in front of the ball", "unit": "s", "tonight": 124, "usual": 87, "sd": 17.7443, "lo": 68.8782, "hi": 104.3035, "change": 37, "tonight_text": "124 s", "usual_text": "87 s", "change_text": "+37 s", "z": 2.0771, "pos": 2.0819, "band_value": 91.9234, "band_text": "92 s", "band_pos": 0.3044, "direction": "past", "direction_text": "past", "gap_text": "31 s over", "dots": [{"value": 123.8636, "text": "124 s", "won": false, "game_id": 364}], "short": "In front of ball", "ssl_text": "90 s", "ssl_word": "Lower", "change_side": "toward", "rank_gap": 1.8063}, {"key": "movement.avg_powerslide_duration", "label": "Average powerslide duration", "unit": "s", "tonight": 0.1678, "usual": 0.1328, "sd": 0.0141, "lo": 0.1225, "hi": 0.1531, "change": 0.0418, "tonight_text": "0.17 s", "usual_text": "0.13 s", "change_text": "+0.04 s", "z": 1.9654, "pos": 1.9625, "band_value": 0.1117, "band_text": "0.11 s", "band_pos": -1.5931, "direction": "away", "direction_text": "away", "gap_text": "0.06 s over", "dots": [{"value": 0.1679, "text": "0.17 s", "won": false, "game_id": 364}], "short": "Powerslide length", "ssl_text": "0.11 s", "ssl_word": "Lower", "change_side": "away", "rank_gap": 1.6043}, {"key": "movement.time_low_air", "label": "Time low in the air", "unit": "s", "tonight": 164, "usual": 125, "sd": 20.0096, "lo": 104.9412, "hi": 145.1602, "change": 39, "tonight_text": "164 s", "usual_text": "125 s", "change_text": "+39 s", "z": 1.9317, "pos": 1.9302, "band_value": 142.9401, "band_text": "143 s", "band_pos": 0.8965, "direction": "past", "direction_text": "past", "gap_text": "21 s over", "dots": [{"value": 163.6951, "text": "164 s", "won": false, "game_id": 364}], "short": "Low in the air", "ssl_text": "150 s", "ssl_word": "Higher", "change_side": "toward", "rank_gap": 1.4031}, {"key": "boost.count_stolen_big", "label": "Big pads stolen", "unit": "", "tonight": 4.9735, "usual": 2.5155, "sd": 1.2976, "lo": 1.242, "hi": 3.826, "change": 2.5207, "tonight_text": "5.0", "usual_text": "2.5", "change_text": "+2.5", "z": 1.9077, "pos": 1.9024, "band_value": 3.991, "band_text": "4.0", "band_pos": 1.1353, "direction": "past", "direction_text": "past", "gap_text": "1.0 over", "dots": [{"value": 5.0255, "text": "5.0", "won": false, "game_id": 364}], "short": "Big pads stolen", "ssl_text": "4.5", "ssl_word": "Higher", "change_side": "same", "rank_gap": 1.1961}, {"key": "boost.count_stolen_small", "label": "Small pads stolen", "unit": "", "tonight": 27, "usual": 17, "sd": 5.23, "lo": 12.1741, "hi": 22.6304, "change": 10, "tonight_text": "27", "usual_text": "17", "change_text": "+10", "z": 1.8287, "pos": 1.8284, "band_value": 18.8454, "band_text": "19", "band_pos": 0.3042, "direction": "past", "direction_text": "past", "gap_text": "8 over", "dots": [{"value": 27.2241, "text": "27", "won": false, "game_id": 364}], "short": "Small pads stolen", "ssl_text": "20", "ssl_word": "Higher", "change_side": "toward", "rank_gap": 0.9951}, {"key": "positioning.time_most_forward", "label": "Time furthest forward in the team", "unit": "s", "tonight": 212, "usual": 159, "sd": 29.6776, "lo": 129.3204, "hi": 188.6753, "change": 53, "tonight_text": "212 s", "usual_text": "159 s", "change_text": "+53 s", "z": 1.8047, "pos": 1.7977, "band_value": 169.3815, "band_text": "169 s", "band_pos": 0.3522, "direction": "past", "direction_text": "past", "gap_text": "43 s over", "dots": [{"value": 212.3796, "text": "212 s", "won": false, "game_id": 364}], "short": "Furthest forward", "ssl_text": "175 s", "ssl_word": "Higher", "change_side": "toward", "rank_gap": 0.7953}, {"key": "boost.time_boost_0_25", "label": "Time with 0 to 25 boost", "unit": "s", "tonight": 182, "usual": 134, "sd": 26.8318, "lo": 107.7532, "hi": 161.0771, "change": 48, "tonight_text": "182 s", "usual_text": "134 s", "change_text": "+48 s", "z": 1.7748, "pos": 1.7735, "band_value": 120.829, "band_text": "121 s", "band_pos": -0.4943, "direction": "away", "direction_text": "away", "gap_text": "61 s over", "dots": [{"value": 181.9996, "text": "182 s", "won": false, "game_id": 364}], "short": "0 to 25 boost", "ssl_text": "120 s", "ssl_word": "Lower", "change_side": "away", "rank_gap": 0.5958}], "band": {"key": "grand-champion", "label": "Grand Champ", "own_label": "Champion III", "mode": "2v2", "n_replays": 200, "from": "2025-06-01", "to": "2026-04-26"}, "axis": 2.75, "bands": [{"key": "bronze", "label": "Bronze", "replays": 120, "numbers": true}, {"key": "silver", "label": "Silver", "replays": 150, "numbers": true}, {"key": "gold", "label": "Gold", "replays": 180, "numbers": true}, {"key": "platinum", "label": "Platinum", "replays": 200, "numbers": true}, {"key": "diamond", "label": "Diamond", "replays": 220, "numbers": true}, {"key": "champion", "label": "Champion", "replays": 240, "numbers": true}, {"key": "grand-champion", "label": "Grand Champ", "replays": 200, "numbers": true}, {"key": "ssl", "label": "SSL", "replays": 100, "numbers": true}]}}}, "expect": {"#s-usual .sv-legend": "1 game of 2v2 against your usual: your mean over the 14 games before. The 10 stats where SSL differs most from the other ranks.", "#s-usual-table .lg-brow[data-key=\"boost.amount_stolen\"]": "Boost stolen 751 439 +312 526 Higher 553"}, "count": {"#s-usual-table .lg-brow": 8}},
+  "usual-many": {"set": {"sessions": "@runs", "session": "@ready_usual"}, "merge": {"session": {"usual": {"ok": true, "mode": "2v2", "n": 20, "need": 10, "games": 19, "won": 12, "lost": 7, "new": [], "words": {"usual_title": "This session and your usual", "usual_legend": "Usual: your mean per game in your last {n} {mode} games before this session. This session: {games} {mode} {games_word} with replays, {won} won, {lost} lost.", "usual_thin": "Your usual needs {need} {mode} games before this session. You have {n}.", "usual_tonight": "This session", "usual_usual": "Usual", "usual_change": "Change", "new_highest": "New highest", "usual_game": "game", "usual_games": "games", "usual_against": "Against {band}", "usual_key_bar_b": "This session’s mean", "usual_key_bar": ", from your usual (0) to the bar’s end", "usual_key_band_b": "{band} {mode}", "usual_key_band": ", the band above your {own}: the median player in {n} public ranked {mode} replays", "usual_key_band_dates": ", replays of {from} to {to}", "usual_key_zero_b": "0", "usual_key_zero": " = your usual", "usual_key_range_b": "Your usual range", "usual_key_range": ", −1 to +1: two thirds of your usual games fall in it", "usual_key_unit_b": "1 on the scale", "usual_key_unit": " = one standard deviation of your usual games of that stat", "usual_axis": "lower than your usual  ←  0  →  higher than your usual", "usual_axis_zero": "0 usual", "usual_toward": "toward", "usual_past": "past", "usual_away": "away", "usual_at": "at the band", "usual_under": "{gap} under", "usual_over": "{gap} over", "usual_no_band": "no number", "usual_foot": "toward: between 0 and the band. past: beyond the band. away: the other side of 0. at the band: within 0.1 of your usual.", "usual_foot_none": "No {band} number: {stats}.", "usual_hover": "{stat}, each game of this session: {values}", "usual_left_one": "{n} {mode} game is not in this card.", "usual_left_many": "{n} {mode} games are not in this card.", "usual_no_replay_one": "{n} match with no replay stats is not in this card.", "usual_no_replay_many": "{n} matches with no replay stats are not in this card."}, "state": "ready", "rows": [{"key": "positioning.avg_distance_to_mates", "label": "Average distance to team-mates", "unit": "m", "tonight": 28.2749, "usual": 30.7809, "sd": 2.182, "lo": 28.6063, "hi": 32.9013, "change": -2.4886, "tonight_text": "28.3 m", "usual_text": "30.8 m", "change_text": "−2.5 m", "z": 1.105, "pos": -1.1145, "band_value": 30.3733, "band_text": "30.4 m", "band_pos": -0.1612, "direction": "past", "direction_text": "past", "gap_text": "2.1 m under", "dots": [{"value": 30.0966, "text": "30.1 m", "won": true, "game_id": 320}, {"value": 25.8432, "text": "25.8 m", "won": false, "game_id": 319}, {"value": 29.4437, "text": "29.4 m", "won": false, "game_id": 318}, {"value": 27.4625, "text": "27.5 m", "won": true, "game_id": 317}, {"value": 30.2154, "text": "30.2 m", "won": true, "game_id": 316}, {"value": 28.7796, "text": "28.8 m", "won": true, "game_id": 315}, {"value": 28.0705, "text": "28.1 m", "won": false, "game_id": 314}, {"value": 31.2959, "text": "31.3 m", "won": true, "game_id": 313}, {"value": 27.4095, "text": "27.4 m", "won": false, "game_id": 312}, {"value": 30.7182, "text": "30.7 m", "won": true, "game_id": 311}, {"value": 27.0967, "text": "27.1 m", "won": true, "game_id": 310}, {"value": 28.8775, "text": "28.9 m", "won": true, "game_id": 309}, {"value": 28.2969, "text": "28.3 m", "won": false, "game_id": 308}, {"value": 26.9373, "text": "26.9 m", "won": true, "game_id": 307}, {"value": 27.9098, "text": "27.9 m", "won": true, "game_id": 306}, {"value": 29.2302, "text": "29.2 m", "won": true, "game_id": 305}, {"value": 26.5879, "text": "26.6 m", "won": true, "game_id": 304}, {"value": 27.1881, "text": "27.2 m", "won": false, "game_id": 303}, {"value": 26.6807, "text": "26.7 m", "won": false, "game_id": 321}], "short": "Distance to mates", "ssl_text": "30.0 m", "ssl_word": "Lower", "change_side": "toward", "rank_gap": 2.0013}, {"key": "positioning.percent_defensive_third", "label": "Percent in the defensive third", "unit": "%", "tonight": 50, "usual": 44, "sd": 5.6523, "lo": 38.8761, "hi": 50.1492, "change": 6, "tonight_text": "50%", "usual_text": "44%", "change_text": "+6", "z": 1.0267, "pos": 1.0302, "band_value": 46.165, "band_text": "46%", "band_pos": 0.3321, "direction": "past", "direction_text": "past", "gap_text": "4 over", "dots": [{"value": 52.58, "text": "53%", "won": true, "game_id": 320}, {"value": 60.7462, "text": "61%", "won": false, "game_id": 319}, {"value": 53.3857, "text": "53%", "won": false, "game_id": 318}, {"value": 52.6777, "text": "53%", "won": true, "game_id": 317}, {"value": 31.7709, "text": "32%", "won": true, "game_id": 316}, {"value": 54.3796, "text": "54%", "won": true, "game_id": 315}, {"value": 40.8942, "text": "41%", "won": false, "game_id": 314}, {"value": 43.3569, "text": "43%", "won": true, "game_id": 313}, {"value": 45.6498, "text": "46%", "won": false, "game_id": 312}, {"value": 39.7591, "text": "40%", "won": true, "game_id": 311}, {"value": 50.3114, "text": "50%", "won": true, "game_id": 310}, {"value": 52.0131, "text": "52%", "won": true, "game_id": 309}, {"value": 57.2233, "text": "57%", "won": false, "game_id": 308}, {"value": 55.3049, "text": "55%", "won": true, "game_id": 307}, {"value": 58.6331, "text": "59%", "won": true, "game_id": 306}, {"value": 50.6605, "text": "51%", "won": true, "game_id": 305}, {"value": 55.1105, "text": "55%", "won": true, "game_id": 304}, {"value": 50.3035, "text": "50%", "won": false, "game_id": 303}, {"value": 51.0387, "text": "51%", "won": false, "game_id": 321}], "short": "Defensive third", "ssl_text": "45%", "ssl_word": "Lower", "change_side": "toward", "rank_gap": 1.8063}, {"key": "movement.time_high_air", "label": "Time high in the air", "unit": "s", "tonight": 11, "usual": 15, "sd": 4.6287, "lo": 10.169, "hi": 19.4079, "change": -4, "tonight_text": "11 s", "usual_text": "15 s", "change_text": "−4 s", "z": 0.8788, "pos": -0.875, "band_value": 19.8441, "band_text": "20 s", "band_pos": 1.0434, "direction": "away", "direction_text": "away", "gap_text": "9 s under", "dots": [{"value": 10.7995, "text": "11 s", "won": true, "game_id": 320}, {"value": 10.8016, "text": "11 s", "won": false, "game_id": 319}, {"value": 8.6322, "text": "9 s", "won": false, "game_id": 318}, {"value": 9.8956, "text": "10 s", "won": true, "game_id": 317}, {"value": 10.7624, "text": "11 s", "won": true, "game_id": 316}, {"value": 14.2629, "text": "14 s", "won": true, "game_id": 315}, {"value": 14.8219, "text": "15 s", "won": false, "game_id": 314}, {"value": 13.0415, "text": "13 s", "won": true, "game_id": 313}, {"value": 9.322, "text": "9 s", "won": false, "game_id": 312}, {"value": 12.4417, "text": "12 s", "won": true, "game_id": 311}, {"value": 10.1233, "text": "10 s", "won": true, "game_id": 310}, {"value": 6.2208, "text": "6 s", "won": true, "game_id": 309}, {"value": 9.8993, "text": "10 s", "won": false, "game_id": 308}, {"value": 15.0337, "text": "15 s", "won": true, "game_id": 307}, {"value": 11.233, "text": "11 s", "won": true, "game_id": 306}, {"value": 5.8905, "text": "6 s", "won": true, "game_id": 305}, {"value": 6.3457, "text": "6 s", "won": true, "game_id": 304}, {"value": 8.2207, "text": "8 s", "won": false, "game_id": 303}, {"value": 15.8556, "text": "16 s", "won": false, "game_id": 321}], "short": "High in the air", "ssl_text": "22 s", "ssl_word": "Higher", "change_side": "away", "rank_gap": 1.6043}, {"key": "boost.count_stolen_small", "label": "Small pads stolen", "unit": "", "tonight": 15, "usual": 19, "sd": 4.6627, "lo": 14.4408, "hi": 23.8141, "change": -4, "tonight_text": "15", "usual_text": "19", "change_text": "−4", "z": 0.8184, "pos": -0.8197, "band_value": 18.8454, "band_text": "19", "band_pos": -0.023, "direction": "at", "direction_text": "at the band", "gap_text": null, "dots": [{"value": 10.8007, "text": "11", "won": true, "game_id": 320}, {"value": 5.8085, "text": "6", "won": false, "game_id": 319}, {"value": 13.9107, "text": "14", "won": false, "game_id": 318}, {"value": 14.7769, "text": "15", "won": true, "game_id": 317}, {"value": 10.2847, "text": "10", "won": true, "game_id": 316}, {"value": 17.775, "text": "18", "won": true, "game_id": 315}, {"value": 17.775, "text": "18", "won": false, "game_id": 314}, {"value": 21.239, "text": "21", "won": true, "game_id": 313}, {"value": 28.1209, "text": "28", "won": false, "game_id": 312}, {"value": 17.1556, "text": "17", "won": true, "game_id": 311}, {"value": 5.8085, "text": "6", "won": true, "game_id": 310}, {"value": 14.7769, "text": "15", "won": true, "game_id": 309}, {"value": 18.7309, "text": "19", "won": false, "game_id": 308}, {"value": 12.9386, "text": "13", "won": true, "game_id": 307}, {"value": 16.2692, "text": "16", "won": true, "game_id": 306}, {"value": 21.239, "text": "21", "won": true, "game_id": 305}, {"value": 10.8007, "text": "11", "won": true, "game_id": 304}, {"value": 17.775, "text": "18", "won": false, "game_id": 303}, {"value": 12.9386, "text": "13", "won": false, "game_id": 321}], "short": "Small pads stolen", "ssl_text": "20", "ssl_word": "Higher", "change_side": "same", "rank_gap": 1.4031}, {"key": "boost.percent_zero_boost", "label": "Percent at zero boost", "unit": "%", "tonight": 21, "usual": 18, "sd": 3.2472, "lo": 14.8305, "hi": 21.3689, "change": 3, "tonight_text": "21%", "usual_text": "18%", "change_text": "+3", "z": 0.752, "pos": 0.7533, "band_value": 12.682, "band_text": "13%", "band_pos": -1.6921, "direction": "away", "direction_text": "away", "gap_text": "8 over", "dots": [{"value": 20.307, "text": "20%", "won": true, "game_id": 320}, {"value": 16.6654, "text": "17%", "won": false, "game_id": 319}, {"value": 29.411, "text": "29%", "won": false, "game_id": 318}, {"value": 19.0083, "text": "19%", "won": true, "game_id": 317}, {"value": 24.3801, "text": "24%", "won": true, "game_id": 316}, {"value": 19.6744, "text": "20%", "won": true, "game_id": 315}, {"value": 21.03, "text": "21%", "won": false, "game_id": 314}, {"value": 16.9569, "text": "17%", "won": true, "game_id": 313}, {"value": 20.8328, "text": "21%", "won": false, "game_id": 312}, {"value": 26.9324, "text": "27%", "won": true, "game_id": 311}, {"value": 17.6219, "text": "18%", "won": true, "game_id": 310}, {"value": 22.26, "text": "22%", "won": true, "game_id": 309}, {"value": 20.0101, "text": "20%", "won": false, "game_id": 308}, {"value": 19.6091, "text": "20%", "won": true, "game_id": 307}, {"value": 18.141, "text": "18%", "won": true, "game_id": 306}, {"value": 20.1004, "text": "20%", "won": true, "game_id": 305}, {"value": 25.8961, "text": "26%", "won": true, "game_id": 304}, {"value": 14.9274, "text": "15%", "won": false, "game_id": 303}, {"value": 17.0687, "text": "17%", "won": false, "game_id": 321}], "short": "Zero boost", "ssl_text": "10%", "ssl_word": "Lower", "change_side": "same", "rank_gap": 1.1961}, {"key": "positioning.percent_offensive_third", "label": "Percent in the offensive third", "unit": "%", "tonight": 19, "usual": 22, "sd": 4.8099, "lo": 17.5455, "hi": 27.1395, "change": -3, "tonight_text": "19%", "usual_text": "22%", "change_text": "−3", "z": 0.752, "pos": -0.7469, "band_value": 21.1744, "band_text": "21%", "band_pos": -0.2047, "direction": "past", "direction_text": "past", "gap_text": "3 under", "dots": [{"value": 15.7196, "text": "16%", "won": true, "game_id": 320}, {"value": 11.1948, "text": "11%", "won": false, "game_id": 319}, {"value": 14.9819, "text": "15%", "won": false, "game_id": 318}, {"value": 20.1656, "text": "20%", "won": true, "game_id": 317}, {"value": 30.0903, "text": "30%", "won": true, "game_id": 316}, {"value": 15.8067, "text": "16%", "won": true, "game_id": 315}, {"value": 24.6465, "text": "25%", "won": false, "game_id": 314}, {"value": 20.1447, "text": "20%", "won": true, "game_id": 313}, {"value": 25.8017, "text": "26%", "won": false, "game_id": 312}, {"value": 25.3012, "text": "25%", "won": true, "game_id": 311}, {"value": 18.1871, "text": "18%", "won": true, "game_id": 310}, {"value": 18.9826, "text": "19%", "won": true, "game_id": 309}, {"value": 15.6564, "text": "16%", "won": false, "game_id": 308}, {"value": 16.0813, "text": "16%", "won": true, "game_id": 307}, {"value": 15.2064, "text": "15%", "won": true, "game_id": 306}, {"value": 18.9186, "text": "19%", "won": true, "game_id": 305}, {"value": 15.0133, "text": "15%", "won": true, "game_id": 304}, {"value": 18.2975, "text": "18%", "won": false, "game_id": 303}, {"value": 15.296, "text": "15%", "won": false, "game_id": 321}], "short": "Offensive third", "ssl_text": "23%", "ssl_word": "Higher", "change_side": "toward", "rank_gap": 0.9951}, {"key": "positioning.percent_offensive_half", "label": "Percent in the offensive half", "unit": "%", "tonight": 33, "usual": 38, "sd": 6.1191, "lo": 31.7782, "hi": 44.0322, "change": -5, "tonight_text": "33%", "usual_text": "38%", "change_text": "−5", "z": 0.7264, "pos": -0.7246, "band_value": 35.8055, "band_text": "36%", "band_pos": -0.3181, "direction": "past", "direction_text": "past", "gap_text": "3 under", "dots": [{"value": 28.8718, "text": "29%", "won": true, "game_id": 320}, {"value": 21.6749, "text": "22%", "won": false, "game_id": 319}, {"value": 29.7429, "text": "30%", "won": false, "game_id": 318}, {"value": 31.5616, "text": "32%", "won": true, "game_id": 317}, {"value": 51.7016, "text": "52%", "won": true, "game_id": 316}, {"value": 28.7228, "text": "29%", "won": true, "game_id": 315}, {"value": 43.0349, "text": "43%", "won": false, "game_id": 314}, {"value": 37.9395, "text": "38%", "won": true, "game_id": 313}, {"value": 39.8158, "text": "40%", "won": false, "game_id": 312}, {"value": 43.9609, "text": "44%", "won": true, "game_id": 311}, {"value": 33.7844, "text": "34%", "won": true, "game_id": 310}, {"value": 32.2724, "text": "32%", "won": true, "game_id": 309}, {"value": 28.2599, "text": "28%", "won": false, "game_id": 308}, {"value": 28.4026, "text": "28%", "won": true, "game_id": 307}, {"value": 28.8655, "text": "29%", "won": true, "game_id": 306}, {"value": 31.9568, "text": "32%", "won": true, "game_id": 305}, {"value": 30.7433, "text": "31%", "won": true, "game_id": 304}, {"value": 32.2367, "text": "32%", "won": false, "game_id": 303}, {"value": 33.2296, "text": "33%", "won": false, "game_id": 321}], "short": "Offensive half", "ssl_text": "38%", "ssl_word": "Higher", "change_side": "toward", "rank_gap": 0.7953}, {"key": "positioning.percent_farthest_from_ball", "label": "Percent farthest from the ball", "unit": "%", "tonight": 51, "usual": 48, "sd": 3.987, "lo": 44.0853, "hi": 52.176, "change": 3, "tonight_text": "51%", "usual_text": "48%", "change_text": "+3", "z": 0.7037, "pos": 0.7059, "band_value": null, "band_text": null, "band_pos": null, "direction": null, "direction_text": null, "gap_text": null, "dots": [{"value": 56.2328, "text": "56%", "won": true, "game_id": 320}, {"value": 45.7002, "text": "46%", "won": false, "game_id": 319}, {"value": 49.7279, "text": "50%", "won": false, "game_id": 318}, {"value": 52.1155, "text": "52%", "won": true, "game_id": 317}, {"value": 41.1324, "text": "41%", "won": true, "game_id": 316}, {"value": 48.3415, "text": "48%", "won": true, "game_id": 315}, {"value": 53.126, "text": "53%", "won": false, "game_id": 314}, {"value": 49.0525, "text": "49%", "won": true, "game_id": 313}, {"value": 51.4237, "text": "51%", "won": false, "game_id": 312}, {"value": 50.2216, "text": "50%", "won": true, "game_id": 311}, {"value": 55.0077, "text": "55%", "won": true, "game_id": 310}, {"value": 43.7767, "text": "44%", "won": true, "game_id": 309}, {"value": 48.1821, "text": "48%", "won": false, "game_id": 308}, {"value": 55.3653, "text": "55%", "won": true, "game_id": 307}, {"value": 52.6573, "text": "53%", "won": true, "game_id": 306}, {"value": 52.2993, "text": "52%", "won": true, "game_id": 305}, {"value": 56.8619, "text": "57%", "won": true, "game_id": 304}, {"value": 54.8129, "text": "55%", "won": false, "game_id": 303}, {"value": 51.133, "text": "51%", "won": false, "game_id": 321}], "short": "Farthest from ball", "ssl_text": "49%", "ssl_word": "Lower", "change_side": "toward", "rank_gap": null}], "band": {"key": "grand-champion", "label": "Grand Champ", "own_label": "Champion III", "mode": "2v2", "n_replays": 200, "from": "2025-06-01", "to": "2026-04-26"}, "axis": 2.25, "left_out": [{"mode": "3v3", "games": 4}], "bands": [{"key": "bronze", "label": "Bronze", "replays": 120, "numbers": true}, {"key": "silver", "label": "Silver", "replays": 150, "numbers": true}, {"key": "gold", "label": "Gold", "replays": 180, "numbers": true}, {"key": "platinum", "label": "Platinum", "replays": 200, "numbers": true}, {"key": "diamond", "label": "Diamond", "replays": 220, "numbers": true}, {"key": "champion", "label": "Champion", "replays": 240, "numbers": true}, {"key": "grand-champion", "label": "Grand Champ", "replays": 200, "numbers": true}, {"key": "ssl", "label": "SSL", "replays": 100, "numbers": true}]}}}, "expect": {"#s-usual .sv-legend": "19 games of 2v2 against your usual: your mean over the 20 games before. The 10 stats where SSL differs most from the other ranks.", "#s-usual-table .lg-brow[data-key=\"positioning.avg_distance_to_mates\"]": "Distance to mates 28.3 m 30.8 m −2.5 m 30.4 m Lower 30.0 m", "#s-usual-left": "4 3v3 games are not in this card."}, "count": {"#s-usual-table .lg-brow": 8}},
+  "usual-noband": {"set": {"sessions": "@runs", "session": "@ready_usual"}, "merge": {"session": {"usual": {"ok": true, "mode": "2v2", "n": 20, "need": 10, "games": 8, "won": 4, "lost": 4, "new": [], "words": {"usual_title": "This session and your usual", "usual_legend": "Usual: your mean per game in your last {n} {mode} games before this session. This session: {games} {mode} {games_word} with replays, {won} won, {lost} lost.", "usual_thin": "Your usual needs {need} {mode} games before this session. You have {n}.", "usual_tonight": "This session", "usual_usual": "Usual", "usual_change": "Change", "new_highest": "New highest", "usual_game": "game", "usual_games": "games", "usual_against": "Against {band}", "usual_key_bar_b": "This session’s mean", "usual_key_bar": ", from your usual (0) to the bar’s end", "usual_key_band_b": "{band} {mode}", "usual_key_band": ", the band above your {own}: the median player in {n} public ranked {mode} replays", "usual_key_band_dates": ", replays of {from} to {to}", "usual_key_zero_b": "0", "usual_key_zero": " = your usual", "usual_key_range_b": "Your usual range", "usual_key_range": ", −1 to +1: two thirds of your usual games fall in it", "usual_key_unit_b": "1 on the scale", "usual_key_unit": " = one standard deviation of your usual games of that stat", "usual_axis": "lower than your usual  ←  0  →  higher than your usual", "usual_axis_zero": "0 usual", "usual_toward": "toward", "usual_past": "past", "usual_away": "away", "usual_at": "at the band", "usual_under": "{gap} under", "usual_over": "{gap} over", "usual_no_band": "no number", "usual_foot": "toward: between 0 and the band. past: beyond the band. away: the other side of 0. at the band: within 0.1 of your usual.", "usual_foot_none": "No {band} number: {stats}.", "usual_hover": "{stat}, each game of this session: {values}", "usual_left_one": "{n} {mode} game is not in this card.", "usual_left_many": "{n} {mode} games are not in this card.", "usual_no_replay_one": "{n} match with no replay stats is not in this card.", "usual_no_replay_many": "{n} matches with no replay stats are not in this card."}, "state": "ready", "rows": [{"key": "movement.avg_powerslide_duration", "label": "Average powerslide duration", "unit": "s", "tonight": 0.1207, "usual": 0.1417, "sd": 0.0137, "lo": 0.1211, "hi": 0.1499, "change": -0.0213, "tonight_text": "0.12 s", "usual_text": "0.14 s", "change_text": "−0.02 s", "z": 1.2248, "pos": -1.2248, "band_value": null, "band_text": null, "band_pos": null, "direction": null, "direction_text": null, "gap_text": null, "dots": [{"value": 0.1205, "text": "0.12 s", "won": false, "game_id": 379}, {"value": 0.1087, "text": "0.11 s", "won": true, "game_id": 380}, {"value": 0.1336, "text": "0.13 s", "won": true, "game_id": 378}, {"value": 0.1076, "text": "0.11 s", "won": false, "game_id": 377}, {"value": 0.1087, "text": "0.11 s", "won": false, "game_id": 376}, {"value": 0.1184, "text": "0.12 s", "won": true, "game_id": 374}, {"value": 0.119, "text": "0.12 s", "won": true, "game_id": 373}, {"value": 0.1162, "text": "0.12 s", "won": false, "game_id": 372}], "short": "Powerslide length", "ssl_text": null, "ssl_word": null, "change_side": null, "rank_gap": null}, {"key": "movement.percent_supersonic_speed", "label": "Percent at supersonic speed", "unit": "%", "tonight": 14, "usual": 12, "sd": 2.363, "lo": 9.1351, "hi": 13.9085, "change": 2, "tonight_text": "14%", "usual_text": "12%", "change_text": "+2", "z": 0.9659, "pos": 0.9764, "band_value": null, "band_text": null, "band_pos": null, "direction": null, "direction_text": null, "gap_text": null, "dots": [{"value": 16.7432, "text": "17%", "won": false, "game_id": 379}, {"value": 11.1134, "text": "11%", "won": true, "game_id": 380}, {"value": 9.2629, "text": "9%", "won": true, "game_id": 378}, {"value": 14.0145, "text": "14%", "won": false, "game_id": 377}, {"value": 14.093, "text": "14%", "won": false, "game_id": 376}, {"value": 13.0021, "text": "13%", "won": true, "game_id": 374}, {"value": 16.8242, "text": "17%", "won": true, "game_id": 373}, {"value": 14.9054, "text": "15%", "won": false, "game_id": 372}], "short": "Supersonic", "ssl_text": null, "ssl_word": null, "change_side": null, "rank_gap": null}, {"key": "boost.amount_overfill", "label": "Boost lost to overfill", "unit": "", "tonight": 242, "usual": 161, "sd": 88.6012, "lo": 72.1718, "hi": 249.0996, "change": 81, "tonight_text": "242", "usual_text": "161", "change_text": "+81", "z": 0.9213, "pos": 0.9147, "band_value": null, "band_text": null, "band_pos": null, "direction": null, "direction_text": null, "gap_text": null, "dots": [{"value": 338.8932, "text": "339", "won": false, "game_id": 379}, {"value": 211.6434, "text": "212", "won": true, "game_id": 380}, {"value": 129.1939, "text": "129", "won": true, "game_id": 378}, {"value": 207.0166, "text": "207", "won": false, "game_id": 377}, {"value": 244.3437, "text": "244", "won": false, "game_id": 376}, {"value": 274.9378, "text": "275", "won": true, "game_id": 374}, {"value": 446.9526, "text": "447", "won": true, "game_id": 373}, {"value": 82.5973, "text": "83", "won": false, "game_id": 372}], "short": "Overfill", "ssl_text": null, "ssl_word": null, "change_side": null, "rank_gap": null}, {"key": "movement.avg_speed", "label": "Average speed", "unit": "km/h", "tonight": 54, "usual": 51, "sd": 2.3512, "lo": 49.026, "hi": 53.6493, "change": 3, "tonight_text": "54 km/h", "usual_text": "51 km/h", "change_text": "+3 km/h", "z": 0.9213, "pos": 0.9147, "band_value": null, "band_text": null, "band_pos": null, "direction": null, "direction_text": null, "gap_text": null, "dots": [{"value": 55.0201, "text": "55 km/h", "won": false, "game_id": 379}, {"value": 52.2456, "text": "52 km/h", "won": true, "game_id": 380}, {"value": 50.1281, "text": "50 km/h", "won": true, "game_id": 378}, {"value": 54.7035, "text": "55 km/h", "won": false, "game_id": 377}, {"value": 52.9725, "text": "53 km/h", "won": false, "game_id": 376}, {"value": 55.3223, "text": "55 km/h", "won": true, "game_id": 374}, {"value": 54.2428, "text": "54 km/h", "won": true, "game_id": 373}, {"value": 53.8819, "text": "54 km/h", "won": false, "game_id": 372}], "short": "Average speed", "ssl_text": null, "ssl_word": null, "change_side": null, "rank_gap": null}, {"key": "movement.time_high_air", "label": "Time high in the air", "unit": "s", "tonight": 18, "usual": 13, "sd": 5.2848, "lo": 7.8934, "hi": 18.5079, "change": 5, "tonight_text": "18 s", "usual_text": "13 s", "change_text": "+5 s", "z": 0.9046, "pos": 0.9027, "band_value": null, "band_text": null, "band_pos": null, "direction": null, "direction_text": null, "gap_text": null, "dots": [{"value": 21.8396, "text": "22 s", "won": false, "game_id": 379}, {"value": 21.687, "text": "22 s", "won": true, "game_id": 380}, {"value": 23.0811, "text": "23 s", "won": true, "game_id": 378}, {"value": 8.6404, "text": "9 s", "won": false, "game_id": 377}, {"value": 18.5722, "text": "19 s", "won": false, "game_id": 376}, {"value": 18.8722, "text": "19 s", "won": true, "game_id": 374}, {"value": 16.6468, "text": "17 s", "won": true, "game_id": 373}, {"value": 13.9143, "text": "14 s", "won": false, "game_id": 372}], "short": "High in the air", "ssl_text": null, "ssl_word": null, "change_side": null, "rank_gap": null}, {"key": "boost.amount_stolen", "label": "Boost stolen", "unit": "", "tonight": 570, "usual": 445, "sd": 153.9315, "lo": 290.6157, "hi": 597.5087, "change": 125, "tonight_text": "570", "usual_text": "445", "change_text": "+125", "z": 0.8184, "pos": 0.8148, "band_value": null, "band_text": null, "band_pos": null, "direction": null, "direction_text": null, "gap_text": null, "dots": [{"value": 560.21, "text": "560", "won": false, "game_id": 379}, {"value": 464.7866, "text": "465", "won": true, "game_id": 380}, {"value": 435.6799, "text": "436", "won": true, "game_id": 378}, {"value": 685.9528, "text": "686", "won": false, "game_id": 377}, {"value": 678.2515, "text": "678", "won": false, "game_id": 376}, {"value": 671.361, "text": "671", "won": true, "game_id": 374}, {"value": 436.7013, "text": "437", "won": true, "game_id": 373}, {"value": 630.9115, "text": "631", "won": false, "game_id": 372}], "short": "Boost stolen", "ssl_text": null, "ssl_word": null, "change_side": null, "rank_gap": null}, {"key": "boost.percent_zero_boost", "label": "Percent at zero boost", "unit": "%", "tonight": 16, "usual": 20, "sd": 4.0982, "lo": 15.6326, "hi": 23.7912, "change": -4, "tonight_text": "16%", "usual_text": "20%", "change_text": "−4", "z": 0.7918, "pos": -0.7855, "band_value": null, "band_text": null, "band_pos": null, "direction": null, "direction_text": null, "gap_text": null, "dots": [{"value": 15.4123, "text": "15%", "won": false, "game_id": 379}, {"value": 14.1809, "text": "14%", "won": true, "game_id": 380}, {"value": 18.9877, "text": "19%", "won": true, "game_id": 378}, {"value": 18.3126, "text": "18%", "won": false, "game_id": 377}, {"value": 13.7825, "text": "14%", "won": false, "game_id": 376}, {"value": 20.9354, "text": "21%", "won": true, "game_id": 374}, {"value": 13.1563, "text": "13%", "won": true, "game_id": 373}, {"value": 17.5512, "text": "18%", "won": false, "game_id": 372}], "short": "Zero boost", "ssl_text": null, "ssl_word": null, "change_side": null, "rank_gap": null}, {"key": "boost.count_stolen_big", "label": "Big pads stolen", "unit": "", "tonight": 3.4823, "usual": 2.5864, "sd": 1.3194, "lo": 1.2409, "hi": 3.8764, "change": 0.9267, "tonight_text": "3.5", "usual_text": "2.6", "change_text": "+0.9", "z": 0.713, "pos": 0.7103, "band_value": null, "band_text": null, "band_pos": null, "direction": null, "direction_text": null, "gap_text": null, "dots": [{"value": 4.018, "text": "4.0", "won": false, "game_id": 379}, {"value": 2.9716, "text": "3.0", "won": true, "game_id": 380}, {"value": 2.9716, "text": "3.0", "won": true, "game_id": 378}, {"value": 4.018, "text": "4.0", "won": false, "game_id": 377}, {"value": 4.018, "text": "4.0", "won": false, "game_id": 376}, {"value": 5.0255, "text": "5.0", "won": true, "game_id": 374}, {"value": 2.0205, "text": "2.0", "won": true, "game_id": 373}, {"value": 2.9716, "text": "3.0", "won": false, "game_id": 372}], "short": "Big pads stolen", "ssl_text": null, "ssl_word": null, "change_side": null, "rank_gap": null}], "band": null, "axis": 2.25, "bands": []}}}, "expect": {"#s-usual .sv-legend": "8 games of 2v2 against your usual: your mean over the 20 games before.", "#s-usual-table .lg-hrow": "Stat This session Usual Change", "#s-usual-table .lg-brow[data-key=\"movement.avg_powerslide_duration\"]": "Powerslide length 0.12 s 0.14 s −0.02 s", "#s-usual-sort": null, "#s-usual-foot": null, "#s-usual-left": null}, "count": {"#s-usual-table .lg-brow": 8, "#s-usual-table [role=\"columnheader\"]": 4}},
+  "usual-no-replay": {"set": {"sessions": "@runs", "session": "@ready_usual"}, "merge": {"session": {"usual": {"ok": true, "mode": "2v2", "n": 20, "need": 10, "games": 8, "won": 4, "lost": 4, "new": [], "words": {"usual_title": "This session and your usual", "usual_legend": "Usual: your mean per game in your last {n} {mode} games before this session. This session: {games} {mode} {games_word} with replays, {won} won, {lost} lost.", "usual_thin": "Your usual needs {need} {mode} games before this session. You have {n}.", "usual_tonight": "This session", "usual_usual": "Usual", "usual_change": "Change", "new_highest": "New highest", "usual_game": "game", "usual_games": "games", "usual_against": "Against {band}", "usual_key_bar_b": "This session’s mean", "usual_key_bar": ", from your usual (0) to the bar’s end", "usual_key_band_b": "{band} {mode}", "usual_key_band": ", the band above your {own}: the median player in {n} public ranked {mode} replays", "usual_key_band_dates": ", replays of {from} to {to}", "usual_key_zero_b": "0", "usual_key_zero": " = your usual", "usual_key_range_b": "Your usual range", "usual_key_range": ", −1 to +1: two thirds of your usual games fall in it", "usual_key_unit_b": "1 on the scale", "usual_key_unit": " = one standard deviation of your usual games of that stat", "usual_axis": "lower than your usual  ←  0  →  higher than your usual", "usual_axis_zero": "0 usual", "usual_toward": "toward", "usual_past": "past", "usual_away": "away", "usual_at": "at the band", "usual_under": "{gap} under", "usual_over": "{gap} over", "usual_no_band": "no number", "usual_foot": "toward: between 0 and the band. past: beyond the band. away: the other side of 0. at the band: within 0.1 of your usual.", "usual_foot_none": "No {band} number: {stats}.", "usual_hover": "{stat}, each game of this session: {values}", "usual_left_one": "{n} {mode} game is not in this card.", "usual_left_many": "{n} {mode} games are not in this card.", "usual_no_replay_one": "{n} match with no replay stats is not in this card.", "usual_no_replay_many": "{n} matches with no replay stats are not in this card."}, "state": "ready", "rows": [{"key": "movement.avg_powerslide_duration", "label": "Average powerslide duration", "unit": "s", "tonight": 0.1207, "usual": 0.1417, "sd": 0.0137, "lo": 0.1211, "hi": 0.1499, "change": -0.0213, "tonight_text": "0.12 s", "usual_text": "0.14 s", "change_text": "−0.02 s", "z": 1.2248, "pos": -1.2248, "band_value": 0.1117, "band_text": "0.11 s", "band_pos": -1.5975, "direction": "toward", "direction_text": "toward", "gap_text": "0.01 s over", "dots": [{"value": 0.1205, "text": "0.12 s", "won": false, "game_id": 379}, {"value": 0.1087, "text": "0.11 s", "won": true, "game_id": 380}, {"value": 0.1336, "text": "0.13 s", "won": true, "game_id": 378}, {"value": 0.1076, "text": "0.11 s", "won": false, "game_id": 377}, {"value": 0.1087, "text": "0.11 s", "won": false, "game_id": 376}, {"value": 0.1184, "text": "0.12 s", "won": true, "game_id": 374}, {"value": 0.119, "text": "0.12 s", "won": true, "game_id": 373}, {"value": 0.1162, "text": "0.12 s", "won": false, "game_id": 372}], "short": "Powerslide length", "ssl_text": "0.11 s", "ssl_word": "Lower", "change_side": "toward", "rank_gap": 2.0013}, {"key": "movement.percent_supersonic_speed", "label": "Percent at supersonic speed", "unit": "%", "tonight": 14, "usual": 12, "sd": 2.363, "lo": 9.1351, "hi": 13.9085, "change": 2, "tonight_text": "14%", "usual_text": "12%", "change_text": "+2", "z": 0.9659, "pos": 0.9764, "band_value": 16.9066, "band_text": "17%", "band_pos": 2.1589, "direction": "toward", "direction_text": "toward", "gap_text": "3 under", "dots": [{"value": 16.7432, "text": "17%", "won": false, "game_id": 379}, {"value": 11.1134, "text": "11%", "won": true, "game_id": 380}, {"value": 9.2629, "text": "9%", "won": true, "game_id": 378}, {"value": 14.0145, "text": "14%", "won": false, "game_id": 377}, {"value": 14.093, "text": "14%", "won": false, "game_id": 376}, {"value": 13.0021, "text": "13%", "won": true, "game_id": 374}, {"value": 16.8242, "text": "17%", "won": true, "game_id": 373}, {"value": 14.9054, "text": "15%", "won": false, "game_id": 372}], "short": "Supersonic", "ssl_text": "19%", "ssl_word": "Higher", "change_side": "toward", "rank_gap": 1.8063}, {"key": "boost.amount_overfill", "label": "Boost lost to overfill", "unit": "", "tonight": 242, "usual": 161, "sd": 88.6012, "lo": 72.1718, "hi": 249.0996, "change": 81, "tonight_text": "242", "usual_text": "161", "change_text": "+81", "z": 0.9213, "pos": 0.9147, "band_value": 346.3955, "band_text": "346", "band_pos": 2.106, "direction": "toward", "direction_text": "toward", "gap_text": "105 under", "dots": [{"value": 338.8932, "text": "339", "won": false, "game_id": 379}, {"value": 211.6434, "text": "212", "won": true, "game_id": 380}, {"value": 129.1939, "text": "129", "won": true, "game_id": 378}, {"value": 207.0166, "text": "207", "won": false, "game_id": 377}, {"value": 244.3437, "text": "244", "won": false, "game_id": 376}, {"value": 274.9378, "text": "275", "won": true, "game_id": 374}, {"value": 446.9526, "text": "447", "won": true, "game_id": 373}, {"value": 82.5973, "text": "83", "won": false, "game_id": 372}], "short": "Overfill", "ssl_text": "360", "ssl_word": "Higher", "change_side": "away", "rank_gap": 1.6043}, {"key": "movement.avg_speed", "label": "Average speed", "unit": "km/h", "tonight": 54, "usual": 51, "sd": 2.3512, "lo": 49.026, "hi": 53.6493, "change": 3, "tonight_text": "54 km/h", "usual_text": "51 km/h", "change_text": "+3 km/h", "z": 0.9213, "pos": 0.9147, "band_value": 56.1973, "band_text": "56 km/h", "band_pos": 1.9386, "direction": "toward", "direction_text": "toward", "gap_text": "2 km/h under", "dots": [{"value": 55.0201, "text": "55 km/h", "won": false, "game_id": 379}, {"value": 52.2456, "text": "52 km/h", "won": true, "game_id": 380}, {"value": 50.1281, "text": "50 km/h", "won": true, "game_id": 378}, {"value": 54.7035, "text": "55 km/h", "won": false, "game_id": 377}, {"value": 52.9725, "text": "53 km/h", "won": false, "game_id": 376}, {"value": 55.3223, "text": "55 km/h", "won": true, "game_id": 374}, {"value": 54.2428, "text": "54 km/h", "won": true, "game_id": 373}, {"value": 53.8819, "text": "54 km/h", "won": false, "game_id": 372}], "short": "Average speed", "ssl_text": "58 km/h", "ssl_word": "Higher", "change_side": "toward", "rank_gap": 1.4031}, {"key": "movement.time_high_air", "label": "Time high in the air", "unit": "s", "tonight": 18, "usual": 13, "sd": 5.2848, "lo": 7.8934, "hi": 18.5079, "change": 5, "tonight_text": "18 s", "usual_text": "13 s", "change_text": "+5 s", "z": 0.9046, "pos": 0.9027, "band_value": 19.8441, "band_text": "20 s", "band_pos": 1.2129, "direction": "toward", "direction_text": "toward", "gap_text": "2 s under", "dots": [{"value": 21.8396, "text": "22 s", "won": false, "game_id": 379}, {"value": 21.687, "text": "22 s", "won": true, "game_id": 380}, {"value": 23.0811, "text": "23 s", "won": true, "game_id": 378}, {"value": 8.6404, "text": "9 s", "won": false, "game_id": 377}, {"value": 18.5722, "text": "19 s", "won": false, "game_id": 376}, {"value": 18.8722, "text": "19 s", "won": true, "game_id": 374}, {"value": 16.6468, "text": "17 s", "won": true, "game_id": 373}, {"value": 13.9143, "text": "14 s", "won": false, "game_id": 372}], "short": "High in the air", "ssl_text": "22 s", "ssl_word": "Higher", "change_side": "same", "rank_gap": 1.1961}, {"key": "boost.amount_stolen", "label": "Boost stolen", "unit": "", "tonight": 570, "usual": 445, "sd": 153.9315, "lo": 290.6157, "hi": 597.5087, "change": 125, "tonight_text": "570", "usual_text": "445", "change_text": "+125", "z": 0.8184, "pos": 0.8148, "band_value": 525.7374, "band_text": "526", "band_pos": 0.5272, "direction": "past", "direction_text": "past", "gap_text": "45 over", "dots": [{"value": 560.21, "text": "560", "won": false, "game_id": 379}, {"value": 464.7866, "text": "465", "won": true, "game_id": 380}, {"value": 435.6799, "text": "436", "won": true, "game_id": 378}, {"value": 685.9528, "text": "686", "won": false, "game_id": 377}, {"value": 678.2515, "text": "678", "won": false, "game_id": 376}, {"value": 671.361, "text": "671", "won": true, "game_id": 374}, {"value": 436.7013, "text": "437", "won": true, "game_id": 373}, {"value": 630.9115, "text": "631", "won": false, "game_id": 372}], "short": "Boost stolen", "ssl_text": "553", "ssl_word": "Higher", "change_side": "toward", "rank_gap": 0.9951}, {"key": "boost.percent_zero_boost", "label": "Percent at zero boost", "unit": "%", "tonight": 16, "usual": 20, "sd": 4.0982, "lo": 15.6326, "hi": 23.7912, "change": -4, "tonight_text": "16%", "usual_text": "20%", "change_text": "−4", "z": 0.7918, "pos": -0.7855, "band_value": 12.682, "band_text": "13%", "band_pos": -1.7322, "direction": "toward", "direction_text": "toward", "gap_text": "4 over", "dots": [{"value": 15.4123, "text": "15%", "won": false, "game_id": 379}, {"value": 14.1809, "text": "14%", "won": true, "game_id": 380}, {"value": 18.9877, "text": "19%", "won": true, "game_id": 378}, {"value": 18.3126, "text": "18%", "won": false, "game_id": 377}, {"value": 13.7825, "text": "14%", "won": false, "game_id": 376}, {"value": 20.9354, "text": "21%", "won": true, "game_id": 374}, {"value": 13.1563, "text": "13%", "won": true, "game_id": 373}, {"value": 17.5512, "text": "18%", "won": false, "game_id": 372}], "short": "Zero boost", "ssl_text": "10%", "ssl_word": "Lower", "change_side": "toward", "rank_gap": 0.7953}, {"key": "boost.count_stolen_big", "label": "Big pads stolen", "unit": "", "tonight": 3.4823, "usual": 2.5864, "sd": 1.3194, "lo": 1.2409, "hi": 3.8764, "change": 0.9267, "tonight_text": "3.5", "usual_text": "2.6", "change_text": "+0.9", "z": 0.713, "pos": 0.7103, "band_value": 3.991, "band_text": "4.0", "band_pos": 1.0876, "direction": "toward", "direction_text": "toward", "gap_text": "0.5 under", "dots": [{"value": 4.018, "text": "4.0", "won": false, "game_id": 379}, {"value": 2.9716, "text": "3.0", "won": true, "game_id": 380}, {"value": 2.9716, "text": "3.0", "won": true, "game_id": 378}, {"value": 4.018, "text": "4.0", "won": false, "game_id": 377}, {"value": 4.018, "text": "4.0", "won": false, "game_id": 376}, {"value": 5.0255, "text": "5.0", "won": true, "game_id": 374}, {"value": 2.0205, "text": "2.0", "won": true, "game_id": 373}, {"value": 2.9716, "text": "3.0", "won": false, "game_id": 372}], "short": "Big pads stolen", "ssl_text": "4.5", "ssl_word": "Higher", "change_side": "toward", "rank_gap": 0.5958}], "band": {"key": "grand-champion", "label": "Grand Champ", "own_label": "Champion III", "mode": "2v2", "n_replays": 200, "from": "2025-06-01", "to": "2026-04-26"}, "axis": 2.75, "left_out": [{"mode": "3v3", "games": 1}], "no_replay": 2, "bands": [{"key": "bronze", "label": "Bronze", "replays": 120, "numbers": true}, {"key": "silver", "label": "Silver", "replays": 150, "numbers": true}, {"key": "gold", "label": "Gold", "replays": 180, "numbers": true}, {"key": "platinum", "label": "Platinum", "replays": 200, "numbers": true}, {"key": "diamond", "label": "Diamond", "replays": 220, "numbers": true}, {"key": "champion", "label": "Champion", "replays": 240, "numbers": true}, {"key": "grand-champion", "label": "Grand Champ", "replays": 200, "numbers": true}, {"key": "ssl", "label": "SSL", "replays": 100, "numbers": true}]}}}, "expect": {"#s-usual-left": "1 3v3 game is not in this card. 2 matches with no replay stats are not in this card."}},
+  "usual-filling": {"set": {"sessions": "@runs", "session": "@ready_usual_filling"}, "expect": {"#s-usual .sv-h": "This session and your usual", "#s-usual-fill": "Stats for 5 of 8 2v2 games so far", "#s-progress": null}, "attr": {"#s-usual-fill": {"role": "status"}}, "count": {"#s-usual-table .lg-brow": 8}, "steps": [{"fx": {"set": {"session": "@ready_usual"}}, "wait": 2400, "shot": true, "then": {"expect": {"#s-usual-fill": null, "#s-usual .sv-h": "This session and your usual"}}}]},
+  "usual-filling-none": {"set": {"sessions": "@runs", "session": "@ready_usual"}, "merge": {"session": {"usual": {"ok": true, "state": "filling", "mode": "2v2", "n": 0, "games": 0, "won": 0, "lost": 0, "rows": [], "new": [], "words": {"usual_title": "This session and your usual", "usual_legend": "Usual: your mean per game in your last {n} {mode} games before this session. This session: {games} {mode} {games_word} with replays, {won} won, {lost} lost.", "usual_thin": "Your usual needs {need} {mode} games before this session. You have {n}.", "usual_tonight": "This session", "usual_usual": "Usual", "usual_change": "Change", "new_highest": "New highest", "usual_game": "game", "usual_games": "games", "usual_against": "Against {band}", "usual_key_bar_b": "This session’s mean", "usual_key_bar": ", from your usual (0) to the bar’s end", "usual_key_band_b": "{band} {mode}", "usual_key_band": ", the band above your {own}: the median player in {n} public ranked {mode} replays", "usual_key_band_dates": ", replays of {from} to {to}", "usual_key_zero_b": "0", "usual_key_zero": " = your usual", "usual_key_range_b": "Your usual range", "usual_key_range": ", −1 to +1: two thirds of your usual games fall in it", "usual_key_unit_b": "1 on the scale", "usual_key_unit": " = one standard deviation of your usual games of that stat", "usual_axis": "lower than your usual  ←  0  →  higher than your usual", "usual_axis_zero": "0 usual", "usual_toward": "toward", "usual_past": "past", "usual_away": "away", "usual_at": "at the band", "usual_under": "{gap} under", "usual_over": "{gap} over", "usual_no_band": "no number", "usual_foot": "toward: between 0 and the band. past: beyond the band. away: the other side of 0. at the band: within 0.1 of your usual.", "usual_foot_none": "No {band} number: {stats}.", "usual_hover": "{stat}, each game of this session: {values}", "usual_left_one": "{n} {mode} game is not in this card.", "usual_left_many": "{n} {mode} games are not in this card.", "usual_no_replay_one": "{n} match with no replay stats is not in this card.", "usual_no_replay_many": "{n} matches with no replay stats are not in this card."}, "fill": {"n": 0, "m": 8, "filling": true}}}}, "expect": {"#s-usual .sv-h": "This session and your usual", "#s-usual-fill": "Stats for 0 of 8 2v2 games so far", "#s-usual-thin": null, "#s-usual-foot": null, "#s-progress": null}, "attr": {"#s-usual-fill": {"role": "status"}}, "count": {"#s-usual-table .lg-brow": 0}, "steps": [{"fx": {"set": {"session": "@ready_usual_filling"}}, "wait": 2400, "shot": "five", "then": {"expect": {"#s-usual-fill": "Stats for 5 of 8 2v2 games so far"}, "count": {"#s-usual-table .lg-brow": 8}}}, {"fx": {"set": {"session": "@ready_usual"}}, "wait": 2400, "shot": true, "then": {"expect": {"#s-usual-fill": null, "#s-usual .sv-h": "This session and your usual"}}}]},
+  "close-to-ready": {"set": {"sessions": "@runs", "session": "@ready"}, "merge": {"session": {"state": "playing", "progress": null}, "status": {"state": "watching", "label": "Watching", "rl_connected": true, "rl_closed_at": null}}, "expect": {"#s-progress": "Playing now All stats come when you close Rocket League."}, "count": {"#s-progress .sx-bar": 0}, "steps": [{"fx": {"merge": {"session": {"state": "closing", "progress": {"text": "Downloading your replays", "done": null, "total": null}}, "status": {"rl_connected": false, "rl_closed_at": "2026-11-23T15:07:42+00:00"}}}, "wait": 5600, "leaves": true, "shot": "closing", "then": {"expect": {"#s-progress": "Rocket League closed Downloading your replays"}, "attr": {"#s-progress": {"data-state": "indeterminate"}}}}, {"fx": {"merge": {"session": {"state": "analysing", "progress": {"text": "Reading replays: 3 of 9", "done": 3, "total": 9}}}}, "wait": 2400, "shot": "building", "then": {"expect": {"#s-progress": "Rocket League closed Reading replays: 3 of 9"}, "attr": {"#s-progress [role=progressbar]": {"aria-valuenow": "3", "aria-valuemax": "9"}}}}, {"fx": {"merge": {"session": {"state": "analysing", "progress": {"text": "Reading replays: 8 of 9", "done": 8, "total": 9}}}}, "wait": 2400, "then": {"expect": {"#s-progress": "Rocket League closed Reading replays: 8 of 9"}}}, {"fx": {"set": {"session": "@ready"}}, "wait": 2400, "shot": "ready", "then": {"expect": {"#s-progress": null, "#s-title": "4W 2L"}}}]},
+  "session-steps": {"set": {"sessions": {"ok": true, "sessions": [{"id": 12, "state": "ready"}, {"id": 11, "state": "empty"}, {"id": 9, "state": "ready"}, {"id": 7, "state": "ready"}]}, "session": "@ready"}, "open": "session:9", "expect": {"#s-steps": "Previous session Next session", "#s-title": "4W 2L"}, "attr": {"#s-prev": {"data-session": "7"}, "#s-next": {"data-session": "12"}}, "steps": [{"click": "#s-prev", "then": {"calls": {"session": [[7]], "sessions": [[]]}}}, {"click": "#s-next", "then": {"calls": {"session": [[12]], "sessions": [[]]}}}]},
+  "session-steps-newest": {"set": {"sessions": {"ok": true, "sessions": [{"id": 9, "state": "ready"}, {"id": 7, "state": "ready"}]}, "session": "@ready"}, "expect": {"#s-steps": "Previous session", "#s-next": null}, "attr": {"#s-prev": {"data-session": "7"}}},
+  "stats-mean-of-k": {"_comment": "U3: Stats per game table with decimal rule (54 km/h, 0.7, 20) and thousands grouping (2,640).", "set": {"sessions": "@runs", "session": "@ready"}, "merge": {"session": {"games": {"ok": true, "mode": "3v3", "n": 20, "need": 10, "games": [{"game_id": 201, "won": true, "own": 3, "opp": 1, "result": "Win"}, {"game_id": 202, "won": false, "own": 1, "opp": 3, "result": "Loss"}, {"game_id": 203, "won": true, "own": 5, "opp": 2, "result": "Win"}], "rows": [{"key": "movement.avg_speed", "label": "Average speed", "short": "Average speed", "unit": "km/h", "mean": 54, "mean_text": "54 km/h", "usual": 52, "usual_text": "52 km/h", "cells": [{"game_id": 201, "won": true, "value": 55, "text": "55 km/h", "side": "toward"}, {"game_id": 202, "won": false, "value": 52, "text": "52 km/h", "side": "same"}, {"game_id": 203, "won": true, "value": 55, "text": "55 km/h", "side": "toward"}]}, {"key": "demo.inflicted", "label": "Demolitions", "short": "Demolitions", "unit": "", "mean": 0.7, "mean_text": "0.7", "usual": 1.0, "usual_text": "1", "cells": [{"game_id": 201, "won": true, "value": 1, "text": "1", "side": "same"}, {"game_id": 202, "won": false, "value": 0, "text": "0", "side": "away"}, {"game_id": 203, "won": true, "value": 1, "text": "1", "side": "same"}]}, {"key": "boost.amount_stolen", "label": "Boost stolen", "short": "Boost stolen", "unit": "", "mean": 20, "mean_text": "20", "usual": 18, "usual_text": "18", "cells": [{"game_id": 201, "won": true, "value": 25, "text": "25", "side": "toward"}, {"game_id": 202, "won": false, "value": 15, "text": "15", "side": "away"}, {"game_id": 203, "won": true, "value": 20, "text": "20", "side": "toward"}]}, {"key": "boost.amount_collected", "label": "Boost collected", "short": "Boost collected", "unit": "", "mean": 2640, "mean_text": "2,640", "usual": 2341, "usual_text": "2,341", "cells": [{"game_id": 201, "won": true, "value": 2700, "text": "2,700", "side": "toward"}, {"game_id": 202, "won": false, "value": 2520, "text": "2,520", "side": "toward"}, {"game_id": 203, "won": true, "value": 2700, "text": "2,700", "side": "toward"}]}]}}}, "expect": {"#s-stats .sx-h": "Stats per game", "#s-per-game .pgt-brow[data-key=\"movement.avg_speed\"] .pgt-mean": "54 km/h", "#s-per-game .pgt-brow[data-key=\"demo.inflicted\"] .pgt-mean": "0.7", "#s-per-game .pgt-brow[data-key=\"boost.amount_stolen\"] .pgt-mean": "20", "#s-per-game .pgt-brow[data-key=\"boost.amount_collected\"] .pgt-mean": "2,640"}, "attr": {"#s-stats": {"data-state": null}}, "count": {"#s-per-game .pgt-brow": 4, "#s-per-game .pgt-th-game": 3}},
+  "stats-filling": {"_comment": "3 of the run's 4 games hold stat rows and the run ended under 10 minutes ago: the card waits.", "set": {"sessions": "@runs", "session": "@ready"}, "merge": {"session": {"stats": {"games": 3, "fill": {"n": 3, "m": 4, "filling": true}}, "games": {"ok": true, "mode": "3v3", "n": 20, "need": 10, "games": [{"game_id": 201, "won": true, "own": 3, "opp": 2, "result": "Win"}, {"game_id": 202, "won": false, "own": 1, "opp": 4, "result": "Loss"}, {"game_id": 203, "won": true, "own": 3, "opp": 2, "result": "Win"}], "rows": [{"key": "movement.percent_high_air", "label": "Percent high in the air", "short": "High in the air", "unit": "%", "mean": 1, "mean_text": "4%", "usual": 1, "usual_text": "4%", "cells": [{"game_id": 201, "won": true, "value": 1, "text": "3%", "side": "toward"}, {"game_id": 202, "won": false, "value": 1, "text": "4%", "side": "away"}, {"game_id": 203, "won": true, "value": 1, "text": "3%", "side": "toward"}]}, {"key": "movement.percent_supersonic_speed", "label": "Percent at supersonic speed", "short": "Supersonic", "unit": "%", "mean": 1, "mean_text": "15%", "usual": 1, "usual_text": "13%", "cells": [{"game_id": 201, "won": true, "value": 1, "text": "17%", "side": "toward"}, {"game_id": 202, "won": false, "value": 1, "text": "13%", "side": "toward"}, {"game_id": 203, "won": true, "value": 1, "text": "17%", "side": "toward"}]}, {"key": "movement.count_powerslide", "label": "Powerslides", "short": "Powerslides", "unit": "", "mean": 1, "mean_text": "42", "usual": 1, "usual_text": "37", "cells": [{"game_id": 201, "won": true, "value": 1, "text": "47", "side": "away"}, {"game_id": 202, "won": false, "value": 1, "text": "37", "side": "away"}, {"game_id": 203, "won": true, "value": 1, "text": "47", "side": "away"}]}, {"key": "boost.count_stolen_small", "label": "Small pads stolen", "short": "Small pads stolen", "unit": "", "mean": 1, "mean_text": "8", "usual": 1, "usual_text": "5", "cells": [{"game_id": 201, "won": true, "value": 1, "text": "11", "side": "away"}, {"game_id": 202, "won": false, "value": 1, "text": "5", "side": "away"}, {"game_id": 203, "won": true, "value": 1, "text": "11", "side": "away"}]}, {"key": "movement.percent_low_air", "label": "Percent low in the air", "short": "Low in the air", "unit": "%", "mean": 1, "mean_text": "38%", "usual": 1, "usual_text": "37%", "cells": [{"game_id": 201, "won": true, "value": 1, "text": "39%", "side": "toward"}, {"game_id": 202, "won": false, "value": 1, "text": "37%", "side": "toward"}, {"game_id": 203, "won": true, "value": 1, "text": "39%", "side": "toward"}]}, {"key": "boost.amount_stolen", "label": "Boost stolen", "short": "Boost stolen", "unit": "", "mean": 1, "mean_text": "295", "usual": 1, "usual_text": "250", "cells": [{"game_id": 201, "won": true, "value": 1, "text": "340", "side": "away"}, {"game_id": 202, "won": false, "value": 1, "text": "250", "side": "away"}, {"game_id": 203, "won": true, "value": 1, "text": "340", "side": "away"}]}, {"key": "positioning.avg_distance_to_mates", "label": "Average distance to team-mates", "short": "Distance to mates", "unit": "m", "mean": 1, "mean_text": "29.5 m", "usual": 1, "usual_text": "29.9 m", "cells": [{"game_id": 201, "won": true, "value": 1, "text": "29.1 m", "side": "toward"}, {"game_id": 202, "won": false, "value": 1, "text": "29.9 m", "side": "toward"}, {"game_id": 203, "won": true, "value": 1, "text": "29.1 m", "side": "toward"}]}, {"key": "movement.avg_powerslide_duration", "label": "Average powerslide duration", "short": "Powerslide length", "unit": "s", "mean": 1, "mean_text": "0.14 s", "usual": 1, "usual_text": "0.15 s", "cells": [{"game_id": 201, "won": true, "value": 1, "text": "0.13 s", "side": "away"}, {"game_id": 202, "won": false, "value": 1, "text": "0.15 s", "side": "away"}, {"game_id": 203, "won": true, "value": 1, "text": "0.13 s", "side": "away"}]}, {"key": "positioning.percent_neutral_third", "label": "Percent in the neutral third", "short": "Neutral third", "unit": "%", "mean": 1, "mean_text": "31%", "usual": 1, "usual_text": "30%", "cells": [{"game_id": 201, "won": true, "value": 1, "text": "32%", "side": "same"}, {"game_id": 202, "won": false, "value": 1, "text": "30%", "side": "away"}, {"game_id": 203, "won": true, "value": 1, "text": "32%", "side": "same"}]}, {"key": "boost.percent_boost_0_25", "label": "Percent with 0 to 25 boost", "short": "0 to 25 boost", "unit": "%", "mean": 1, "mean_text": "47%", "usual": 1, "usual_text": "50%", "cells": [{"game_id": 201, "won": true, "value": 1, "text": "44%", "side": "toward"}, {"game_id": 202, "won": false, "value": 1, "text": "50%", "side": "toward"}, {"game_id": 203, "won": true, "value": 1, "text": "44%", "side": "toward"}]}, {"key": "boost.percent_boost_50_75", "label": "Percent with 50 to 75 boost", "short": "50 to 75 boost", "unit": "%", "mean": 1, "mean_text": "18%", "usual": 1, "usual_text": "17%", "cells": [{"game_id": 201, "won": true, "value": 1, "text": "19%", "side": "away"}, {"game_id": 202, "won": false, "value": 1, "text": "17%", "side": "away"}, {"game_id": 203, "won": true, "value": 1, "text": "19%", "side": "away"}]}, {"key": "positioning.avg_distance_to_ball", "label": "Average distance to ball", "short": "Distance to ball", "unit": "m", "mean": 1, "mean_text": "28.2 m", "usual": 1, "usual_text": "28.6 m", "cells": [{"game_id": 201, "won": true, "value": 1, "text": "27.8 m", "side": "same"}, {"game_id": 202, "won": false, "value": 1, "text": "28.6 m", "side": "away"}, {"game_id": 203, "won": true, "value": 1, "text": "27.8 m", "side": "same"}]}, {"key": "positioning.avg_distance_to_ball_no_possession", "label": "Distance, their ball", "short": "Distance, their ball", "unit": "m", "mean": 1, "mean_text": "30.6 m", "usual": 1, "usual_text": "31.0 m", "cells": [{"game_id": 201, "won": true, "value": 1, "text": "30.2 m", "side": "toward"}, {"game_id": 202, "won": false, "value": 1, "text": "31.0 m", "side": "same"}, {"game_id": 203, "won": true, "value": 1, "text": "30.2 m", "side": "toward"}]}]}}}, "expect": {"#s-stats-cap": "Stats for 3 of 4 games so far", "#s-replays": "Replays read for 5 of 6 matches"}, "attr": {"#s-stats": {"data-state": "filling"}, "#s-stats-cap": {"role": "status"}}, "steps": [{"fx": {"merge": {"session": {"stats": {"games": 4, "fill": null}, "games": {"ok": true, "mode": "3v3", "n": 20, "need": 10, "games": [{"game_id": 201, "won": true, "own": 3, "opp": 2, "result": "Win"}, {"game_id": 202, "won": false, "own": 1, "opp": 4, "result": "Loss"}, {"game_id": 203, "won": true, "own": 3, "opp": 2, "result": "Win"}, {"game_id": 206, "won": false, "own": 1, "opp": 4, "result": "Loss"}], "rows": [{"key": "movement.percent_high_air", "label": "Percent high in the air", "short": "High in the air", "unit": "%", "mean": 1, "mean_text": "4%", "usual": 1, "usual_text": "4%", "cells": [{"game_id": 201, "won": true, "value": 1, "text": "3%", "side": "toward"}, {"game_id": 202, "won": false, "value": 1, "text": "4%", "side": "away"}, {"game_id": 203, "won": true, "value": 1, "text": "3%", "side": "toward"}, {"game_id": 206, "won": false, "value": 1, "text": "4%", "side": "away"}]}, {"key": "movement.percent_supersonic_speed", "label": "Percent at supersonic speed", "short": "Supersonic", "unit": "%", "mean": 1, "mean_text": "15%", "usual": 1, "usual_text": "13%", "cells": [{"game_id": 201, "won": true, "value": 1, "text": "17%", "side": "toward"}, {"game_id": 202, "won": false, "value": 1, "text": "13%", "side": "toward"}, {"game_id": 203, "won": true, "value": 1, "text": "17%", "side": "toward"}, {"game_id": 206, "won": false, "value": 1, "text": "13%", "side": "toward"}]}, {"key": "movement.count_powerslide", "label": "Powerslides", "short": "Powerslides", "unit": "", "mean": 1, "mean_text": "42", "usual": 1, "usual_text": "37", "cells": [{"game_id": 201, "won": true, "value": 1, "text": "47", "side": "away"}, {"game_id": 202, "won": false, "value": 1, "text": "37", "side": "away"}, {"game_id": 203, "won": true, "value": 1, "text": "47", "side": "away"}, {"game_id": 206, "won": false, "value": 1, "text": "37", "side": "away"}]}, {"key": "boost.count_stolen_small", "label": "Small pads stolen", "short": "Small pads stolen", "unit": "", "mean": 1, "mean_text": "8", "usual": 1, "usual_text": "5", "cells": [{"game_id": 201, "won": true, "value": 1, "text": "11", "side": "away"}, {"game_id": 202, "won": false, "value": 1, "text": "5", "side": "away"}, {"game_id": 203, "won": true, "value": 1, "text": "11", "side": "away"}, {"game_id": 206, "won": false, "value": 1, "text": "5", "side": "away"}]}, {"key": "movement.percent_low_air", "label": "Percent low in the air", "short": "Low in the air", "unit": "%", "mean": 1, "mean_text": "38%", "usual": 1, "usual_text": "37%", "cells": [{"game_id": 201, "won": true, "value": 1, "text": "39%", "side": "toward"}, {"game_id": 202, "won": false, "value": 1, "text": "37%", "side": "toward"}, {"game_id": 203, "won": true, "value": 1, "text": "39%", "side": "toward"}, {"game_id": 206, "won": false, "value": 1, "text": "37%", "side": "toward"}]}, {"key": "boost.amount_stolen", "label": "Boost stolen", "short": "Boost stolen", "unit": "", "mean": 1, "mean_text": "295", "usual": 1, "usual_text": "250", "cells": [{"game_id": 201, "won": true, "value": 1, "text": "340", "side": "away"}, {"game_id": 202, "won": false, "value": 1, "text": "250", "side": "away"}, {"game_id": 203, "won": true, "value": 1, "text": "340", "side": "away"}, {"game_id": 206, "won": false, "value": 1, "text": "250", "side": "away"}]}, {"key": "positioning.avg_distance_to_mates", "label": "Average distance to team-mates", "short": "Distance to mates", "unit": "m", "mean": 1, "mean_text": "29.5 m", "usual": 1, "usual_text": "29.9 m", "cells": [{"game_id": 201, "won": true, "value": 1, "text": "29.1 m", "side": "toward"}, {"game_id": 202, "won": false, "value": 1, "text": "29.9 m", "side": "toward"}, {"game_id": 203, "won": true, "value": 1, "text": "29.1 m", "side": "toward"}, {"game_id": 206, "won": false, "value": 1, "text": "29.9 m", "side": "toward"}]}, {"key": "movement.avg_powerslide_duration", "label": "Average powerslide duration", "short": "Powerslide length", "unit": "s", "mean": 1, "mean_text": "0.14 s", "usual": 1, "usual_text": "0.15 s", "cells": [{"game_id": 201, "won": true, "value": 1, "text": "0.13 s", "side": "away"}, {"game_id": 202, "won": false, "value": 1, "text": "0.15 s", "side": "away"}, {"game_id": 203, "won": true, "value": 1, "text": "0.13 s", "side": "away"}, {"game_id": 206, "won": false, "value": 1, "text": "0.15 s", "side": "away"}]}, {"key": "positioning.percent_neutral_third", "label": "Percent in the neutral third", "short": "Neutral third", "unit": "%", "mean": 1, "mean_text": "31%", "usual": 1, "usual_text": "30%", "cells": [{"game_id": 201, "won": true, "value": 1, "text": "32%", "side": "same"}, {"game_id": 202, "won": false, "value": 1, "text": "30%", "side": "away"}, {"game_id": 203, "won": true, "value": 1, "text": "32%", "side": "same"}, {"game_id": 206, "won": false, "value": 1, "text": "30%", "side": "away"}]}, {"key": "boost.percent_boost_0_25", "label": "Percent with 0 to 25 boost", "short": "0 to 25 boost", "unit": "%", "mean": 1, "mean_text": "47%", "usual": 1, "usual_text": "50%", "cells": [{"game_id": 201, "won": true, "value": 1, "text": "44%", "side": "toward"}, {"game_id": 202, "won": false, "value": 1, "text": "50%", "side": "toward"}, {"game_id": 203, "won": true, "value": 1, "text": "44%", "side": "toward"}, {"game_id": 206, "won": false, "value": 1, "text": "50%", "side": "toward"}]}, {"key": "boost.percent_boost_50_75", "label": "Percent with 50 to 75 boost", "short": "50 to 75 boost", "unit": "%", "mean": 1, "mean_text": "18%", "usual": 1, "usual_text": "17%", "cells": [{"game_id": 201, "won": true, "value": 1, "text": "19%", "side": "away"}, {"game_id": 202, "won": false, "value": 1, "text": "17%", "side": "away"}, {"game_id": 203, "won": true, "value": 1, "text": "19%", "side": "away"}, {"game_id": 206, "won": false, "value": 1, "text": "17%", "side": "away"}]}, {"key": "positioning.avg_distance_to_ball", "label": "Average distance to ball", "short": "Distance to ball", "unit": "m", "mean": 1, "mean_text": "28.2 m", "usual": 1, "usual_text": "28.6 m", "cells": [{"game_id": 201, "won": true, "value": 1, "text": "27.8 m", "side": "same"}, {"game_id": 202, "won": false, "value": 1, "text": "28.6 m", "side": "away"}, {"game_id": 203, "won": true, "value": 1, "text": "27.8 m", "side": "same"}, {"game_id": 206, "won": false, "value": 1, "text": "28.6 m", "side": "away"}]}, {"key": "positioning.avg_distance_to_ball_no_possession", "label": "Distance, their ball", "short": "Distance, their ball", "unit": "m", "mean": 1, "mean_text": "30.6 m", "usual": 1, "usual_text": "31.0 m", "cells": [{"game_id": 201, "won": true, "value": 1, "text": "30.2 m", "side": "toward"}, {"game_id": 202, "won": false, "value": 1, "text": "31.0 m", "side": "same"}, {"game_id": 203, "won": true, "value": 1, "text": "30.2 m", "side": "toward"}, {"game_id": 206, "won": false, "value": 1, "text": "31.0 m", "side": "same"}]}]}}}}, "wait": 2400, "shot": true, "then": {"expect": {"#s-stats-cap": null}, "attr": {"#s-stats": {"data-state": null}}, "count": {"#s-per-game .pgt-th-game": 4}}}]},
+  "stats-filling-none": {"_comment": "no game of the run holds stat rows yet and more may come: the card shows the fill words only.", "set": {"sessions": "@runs", "session": "@ready"}, "merge": {"session": {"stats": {"games": 0, "fill": {"n": 0, "m": 5, "filling": true}}, "games": null}}, "expect": {"#s-stats-cap": "Stats for 0 of 5 games so far", "#s-per-game": null}, "attr": {"#s-stats": {"data-state": "filling"}}},
+  "usual-sort": {"_comment": "U3: sorting the Session ledger by rank gap, largest move toward, and largest move away.", "set": {"sessions": "@runs", "session": "@ready_usual"}, "expect": {"#s-usual-table .lg-brow:nth-child(1) .lg-name": "Powerslide length"}, "steps": [{"click": "#s-usual-sort [data-sort=\"away\"]", "then": {"attr": {"#s-usual-sort [data-sort=\"away\"]": {"aria-selected": "true"}}, "expect": {"#s-usual-table .lg-brow:nth-child(1) .lg-name": "Overfill"}}}, {"click": "#s-usual-sort [data-sort=\"toward\"]", "then": {"attr": {"#s-usual-sort [data-sort=\"toward\"]": {"aria-selected": "true"}}, "expect": {"#s-usual-table .lg-brow:nth-child(1) .lg-name": "Powerslide length"}}}, {"click": "#s-usual-sort [data-sort=\"rank\"]", "then": {"attr": {"#s-usual-sort [data-sort=\"rank\"]": {"aria-selected": "true"}}, "expect": {"#s-usual-table .lg-brow:nth-child(1) .lg-name": "Powerslide length"}}}]},
+  "usual-1v1": {"_comment": "U3: 1v1 session: no Compare with row, 4 ledger columns, no sort row, no foot line, 12 per-game rows, no tint.", "set": {"sessions": "@runs", "session": "@ready_usual"}, "merge": {"session": {"usual": {"ok": true, "mode": "1v1", "n": 20, "need": 10, "games": 8, "won": 4, "lost": 4, "new": [], "words": {"usual_title": "This session and your usual", "usual_legend": "Usual: your mean per game in your last {n} {mode} games before this session. This session: {games} {mode} {games_word} with replays, {won} won, {lost} lost.", "usual_thin": "Your usual needs {need} {mode} games before this session. You have {n}.", "usual_tonight": "This session", "usual_usual": "Usual", "usual_change": "Change", "new_highest": "New highest", "usual_game": "game", "usual_games": "games", "usual_against": "Against {band}", "usual_key_bar_b": "This session’s mean", "usual_key_bar": ", from your usual (0) to the bar’s end", "usual_key_band_b": "{band} {mode}", "usual_key_band": ", the band above your {own}: the median player in {n} public ranked {mode} replays", "usual_key_band_dates": ", replays of {from} to {to}", "usual_key_zero_b": "0", "usual_key_zero": " = your usual", "usual_key_range_b": "Your usual range", "usual_key_range": ", −1 to +1: two thirds of your usual games fall in it", "usual_key_unit_b": "1 on the scale", "usual_key_unit": " = one standard deviation of your usual games of that stat", "usual_axis": "lower than your usual  ←  0  →  higher than your usual", "usual_axis_zero": "0 usual", "usual_toward": "toward", "usual_past": "past", "usual_away": "away", "usual_at": "at the band", "usual_under": "{gap} under", "usual_over": "{gap} over", "usual_no_band": "no number", "usual_foot": "toward: between 0 and the band. past: beyond the band. away: the other side of 0. at the band: within 0.1 of your usual.", "usual_foot_none": "No {band} number: {stats}.", "usual_hover": "{stat}, each game of this session: {values}", "usual_left_one": "{n} {mode} game is not in this card.", "usual_left_many": "{n} {mode} games are not in this card.", "usual_no_replay_one": "{n} match with no replay stats is not in this card.", "usual_no_replay_many": "{n} matches with no replay stats are not in this card."}, "state": "ready", "rows": [{"key": "movement.avg_powerslide_duration", "label": "Average powerslide duration", "unit": "s", "tonight": 0.1207, "usual": 0.1417, "sd": 0.0137, "lo": 0.1211, "hi": 0.1499, "change": -0.0213, "tonight_text": "0.12 s", "usual_text": "0.14 s", "change_text": "−0.02 s", "z": 1.2248, "pos": -1.2248, "band_value": 0.1117, "band_text": "0.11 s", "band_pos": -1.5975, "direction": "toward", "direction_text": "toward", "gap_text": "0.01 s over", "dots": [{"value": 0.1205, "text": "0.12 s", "won": false, "game_id": 379}, {"value": 0.1087, "text": "0.11 s", "won": true, "game_id": 380}, {"value": 0.1336, "text": "0.13 s", "won": true, "game_id": 378}, {"value": 0.1076, "text": "0.11 s", "won": false, "game_id": 377}, {"value": 0.1087, "text": "0.11 s", "won": false, "game_id": 376}, {"value": 0.1184, "text": "0.12 s", "won": true, "game_id": 374}, {"value": 0.119, "text": "0.12 s", "won": true, "game_id": 373}, {"value": 0.1162, "text": "0.12 s", "won": false, "game_id": 372}], "short": "Powerslide length", "ssl_text": null, "ssl_word": null, "change_side": null, "rank_gap": null}, {"key": "movement.percent_supersonic_speed", "label": "Percent at supersonic speed", "unit": "%", "tonight": 14, "usual": 12, "sd": 2.363, "lo": 9.1351, "hi": 13.9085, "change": 2, "tonight_text": "14%", "usual_text": "12%", "change_text": "+2", "z": 0.9659, "pos": 0.9764, "band_value": 16.9066, "band_text": "17%", "band_pos": 2.1589, "direction": "toward", "direction_text": "toward", "gap_text": "3 under", "dots": [{"value": 16.7432, "text": "17%", "won": false, "game_id": 379}, {"value": 11.1134, "text": "11%", "won": true, "game_id": 380}, {"value": 9.2629, "text": "9%", "won": true, "game_id": 378}, {"value": 14.0145, "text": "14%", "won": false, "game_id": 377}, {"value": 14.093, "text": "14%", "won": false, "game_id": 376}, {"value": 13.0021, "text": "13%", "won": true, "game_id": 374}, {"value": 16.8242, "text": "17%", "won": true, "game_id": 373}, {"value": 14.9054, "text": "15%", "won": false, "game_id": 372}], "short": "Supersonic", "ssl_text": null, "ssl_word": null, "change_side": null, "rank_gap": null}, {"key": "boost.amount_overfill", "label": "Boost lost to overfill", "unit": "", "tonight": 242, "usual": 161, "sd": 88.6012, "lo": 72.1718, "hi": 249.0996, "change": 81, "tonight_text": "242", "usual_text": "161", "change_text": "+81", "z": 0.9213, "pos": 0.9147, "band_value": 346.3955, "band_text": "346", "band_pos": 2.106, "direction": "toward", "direction_text": "toward", "gap_text": "105 under", "dots": [{"value": 338.8932, "text": "339", "won": false, "game_id": 379}, {"value": 211.6434, "text": "212", "won": true, "game_id": 380}, {"value": 129.1939, "text": "129", "won": true, "game_id": 378}, {"value": 207.0166, "text": "207", "won": false, "game_id": 377}, {"value": 244.3437, "text": "244", "won": false, "game_id": 376}, {"value": 274.9378, "text": "275", "won": true, "game_id": 374}, {"value": 446.9526, "text": "447", "won": true, "game_id": 373}, {"value": 82.5973, "text": "83", "won": false, "game_id": 372}], "short": "Overfill", "ssl_text": null, "ssl_word": null, "change_side": null, "rank_gap": null}, {"key": "movement.avg_speed", "label": "Average speed", "unit": "km/h", "tonight": 54, "usual": 51, "sd": 2.3512, "lo": 49.026, "hi": 53.6493, "change": 3, "tonight_text": "54 km/h", "usual_text": "51 km/h", "change_text": "+3 km/h", "z": 0.9213, "pos": 0.9147, "band_value": 56.1973, "band_text": "56 km/h", "band_pos": 1.9386, "direction": "toward", "direction_text": "toward", "gap_text": "2 km/h under", "dots": [{"value": 55.0201, "text": "55 km/h", "won": false, "game_id": 379}, {"value": 52.2456, "text": "52 km/h", "won": true, "game_id": 380}, {"value": 50.1281, "text": "50 km/h", "won": true, "game_id": 378}, {"value": 54.7035, "text": "55 km/h", "won": false, "game_id": 377}, {"value": 52.9725, "text": "53 km/h", "won": false, "game_id": 376}, {"value": 55.3223, "text": "55 km/h", "won": true, "game_id": 374}, {"value": 54.2428, "text": "54 km/h", "won": true, "game_id": 373}, {"value": 53.8819, "text": "54 km/h", "won": false, "game_id": 372}], "short": "Average speed", "ssl_text": null, "ssl_word": null, "change_side": null, "rank_gap": null}, {"key": "movement.time_high_air", "label": "Time high in the air", "unit": "s", "tonight": 18, "usual": 13, "sd": 5.2848, "lo": 7.8934, "hi": 18.5079, "change": 5, "tonight_text": "18 s", "usual_text": "13 s", "change_text": "+5 s", "z": 0.9046, "pos": 0.9027, "band_value": 19.8441, "band_text": "20 s", "band_pos": 1.2129, "direction": "toward", "direction_text": "toward", "gap_text": "2 s under", "dots": [{"value": 21.8396, "text": "22 s", "won": false, "game_id": 379}, {"value": 21.687, "text": "22 s", "won": true, "game_id": 380}, {"value": 23.0811, "text": "23 s", "won": true, "game_id": 378}, {"value": 8.6404, "text": "9 s", "won": false, "game_id": 377}, {"value": 18.5722, "text": "19 s", "won": false, "game_id": 376}, {"value": 18.8722, "text": "19 s", "won": true, "game_id": 374}, {"value": 16.6468, "text": "17 s", "won": true, "game_id": 373}, {"value": 13.9143, "text": "14 s", "won": false, "game_id": 372}], "short": "High in the air", "ssl_text": null, "ssl_word": null, "change_side": null, "rank_gap": null}, {"key": "boost.amount_stolen", "label": "Boost stolen", "unit": "", "tonight": 570, "usual": 445, "sd": 153.9315, "lo": 290.6157, "hi": 597.5087, "change": 125, "tonight_text": "570", "usual_text": "445", "change_text": "+125", "z": 0.8184, "pos": 0.8148, "band_value": 525.7374, "band_text": "526", "band_pos": 0.5272, "direction": "past", "direction_text": "past", "gap_text": "45 over", "dots": [{"value": 560.21, "text": "560", "won": false, "game_id": 379}, {"value": 464.7866, "text": "465", "won": true, "game_id": 380}, {"value": 435.6799, "text": "436", "won": true, "game_id": 378}, {"value": 685.9528, "text": "686", "won": false, "game_id": 377}, {"value": 678.2515, "text": "678", "won": false, "game_id": 376}, {"value": 671.361, "text": "671", "won": true, "game_id": 374}, {"value": 436.7013, "text": "437", "won": true, "game_id": 373}, {"value": 630.9115, "text": "631", "won": false, "game_id": 372}], "short": "Boost stolen", "ssl_text": null, "ssl_word": null, "change_side": null, "rank_gap": null}, {"key": "boost.percent_zero_boost", "label": "Percent at zero boost", "unit": "%", "tonight": 16, "usual": 20, "sd": 4.0982, "lo": 15.6326, "hi": 23.7912, "change": -4, "tonight_text": "16%", "usual_text": "20%", "change_text": "−4", "z": 0.7918, "pos": -0.7855, "band_value": 12.682, "band_text": "13%", "band_pos": -1.7322, "direction": "toward", "direction_text": "toward", "gap_text": "4 over", "dots": [{"value": 15.4123, "text": "15%", "won": false, "game_id": 379}, {"value": 14.1809, "text": "14%", "won": true, "game_id": 380}, {"value": 18.9877, "text": "19%", "won": true, "game_id": 378}, {"value": 18.3126, "text": "18%", "won": false, "game_id": 377}, {"value": 13.7825, "text": "14%", "won": false, "game_id": 376}, {"value": 20.9354, "text": "21%", "won": true, "game_id": 374}, {"value": 13.1563, "text": "13%", "won": true, "game_id": 373}, {"value": 17.5512, "text": "18%", "won": false, "game_id": 372}], "short": "Zero boost", "ssl_text": null, "ssl_word": null, "change_side": null, "rank_gap": null}, {"key": "boost.count_stolen_big", "label": "Big pads stolen", "unit": "", "tonight": 3.4823, "usual": 2.5864, "sd": 1.3194, "lo": 1.2409, "hi": 3.8764, "change": 0.9267, "tonight_text": "3.5", "usual_text": "2.6", "change_text": "+0.9", "z": 0.713, "pos": 0.7103, "band_value": 3.991, "band_text": "4.0", "band_pos": 1.0876, "direction": "toward", "direction_text": "toward", "gap_text": "0.5 under", "dots": [{"value": 4.018, "text": "4.0", "won": false, "game_id": 379}, {"value": 2.9716, "text": "3.0", "won": true, "game_id": 380}, {"value": 2.9716, "text": "3.0", "won": true, "game_id": 378}, {"value": 4.018, "text": "4.0", "won": false, "game_id": 377}, {"value": 4.018, "text": "4.0", "won": false, "game_id": 376}, {"value": 5.0255, "text": "5.0", "won": true, "game_id": 374}, {"value": 2.0205, "text": "2.0", "won": true, "game_id": 373}, {"value": 2.9716, "text": "3.0", "won": false, "game_id": 372}], "short": "Big pads stolen", "ssl_text": null, "ssl_word": null, "change_side": null, "rank_gap": null}], "band": null, "axis": 2.75, "left_out": [], "bands": []}, "games": {"ok": true, "mode": "1v1", "n": 20, "need": 10, "games": [{"game_id": 201, "won": true, "own": 3, "opp": 2, "result": "Win"}, {"game_id": 202, "won": false, "own": 1, "opp": 4, "result": "Loss"}], "rows": [{"key": "movement.percent_high_air", "label": "Percent high in the air", "short": "High in the air", "unit": "%", "mean": 1, "mean_text": "4%", "usual": 1, "usual_text": "4%", "cells": [{"game_id": 201, "won": true, "value": 1, "text": "3%", "side": null}, {"game_id": 202, "won": false, "value": 1, "text": "4%", "side": null}]}, {"key": "movement.percent_supersonic_speed", "label": "Percent at supersonic speed", "short": "Supersonic", "unit": "%", "mean": 1, "mean_text": "15%", "usual": 1, "usual_text": "13%", "cells": [{"game_id": 201, "won": true, "value": 1, "text": "17%", "side": null}, {"game_id": 202, "won": false, "value": 1, "text": "13%", "side": null}]}, {"key": "movement.count_powerslide", "label": "Powerslides", "short": "Powerslides", "unit": "", "mean": 1, "mean_text": "42", "usual": 1, "usual_text": "37", "cells": [{"game_id": 201, "won": true, "value": 1, "text": "47", "side": null}, {"game_id": 202, "won": false, "value": 1, "text": "37", "side": null}]}, {"key": "boost.count_stolen_small", "label": "Small pads stolen", "short": "Small pads stolen", "unit": "", "mean": 1, "mean_text": "8", "usual": 1, "usual_text": "5", "cells": [{"game_id": 201, "won": true, "value": 1, "text": "11", "side": null}, {"game_id": 202, "won": false, "value": 1, "text": "5", "side": null}]}, {"key": "movement.percent_low_air", "label": "Percent low in the air", "short": "Low in the air", "unit": "%", "mean": 1, "mean_text": "38%", "usual": 1, "usual_text": "37%", "cells": [{"game_id": 201, "won": true, "value": 1, "text": "39%", "side": null}, {"game_id": 202, "won": false, "value": 1, "text": "37%", "side": null}]}, {"key": "boost.amount_stolen", "label": "Boost stolen", "short": "Boost stolen", "unit": "", "mean": 1, "mean_text": "295", "usual": 1, "usual_text": "250", "cells": [{"game_id": 201, "won": true, "value": 1, "text": "340", "side": null}, {"game_id": 202, "won": false, "value": 1, "text": "250", "side": null}]}, {"key": "movement.avg_powerslide_duration", "label": "Average powerslide duration", "short": "Powerslide length", "unit": "s", "mean": 1, "mean_text": "0.14 s", "usual": 1, "usual_text": "0.15 s", "cells": [{"game_id": 201, "won": true, "value": 1, "text": "0.13 s", "side": null}, {"game_id": 202, "won": false, "value": 1, "text": "0.15 s", "side": null}]}, {"key": "positioning.percent_neutral_third", "label": "Percent in the neutral third", "short": "Neutral third", "unit": "%", "mean": 1, "mean_text": "31%", "usual": 1, "usual_text": "30%", "cells": [{"game_id": 201, "won": true, "value": 1, "text": "32%", "side": null}, {"game_id": 202, "won": false, "value": 1, "text": "30%", "side": null}]}, {"key": "boost.percent_boost_0_25", "label": "Percent with 0 to 25 boost", "short": "0 to 25 boost", "unit": "%", "mean": 1, "mean_text": "47%", "usual": 1, "usual_text": "50%", "cells": [{"game_id": 201, "won": true, "value": 1, "text": "44%", "side": null}, {"game_id": 202, "won": false, "value": 1, "text": "50%", "side": null}]}, {"key": "boost.percent_boost_50_75", "label": "Percent with 50 to 75 boost", "short": "50 to 75 boost", "unit": "%", "mean": 1, "mean_text": "18%", "usual": 1, "usual_text": "17%", "cells": [{"game_id": 201, "won": true, "value": 1, "text": "19%", "side": null}, {"game_id": 202, "won": false, "value": 1, "text": "17%", "side": null}]}, {"key": "positioning.avg_distance_to_ball", "label": "Average distance to ball", "short": "Distance to ball", "unit": "m", "mean": 1, "mean_text": "28.2 m", "usual": 1, "usual_text": "28.6 m", "cells": [{"game_id": 201, "won": true, "value": 1, "text": "27.8 m", "side": null}, {"game_id": 202, "won": false, "value": 1, "text": "28.6 m", "side": null}]}, {"key": "positioning.avg_distance_to_ball_no_possession", "label": "Distance, their ball", "short": "Distance, their ball", "unit": "m", "mean": 1, "mean_text": "30.6 m", "usual": 1, "usual_text": "31.0 m", "cells": [{"game_id": 201, "won": true, "value": 1, "text": "30.2 m", "side": null}, {"game_id": 202, "won": false, "value": 1, "text": "31.0 m", "side": null}]}]}}}, "expect": {"#s-cmp": null, "#s-usual .sv-legend": "8 games of 1v1 against your usual: your mean over the 20 games before.", "#s-usual-sort": null, "#s-usual-foot": null, "#s-usual-table .lg-hrow": "Stat This session Usual Change", "#s-stats-key": null}, "count": {"#s-usual-table [role=\"columnheader\"]": 4, "#s-per-game .pgt-brow": 12, "#s-per-game [data-side]": 0}},
+  "games-thin": {"_comment": "U3: thin session (< 10 earlier games): per-game table shows dash for Usual, no tinted cells, no key line.", "set": {"sessions": "@runs", "session": "@ready_usual_thin"}, "merge": {"session": {"games": {"ok": true, "mode": "3v3", "n": 6, "need": 10, "games": [{"game_id": 201, "won": true, "own": 3, "opp": 2, "result": "Win"}, {"game_id": 202, "won": false, "own": 1, "opp": 4, "result": "Loss"}], "rows": [{"key": "movement.percent_high_air", "label": "Percent high in the air", "short": "High in the air", "unit": "%", "mean": 1, "mean_text": "4%", "usual": null, "usual_text": null, "cells": [{"game_id": 201, "won": true, "value": 1, "text": "3%", "side": null}, {"game_id": 202, "won": false, "value": 1, "text": "4%", "side": null}]}, {"key": "movement.percent_supersonic_speed", "label": "Percent at supersonic speed", "short": "Supersonic", "unit": "%", "mean": 1, "mean_text": "15%", "usual": null, "usual_text": null, "cells": [{"game_id": 201, "won": true, "value": 1, "text": "17%", "side": null}, {"game_id": 202, "won": false, "value": 1, "text": "13%", "side": null}]}, {"key": "movement.count_powerslide", "label": "Powerslides", "short": "Powerslides", "unit": "", "mean": 1, "mean_text": "42", "usual": null, "usual_text": null, "cells": [{"game_id": 201, "won": true, "value": 1, "text": "47", "side": null}, {"game_id": 202, "won": false, "value": 1, "text": "37", "side": null}]}, {"key": "boost.count_stolen_small", "label": "Small pads stolen", "short": "Small pads stolen", "unit": "", "mean": 1, "mean_text": "8", "usual": null, "usual_text": null, "cells": [{"game_id": 201, "won": true, "value": 1, "text": "11", "side": null}, {"game_id": 202, "won": false, "value": 1, "text": "5", "side": null}]}, {"key": "movement.percent_low_air", "label": "Percent low in the air", "short": "Low in the air", "unit": "%", "mean": 1, "mean_text": "38%", "usual": null, "usual_text": null, "cells": [{"game_id": 201, "won": true, "value": 1, "text": "39%", "side": null}, {"game_id": 202, "won": false, "value": 1, "text": "37%", "side": null}]}, {"key": "boost.amount_stolen", "label": "Boost stolen", "short": "Boost stolen", "unit": "", "mean": 1, "mean_text": "295", "usual": null, "usual_text": null, "cells": [{"game_id": 201, "won": true, "value": 1, "text": "340", "side": null}, {"game_id": 202, "won": false, "value": 1, "text": "250", "side": null}]}, {"key": "positioning.avg_distance_to_mates", "label": "Average distance to team-mates", "short": "Distance to mates", "unit": "m", "mean": 1, "mean_text": "29.5 m", "usual": null, "usual_text": null, "cells": [{"game_id": 201, "won": true, "value": 1, "text": "29.1 m", "side": null}, {"game_id": 202, "won": false, "value": 1, "text": "29.9 m", "side": null}]}, {"key": "movement.avg_powerslide_duration", "label": "Average powerslide duration", "short": "Powerslide length", "unit": "s", "mean": 1, "mean_text": "0.14 s", "usual": null, "usual_text": null, "cells": [{"game_id": 201, "won": true, "value": 1, "text": "0.13 s", "side": null}, {"game_id": 202, "won": false, "value": 1, "text": "0.15 s", "side": null}]}, {"key": "positioning.percent_neutral_third", "label": "Percent in the neutral third", "short": "Neutral third", "unit": "%", "mean": 1, "mean_text": "31%", "usual": null, "usual_text": null, "cells": [{"game_id": 201, "won": true, "value": 1, "text": "32%", "side": null}, {"game_id": 202, "won": false, "value": 1, "text": "30%", "side": null}]}, {"key": "boost.percent_boost_0_25", "label": "Percent with 0 to 25 boost", "short": "0 to 25 boost", "unit": "%", "mean": 1, "mean_text": "47%", "usual": null, "usual_text": null, "cells": [{"game_id": 201, "won": true, "value": 1, "text": "44%", "side": null}, {"game_id": 202, "won": false, "value": 1, "text": "50%", "side": null}]}, {"key": "boost.percent_boost_50_75", "label": "Percent with 50 to 75 boost", "short": "50 to 75 boost", "unit": "%", "mean": 1, "mean_text": "18%", "usual": null, "usual_text": null, "cells": [{"game_id": 201, "won": true, "value": 1, "text": "19%", "side": null}, {"game_id": 202, "won": false, "value": 1, "text": "17%", "side": null}]}, {"key": "positioning.avg_distance_to_ball", "label": "Average distance to ball", "short": "Distance to ball", "unit": "m", "mean": 1, "mean_text": "28.2 m", "usual": null, "usual_text": null, "cells": [{"game_id": 201, "won": true, "value": 1, "text": "27.8 m", "side": null}, {"game_id": 202, "won": false, "value": 1, "text": "28.6 m", "side": null}]}, {"key": "positioning.avg_distance_to_ball_no_possession", "label": "Distance, their ball", "short": "Distance, their ball", "unit": "m", "mean": 1, "mean_text": "30.6 m", "usual": null, "usual_text": null, "cells": [{"game_id": 201, "won": true, "value": 1, "text": "30.2 m", "side": null}, {"game_id": 202, "won": false, "value": 1, "text": "31.0 m", "side": null}]}]}}}, "expect": {"#s-usual-thin": "Your usual needs 10 3v3 games before this session. You have 6.", "#s-per-game .pgt-brow:nth-child(1) .pgt-usual": "–", "#s-stats-key": null}, "count": {"#s-per-game .pgt-brow": 13, "#s-per-game [data-side]": 0}},
+  "games-many": {"_comment": "U3: long session with 12 games: per-game table scrolls sideways under a sticky Stat column. A match with no replay stats before game 503 holds its place in the list: each column is headed with its game's number there.", "set": {"sessions": "@runs", "session": "@ready_usual"}, "merge": {"session": {"cards": [{"game_id": 500, "time": "20:00", "replay": true, "playlist_id": 11, "duration_s": 300, "playlist": "Ranked Doubles", "mode": "2v2", "result": "Win", "score": "3-2", "own": 3, "opp": 2, "metrics": [], "goals_for": [], "overtime": false, "report_url": "#match/500"}, {"game_id": 501, "time": "20:04", "replay": true, "playlist_id": 11, "duration_s": 300, "playlist": "Ranked Doubles", "mode": "2v2", "result": "Loss", "score": "1-4", "own": 1, "opp": 4, "metrics": [], "goals_for": [], "overtime": false, "report_url": "#match/501"}, {"game_id": 502, "time": "20:08", "replay": true, "playlist_id": 11, "duration_s": 300, "playlist": "Ranked Doubles", "mode": "2v2", "result": "Win", "score": "3-2", "own": 3, "opp": 2, "metrics": [], "goals_for": [], "overtime": false, "report_url": "#match/502"}, {"game_id": null, "match_guid": "LIVE0503", "time": "20:12", "replay": false, "note": "No replay", "playlist_id": 11, "duration_s": null, "playlist": "Ranked Doubles", "counted": true, "mode": "2v2", "result": "Win", "score": "2-1", "own": 2, "opp": 1, "metrics": [], "report_url": null, "ended_early": true}, {"game_id": 503, "time": "20:16", "replay": true, "playlist_id": 11, "duration_s": 300, "playlist": "Ranked Doubles", "mode": "2v2", "result": "Loss", "score": "1-4", "own": 1, "opp": 4, "metrics": [], "goals_for": [], "overtime": false, "report_url": "#match/503"}, {"game_id": 504, "time": "20:20", "replay": true, "playlist_id": 11, "duration_s": 300, "playlist": "Ranked Doubles", "mode": "2v2", "result": "Win", "score": "3-2", "own": 3, "opp": 2, "metrics": [], "goals_for": [], "overtime": false, "report_url": "#match/504"}, {"game_id": 505, "time": "20:24", "replay": true, "playlist_id": 11, "duration_s": 300, "playlist": "Ranked Doubles", "mode": "2v2", "result": "Loss", "score": "1-4", "own": 1, "opp": 4, "metrics": [], "goals_for": [], "overtime": false, "report_url": "#match/505"}, {"game_id": 506, "time": "20:28", "replay": true, "playlist_id": 11, "duration_s": 300, "playlist": "Ranked Doubles", "mode": "2v2", "result": "Win", "score": "3-2", "own": 3, "opp": 2, "metrics": [], "goals_for": [], "overtime": false, "report_url": "#match/506"}, {"game_id": 507, "time": "20:32", "replay": true, "playlist_id": 11, "duration_s": 300, "playlist": "Ranked Doubles", "mode": "2v2", "result": "Loss", "score": "1-4", "own": 1, "opp": 4, "metrics": [], "goals_for": [], "overtime": false, "report_url": "#match/507"}, {"game_id": 508, "time": "20:36", "replay": true, "playlist_id": 11, "duration_s": 300, "playlist": "Ranked Doubles", "mode": "2v2", "result": "Win", "score": "3-2", "own": 3, "opp": 2, "metrics": [], "goals_for": [], "overtime": false, "report_url": "#match/508"}, {"game_id": 509, "time": "20:40", "replay": true, "playlist_id": 11, "duration_s": 300, "playlist": "Ranked Doubles", "mode": "2v2", "result": "Loss", "score": "1-4", "own": 1, "opp": 4, "metrics": [], "goals_for": [], "overtime": false, "report_url": "#match/509"}, {"game_id": 510, "time": "20:44", "replay": true, "playlist_id": 11, "duration_s": 300, "playlist": "Ranked Doubles", "mode": "2v2", "result": "Win", "score": "3-2", "own": 3, "opp": 2, "metrics": [], "goals_for": [], "overtime": false, "report_url": "#match/510"}, {"game_id": 511, "time": "20:48", "replay": true, "playlist_id": 11, "duration_s": 300, "playlist": "Ranked Doubles", "mode": "2v2", "result": "Loss", "score": "1-4", "own": 1, "opp": 4, "metrics": [], "goals_for": [], "overtime": false, "report_url": "#match/511"}], "games": {"ok": true, "mode": "2v2", "n": 20, "need": 10, "games": [{"game_id": 500, "won": true, "own": 3, "opp": 2, "result": "Win"}, {"game_id": 501, "won": false, "own": 1, "opp": 4, "result": "Loss"}, {"game_id": 502, "won": true, "own": 3, "opp": 2, "result": "Win"}, {"game_id": 503, "won": null, "own": 1, "opp": 4, "result": null}, {"game_id": 504, "won": true, "own": 3, "opp": 2, "result": "Win"}, {"game_id": 505, "won": false, "own": 1, "opp": 4, "result": "Loss"}, {"game_id": 506, "won": true, "own": 3, "opp": 2, "result": "Win"}, {"game_id": 507, "won": false, "own": 1, "opp": 4, "result": "Loss"}, {"game_id": 508, "won": true, "own": 3, "opp": 2, "result": "Win"}, {"game_id": 509, "won": false, "own": 1, "opp": 4, "result": "Loss"}, {"game_id": 510, "won": true, "own": 3, "opp": 2, "result": "Win"}, {"game_id": 511, "won": false, "own": 1, "opp": 4, "result": "Loss"}], "rows": [{"key": "movement.percent_high_air", "label": "Percent high in the air", "short": "High in the air", "unit": "%", "mean": 1, "mean_text": "4%", "usual": 1, "usual_text": "4%", "cells": [{"game_id": 500, "won": true, "value": 1, "text": "3%", "side": "toward"}, {"game_id": 501, "won": false, "value": 1, "text": "4%", "side": "away"}, {"game_id": 502, "won": true, "value": 1, "text": "3%", "side": "toward"}, {"game_id": 503, "won": null, "value": 1, "text": "4%", "side": "away"}, {"game_id": 504, "won": true, "value": 1, "text": "3%", "side": "toward"}, {"game_id": 505, "won": false, "value": 1, "text": "4%", "side": "away"}, {"game_id": 506, "won": true, "value": 1, "text": "3%", "side": "toward"}, {"game_id": 507, "won": false, "value": 1, "text": "4%", "side": "away"}, {"game_id": 508, "won": true, "value": 1, "text": "3%", "side": "toward"}, {"game_id": 509, "won": false, "value": 1, "text": "4%", "side": "away"}, {"game_id": 510, "won": true, "value": 1, "text": "3%", "side": "toward"}, {"game_id": 511, "won": false, "value": 1, "text": "4%", "side": "away"}]}, {"key": "movement.percent_supersonic_speed", "label": "Percent at supersonic speed", "short": "Supersonic", "unit": "%", "mean": 1, "mean_text": "15%", "usual": 1, "usual_text": "13%", "cells": [{"game_id": 500, "won": true, "value": 1, "text": "17%", "side": "toward"}, {"game_id": 501, "won": false, "value": 1, "text": "13%", "side": "toward"}, {"game_id": 502, "won": true, "value": 1, "text": "17%", "side": "toward"}, {"game_id": 503, "won": null, "value": 1, "text": "13%", "side": "toward"}, {"game_id": 504, "won": true, "value": 1, "text": "17%", "side": "toward"}, {"game_id": 505, "won": false, "value": 1, "text": "13%", "side": "toward"}, {"game_id": 506, "won": true, "value": 1, "text": "17%", "side": "toward"}, {"game_id": 507, "won": false, "value": 1, "text": "13%", "side": "toward"}, {"game_id": 508, "won": true, "value": 1, "text": "17%", "side": "toward"}, {"game_id": 509, "won": false, "value": 1, "text": "13%", "side": "toward"}, {"game_id": 510, "won": true, "value": 1, "text": "17%", "side": "toward"}, {"game_id": 511, "won": false, "value": 1, "text": "13%", "side": "toward"}]}, {"key": "movement.count_powerslide", "label": "Powerslides", "short": "Powerslides", "unit": "", "mean": 1, "mean_text": "42", "usual": 1, "usual_text": "37", "cells": [{"game_id": 500, "won": true, "value": 1, "text": "47", "side": "away"}, {"game_id": 501, "won": false, "value": 1, "text": "37", "side": "away"}, {"game_id": 502, "won": true, "value": 1, "text": "47", "side": "away"}, {"game_id": 503, "won": null, "value": 1, "text": "37", "side": "away"}, {"game_id": 504, "won": true, "value": 1, "text": "47", "side": "away"}, {"game_id": 505, "won": false, "value": 1, "text": "37", "side": "away"}, {"game_id": 506, "won": true, "value": 1, "text": "47", "side": "away"}, {"game_id": 507, "won": false, "value": 1, "text": "37", "side": "away"}, {"game_id": 508, "won": true, "value": 1, "text": "47", "side": "away"}, {"game_id": 509, "won": false, "value": 1, "text": "37", "side": "away"}, {"game_id": 510, "won": true, "value": 1, "text": "47", "side": "away"}, {"game_id": 511, "won": false, "value": 1, "text": "37", "side": "away"}]}, {"key": "boost.count_stolen_small", "label": "Small pads stolen", "short": "Small pads stolen", "unit": "", "mean": 1, "mean_text": "8", "usual": 1, "usual_text": "5", "cells": [{"game_id": 500, "won": true, "value": 1, "text": "11", "side": "away"}, {"game_id": 501, "won": false, "value": 1, "text": "5", "side": "away"}, {"game_id": 502, "won": true, "value": 1, "text": "11", "side": "away"}, {"game_id": 503, "won": null, "value": 1, "text": "5", "side": "away"}, {"game_id": 504, "won": true, "value": 1, "text": "11", "side": "away"}, {"game_id": 505, "won": false, "value": 1, "text": "5", "side": "away"}, {"game_id": 506, "won": true, "value": 1, "text": "11", "side": "away"}, {"game_id": 507, "won": false, "value": 1, "text": "5", "side": "away"}, {"game_id": 508, "won": true, "value": 1, "text": "11", "side": "away"}, {"game_id": 509, "won": false, "value": 1, "text": "5", "side": "away"}, {"game_id": 510, "won": true, "value": 1, "text": "11", "side": "away"}, {"game_id": 511, "won": false, "value": 1, "text": "5", "side": "away"}]}, {"key": "movement.percent_low_air", "label": "Percent low in the air", "short": "Low in the air", "unit": "%", "mean": 1, "mean_text": "38%", "usual": 1, "usual_text": "37%", "cells": [{"game_id": 500, "won": true, "value": 1, "text": "39%", "side": "toward"}, {"game_id": 501, "won": false, "value": 1, "text": "37%", "side": "toward"}, {"game_id": 502, "won": true, "value": 1, "text": "39%", "side": "toward"}, {"game_id": 503, "won": null, "value": 1, "text": "37%", "side": "toward"}, {"game_id": 504, "won": true, "value": 1, "text": "39%", "side": "toward"}, {"game_id": 505, "won": false, "value": 1, "text": "37%", "side": "toward"}, {"game_id": 506, "won": true, "value": 1, "text": "39%", "side": "toward"}, {"game_id": 507, "won": false, "value": 1, "text": "37%", "side": "toward"}, {"game_id": 508, "won": true, "value": 1, "text": "39%", "side": "toward"}, {"game_id": 509, "won": false, "value": 1, "text": "37%", "side": "toward"}, {"game_id": 510, "won": true, "value": 1, "text": "39%", "side": "toward"}, {"game_id": 511, "won": false, "value": 1, "text": "37%", "side": "toward"}]}, {"key": "boost.amount_stolen", "label": "Boost stolen", "short": "Boost stolen", "unit": "", "mean": 1, "mean_text": "295", "usual": 1, "usual_text": "250", "cells": [{"game_id": 500, "won": true, "value": 1, "text": "340", "side": "away"}, {"game_id": 501, "won": false, "value": 1, "text": "250", "side": "away"}, {"game_id": 502, "won": true, "value": 1, "text": "340", "side": "away"}, {"game_id": 503, "won": null, "value": 1, "text": "250", "side": "away"}, {"game_id": 504, "won": true, "value": 1, "text": "340", "side": "away"}, {"game_id": 505, "won": false, "value": 1, "text": "250", "side": "away"}, {"game_id": 506, "won": true, "value": 1, "text": "340", "side": "away"}, {"game_id": 507, "won": false, "value": 1, "text": "250", "side": "away"}, {"game_id": 508, "won": true, "value": 1, "text": "340", "side": "away"}, {"game_id": 509, "won": false, "value": 1, "text": "250", "side": "away"}, {"game_id": 510, "won": true, "value": 1, "text": "340", "side": "away"}, {"game_id": 511, "won": false, "value": 1, "text": "250", "side": "away"}]}, {"key": "positioning.avg_distance_to_mates", "label": "Average distance to team-mates", "short": "Distance to mates", "unit": "m", "mean": 1, "mean_text": "29.5 m", "usual": 1, "usual_text": "29.9 m", "cells": [{"game_id": 500, "won": true, "value": 1, "text": "29.1 m", "side": "toward"}, {"game_id": 501, "won": false, "value": 1, "text": "29.9 m", "side": "toward"}, {"game_id": 502, "won": true, "value": 1, "text": "29.1 m", "side": "toward"}, {"game_id": 503, "won": null, "value": 1, "text": "29.9 m", "side": "toward"}, {"game_id": 504, "won": true, "value": 1, "text": "29.1 m", "side": "toward"}, {"game_id": 505, "won": false, "value": 1, "text": "29.9 m", "side": "toward"}, {"game_id": 506, "won": true, "value": 1, "text": "29.1 m", "side": "toward"}, {"game_id": 507, "won": false, "value": 1, "text": "29.9 m", "side": "toward"}, {"game_id": 508, "won": true, "value": 1, "text": "29.1 m", "side": "toward"}, {"game_id": 509, "won": false, "value": 1, "text": "29.9 m", "side": "toward"}, {"game_id": 510, "won": true, "value": 1, "text": "29.1 m", "side": "toward"}, {"game_id": 511, "won": false, "value": 1, "text": "29.9 m", "side": "toward"}]}, {"key": "movement.avg_powerslide_duration", "label": "Average powerslide duration", "short": "Powerslide length", "unit": "s", "mean": 1, "mean_text": "0.14 s", "usual": 1, "usual_text": "0.15 s", "cells": [{"game_id": 500, "won": true, "value": 1, "text": "0.13 s", "side": "away"}, {"game_id": 501, "won": false, "value": 1, "text": "0.15 s", "side": "away"}, {"game_id": 502, "won": true, "value": 1, "text": "0.13 s", "side": "away"}, {"game_id": 503, "won": null, "value": 1, "text": "0.15 s", "side": "away"}, {"game_id": 504, "won": true, "value": 1, "text": "0.13 s", "side": "away"}, {"game_id": 505, "won": false, "value": 1, "text": "0.15 s", "side": "away"}, {"game_id": 506, "won": true, "value": 1, "text": "0.13 s", "side": "away"}, {"game_id": 507, "won": false, "value": 1, "text": "0.15 s", "side": "away"}, {"game_id": 508, "won": true, "value": 1, "text": "0.13 s", "side": "away"}, {"game_id": 509, "won": false, "value": 1, "text": "0.15 s", "side": "away"}, {"game_id": 510, "won": true, "value": 1, "text": "0.13 s", "side": "away"}, {"game_id": 511, "won": false, "value": 1, "text": "0.15 s", "side": "away"}]}, {"key": "positioning.percent_neutral_third", "label": "Percent in the neutral third", "short": "Neutral third", "unit": "%", "mean": 1, "mean_text": "31%", "usual": 1, "usual_text": "30%", "cells": [{"game_id": 500, "won": true, "value": 1, "text": "32%", "side": "same"}, {"game_id": 501, "won": false, "value": 1, "text": "30%", "side": "away"}, {"game_id": 502, "won": true, "value": 1, "text": "32%", "side": "same"}, {"game_id": 503, "won": null, "value": 1, "text": "30%", "side": "away"}, {"game_id": 504, "won": true, "value": 1, "text": "32%", "side": "same"}, {"game_id": 505, "won": false, "value": 1, "text": "30%", "side": "away"}, {"game_id": 506, "won": true, "value": 1, "text": "32%", "side": "same"}, {"game_id": 507, "won": false, "value": 1, "text": "30%", "side": "away"}, {"game_id": 508, "won": true, "value": 1, "text": "32%", "side": "same"}, {"game_id": 509, "won": false, "value": 1, "text": "30%", "side": "away"}, {"game_id": 510, "won": true, "value": 1, "text": "32%", "side": "same"}, {"game_id": 511, "won": false, "value": 1, "text": "30%", "side": "away"}]}, {"key": "boost.percent_boost_0_25", "label": "Percent with 0 to 25 boost", "short": "0 to 25 boost", "unit": "%", "mean": 1, "mean_text": "47%", "usual": 1, "usual_text": "50%", "cells": [{"game_id": 500, "won": true, "value": 1, "text": "44%", "side": "toward"}, {"game_id": 501, "won": false, "value": 1, "text": "50%", "side": "toward"}, {"game_id": 502, "won": true, "value": 1, "text": "44%", "side": "toward"}, {"game_id": 503, "won": null, "value": 1, "text": "50%", "side": "toward"}, {"game_id": 504, "won": true, "value": 1, "text": "44%", "side": "toward"}, {"game_id": 505, "won": false, "value": 1, "text": "50%", "side": "toward"}, {"game_id": 506, "won": true, "value": 1, "text": "44%", "side": "toward"}, {"game_id": 507, "won": false, "value": 1, "text": "50%", "side": "toward"}, {"game_id": 508, "won": true, "value": 1, "text": "44%", "side": "toward"}, {"game_id": 509, "won": false, "value": 1, "text": "50%", "side": "toward"}, {"game_id": 510, "won": true, "value": 1, "text": "44%", "side": "toward"}, {"game_id": 511, "won": false, "value": 1, "text": "50%", "side": "toward"}]}, {"key": "boost.percent_boost_50_75", "label": "Percent with 50 to 75 boost", "short": "50 to 75 boost", "unit": "%", "mean": 1, "mean_text": "18%", "usual": 1, "usual_text": "17%", "cells": [{"game_id": 500, "won": true, "value": 1, "text": "19%", "side": "away"}, {"game_id": 501, "won": false, "value": 1, "text": "17%", "side": "away"}, {"game_id": 502, "won": true, "value": 1, "text": "19%", "side": "away"}, {"game_id": 503, "won": null, "value": 1, "text": "17%", "side": "away"}, {"game_id": 504, "won": true, "value": 1, "text": "19%", "side": "away"}, {"game_id": 505, "won": false, "value": 1, "text": "17%", "side": "away"}, {"game_id": 506, "won": true, "value": 1, "text": "19%", "side": "away"}, {"game_id": 507, "won": false, "value": 1, "text": "17%", "side": "away"}, {"game_id": 508, "won": true, "value": 1, "text": "19%", "side": "away"}, {"game_id": 509, "won": false, "value": 1, "text": "17%", "side": "away"}, {"game_id": 510, "won": true, "value": 1, "text": "19%", "side": "away"}, {"game_id": 511, "won": false, "value": 1, "text": "17%", "side": "away"}]}, {"key": "positioning.avg_distance_to_ball", "label": "Average distance to ball", "short": "Distance to ball", "unit": "m", "mean": 1, "mean_text": "28.2 m", "usual": 1, "usual_text": "28.6 m", "cells": [{"game_id": 500, "won": true, "value": 1, "text": "27.8 m", "side": "same"}, {"game_id": 501, "won": false, "value": 1, "text": "28.6 m", "side": "away"}, {"game_id": 502, "won": true, "value": 1, "text": "27.8 m", "side": "same"}, {"game_id": 503, "won": null, "value": 1, "text": "28.6 m", "side": "away"}, {"game_id": 504, "won": true, "value": 1, "text": "27.8 m", "side": "same"}, {"game_id": 505, "won": false, "value": 1, "text": "28.6 m", "side": "away"}, {"game_id": 506, "won": true, "value": 1, "text": "27.8 m", "side": "same"}, {"game_id": 507, "won": false, "value": 1, "text": "28.6 m", "side": "away"}, {"game_id": 508, "won": true, "value": 1, "text": "27.8 m", "side": "same"}, {"game_id": 509, "won": false, "value": 1, "text": "28.6 m", "side": "away"}, {"game_id": 510, "won": true, "value": 1, "text": "27.8 m", "side": "same"}, {"game_id": 511, "won": false, "value": 1, "text": "28.6 m", "side": "away"}]}, {"key": "positioning.avg_distance_to_ball_no_possession", "label": "Distance, their ball", "short": "Distance, their ball", "unit": "m", "mean": 1, "mean_text": "30.6 m", "usual": 1, "usual_text": "31.0 m", "cells": [{"game_id": 500, "won": true, "value": 1, "text": "30.2 m", "side": "toward"}, {"game_id": 501, "won": false, "value": 1, "text": "31.0 m", "side": "same"}, {"game_id": 502, "won": true, "value": 1, "text": "30.2 m", "side": "toward"}, {"game_id": 503, "won": null, "value": 1, "text": "31.0 m", "side": "same"}, {"game_id": 504, "won": true, "value": 1, "text": "30.2 m", "side": "toward"}, {"game_id": 505, "won": false, "value": 1, "text": "31.0 m", "side": "same"}, {"game_id": 506, "won": true, "value": 1, "text": "30.2 m", "side": "toward"}, {"game_id": 507, "won": false, "value": 1, "text": "31.0 m", "side": "same"}, {"game_id": 508, "won": true, "value": 1, "text": "30.2 m", "side": "toward"}, {"game_id": 509, "won": false, "value": 1, "text": "31.0 m", "side": "same"}, {"game_id": 510, "won": true, "value": 1, "text": "30.2 m", "side": "toward"}, {"game_id": 511, "won": false, "value": 1, "text": "31.0 m", "side": "same"}]}]}}}, "expect": {"#s-stats .sx-h": "Stats per game", "#s-per-game .pgt-th-game:nth-child(2) .pgt-glabel": "Game 1", "#s-per-game .pgt-th-game[data-game=\"503\"]": "Game 5 1-4"}, "count": {"#s-per-game .pgt-th-game": 12, "#s-per-game .pgt-brow": 13, "#s-per-game .pgt-badge": 11}}
+ }
+}

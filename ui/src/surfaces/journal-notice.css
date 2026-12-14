@@ -1,0 +1,44 @@
+/* The journal notice in the overlay host's lobby window (JournalNotice.tsx), drawn as a second pill:
+   the pill's box (pill.css: 12 px padding, 1 px border, the container radius, the surface fill at the overlay's backing
+   opacity, flat) and the pill's three rows (24 + 4 + 20 + 2 + 20). The warn mark stands in a 16 px column of its own,
+   so the three lines start on one left edge. Figtree; 14 px floor for the overlay. Tokens only. */
+:where([data-ui-surface]) .jn{
+display:grid;
+grid-template-columns:16px minmax(0,1fr);
+column-gap:var(--spacing-2);
+row-gap:0;
+box-sizing:border-box;
+width:100%;
+padding:12px;
+border:1px solid var(--color-border);
+border-radius:var(--radius-container);
+background:rgb(from var(--color-background-surface) r g b / var(--ov-o,.96));
+font-family:var(--font-family-body);
+color:var(--color-text-primary);
+}
+:where([data-ui-surface]) .jn p{margin:0;min-width:0}
+:where([data-ui-surface]) .jn > .jn-title{display:contents}
+:where([data-ui-surface]) .jn-title > span{
+font-size:var(--fs-body);
+line-height:var(--lh-body);
+font-weight:var(--font-weight-semibold);
+letter-spacing:-0.01em;
+white-space:nowrap;
+}
+:where([data-ui-surface]) .jn-ico{display:block;align-self:center;width:16px;height:16px;color:var(--color-icon-warning)}
+:where([data-ui-surface]) .jn > .jn-line{
+grid-column:2;
+margin-top:4px;
+font-size:var(--fs-row);
+line-height:var(--lh-row);
+font-weight:var(--font-weight-medium);
+text-wrap:pretty;
+}
+:where([data-ui-surface]) .jn > .jn-hint{
+grid-column:2;
+margin-top:2px;
+font-size:var(--fs-row);
+line-height:var(--lh-row);
+font-weight:var(--font-weight-medium);
+color:var(--color-text-secondary);
+}

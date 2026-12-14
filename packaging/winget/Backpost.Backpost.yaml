@@ -1,0 +1,7 @@
+# winget version manifest (draft). Fill "<VERSION>" (for example 0.2.0, no "v") before a submission.
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.version.1.12.0.schema.json
+PackageIdentifier: Backpost.Backpost
+PackageVersion: "<VERSION>"
+DefaultLocale: en-US
+ManifestType: version
+ManifestVersion: 1.12.0

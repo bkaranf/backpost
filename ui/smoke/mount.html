@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Backpost ui mount smoke</title>
+<!-- tools/ui_mount.mjs opens this page over file://. It loads the shipped stylesheets the way
+     backpost/static/app/app.html does and the check-only smoke.js entry for the __probe container. Everything in
+     #outside is plain, unstyled markup: the bundle must leave it exactly as the browser draws it without the bundle.
+     base.css (the shared stylesheets) comes before app.css, as on app.html. -->
+<link rel="stylesheet" href="../../backpost/static/ui/base.css">
+<link rel="stylesheet" href="../../backpost/static/ui/app.css">
+<script defer src="../dist/smoke.js"></script>
+</head>
+<body>
+<div id="outside">
+<h1 id="out-h1">Outside heading</h1>
+<p id="out-p">A plain paragraph outside every surface.</p>
+<ul id="out-ul"><li id="out-li">A list item</li></ul>
+<button type="button" id="out-button">A button</button>
+<a href="#" id="out-a">A link</a>
+<input id="out-input" value="A field">
+<hr id="out-hr">
+</div>
+<div data-ui-surface="__probe" id="probe"></div>
+</body>
+</html>

@@ -1,0 +1,180 @@
+/* The journal stats table (JournalStats.tsx). Scoped to both the Journal page and Progress
+   using its own classes so it does not rely on Progress CSS. */
+
+:is([data-ui-surface="journal"],[data-ui-surface="progress"]) .js-card{
+display:flex;
+flex-direction:column;
+gap:0;
+min-width:0;
+}
+:is([data-ui-surface="journal"],[data-ui-surface="progress"]) .js-head{
+display:flex;
+flex-wrap:wrap;
+align-items:center;
+justify-content:space-between;
+gap:var(--spacing-2) var(--spacing-4);
+}
+:is([data-ui-surface="journal"],[data-ui-surface="progress"]) .js-title-group{
+display:flex;
+flex-wrap:wrap;
+align-items:center;
+gap:var(--spacing-2);
+min-width:0;
+}
+:is([data-ui-surface="journal"],[data-ui-surface="progress"]) .js-h{
+margin:0;
+font-size:var(--fs-title);
+line-height:var(--lh-title);
+font-weight:var(--font-weight-semibold);
+letter-spacing:-0.01em;
+color:var(--color-text-primary);
+}
+:is([data-ui-surface="journal"],[data-ui-surface="progress"]) .js-line{
+margin:4px 0 18px;
+font-size:var(--fs-row);
+line-height:var(--lh-row);
+color:var(--color-text-secondary);
+}
+
+/* ---- segmented control (Mood, Sleep, Substances): 13/18 600, padding 4px 10px */
+:is([data-ui-surface="journal"],[data-ui-surface="progress"]) .js-seg{
+display:inline-flex;
+gap:2px;
+padding:3px;
+border:1px solid var(--color-border);
+border-radius:var(--radius-element);
+background:var(--color-background-surface);
+}
+:is([data-ui-surface="journal"],[data-ui-surface="progress"]) .js-seg [role="tab"]{
+display:inline-flex;
+align-items:center;
+padding:4px 10px;
+font-size:var(--fs-caption);
+line-height:var(--lh-caption);
+font-weight:var(--font-weight-semibold);
+color:var(--color-text-secondary);
+white-space:nowrap;
+border-radius:var(--radius-inner);
+}
+:is([data-ui-surface="journal"],[data-ui-surface="progress"]) .js-seg [role="tab"][aria-selected="true"]{
+color:var(--color-text-primary);
+box-shadow:inset 0 0 0 1px var(--color-border-emphasized);
+}
+
+/* ---- the 10-column table: group, Sessions, Games, Win rate, +/- MMR/game, 2v2, 3v3, 1v1, MMR gain, Trend */
+:is([data-ui-surface="journal"],[data-ui-surface="progress"]) .js-table{
+display:flex;
+flex-direction:column;
+min-width:0;
+}
+:is([data-ui-surface="journal"],[data-ui-surface="progress"]) .js-r{
+display:grid;
+grid-template-columns:minmax(140px,1fr) repeat(3,88px) 120px repeat(4,88px) 176px;
+column-gap:var(--spacing-2);
+align-items:center;
+min-height:48px;
+padding:0 12px;
+border-bottom:1px solid var(--color-border);
+font-size:var(--fs-row);
+line-height:var(--lh-row);
+color:var(--color-text-primary);
+}
+:is([data-ui-surface="journal"],[data-ui-surface="progress"]) .js-th{
+min-height:0;
+padding:0 12px 8px;
+align-items:end;
+border-bottom:1px solid var(--color-border-emphasized);
+font-size:var(--fs-caption);
+line-height:var(--lh-caption);
+font-weight:var(--font-weight-medium);
+color:var(--color-text-secondary);
+}
+:is([data-ui-surface="journal"],[data-ui-surface="progress"]) .js-th .js-n{white-space:normal}
+/* "+/- MMR per game" stands on one line, as the picture: its track is 120 px, the others 88 px */
+:is([data-ui-surface="journal"],[data-ui-surface="progress"]) .js-th .js-th-ppg{white-space:nowrap}
+:is([data-ui-surface="journal"],[data-ui-surface="progress"]) .js-name-cell{min-width:0}
+:is([data-ui-surface="journal"],[data-ui-surface="progress"]) .js-name{
+display:block;
+font-size:var(--fs-row);
+line-height:var(--lh-row);
+font-weight:var(--font-weight-medium);
+color:var(--color-text-primary);
+white-space:nowrap;
+overflow:hidden;
+text-overflow:ellipsis;
+}
+:is([data-ui-surface="journal"],[data-ui-surface="progress"]) .js-n{
+min-width:0;
+text-align:right;
+font-variant-numeric:tabular-nums;
+white-space:nowrap;
+}
+:is([data-ui-surface="journal"],[data-ui-surface="progress"]) .js-win{
+font-weight:var(--font-weight-semibold);
+color:var(--color-text-primary);
+}
+:is([data-ui-surface="journal"],[data-ui-surface="progress"]) .js-nogames{
+color:var(--color-text-secondary);
+}
+:is([data-ui-surface="journal"],[data-ui-surface="progress"]) .js-too-few{
+grid-column:2 / -1;
+text-align:right;
+color:var(--color-text-secondary);
+font-variant-numeric:tabular-nums;
+}
+:is([data-ui-surface="journal"],[data-ui-surface="progress"]) .js-th-trend{text-align:left}
+:is([data-ui-surface="journal"],[data-ui-surface="progress"]) .js-trend{
+display:flex;
+align-items:center;
+min-width:0;
+}
+:is([data-ui-surface="journal"],[data-ui-surface="progress"]) .js-svg{
+display:block;
+width:100%;
+max-width:176px;
+height:40px;
+overflow:visible;
+}
+
+/* ---- empty, loading, fault */
+:is([data-ui-surface="journal"],[data-ui-surface="progress"]) .js-none{
+display:flex;
+flex-direction:column;
+gap:var(--spacing-1);
+margin-top:var(--spacing-3);
+}
+:is([data-ui-surface="journal"],[data-ui-surface="progress"]) .js-none-h{
+margin:0;
+font-size:var(--fs-body);
+line-height:var(--lh-body);
+font-weight:var(--font-weight-semibold);
+color:var(--color-text-primary);
+}
+:is([data-ui-surface="journal"],[data-ui-surface="progress"]) .js-none-note{
+margin:0;
+font-size:var(--fs-row);
+line-height:var(--lh-row);
+color:var(--color-text-secondary);
+}
+:is([data-ui-surface="journal"],[data-ui-surface="progress"]) .js-sk{
+display:flex;
+flex-direction:column;
+gap:var(--spacing-2);
+margin-top:var(--spacing-3);
+}
+:is([data-ui-surface="journal"],[data-ui-surface="progress"]) .js-sk-row{height:46px}
+:is([data-ui-surface="journal"],[data-ui-surface="progress"]) .js-err{
+display:flex;
+flex-direction:column;
+align-items:flex-start;
+gap:var(--spacing-2);
+margin-top:var(--spacing-3);
+}
+
+/* under 1100 px: Trend shrinks to 120 px and numeric tracks flex so the table never scrolls sideways at 1000 px */
+@media (max-width:1099px){
+:is([data-ui-surface="journal"],[data-ui-surface="progress"]) .js-r{
+grid-template-columns:minmax(100px,1fr) repeat(3,minmax(0,1fr)) 120px repeat(4,minmax(0,1fr)) 120px;
+}
+:is([data-ui-surface="journal"],[data-ui-surface="progress"]) .js-svg{max-width:120px}
+}

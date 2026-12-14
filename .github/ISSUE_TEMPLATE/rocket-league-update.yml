@@ -1,0 +1,43 @@
+name: Broke after a Rocket League update
+description: Live stats or saved replays stopped working after the game updated.
+labels: ["rocket-league-update"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Rocket League updates can change the Stats API or the replay format.
+        Search the open issues first: one report per game update is enough.
+  - type: input
+    id: version
+    attributes:
+      label: Backpost version
+      description: Settings, under Help.
+    validations:
+      required: true
+  - type: input
+    id: game
+    attributes:
+      label: Rocket League version or update date
+      placeholder: "the update of 2026-12-01"
+    validations:
+      required: true
+  - type: checkboxes
+    id: broken
+    attributes:
+      label: What stopped
+      options:
+        - label: Live match stats (Setup, the Stats API check)
+        - label: Reading saved replays (no full stats after a saved replay)
+        - label: Something else
+  - type: textarea
+    id: what
+    attributes:
+      label: What you see
+      description: The exact text on Setup or Home helps.
+    validations:
+      required: true
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Diagnostics zip
+      description: Settings, "Copy diagnostics". Drag the zip into this box.

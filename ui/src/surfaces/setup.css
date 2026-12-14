@@ -1,0 +1,206 @@
+/* The Setup page. Every selector starts at the surface host, so nothing here reaches another page.
+   Spacing, radii and colours are the Neutral theme's tokens; the type sizes are the scale of ui/src/tokens.css (page
+   28/36 for the title, title 20/28 for a card, highlight 24/32 for the device code, body 16/24, row 14/20, caption
+   13/18). A fine check takes the theme's success colour (the win green and the loss red stay for win, loss and rank). Focus, the hand
+   cursor and the disabled look are the base of ui/src/states.css.
+   The rows, marks and tones are Home's Setup card's (home.css), so the two read as one. Unlayered, so it wins over
+   the theme. No text is cut here: a long line wraps inside its own column. */
+
+/* Astryx components set their own display, which would beat the hidden attribute. */
+[data-ui-surface="setup"] [hidden]{display:none !important}
+
+[data-ui-surface="setup"]{min-width:0}
+[data-ui-surface="setup"] .su{
+display:flex;
+flex-direction:column;
+gap:var(--spacing-4);
+min-width:0;
+font-family:var(--font-family-body);
+font-size:var(--fs-row);
+line-height:var(--lh-row);
+color:var(--color-text-primary);
+}
+/* :where() keeps this reset weightless, so a class rule below can pad a list item */
+[data-ui-surface="setup"] .su :where(p,h1,h2,ul,li){margin:0;padding:0;list-style:none}
+
+/* ---- marks and tones: the icon takes the colour, a word beside it says the same thing */
+[data-ui-surface="setup"] .hm-ico{display:block;flex:none;width:16px;height:16px}
+[data-ui-surface="setup"] .hm-ok > .hm-ico{color:var(--color-success)}
+[data-ui-surface="setup"] .hm-problem > .hm-ico{color:var(--color-error)}
+[data-ui-surface="setup"] .hm-warn > .hm-ico{color:var(--color-icon-warning)}
+[data-ui-surface="setup"] .hm-off > .hm-ico,
+[data-ui-surface="setup"] .hm-info > .hm-ico{color:var(--color-text-secondary)}
+
+/* ---- head: the page title (Page 28/36, Setup and Settings only) */
+[data-ui-surface="setup"] .su-head{display:flex;align-items:center;min-width:0}
+[data-ui-surface="setup"] .su-h1{
+font-size:var(--fs-page);
+line-height:var(--lh-page);
+font-weight:var(--font-weight-semibold);
+letter-spacing:-0.01em;
+color:var(--color-text-primary);
+}
+
+/* ---- the two parts: one column, and from 1200 px two columns of 3 to 2. The columns
+   always end level, within 1 px: the last card of the shorter column stretches to the shared bottom; check rows
+   stay packed at the top (so a single row does not float in the middle) while a one-row card keeps it centred */
+[data-ui-surface="setup"] .su-cols{display:grid;grid-template-columns:minmax(0,1fr);gap:var(--spacing-4);align-items:stretch}
+[data-ui-surface="setup"] .su-col{display:flex;flex-direction:column;gap:var(--spacing-4);min-width:0}
+[data-ui-surface="setup"] .su-col > .su-card:last-child{flex:1 1 auto}
+[data-ui-surface="setup"] .su-col > .su-card:last-child > :last-child{flex:1 1 auto}
+[data-ui-surface="setup"] .su-col > .su-card:last-child > .su-rows{align-content:start}
+[data-ui-surface="setup"] .su-col > .su-card:last-child > .su-jr-row{align-content:center}
+[data-ui-surface="setup"] .su-col > .su-card:last-child > .su-sk,
+[data-ui-surface="setup"] .su-col > .su-card:last-child > .su-wait{display:flex;flex-direction:column;justify-content:center}
+@media (min-width:1200px){
+[data-ui-surface="setup"] .su-cols{grid-template-columns:minmax(0,3fr) minmax(0,2fr)}
+}
+
+/* ---- Setup's short Journal row */
+[data-ui-surface="setup"] .su-jr-row{
+display:flex;
+flex-wrap:wrap;
+align-items:center;
+justify-content:space-between;
+gap:var(--spacing-3);
+}
+[data-ui-surface="setup"] .su-jr-state{
+display:inline-flex;
+align-items:center;
+gap:var(--spacing-2);
+font-size:var(--fs-row);
+line-height:var(--lh-row);
+font-weight:var(--font-weight-semibold);
+white-space:nowrap;
+}
+[data-ui-surface="setup"] .su-jr-ok{color:var(--color-text-primary)}
+[data-ui-surface="setup"] .su-jr-ok > .hm-ico{color:var(--color-success)}
+[data-ui-surface="setup"] .su-jr-warn{color:var(--color-icon-yellow)}
+[data-ui-surface="setup"] .su-jr-warn > .hm-ico{color:var(--color-icon-yellow)}
+[data-ui-surface="setup"] .su-jr-off{color:var(--color-text-secondary)}
+
+/* ---- the summary line: a mark, what the checks add up to, the counts */
+[data-ui-surface="setup"] #setup-summary:empty{display:none}
+[data-ui-surface="setup"] .su-sum{
+display:grid;
+grid-template-columns:16px auto minmax(0,1fr);
+column-gap:var(--spacing-3);
+align-items:start;
+padding:var(--spacing-3) var(--spacing-5);
+border:1px solid var(--color-border);
+border-radius:var(--radius-container);
+background:var(--color-background-card);
+}
+[data-ui-surface="setup"] .su-sum > .hm-ico{margin-top:4px}
+[data-ui-surface="setup"] .su-sum-title{font-size:var(--fs-body);line-height:var(--lh-body);font-weight:var(--font-weight-semibold)}
+[data-ui-surface="setup"] .su-sum-text{
+align-self:center;
+font-size:var(--fs-row);
+line-height:var(--lh-row);
+color:var(--color-text-secondary);
+font-variant-numeric:tabular-nums;
+text-align:right;
+overflow-wrap:anywhere;
+}
+[data-ui-surface="setup"] .su-sum.hm-problem{border-color:color-mix(in srgb,var(--color-error) 45%,transparent)}
+[data-ui-surface="setup"] .su-sum.hm-warn{border-color:color-mix(in srgb,var(--color-icon-warning) 40%,transparent)}
+
+/* ---- cards */
+[data-ui-surface="setup"] .su-card{display:flex;flex-direction:column;gap:var(--spacing-3);min-width:0}
+[data-ui-surface="setup"] .su-h{
+font-size:var(--fs-title);
+line-height:var(--lh-title);
+font-weight:var(--font-weight-semibold);
+letter-spacing:-0.01em;
+color:var(--color-text-primary);
+}
+[data-ui-surface="setup"] .su-wait{font-size:var(--fs-row);line-height:var(--lh-row);color:var(--color-text-secondary)}
+[data-ui-surface="setup"] .su-err{display:flex;flex-direction:column;align-items:flex-start;gap:var(--spacing-2)}
+/* The shapes of the check rows while the checks load (.backpost-skeleton, states.css): the mark, the
+   name, the word, a line under them */
+[data-ui-surface="setup"] .su-sk-ico{width:16px;height:16px;margin-top:2px;border-radius:var(--radius-full)}
+[data-ui-surface="setup"] .su-sk-name{width:40%;height:20px}
+[data-ui-surface="setup"] .su-sk-word{width:56px;height:20px}
+[data-ui-surface="setup"] .su-sk-detail{grid-column:2 / -1;width:75%;height:18px;margin-top:var(--spacing-1)}
+/* Journal row shapes */
+[data-ui-surface="setup"] .su-sk{display:flex;flex-direction:column;gap:var(--spacing-1)}
+[data-ui-surface="setup"] .su-sk-line{width:75%;height:18px}
+
+/* a check: mark, name, word; the lines under the name run the full width of the row, under the word too */
+[data-ui-surface="setup"] .su-rows{display:grid}
+[data-ui-surface="setup"] .su-row{
+display:grid;
+grid-template-columns:16px minmax(0,1fr) auto;
+column-gap:var(--spacing-3);
+align-items:start;
+padding:var(--spacing-3) 0;
+}
+[data-ui-surface="setup"] .su-row:first-child{padding-top:var(--spacing-1)}
+[data-ui-surface="setup"] .su-row:last-child{padding-bottom:var(--spacing-1)}
+[data-ui-surface="setup"] .su-row + .su-row{border-top:1px solid var(--color-border)}
+[data-ui-surface="setup"] .su-row > .hm-ico{margin-top:2px}
+[data-ui-surface="setup"] .su-name{font-weight:var(--font-weight-semibold);overflow-wrap:anywhere}
+[data-ui-surface="setup"] .su-detail{
+grid-column:2 / -1;
+font-size:var(--fs-caption);
+line-height:var(--lh-caption);
+color:var(--color-text-secondary);
+font-variant-numeric:tabular-nums;
+overflow-wrap:anywhere;
+text-wrap:pretty;
+}
+[data-ui-surface="setup"] .su-word{
+font-weight:var(--font-weight-semibold);
+color:var(--color-text-secondary);
+white-space:nowrap;
+}
+[data-ui-surface="setup"] .hm-problem > .su-word{color:var(--color-error)}
+[data-ui-surface="setup"] .hm-warn > .su-word{color:var(--color-text-warning)}
+/* The Stats API row's Turn on and the reply, in the text column under the row's lines */
+[data-ui-surface="setup"] .su-row > .su-row-btns{grid-column:2 / -1;margin-top:var(--spacing-2)}
+[data-ui-surface="setup"] .su-row > .su-note{grid-column:2 / -1;margin-top:var(--spacing-2);font-size:var(--fs-caption);line-height:var(--lh-caption)}
+[data-ui-surface="setup"] .su-row > .su-note.hm-plain{padding-left:0}
+/* a failure keeps its mark in the row's mark column */
+[data-ui-surface="setup"] .su-row > .su-note.hm-problem{grid-column:1 / -1}
+
+/* ---- Your account found row */
+[data-ui-surface="setup"] .su-acct{
+display:flex;
+flex-wrap:wrap;
+align-items:flex-start;
+gap:var(--spacing-3);
+}
+[data-ui-surface="setup"] .su-acct > .hm-ico{margin-top:2px}
+[data-ui-surface="setup"] .su-acct-text{display:flex;flex-direction:column;flex:1 1 200px;min-width:0}
+[data-ui-surface="setup"] .su-btns{display:flex;flex-wrap:wrap;align-items:center;gap:var(--spacing-2)}
+[data-ui-surface="setup"] .su-note{
+display:flex;
+align-items:flex-start;
+gap:var(--spacing-3);
+font-size:var(--fs-row);
+line-height:var(--lh-row);
+color:var(--color-text-primary);
+overflow-wrap:anywhere;
+}
+[data-ui-surface="setup"] .su-note > span{min-width:0}
+[data-ui-surface="setup"] .su-note > .hm-ico{margin-top:2px}
+[data-ui-surface="setup"] .su-note.hm-plain{padding-left:calc(16px + var(--spacing-3));color:var(--color-text-secondary)}
+
+/* a plain button (.backpost-plain: no border, no fill; focus, hover and the hand are the base); a link's look */
+[data-ui-surface="setup"] .su-about-tog{
+color:var(--color-text-primary);
+font-size:var(--fs-caption);
+line-height:var(--lh-caption);
+font-weight:var(--font-weight-semibold);
+text-decoration:underline;
+text-underline-offset:3px;
+border-radius:var(--radius-inner);
+}
+@media (hover:hover){
+[data-ui-surface="setup"] .su-about-tog:hover{text-decoration-thickness:2px}
+}
+/* ---- Your account: a hint, then one button per player, wrapping; the outcome line under them */
+[data-ui-surface="setup"] #you-card > .su-detail{margin:0}
+[data-ui-surface="setup"] .su-you{display:flex;flex-wrap:wrap;gap:var(--spacing-2);margin:0;padding:0;list-style:none}
+[data-ui-surface="setup"] .su-you > li{min-width:0;max-width:100%}
+[data-ui-surface="setup"] #you-card > .su-note.hm-plain{padding-left:0;color:var(--color-text-primary)}

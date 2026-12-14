@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Question or setup help
+    url: https://github.com/bkaranf/backpost/discussions/categories/q-a
+    about: Ask in Discussions, Q&A. Issues are for bugs and ideas.
+  - name: Security problem
+    url: https://github.com/bkaranf/backpost/security/advisories/new
+    about: Report it privately, not as a public issue (see SECURITY.md).

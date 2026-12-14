@@ -1,0 +1,432 @@
+{
+ "built_at": "2026-11-17T05:05:20+00:00",
+ "playlists": {
+  "13": {
+   "champion": {
+    "n_replays": 200,
+    "stats": {
+     "boost.amount_collected": {
+      "median": 2175.0,
+      "n": 1200,
+      "p25": 1905.75,
+      "p75": 2475.0
+     },
+     "boost.amount_collected_big": {
+      "median": 1541.0,
+      "n": 1200,
+      "p25": 1266.5,
+      "p75": 1811.75
+     },
+     "boost.amount_overfill": {
+      "median": 318.0,
+      "n": 1200,
+      "p25": 226.0,
+      "p75": 427.25
+     },
+     "boost.amount_overfill_stolen": {
+      "median": 48.0,
+      "n": 1200,
+      "p25": 13.75,
+      "p75": 93.0
+     },
+     "boost.amount_stolen": {
+      "median": 454.0,
+      "n": 1200,
+      "p25": 322.0,
+      "p75": 608.25
+     },
+     "boost.amount_stolen_big": {
+      "median": 260.0,
+      "n": 1200,
+      "p25": 156.0,
+      "p75": 392.0
+     },
+     "boost.bcpm": {
+      "median": 382.3047,
+      "n": 1200,
+      "p25": 339.557,
+      "p75": 423.3686
+     },
+     "boost.count_collected_big": {
+      "median": 19.0,
+      "n": 1200,
+      "p25": 16.0,
+      "p75": 22.0
+     },
+     "boost.count_stolen_big": {
+      "median": 3.0,
+      "n": 1200,
+      "p25": 2.0,
+      "p75": 5.0
+     },
+     "boost.count_stolen_small": {
+      "median": 16.0,
+      "n": 1200,
+      "p25": 12.0,
+      "p75": 20.0
+     },
+     "boost.percent_boost_0_25": {
+      "median": 29.8627,
+      "n": 1200,
+      "p25": 24.6085,
+      "p75": 35.5356
+     },
+     "boost.percent_boost_50_75": {
+      "median": 18.9906,
+      "n": 1200,
+      "p25": 15.9089,
+      "p75": 22.0084
+     },
+     "boost.percent_zero_boost": {
+      "median": 10.3328,
+      "n": 1200,
+      "p25": 7.4027,
+      "p75": 13.8581
+     },
+     "boost.time_boost_0_25": {
+      "median": 103.39,
+      "n": 1200,
+      "p25": 83.855,
+      "p75": 125.605
+     },
+     "boost.time_boost_50_75": {
+      "median": 64.755,
+      "n": 1200,
+      "p25": 54.335,
+      "p75": 77.6525
+     },
+     "boost.time_zero_boost": {
+      "median": 35.33,
+      "n": 1200,
+      "p25": 25.1525,
+      "p75": 48.17
+     },
+     "core.assists": {
+      "median": 0.0,
+      "n": 1200,
+      "p25": 0.0,
+      "p75": 1.0
+     },
+     "core.goals": {
+      "median": 1.0,
+      "n": 1200,
+      "p25": 0.0,
+      "p75": 1.0
+     },
+     "core.saves": {
+      "median": 1.0,
+      "n": 1200,
+      "p25": 0.0,
+      "p75": 2.0
+     },
+     "core.score": {
+      "median": 330.0,
+      "n": 1200,
+      "p25": 234.0,
+      "p75": 440.25
+     },
+     "core.shooting_percentage": {
+      "median": 25.0,
+      "n": 1200,
+      "p25": 0.0,
+      "p75": 50.0
+     },
+     "core.shots": {
+      "median": 2.0,
+      "n": 1200,
+      "p25": 1.0,
+      "p75": 3.0
+     },
+     "demo.inflicted": {
+      "median": 1.0,
+      "n": 1200,
+      "p25": 0.0,
+      "p75": 1.0
+     },
+     "demo.taken": {
+      "median": 1.0,
+      "n": 1200,
+      "p25": 0.0,
+      "p75": 1.0
+     },
+     "movement.avg_powerslide_duration": {
+      "median": 0.12,
+      "n": 1200,
+      "p25": 0.1,
+      "p75": 0.13
+     },
+     "movement.avg_speed": {
+      "median": 1511.5,
+      "n": 1200,
+      "p25": 1448.0,
+      "p75": 1574.25
+     },
+     "movement.avg_speed_percentage": {
+      "median": 65.7174,
+      "n": 1200,
+      "p25": 62.9565,
+      "p75": 68.4457
+     },
+     "movement.count_powerslide": {
+      "median": 54.0,
+      "n": 1200,
+      "p25": 39.0,
+      "p75": 72.0
+     },
+     "movement.percent_boost_speed": {
+      "median": 39.9549,
+      "n": 1200,
+      "p25": 36.5131,
+      "p75": 42.9796
+     },
+     "movement.percent_ground": {
+      "median": 57.7239,
+      "n": 1200,
+      "p25": 54.1697,
+      "p75": 61.1965
+     },
+     "movement.percent_high_air": {
+      "median": 4.5968,
+      "n": 1200,
+      "p25": 3.2497,
+      "p75": 5.9384
+     },
+     "movement.percent_low_air": {
+      "median": 37.451,
+      "n": 1200,
+      "p25": 34.4546,
+      "p75": 40.556
+     },
+     "movement.percent_slow_speed": {
+      "median": 47.3748,
+      "n": 1200,
+      "p25": 42.0368,
+      "p75": 52.5143
+     },
+     "movement.percent_supersonic_speed": {
+      "median": 12.3213,
+      "n": 1200,
+      "p25": 9.2699,
+      "p75": 15.8903
+     },
+     "movement.time_boost_speed": {
+      "median": 140.92,
+      "n": 1200,
+      "p25": 128.235,
+      "p75": 154.28
+     },
+     "movement.time_ground": {
+      "median": 202.15,
+      "n": 1200,
+      "p25": 186.535,
+      "p75": 224.425
+     },
+     "movement.time_high_air": {
+      "median": 16.51,
+      "n": 1200,
+      "p25": 11.505,
+      "p75": 21.66
+     },
+     "movement.time_low_air": {
+      "median": 132.795,
+      "n": 1200,
+      "p25": 119.5025,
+      "p75": 148.1
+     },
+     "movement.time_powerslide": {
+      "median": 6.195,
+      "n": 1200,
+      "p25": 4.74,
+      "p75": 7.8825
+     },
+     "movement.time_slow_speed": {
+      "median": 166.895,
+      "n": 1200,
+      "p25": 146.9125,
+      "p75": 190.305
+     },
+     "movement.time_supersonic_speed": {
+      "median": 44.41,
+      "n": 1200,
+      "p25": 32.355,
+      "p75": 56.8925
+     },
+     "movement.total_distance": {
+      "median": 498457.0,
+      "n": 1200,
+      "p25": 467535.5,
+      "p75": 537766.0
+     },
+     "positioning.avg_distance_to_ball": {
+      "median": 2921.0,
+      "n": 1200,
+      "p25": 2743.75,
+      "p75": 3105.25
+     },
+     "positioning.avg_distance_to_ball_no_possession": {
+      "median": 3019.0,
+      "n": 1200,
+      "p25": 2815.75,
+      "p75": 3220.25
+     },
+     "positioning.avg_distance_to_ball_possession": {
+      "median": 2828.5,
+      "n": 1200,
+      "p25": 2591.75,
+      "p75": 3047.25
+     },
+     "positioning.avg_distance_to_mates": {
+      "median": 3679.5,
+      "n": 1200,
+      "p25": 3511.0,
+      "p75": 3849.25
+     },
+     "positioning.goals_against_while_last_defender": {
+      "median": 1.0,
+      "n": 1200,
+      "p25": 0.0,
+      "p75": 1.0
+     },
+     "positioning.percent_behind_ball": {
+      "median": 71.5674,
+      "n": 1200,
+      "p25": 68.0256,
+      "p75": 74.8793
+     },
+     "positioning.percent_closest_to_ball": {
+      "median": 33.1734,
+      "n": 1200,
+      "p25": 29.9329,
+      "p75": 36.6114
+     },
+     "positioning.percent_defensive_half": {
+      "median": 64.6432,
+      "n": 1200,
+      "p25": 60.3141,
+      "p75": 69.1982
+     },
+     "positioning.percent_defensive_third": {
+      "median": 48.1176,
+      "n": 1200,
+      "p25": 43.5814,
+      "p75": 52.849
+     },
+     "positioning.percent_farthest_from_ball": {
+      "median": 33.6728,
+      "n": 1200,
+      "p25": 30.0762,
+      "p75": 37.5771
+     },
+     "positioning.percent_infront_ball": {
+      "median": 28.4326,
+      "n": 1200,
+      "p25": 25.1207,
+      "p75": 31.9744
+     },
+     "positioning.percent_most_back": {
+      "median": 34.0393,
+      "n": 1200,
+      "p25": 29.8615,
+      "p75": 38.0177
+     },
+     "positioning.percent_most_forward": {
+      "median": 32.9469,
+      "n": 1200,
+      "p25": 29.4366,
+      "p75": 37.3273
+     },
+     "positioning.percent_neutral_third": {
+      "median": 30.8268,
+      "n": 1200,
+      "p25": 28.5412,
+      "p75": 33.3907
+     },
+     "positioning.percent_offensive_half": {
+      "median": 35.3568,
+      "n": 1200,
+      "p25": 30.8018,
+      "p75": 39.6859
+     },
+     "positioning.percent_offensive_third": {
+      "median": 20.6362,
+      "n": 1200,
+      "p25": 17.1947,
+      "p75": 24.6056
+     },
+     "positioning.time_behind_ball": {
+      "median": 251.355,
+      "n": 1200,
+      "p25": 233.345,
+      "p75": 273.4025
+     },
+     "positioning.time_closest_to_ball": {
+      "median": 113.3,
+      "n": 1200,
+      "p25": 100.775,
+      "p75": 127.3
+     },
+     "positioning.time_defensive_half": {
+      "median": 228.67,
+      "n": 1200,
+      "p25": 206.2975,
+      "p75": 253.57
+     },
+     "positioning.time_defensive_third": {
+      "median": 171.21,
+      "n": 1200,
+      "p25": 149.6525,
+      "p75": 193.8675
+     },
+     "positioning.time_farthest_from_ball": {
+      "median": 116.05,
+      "n": 1200,
+      "p25": 101.575,
+      "p75": 131.5
+     },
+     "positioning.time_infront_ball": {
+      "median": 101.66,
+      "n": 1200,
+      "p25": 88.0475,
+      "p75": 115.525
+     },
+     "positioning.time_most_back": {
+      "median": 115.8,
+      "n": 1200,
+      "p25": 101.0,
+      "p75": 133.3
+     },
+     "positioning.time_most_forward": {
+      "median": 113.25,
+      "n": 1200,
+      "p25": 99.75,
+      "p75": 129.825
+     },
+     "positioning.time_neutral_third": {
+      "median": 109.2,
+      "n": 1200,
+      "p25": 98.6875,
+      "p75": 120.8125
+     },
+     "positioning.time_offensive_half": {
+      "median": 125.975,
+      "n": 1200,
+      "p25": 108.8275,
+      "p75": 143.5275
+     },
+     "positioning.time_offensive_third": {
+      "median": 74.19,
+      "n": 1200,
+      "p25": 61.035,
+      "p75": 87.7525
+     }
+    }
+   }
+  }
+ },
+ "pull_id": "s20261117",
+ "replay_dates": {
+  "from": "2025-06-01",
+  "to": "2026-04-19"
+ },
+ "source": "Test copy of backpost/site_baseline.json (3v3 champion only): the debrief fixtures do not follow a new pull"
+}

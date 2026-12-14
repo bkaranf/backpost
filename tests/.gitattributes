@@ -1,0 +1,4 @@
+# Test fixtures kept byte for byte with their CRLF (a game ini file, a recorded live stream).
+fixtures/app/*.ini -text
+fixtures/live_freeplay.jsonl -text
+fixtures/live_freeplay.steps.json -text

@@ -1,0 +1,1171 @@
+{
+ "_comment": "the states of the Settings page (ui/src/surfaces/Settings.tsx). tools/ui_smoke_pages.mjs draws each one in backpost/static/app/app.html on its stub api, at 1280 x 800 and at the app's minimum 1000 x 700; the Shortcuts card reads the settings answer's `slots` and `defaults` only (Api.settings), a change is pending until Apply (Api.apply_bindings), and Help's Restore row shows while the checks' stats_api item says `undo`; the keys are session.fixtures.json's (set, merge, pending, fail, expect, attr, count, value, calls, steps, min, mark). `open` \"settings\" is the gear. A step may also be `shot: \"<name>\"` (one more picture, named after the page, the state and this name). A `set` value that starts with @ names a top-level key of this file. BACKPOST_SETTINGS_SHOTS=<dir> writes the pictures. The answers keep player_ids and demos_dir, which the engine still sends: the page shows neither. The engine sends no live, overlay_opacity, resolved_demos or rank_medians any more.",
+ "open": "settings",
+ "mark": "#overlay-card",
+ "base": {
+  "form": {"player_ids": ["Epic:00000000000000000000000000000000"], "demos_dir": "", "backup_dir": "", "overlay": true, "pause_rl_on_sheet": true, "lobby_records": "all_time", "journal_reminders": true, "sheet_pad": "Not set", "report_pad": "Not set", "lobby_pad": "Not set"},
+  "error": null,
+  "path": "C:\\Backpost\\config.yaml",
+  "default_backup": "C:\\Users\\user\\OneDrive\\BackpostBackup",
+  "slots": {"toggle": {"state": "saved", "reason": "Works when Rocket League runs.", "value": "ctrl+shift+f8", "label": "Ctrl+Shift+F8"}, "report": {"state": "saved", "reason": "Works when Rocket League runs.", "value": "ctrl+shift+r", "label": "Ctrl+Shift+R"}, "lobby": {"state": "saved", "reason": "Works when Rocket League runs.", "value": "ctrl+shift+l", "label": "Ctrl+Shift+L"}, "sheet_pad": {"state": "not_set", "reason": null, "value": null, "label": "Not set"}, "report_pad": {"state": "not_set", "reason": null, "value": null, "label": "Not set"}, "lobby_pad": {"state": "not_set", "reason": null, "value": null, "label": "Not set"}},
+  "defaults": {"toggle": "ctrl+shift+f8", "report": "ctrl+shift+r", "lobby": "ctrl+shift+l", "sheet_pad": null, "report_pad": null, "lobby_pad": null},
+  "version": "0.1.8212"
+ },
+ "off": {
+  "form": {"player_ids": ["Epic:00000000000000000000000000000000"], "demos_dir": "", "backup_dir": "", "overlay": false, "lobby_overlay": false, "lobby_hide_at_kickoff": false, "lobby_records": "all_time", "journal_enabled": false, "journal_reminders": false, "sheet_pad": "Not set", "report_pad": "Not set", "lobby_pad": "Not set"},
+  "error": null,
+  "path": "C:\\Backpost\\config.yaml",
+  "default_backup": "C:\\Users\\user\\OneDrive\\BackpostBackup",
+  "slots": {"toggle": {"state": "working", "reason": null, "value": "ctrl+shift+f8", "label": "Ctrl+Shift+F8"}, "report": {"state": "working", "reason": null, "value": "ctrl+shift+r", "label": "Ctrl+Shift+R"}, "lobby": {"state": "working", "reason": null, "value": "ctrl+shift+l", "label": "Ctrl+Shift+L"}, "sheet_pad": {"state": "not_set", "reason": null, "value": null, "label": "Not set"}, "report_pad": {"state": "not_set", "reason": null, "value": null, "label": "Not set"}, "lobby_pad": {"state": "not_set", "reason": null, "value": null, "label": "Not set"}},
+  "defaults": {"toggle": "ctrl+shift+f8", "report": "ctrl+shift+r", "lobby": "ctrl+shift+l", "sheet_pad": null, "report_pad": null, "lobby_pad": null},
+  "version": null
+ },
+ "states": {
+  "loading": {
+   "pending": ["settings"],
+   "mark": "#settings-wait",
+   "expect": {".st-h1": "Settings", "#overlay-card": null, "#settings-error-bar": null, "#settings-retry": null},
+   "attr": {"#settings-wait": {"data-state": "loading", "aria-busy": "true", "aria-label": "Loading your settings"}},
+   "calls": {"settings": [[]]}
+  },
+  "call-fails": {
+   "fail": ["settings"],
+   "mark": "#settings-wait",
+   "expect": {"#settings-wait": "Couldn't load your settings Try again. If it keeps failing, close Backpost from the tray icon and open it again. Try again", "#overlay-card": null},
+   "attr": {"#settings-wait": {"data-state": "failed"}},
+   "count": {".backpost-skeleton": 0},
+   "steps": [
+    {"fx": {"fail": []}, "click": "#settings-retry", "then": {"expect": {"#settings-wait": null, "#overlay-card h2": "Overlay"}, "calls": {"settings": [[]]}}}
+   ]
+  },
+  "defaults": {
+   "set": {"settings": "@base", "data_folder": {"path": "C:\\Users\\user\\AppData\\Local\\Backpost\\data"}},
+   "expect": {
+    ".st-h1": "Settings",
+    "#epic-card h2": "Replay download",
+    "#epic-sign-in": "Turn on replay download",
+    "#epic-risk": "Replay download signs in with your Epic account. Epic does not support third-party tools and could act against an account that uses one.",
+    "#overlay-card h2": "Overlay",
+    "#hotkeys-card h2": "Shortcuts",
+    "#app-card h2": "App",
+    "#help-card h2": "Help",
+    "[data-key=\"overlay\"] .st-text": "In-game overlay Shows the report over the game after each match, and the lobby at the start of a ranked match.",
+    "[data-key=\"pause_rl_on_sheet\"] .st-name": "Pause Free Play when the report opens",
+    "[data-key=\"lobby_overlay\"] .st-text": "Lobby at match start Shows both teams over the game when a ranked match starts, with your record with and against each player.",
+    "[data-key=\"lobby_hide_at_kickoff\"] .st-name": "Hide during the countdown",
+    "[data-key=\"lobby_records\"] .st-text": "With and Vs records Counts ranked matches only.",
+    "#f-lobby_records": "All time Session only Not displayed",
+    "[data-chord=\"toggle\"] .hk-name": "Show or hide the report sheet over the game",
+    "#hk-toggle": "Ctrl Shift F8",
+    "[data-chord=\"report\"] .hk-name": "Open the match in Backpost",
+    "#hk-report": "Ctrl Shift R",
+    "[data-chord=\"lobby\"] .hk-name": "Show or hide the lobby during a ranked match",
+    "#hk-lobby-edit": "Change",
+    "#hk-toggle-edit": "Change",
+    "#hk-report-edit": "Change",
+    "#hk-reset": "Reset all to defaults",
+    "#hk-toggle-state": "Saved",
+    "#hk-report-state": "Saved",
+    "#hk-toggle-note": null,
+    "#hk-report-note": null,
+    "#hk-toggle-pad": "Not set",
+    "#hk-toggle-pad-edit": "Set",
+    "#hk-report-pad": "Not set",
+    "#hk-report-pad-edit": "Set",
+    "#hk-lobby-pad": "Not set",
+    "#hk-lobby-pad-edit": "Set",
+    "#hotkeys-note": "Shortcuts and controller buttons work only while Rocket League is running.",
+    "#st-disk": null,
+    "#data-root": "C:\\Users\\user\\AppData\\Local\\Backpost\\data",
+    "#change-root": "Change",
+    "#root-msg": null,
+    "[data-key=\"backup\"] .st-name": "Back up every night",
+    "[data-key=\"backup_dir\"] .st-name": "Backup folder",
+    "#hint-backup_dir": "Leave empty for C:\\Users\\user\\OneDrive\\BackpostBackup.",
+    "[data-key=\"startup\"] .st-text": "Start with Windows Works in the installed Backpost only.",
+    "[data-key=\"journal_enabled\"] .st-text": "Journal Mood, sleep and substances for each play session. Off: the Journal tab, its Setup row and its reminders are hidden. Your entries stay stored.",
+    "[data-key=\"journal_reminders\"] .st-text": "Journal reminders Shows the journal notice over the game and marks an entry that is not complete.",
+    "[data-key=\"diagnostics\"] .st-name": "Diagnostics",
+    "[data-key=\"support\"]": null,
+    "#copy-diagnostics": "Copy diagnostics",
+    "[data-key=\"config\"] .st-text": "Settings as text Every setting Backpost reads, one per line, shortcuts included.",
+    "#open-settings-file": "Open",
+    "#config-msg": null,
+    "#version-line": "Backpost release 0.1.8212. Updates install by themselves when Rocket League and this window are closed.",
+    "#not-affiliated": "Backpost is not affiliated with or endorsed by Psyonix or Epic Games. Third-party notices",
+    "#third-party-notices": "Third-party notices",
+    "[data-key=\"token\"]": null,
+    "#token-input": null,
+    "#f-live": null,
+    "#f-overlay_opacity": null,
+    "#rank-medians": null,
+    "#replays-card": null,
+    "#f-player_ids": null,
+    "#f-demos_dir": null,
+    "#settings-views": null,
+    "#advanced": null,
+    "#restart-bar": null,
+    "#lobby-card": null,
+    "#diagnostics-card": null,
+    "#settings-error-bar": null,
+    "#hk-apply": "Apply",
+    "#hk-lobby-state": "Saved",
+    "#hk-toggle-clear": "Clear",
+    "#hk-toggle-default": null,
+    "#hk-toggle-pad-clear": null,
+    "#hk-toggle-pad-default": null,
+    "#hk-toggle-was": null,
+    "#hk-pending": null,
+    "#hk-applied": null,
+    "#hk-apply-err": null,
+    "[data-key=\"stats_restore\"]": null,
+    "#stats-restore": null,
+    ".hk-sub": null
+   },
+   "attr": {
+    "#epic-card": {"data-state": "off"},
+    "#epic-sign-in": {"disabled": "false"},
+    "#f-overlay": {"role": "switch", "disabled": "false"},
+    "#f-lobby_records": {"role": "radiogroup"},
+    "#f-lobby_records [data-value=\"all_time\"]": {"role": "radio", "aria-checked": "true", "disabled": "false", "tabindex": "0"},
+    "#f-lobby_records [data-value=\"session\"]": {"role": "radio", "aria-checked": "false", "disabled": "false", "tabindex": "-1"},
+    "#f-lobby_records [data-value=\"hidden\"]": {"role": "radio", "aria-checked": "false", "disabled": "false", "tabindex": "-1"},
+    "#startup": {"role": "switch", "disabled": "true"},
+    "#f-journal_enabled": {"role": "switch", "disabled": "false"},
+    "#f-journal_reminders": {"role": "switch", "disabled": "false"},
+    "#f-backup_dir": {"placeholder": "C:\\Users\\user\\OneDrive\\BackpostBackup"},
+    "#third-party-notices": {"type": "button"},
+    "[data-chord=\"toggle\"]": {"data-state": "saved"},
+    "[data-chord=\"report\"]": {"data-state": "saved"},
+    "#hk-reset": {"disabled": "true"},
+    "#hk-apply": {"disabled": "true"}
+   },
+   "value": {"#f-backup_dir": [""]},
+   "count": {".st-switch:checked": 6, ".st-switch": 8, "[id^=\"save-\"]": 0, ".hk-key": 6, ".st-card": 6, ".st-row": 16, "textarea": 0, "input[type=\"range\"]": 0, ".hk-warn": 0, ".st-wide": 0, ".hk-act": 3},
+   "calls": {"settings": [[]], "data_folder": [[]], "startup": [[]], "save_settings": [], "config_text": []}
+  },
+  "all-off": {
+   "set": {"settings": "@off"},
+   "expect": {
+    "#hk-toggle-state": null, "#hk-report-state": null, "#hk-lobby-state": null,
+    "#hk-toggle-note": "Off while the in-game overlay is off.",
+    "#hk-report-note": "Off while the in-game overlay is off.",
+    "#hk-lobby-note": "Off while the in-game overlay is off.",
+    "#hk-toggle": "Ctrl Shift F8", "#hk-report": "Ctrl Shift R",
+    "#hint-lobby_overlay": "Off while the in-game overlay is off.",
+    "#hint-lobby_records": "Off while the in-game overlay is off.",
+    "#version-line": null,
+    "#not-affiliated": "Backpost is not affiliated with or endorsed by Psyonix or Epic Games. Third-party notices",
+    "#hint-backup_dir": "Leave empty for C:\\Users\\user\\OneDrive\\BackpostBackup."
+   },
+   "attr": {"[data-chord=\"toggle\"]": {"data-state": "off"}, "[data-chord=\"report\"]": {"data-state": "off"}, "[data-chord=\"lobby\"]": {"data-state": "off"}, "#f-backup_dir": {"placeholder": "C:\\Users\\user\\OneDrive\\BackpostBackup"},
+    "#f-pause_rl_on_sheet": {"disabled": "true"}, "#f-lobby_overlay": {"disabled": "true"}, "#f-lobby_hide_at_kickoff": {"disabled": "true"}, "#f-lobby_records": {"aria-disabled": "true"}, "#f-lobby_records [data-value=\"all_time\"]": {"disabled": "true", "tabindex": "-1"}, "#f-overlay": {"disabled": "false"}},
+   "count": {".st-switch:checked": 0}
+  },
+  "all-on-installed": {
+   "set": {"settings": "@base", "startup": {"available": true, "enabled": true}},
+   "merge": {"settings": {"slots": {"toggle": {"state": "working", "reason": null, "value": "ctrl+shift+f8", "label": "Ctrl+Shift+F8"}, "report": {"state": "working", "reason": null, "value": "ctrl+shift+r", "label": "Ctrl+Shift+R"}, "lobby": {"state": "working", "reason": null, "value": "ctrl+shift+l", "label": "Ctrl+Shift+L"}, "sheet_pad": {"state": "not_set", "reason": null, "value": null, "label": "Not set"}, "report_pad": {"state": "not_set", "reason": null, "value": null, "label": "Not set"}, "lobby_pad": {"state": "not_set", "reason": null, "value": null, "label": "Not set"}}, "form": {"backup_dir": "E:\\Backup", "backup": true, "overlay": true, "journal_reminders": true}}},
+   "expect": {
+    "#hk-toggle-state": "Working",
+    "#hk-report-state": "Working",
+    "#hk-toggle-note": null,
+    "[data-key=\"startup\"] .st-text": "Start with Windows",
+    "[data-key=\"lobby_hide_at_kickoff\"] .st-text": "Hide during the countdown Fades out when the kickoff countdown starts and is gone before 1. Off: it stays until the match ends. The shortcut or the controller button shows or hides it.",
+    "#hk-toggle-pad": "Not set",
+    "#hk-report-pad": "Not set",
+    "#hk-lobby-pad": "Not set",
+    "#hk-toggle-pad-clear": null,
+    "#hk-toggle-pad-default": null
+   },
+   "_comment": "controller slots default Not set with Set; no Reset on a controller slot (its default is Not set), every key registered reads Working with a check",
+   "attr": {
+    "#startup": {"disabled": "false"},
+    "[data-chord=\"toggle\"]": {"data-state": "working"},
+    "#backup-folder": {"data-off": "false"}
+   },
+   "value": {"#f-backup_dir": ["E:\\Backup"]},
+   "count": {".st-switch:checked": 7, "#hotkeys-card .hm-ok > .hm-ico": 3}
+  },
+  "pads-set": {
+   "_comment": "U6 item 18, set controller slots show their button name, Change and Clear; no line says the game also receives the button",
+   "set": {"settings": "@base"},
+   "merge": {"settings": {"form": {"overlay": true, "lobby_overlay": true, "lobby_pad": "l3", "sheet_pad": "back", "report_pad": "a"}, "slots": {"toggle": {"state": "saved", "reason": "Works when Rocket League runs.", "value": "ctrl+shift+f8", "label": "Ctrl+Shift+F8"}, "report": {"state": "saved", "reason": "Works when Rocket League runs.", "value": "ctrl+shift+r", "label": "Ctrl+Shift+R"}, "lobby": {"state": "saved", "reason": "Works when Rocket League runs.", "value": "ctrl+shift+l", "label": "Ctrl+Shift+L"}, "sheet_pad": {"state": "working", "reason": null, "value": "back", "label": "View"}, "report_pad": {"state": "working", "reason": null, "value": "a", "label": "A"}, "lobby_pad": {"state": "working", "reason": null, "value": "l3", "label": "Left stick press"}}}},
+   "expect": {
+    "#hk-toggle-pad": "View",
+    "#hk-toggle-pad-edit": "Change",
+    "#hk-toggle-pad-clear": "Clear",
+    "#hk-toggle-pad-default": null,
+    "#hk-report-pad": "A",
+    "#hk-report-pad-edit": "Change",
+    "#hk-lobby-pad": "Left stick",
+    "#hk-lobby-pad-edit": "Change",
+    "#warn-lobby_pad": null,
+    "#warn-sheet_pad": null,
+    "#warn-report_pad": null
+   },
+   "count": {".hk-warn": 0, "[id^=\"warn-\"]": 0}
+  },
+  "mouse-binding": {
+   "_comment": "U6 item 18, a mouse button binding shows Mouse 4, with no warning line under its slot",
+   "set": {"settings": "@base"},
+   "merge": {"settings": {"slots": {"toggle": {"state": "working", "reason": null, "value": "mouse4", "label": "Mouse 4"}, "report": {"state": "saved", "reason": "Works when Rocket League runs.", "value": "ctrl+shift+r", "label": "Ctrl+Shift+R"}, "lobby": {"state": "saved", "reason": "Works when Rocket League runs.", "value": "ctrl+shift+l", "label": "Ctrl+Shift+L"}, "sheet_pad": {"state": "not_set", "reason": null, "value": null, "label": "Not set"}, "report_pad": {"state": "not_set", "reason": null, "value": null, "label": "Not set"}, "lobby_pad": {"state": "not_set", "reason": null, "value": null, "label": "Not set"}}}},
+   "expect": {
+    "#hk-toggle": "Mouse 4",
+    "#hk-toggle-state": "Working",
+    "#hk-toggle-default": "Reset",
+    "#warn-toggle-mouse": null,
+    "#warn-report-mouse": null
+   },
+   "attr": {"#hk-toggle-default": {"aria-label": "Reset the key or mouse button to Ctrl Shift F8: Show or hide the report sheet over the game"}},
+   "count": {".hk-warn": 0}
+  },
+  "pad-capture-wait": {
+   "_comment": "U6 item 18: clicking Set on a controller slot calls capture_pad and waits with Press a button and Cancel",
+   "set": {"settings": "@base"},
+   "pending": ["capture_pad"],
+   "steps": [
+    {"click": "#hk-toggle-pad-edit", "shot": "waiting", "then": {"expect": {"#hk-toggle-pad-rec": "Press a button", "#hk-toggle-pad-edit": "Cancel", "#hk-toggle-pad-help": "Press a button on the controller. Not the triggers."}, "attr": {"#hk-report-pad-edit": {"disabled": "true"}, "#hk-toggle-edit": {"disabled": "true"}, "#hk-apply": {"disabled": "true"}, "#hk-reset": {"disabled": "true"}}, "calls": {"capture_pad": [[]]}}}
+   ]
+  },
+  "pad-capture-failed": {
+   "_comment": "U6 item 18: a failed controller capture shows the error line under the row",
+   "set": {"settings": "@base", "capture_pad": {"ok": false, "message": "No controller found."}},
+   "steps": [
+    {"click": "#hk-toggle-pad-edit", "then": {
+     "expect": {"#hk-toggle-err": "No controller found.", "#hk-toggle-pad": "Not set"},
+     "attr": {"#hk-toggle-err": {"role": "alert"}},
+     "calls": {"capture_pad": [[]]}}}
+   ]
+  },
+  "reminders-off": {
+   "_comment": "U6 item 8: Journal reminders switch turned off",
+   "set": {"settings": "@base"},
+   "merge": {"settings": {"form": {"journal_reminders": false}}},
+   "expect": {
+    "[data-key=\"journal_reminders\"] .st-name": "Journal reminders"
+   },
+   "count": {"#f-journal_reminders:checked": 0}
+  },
+  "journal-off": {
+   "_comment": "the Journal switch off: the reminders row is drawn off and disabled with the off hint; its saved value (on) is not touched",
+   "set": {"settings": "@base"},
+   "merge": {"settings": {"form": {"journal_enabled": false, "journal_reminders": true}}},
+   "expect": {"#hint-journal_reminders": "Off while the Journal is off."},
+   "attr": {"#f-journal_enabled": {"role": "switch", "disabled": "false"}, "#f-journal_reminders": {"disabled": "true"}},
+   "count": {"#f-journal_enabled:checked": 0, "#f-journal_reminders:checked": 0}
+  },
+  "pause-off": {
+   "_comment": "the Esc pause switch turned off by the user (no key goes to Rocket League); a click saves it on",
+   "set": {"settings": "@base", "save_settings": {"ok": true, "message": "Saved."}},
+   "merge": {"settings": {"form": {"overlay": true, "pause_rl_on_sheet": false}}},
+   "expect": {
+    "[data-key=\"pause_rl_on_sheet\"] .st-text": "Pause Free Play when the report opens Presses Esc once in Rocket League so its menu takes your clicks, and once more when you close the report. Off: no key goes to the game."
+   },
+   "attr": {"#f-pause_rl_on_sheet": {"role": "switch", "disabled": "false"}},
+   "count": {"#f-pause_rl_on_sheet:checked": 0},
+   "steps": [
+    {"fx": {"form": {"pause_rl_on_sheet": true}}, "click": "#f-pause_rl_on_sheet", "shot": "saved-on", "then": {
+     "expect": {"#saved-pause_rl_on_sheet": "Saved"},
+     "count": {"#f-pause_rl_on_sheet:checked": 1},
+     "calls": {"save_settings": [[{"pause_rl_on_sheet": true}]]}}}
+   ]
+  },
+  "pause-on": {
+   "_comment": "the Esc pause switch on (the user turned it on)",
+   "set": {"settings": "@base"},
+   "merge": {"settings": {"form": {"overlay": true, "pause_rl_on_sheet": true}}},
+   "attr": {"#f-pause_rl_on_sheet": {"disabled": "false"}},
+   "count": {"#f-pause_rl_on_sheet:checked": 1}
+  },
+  "pause-overlay-off": {
+   "_comment": "with the in-game overlay off the Esc pause switch is locked (as the lobby rows). Every row that hangs on the overlay says the same off words and draws off, though each is saved on (the pause, the lobby, its countdown hide); the saved values come back with the overlay. The two controller button rows say the same words and keep their set button, locked and dimmed with its warning",
+   "set": {"settings": "@off"},
+   "merge": {"settings": {"form": {"overlay": false, "lobby_overlay": true, "lobby_hide_at_kickoff": true, "pause_rl_on_sheet": true, "sheet_pad": "back", "lobby_pad": "l3"}, "slots": {"toggle": {"state": "working", "reason": null, "value": "ctrl+shift+f8", "label": "Ctrl+Shift+F8"}, "report": {"state": "working", "reason": null, "value": "ctrl+shift+r", "label": "Ctrl+Shift+R"}, "lobby": {"state": "working", "reason": null, "value": "ctrl+shift+l", "label": "Ctrl+Shift+L"}, "sheet_pad": {"state": "working", "reason": null, "value": "back", "label": "View"}, "report_pad": {"state": "not_set", "reason": null, "value": null, "label": "Not set"}, "lobby_pad": {"state": "working", "reason": null, "value": "l3", "label": "Left stick press"}}}},
+   "expect": {
+    "#hint-pause_rl_on_sheet": "Off while the in-game overlay is off.",
+    "#hint-lobby_overlay": "Off while the in-game overlay is off.",
+    "#hint-lobby_hide_at_kickoff": "Off while the in-game overlay is off.",
+    "#hint-lobby_records": "Off while the in-game overlay is off.",
+    "#hk-toggle-pad": "View",
+    "#hk-lobby-pad": "Left stick",
+    "#hk-toggle-state": null,
+    "#hk-toggle-note": "Off while the in-game overlay is off."
+   },
+   "attr": {
+    "#f-pause_rl_on_sheet": {"disabled": "true"},
+    "#f-lobby_overlay": {"disabled": "true"},
+    "#f-lobby_hide_at_kickoff": {"disabled": "true"},
+    "#f-lobby_records": {"aria-disabled": "true"}
+   },
+   "count": {"#f-pause_rl_on_sheet:checked": 0, "#f-lobby_overlay:checked": 0, "#f-lobby_hide_at_kickoff:checked": 0, "#f-overlay:checked": 0}
+  },
+  "lobby-records-session": {
+   "_comment": "With and Vs records set to Session only; clicking Not displayed saves lobby_records hidden",
+   "set": {"settings": "@base", "save_settings": {"ok": true, "message": "Saved."}},
+   "merge": {"settings": {"form": {"overlay": true, "lobby_records": "session"}}},
+   "attr": {
+    "#f-lobby_records": {"role": "radiogroup"},
+    "#f-lobby_records [data-value=\"all_time\"]": {"aria-checked": "false", "disabled": "false", "tabindex": "-1"},
+    "#f-lobby_records [data-value=\"session\"]": {"aria-checked": "true", "disabled": "false", "tabindex": "0"},
+    "#f-lobby_records [data-value=\"hidden\"]": {"aria-checked": "false", "disabled": "false", "tabindex": "-1"}
+   },
+   "steps": [
+    {"fx": {"form": {"lobby_records": "hidden"}}, "click": "#f-lobby_records [data-value=\"hidden\"]", "shot": "saved-hidden", "then": {
+     "expect": {"#saved-lobby_records": "Saved"},
+     "attr": {"#f-lobby_records [data-value=\"hidden\"]": {"aria-checked": "true", "tabindex": "0"}},
+     "calls": {"save_settings": [[{"lobby_records": "hidden"}]]}}}
+   ]
+  },
+  "lobby-records-hidden": {
+   "_comment": "With and Vs records set to Not displayed",
+   "set": {"settings": "@base"},
+   "merge": {"settings": {"form": {"overlay": true, "lobby_records": "hidden"}}},
+   "attr": {
+    "#f-lobby_records [data-value=\"all_time\"]": {"aria-checked": "false", "disabled": "false"},
+    "#f-lobby_records [data-value=\"session\"]": {"aria-checked": "false", "disabled": "false"},
+    "#f-lobby_records [data-value=\"hidden\"]": {"aria-checked": "true", "disabled": "false", "tabindex": "0"}
+   }
+  },
+  "lobby-records-lobby-off": {
+   "_comment": "With the Lobby switch off, With and Vs records is disabled and not focusable",
+   "set": {"settings": "@base"},
+   "merge": {"settings": {"form": {"overlay": true, "lobby_overlay": false, "lobby_records": "session"}}},
+   "expect": {
+    "#hint-lobby_records": "Off while the lobby at match start is off."
+   },
+   "attr": {
+    "#f-lobby_records": {"role": "radiogroup", "aria-disabled": "true"},
+    "#f-lobby_records [data-value=\"all_time\"]": {"disabled": "true", "tabindex": "-1"},
+    "#f-lobby_records [data-value=\"session\"]": {"aria-checked": "true", "disabled": "true", "tabindex": "-1"},
+    "#f-lobby_records [data-value=\"hidden\"]": {"disabled": "true", "tabindex": "-1"}
+   }
+  },
+  "save-in-flight": {
+   "_comment": "the switch shows the sent value at once and the row says Saving; the text field's Save says Saving and keeps the typed text",
+   "set": {"settings": "@base"},
+   "merge": {"settings": {"form": {"overlay": true, "backup": true}}},
+   "pending": ["save_settings"],
+   "steps": [
+    {"click": "#f-overlay", "shot": true, "then": {
+     "expect": {"#saved-overlay": "Saving…", "#err-overlay": null},
+     "attr": {"[data-key=\"overlay\"]": {"data-save": "saving"}},
+     "count": {"#f-overlay:checked": 0},
+     "calls": {"save_settings": [[{"overlay": false}]]}}},
+    {"fill": "#f-backup_dir", "text": "D:\\Backups", "then": {"expect": {"#save-backup_dir": "Save"}, "calls": {"save_settings": []}}},
+    {"click": "#save-backup_dir", "shot": "field", "then": {
+     "expect": {"#save-backup_dir": "Saving…"},
+     "attr": {"#save-backup_dir": {"disabled": "true", "aria-busy": "true"}},
+     "value": {"#f-backup_dir": ["D:\\Backups"]},
+     "calls": {"save_settings": [[{"backup_dir": "D:\\Backups"}]]}}}
+   ]
+  },
+  "save-ok": {
+   "_comment": "no restart bar and no restart flag; a save in a live match says when it applies (after_match), on the row",
+   "set": {"settings": "@base", "save_settings": {"ok": true, "message": "Saved."}},
+   "steps": [
+    {"fx": {"form": {"lobby_overlay": false}}, "click": "#f-lobby_overlay", "then": {
+     "expect": {"#saved-lobby_overlay": "Saved", "#restart-bar": null},
+     "count": {"#f-lobby_overlay:checked": 0},
+     "calls": {"save_settings": [[{"lobby_overlay": false}]]}}},
+    {"fx": {"set": {"save_settings": {"ok": true, "message": "Saved. It applies when this match ends.", "after_match": true}}, "form": {"pause_rl_on_sheet": false}}, "click": "#f-pause_rl_on_sheet", "shot": "after-match", "then": {
+     "expect": {"#saved-pause_rl_on_sheet": "Saved. It applies when this match ends", "#restart-bar": null},
+     "count": {"#f-pause_rl_on_sheet:checked": 0},
+     "calls": {"save_settings": [[{"pause_rl_on_sheet": false}]]}}}
+   ]
+  },
+  "save-fails": {
+   "_comment": "a failed save puts the switch back where it was, with the reason under the row",
+   "set": {"settings": "@base", "save_settings": {"ok": false, "message": "Couldn't save your settings: Permission denied."}},
+   "steps": [
+    {"click": "#f-overlay", "then": {
+     "expect": {"#err-overlay": "Not saved. Couldn't save your settings: Permission denied.", "#saved-overlay": null},
+     "attr": {"#f-overlay": {"disabled": "false"}, "[data-key=\"overlay\"]": {"data-save": "failed"}, "#err-overlay": {"role": "alert"}},
+     "count": {"#f-overlay:checked": 1},
+     "calls": {"save_settings": [[{"overlay": false}]]}}},
+    {"click": "#f-journal_reminders", "shot": true, "then": {
+     "expect": {"#err-journal_reminders": "Not saved. Couldn't save your settings: Permission denied."},
+     "attr": {"[data-key=\"journal_reminders\"]": {"data-save": "failed"}},
+     "count": {"#f-journal_reminders:checked": 1},
+     "calls": {"save_settings": [[{"journal_reminders": false}]]}}}
+   ]
+  },
+  "data-folder-unreadable": {
+   "_comment": "the file is not there, so Fix settings cannot open it (Api._open_file ok false): the note under the bar says so and points at Change",
+   "set": {"settings": {"form": null, "error": "Backpost can't find its settings.", "path": "E:\\Gone\\config.yaml"}, "data_folder": {"path": "E:\\Gone"}},
+   "mark": "#settings-error-bar",
+   "expect": {
+    "#settings-error-bar": "Your settings have a problem Backpost can't find its settings. Fix settings",
+    "#data-root": "E:\\Gone", "#change-root": "Change",
+    "#settings-error-help": "If this is not your Backpost data folder, pick the right one with Change. If it is, fix the text with Fix settings.",
+    "#help-card h2": "Help", "#open-settings-file": "Open",
+    "#epic-card h2": "Replay download",
+    "#overlay-card": null
+   },
+   "attr": {"#settings-error-bar": {"role": "alert", "data-tone": "problem"}},
+   "count": {".st-card": 3},
+   "steps": [
+    {"fx": {"set": {"choose_data_folder": {"ok": false, "message": "That folder has no Backpost data."}}}, "click": "#change-root", "shot": true, "then": {
+     "expect": {"#root-msg": "That folder has no Backpost data.", "#data-root": "E:\\Gone"},
+     "attr": {"#root-msg": {"role": "alert", "data-tone": "problem"}},
+     "calls": {"choose_data_folder": [[]]}}},
+    {"fx": {"set": {"open_settings_file": {"ok": false, "path": ""}}}, "click": "#settings-error-fix", "shot": "open-failed", "then": {
+     "expect": {"#settings-error": "Backpost can't find its settings.", "#advanced": null,
+      "#settings-error-msg": "Couldn't open your settings file. Check your data folder with Change.", "#config-msg": null},
+     "attr": {"#settings-error-msg": {"role": "alert", "data-tone": "problem"}},
+     "calls": {"open_settings_file": [[]]}}}
+   ]
+  },
+  "settings-typo": {
+   "_comment": "the file is there, so Fix settings opens it (Api.open_settings_file ok true) and the bar shows no note. The engine stopped on the typo (config_error): the shell bar on Settings names the page's Fix settings, not Settings, and its one button stays Retry",
+   "set": {"settings": {"form": null, "error": "Line 3 of your settings text has a typo. Check the colons and spaces.", "path": "C:\\Backpost\\config.yaml"},
+    "open_settings_file": {"ok": true, "path": "C:\\Backpost\\config.yaml"}},
+   "merge": {"status": {"state": "config_error", "label": "Config error", "rl_connected": false, "last_line": "10:00:00 config.yaml: mapping values are not allowed here"}},
+   "mark": "#settings-error-bar",
+   "expect": {"#settings-error": "Line 3 of your settings text has a typo. Check the colons and spaces.", "#settings-error-fix": "Fix settings",
+    ".mbars[data-bars=settings] .mbar.error .txt": "Settings problem Press Fix settings, then Retry.",
+    ".mbars[data-bars=settings] .mbar.error button": "Retry"},
+   "steps": [
+    {"click": "#settings-error-fix", "then": {"expect": {"#settings-error-bar": "Your settings have a problem Line 3 of your settings text has a typo. Check the colons and spaces. Fix settings", "#settings-error-msg": null}, "calls": {"open_settings_file": [[]]}}}
+   ]
+  },
+  "chord-taken": {
+   "_comment": "a key another program held reads Not working with the engine's sentence under the block; its cap is grey",
+   "set": {"settings": "@base"},
+   "merge": {"settings": {"slots": {"toggle": {"state": "working", "reason": null, "value": "ctrl+shift+f8", "label": "Ctrl+Shift+F8"}, "report": {"state": "taken", "reason": "Another program held Ctrl+Shift+R the last time Rocket League started, so Backpost could not use it. Close that program, or pick other keys with Change.", "value": "ctrl+shift+r", "label": "Ctrl+Shift+R"}, "lobby": {"state": "working", "reason": null, "value": "ctrl+shift+l", "label": "Ctrl+Shift+L"}, "sheet_pad": {"state": "not_set", "reason": null, "value": null, "label": "Not set"}, "report_pad": {"state": "not_set", "reason": null, "value": null, "label": "Not set"}, "lobby_pad": {"state": "not_set", "reason": null, "value": null, "label": "Not set"}}}},
+   "expect": {
+    "#hk-toggle-state": "Working",
+    "#hk-toggle-note": null,
+    "#hk-report-state": "Not working",
+    "#hk-report-note": "Another program held Ctrl+Shift+R the last time Rocket League started, so Backpost could not use it. Close that program, or pick other keys with Change.",
+    "#hk-report": "Ctrl Shift R"
+   },
+   "attr": {"[data-chord=\"report\"]": {"data-state": "taken"}, "[data-chord=\"toggle\"]": {"data-state": "working"}}
+  },
+  "chord-unbound": {
+   "_comment": "a key slot not set: Set, Reset to its default, no Clear; both slots empty: Not set",
+   "set": {"settings": "@base"},
+   "merge": {"settings": {"slots": {"toggle": {"state": "saved", "reason": "Works when Rocket League runs.", "value": "ctrl+alt+f11", "label": "Ctrl+Alt+F11"}, "report": {"state": "not_set", "reason": null, "value": null, "label": "Not set"}, "lobby": {"state": "saved", "reason": "Works when Rocket League runs.", "value": "ctrl+shift+l", "label": "Ctrl+Shift+L"}, "sheet_pad": {"state": "not_set", "reason": null, "value": null, "label": "Not set"}, "report_pad": {"state": "not_set", "reason": null, "value": null, "label": "Not set"}, "lobby_pad": {"state": "not_set", "reason": null, "value": null, "label": "Not set"}}}},
+   "expect": {
+    "#hk-toggle": "Ctrl Alt F11",
+    "#hk-toggle-state": "Saved",
+    "#hk-toggle-default": "Reset",
+    "#hk-report": "Not set",
+    "#hk-report-edit": "Set",
+    "#hk-report-state": "Not set",
+    "#hk-lobby": "Ctrl Shift L",
+    "#hk-report-note": null,
+    "#hk-report-clear": null,
+    "#hk-report-default": "Reset"
+   },
+   "attr": {"[data-chord=\"report\"]": {"data-state": "unset"}, "#hk-reset": {"disabled": "false"}},
+   "count": {".hk-key": 6}
+  },
+  "key-unset-pad-set": {
+   "_comment": "the key not set and the controller button set and working: the action reads Working",
+   "set": {"settings": "@base"},
+   "merge": {"settings": {"slots": {"toggle": {"state": "saved", "reason": "Works when Rocket League runs.", "value": "ctrl+shift+f8", "label": "Ctrl+Shift+F8"}, "report": {"state": "not_set", "reason": null, "value": null, "label": "Not set"}, "lobby": {"state": "saved", "reason": "Works when Rocket League runs.", "value": "ctrl+shift+l", "label": "Ctrl+Shift+L"}, "sheet_pad": {"state": "not_set", "reason": null, "value": null, "label": "Not set"}, "report_pad": {"state": "working", "reason": null, "value": "r3", "label": "Right stick press"}, "lobby_pad": {"state": "not_set", "reason": null, "value": null, "label": "Not set"}}}},
+   "expect": {
+    "#hk-report": "Not set",
+    "#hk-report-pad": "Right stick",
+    "#hk-report-state": "Working",
+    "#hk-report-pad-clear": "Clear"
+   },
+   "attr": {"[data-chord=\"report\"]": {"data-state": "working"}}
+  },
+  "chord-change": {
+   "_comment": "Change, then Ctrl+Alt+K: the change is pending (no engine call) with the saved keys as Was; Apply sends it in one Api.apply_bindings call and the answer's states show, with Applied in the foot",
+   "set": {"settings": "@base", "apply_bindings": {"ok": true, "slots": {"toggle": {"state": "working", "reason": null, "value": "ctrl+alt+k", "label": "Ctrl+Alt+K"}, "report": {"state": "working", "reason": null, "value": "ctrl+shift+r", "label": "Ctrl+Shift+R"}, "lobby": {"state": "working", "reason": null, "value": "ctrl+shift+l", "label": "Ctrl+Shift+L"}, "sheet_pad": {"state": "not_set", "reason": null, "value": null, "label": "Not set"}, "report_pad": {"state": "not_set", "reason": null, "value": null, "label": "Not set"}, "lobby_pad": {"state": "not_set", "reason": null, "value": null, "label": "Not set"}}}},
+   "steps": [
+    {"click": "#hk-toggle-edit", "shot": "recording", "then": {"expect": {"#hk-toggle-rec": "Press now", "#hk-toggle-edit": "Cancel", "#hk-toggle": null, "#hk-toggle-clear": null, "#hk-toggle-help": "Hold Ctrl, Alt or Shift and press a letter or a digit, press a key from F1 to F24, or press the middle or a side mouse button. Esc cancels."}, "attr": {"[data-chord=\"toggle\"]": {"data-edit": "recording"}, "#hk-report-edit": {"disabled": "true"}, "#hk-report-clear": {"disabled": "true"}, "#hk-apply": {"disabled": "true"}}, "calls": {"apply_bindings": []}}},
+    {"key": "#hk-toggle-edit", "press": "Escape", "then": {"expect": {"#hk-toggle": "Ctrl Shift F8", "#hk-toggle-edit": "Change", "#hk-toggle-rec": null, "#hk-toggle-state": "Saved"}, "calls": {"apply_bindings": []}}},
+    {"click": "#hk-toggle-edit"},
+    {"key": "#hk-toggle-edit", "press": "Control+Alt+KeyK", "shot": "pending", "then": {"expect": {"#hk-toggle": "Ctrl Alt K", "#hk-toggle-state": "Pending", "#hk-toggle-was": "Was Ctrl Shift F8", "#hk-toggle-default": "Reset", "#hk-report-state": "Saved", "#hk-pending": "1 change pending. Leaving Settings without Apply drops it.", "#hotkeys-note": null}, "attr": {"[data-chord=\"toggle\"]": {"data-state": "pending"}, "[data-slot-name=\"toggle\"]": {"data-pending": "true"}, "#hk-apply": {"disabled": "false"}, "#hk-pending": {"role": "status"}}, "calls": {"apply_bindings": [], "save_settings": []}}},
+    {"fx": {"merge": {"settings": {"slots": {"toggle": {"state": "working", "reason": null, "value": "ctrl+alt+k", "label": "Ctrl+Alt+K"}, "report": {"state": "working", "reason": null, "value": "ctrl+shift+r", "label": "Ctrl+Shift+R"}, "lobby": {"state": "working", "reason": null, "value": "ctrl+shift+l", "label": "Ctrl+Shift+L"}, "sheet_pad": {"state": "not_set", "reason": null, "value": null, "label": "Not set"}, "report_pad": {"state": "not_set", "reason": null, "value": null, "label": "Not set"}, "lobby_pad": {"state": "not_set", "reason": null, "value": null, "label": "Not set"}}}}}, "click": "#hk-apply", "shot": "applied", "then": {"expect": {"#hk-toggle": "Ctrl Alt K", "#hk-toggle-state": "Working", "#hk-report-state": "Working", "#hk-lobby-state": "Working", "#hk-toggle-was": null, "#hk-pending": null, "#hk-applied": "Applied", "#hk-apply-err": null}, "attr": {"#hk-applied": {"role": "status"}, "#hk-apply": {"disabled": "true"}}, "calls": {"apply_bindings": [[{"toggle": "ctrl+alt+k"}]]}}}
+   ]
+  },
+  "chord-refused": {
+   "_comment": "Apply that the engine refuses (the settings file could not be written): nothing is saved; the refused slot's cap goes red, its action reads Not applied with the engine's reason, the foot says Nothing was applied, and the pending value stays",
+   "set": {"settings": "@base", "apply_bindings": {"ok": false, "slots": {"toggle": {"state": "saved", "reason": "Works when Rocket League runs.", "value": "ctrl+shift+f8", "label": "Ctrl+Shift+F8"}, "report": {"state": "refused", "reason": "Couldn't save your settings: Permission denied.", "value": "ctrl+shift+r", "label": "Ctrl+Shift+R"}, "lobby": {"state": "saved", "reason": "Works when Rocket League runs.", "value": "ctrl+shift+l", "label": "Ctrl+Shift+L"}, "sheet_pad": {"state": "not_set", "reason": null, "value": null, "label": "Not set"}, "report_pad": {"state": "not_set", "reason": null, "value": null, "label": "Not set"}, "lobby_pad": {"state": "not_set", "reason": null, "value": null, "label": "Not set"}}}},
+   "steps": [
+    {"click": "#hk-report-edit"},
+    {"key": "#hk-report-edit", "press": "Control+Alt+KeyK", "then": {"expect": {"#hk-report-state": "Pending"}, "calls": {"apply_bindings": []}}},
+    {"click": "#hk-apply", "shot": "refused", "then": {"expect": {"#hk-report": "Ctrl Alt K", "#hk-report-state": "Not applied", "#hk-report-reason": "Couldn't save your settings: Permission denied.", "#hk-report-note": null, "#hk-apply-err": "Nothing was applied.", "#hk-applied": null, "#hk-pending": "1 change pending. Leaving Settings without Apply drops it."}, "attr": {"[data-chord=\"report\"]": {"data-state": "refused"}, "[data-slot-name=\"report\"]": {"data-refused": "true"}, "#hk-apply-err": {"role": "alert"}}, "calls": {"apply_bindings": [[{"report": "ctrl+alt+k"}]]}}},
+    {"click": "#hk-report-default", "then": {"expect": {"#hk-report": "Ctrl Shift R", "#hk-report-state": "Saved", "#hk-report-reason": null, "#hk-apply-err": null, "#hk-pending": null}, "calls": {"apply_bindings": []}}}
+   ]
+  },
+  "chord-conflict": {
+   "_comment": "the other shortcut's keys: the engine refuses at Apply with the reason under the block; a pending change of another slot stays Pending; the press itself calls nothing",
+   "set": {"settings": "@base", "apply_bindings": {"ok": false, "slots": {"toggle": {"state": "refused", "reason": "Ctrl+Shift+R already opens the match in Backpost. Pick other keys.", "value": "ctrl+shift+f8", "label": "Ctrl+Shift+F8"}, "report": {"state": "saved", "reason": "Works when Rocket League runs.", "value": "ctrl+shift+r", "label": "Ctrl+Shift+R"}, "lobby": {"state": "saved", "reason": "Works when Rocket League runs.", "value": "ctrl+shift+l", "label": "Ctrl+Shift+L"}, "sheet_pad": {"state": "not_set", "reason": null, "value": null, "label": "Not set"}, "report_pad": {"state": "not_set", "reason": null, "value": null, "label": "Not set"}, "lobby_pad": {"state": "not_set", "reason": null, "value": null, "label": "Not set"}}}},
+   "steps": [
+    {"click": "#hk-toggle-edit"},
+    {"key": "#hk-toggle-edit", "press": "Control+Shift+KeyR", "then": {"expect": {"#hk-toggle": "Ctrl Shift R", "#hk-toggle-state": "Pending"}, "calls": {"apply_bindings": []}}},
+    {"click": "#hk-lobby-clear", "then": {"expect": {"#hk-lobby": "Not set", "#hk-lobby-was": "Was Ctrl Shift L", "#hk-lobby-edit": "Set", "#hk-pending": "2 changes pending. Leaving Settings without Apply drops them."}}},
+    {"click": "#hk-apply", "shot": "refused", "then": {"expect": {"#hk-toggle": "Ctrl Shift R", "#hk-toggle-reason": "Ctrl+Shift+R already opens the match in Backpost. Pick other keys.", "#hk-toggle-state": "Not applied", "#hk-lobby-state": "Pending", "#hk-apply-err": "Nothing was applied."}, "calls": {"apply_bindings": [[{"toggle": "ctrl+shift+r", "lobby": null}]]}}}
+   ]
+  },
+  "chord-reset": {
+   "_comment": "Reset all to defaults makes every slot off its default pending and sends nothing; Apply sends them in one Api.apply_bindings call",
+   "set": {"settings": "@base", "apply_bindings": {"ok": true, "slots": {"toggle": {"state": "working", "reason": null, "value": "ctrl+shift+f8", "label": "Ctrl+Shift+F8"}, "report": {"state": "working", "reason": null, "value": "ctrl+shift+r", "label": "Ctrl+Shift+R"}, "lobby": {"state": "working", "reason": null, "value": "ctrl+shift+l", "label": "Ctrl+Shift+L"}, "sheet_pad": {"state": "not_set", "reason": null, "value": null, "label": "Not set"}, "report_pad": {"state": "not_set", "reason": null, "value": null, "label": "Not set"}, "lobby_pad": {"state": "not_set", "reason": null, "value": null, "label": "Not set"}}}},
+   "merge": {"settings": {"slots": {"toggle": {"state": "saved", "reason": "Works when Rocket League runs.", "value": "alt+f9", "label": "Alt+F9"}, "report": {"state": "saved", "reason": "Works when Rocket League runs.", "value": "ctrl+shift+r", "label": "Ctrl+Shift+R"}, "lobby": {"state": "saved", "reason": "Works when Rocket League runs.", "value": "ctrl+shift+l", "label": "Ctrl+Shift+L"}, "sheet_pad": {"state": "working", "reason": null, "value": "l3", "label": "Left stick press"}, "report_pad": {"state": "not_set", "reason": null, "value": null, "label": "Not set"}, "lobby_pad": {"state": "not_set", "reason": null, "value": null, "label": "Not set"}}}},
+   "expect": {
+    "#hk-toggle": "Alt F9",
+    "#hk-toggle-pad": "Left stick",
+    "#hk-reset": "Reset all to defaults"
+   },
+   "attr": {"#hk-reset": {"disabled": "false"}, "#hk-apply": {"disabled": "true"}},
+   "steps": [
+    {"click": "#hk-reset", "shot": "pending", "then": {"expect": {"#hk-toggle": "Ctrl Shift F8", "#hk-toggle-was": "Was Alt F9", "#hk-toggle-pad": "Not set", "#hk-toggle-pad-was": "Was Left stick", "#hk-toggle-state": "Pending", "#hk-report-state": "Saved", "#hk-report-was": null, "#hk-pending": "2 changes pending. Leaving Settings without Apply drops them."}, "attr": {"#hk-reset": {"disabled": "true"}, "#hk-apply": {"disabled": "false"}}, "calls": {"apply_bindings": []}}},
+    {"fx": {"merge": {"settings": {"slots": {"toggle": {"state": "working", "reason": null, "value": "ctrl+shift+f8", "label": "Ctrl+Shift+F8"}, "report": {"state": "working", "reason": null, "value": "ctrl+shift+r", "label": "Ctrl+Shift+R"}, "lobby": {"state": "working", "reason": null, "value": "ctrl+shift+l", "label": "Ctrl+Shift+L"}, "sheet_pad": {"state": "not_set", "reason": null, "value": null, "label": "Not set"}, "report_pad": {"state": "not_set", "reason": null, "value": null, "label": "Not set"}, "lobby_pad": {"state": "not_set", "reason": null, "value": null, "label": "Not set"}}}}}, "click": "#hk-apply", "then": {"expect": {"#hk-toggle": "Ctrl Shift F8", "#hk-toggle-pad": "Not set", "#hk-applied": "Applied", "#hk-toggle-state": "Working"}, "calls": {"apply_bindings": [[{"toggle": "ctrl+shift+f8", "sheet_pad": null}]]}}}
+   ]
+  },
+  "slot-clear-and-reset": {
+   "_comment": "Clear on one controller slot and Reset on one key each send that slot alone at Apply; the other actions do not change",
+   "set": {"settings": "@base", "apply_bindings": {"ok": true, "slots": {"toggle": {"state": "saved", "reason": "Works when Rocket League runs.", "value": "ctrl+shift+f8", "label": "Ctrl+Shift+F8"}, "report": {"state": "saved", "reason": "Works when Rocket League runs.", "value": "ctrl+alt+m", "label": "Ctrl+Alt+M"}, "lobby": {"state": "saved", "reason": "Works when Rocket League runs.", "value": "ctrl+shift+l", "label": "Ctrl+Shift+L"}, "sheet_pad": {"state": "not_set", "reason": null, "value": null, "label": "Not set"}, "report_pad": {"state": "not_set", "reason": null, "value": null, "label": "Not set"}, "lobby_pad": {"state": "not_set", "reason": null, "value": null, "label": "Not set"}}}},
+   "merge": {"settings": {"slots": {"toggle": {"state": "saved", "reason": "Works when Rocket League runs.", "value": "ctrl+shift+f8", "label": "Ctrl+Shift+F8"}, "report": {"state": "saved", "reason": "Works when Rocket League runs.", "value": "ctrl+alt+m", "label": "Ctrl+Alt+M"}, "lobby": {"state": "saved", "reason": "Works when Rocket League runs.", "value": "ctrl+shift+l", "label": "Ctrl+Shift+L"}, "sheet_pad": {"state": "working", "reason": null, "value": "l3", "label": "Left stick press"}, "report_pad": {"state": "not_set", "reason": null, "value": null, "label": "Not set"}, "lobby_pad": {"state": "not_set", "reason": null, "value": null, "label": "Not set"}}}},
+   "expect": {
+    "#hk-toggle-pad": "Left stick",
+    "#hk-toggle-pad-clear": "Clear",
+    "#hk-toggle-pad-default": null,
+    "#hk-report": "Ctrl Alt M",
+    "#hk-report-default": "Reset"
+   },
+   "attr": {"#hk-toggle-pad-clear": {"aria-label": "Clear the controller button: Show or hide the report sheet over the game"}},
+   "steps": [
+    {"click": "#hk-toggle-pad-clear", "then": {"expect": {"#hk-toggle-pad": "Not set", "#hk-toggle-pad-edit": "Set", "#hk-toggle-pad-was": "Was Left stick", "#hk-toggle-state": "Pending", "#hk-report": "Ctrl Alt M", "#hk-report-state": "Saved", "#hk-lobby-state": "Saved"}, "attr": {"[data-slot-name=\"sheet_pad\"]": {"data-pending": "true"}}, "calls": {"apply_bindings": []}}},
+    {"fx": {"merge": {"settings": {"slots": {"toggle": {"state": "saved", "reason": "Works when Rocket League runs.", "value": "ctrl+shift+f8", "label": "Ctrl+Shift+F8"}, "report": {"state": "saved", "reason": "Works when Rocket League runs.", "value": "ctrl+alt+m", "label": "Ctrl+Alt+M"}, "lobby": {"state": "saved", "reason": "Works when Rocket League runs.", "value": "ctrl+shift+l", "label": "Ctrl+Shift+L"}, "sheet_pad": {"state": "not_set", "reason": null, "value": null, "label": "Not set"}, "report_pad": {"state": "not_set", "reason": null, "value": null, "label": "Not set"}, "lobby_pad": {"state": "not_set", "reason": null, "value": null, "label": "Not set"}}}}}, "click": "#hk-apply", "then": {"expect": {"#hk-toggle-pad": "Not set", "#hk-applied": "Applied"}, "calls": {"apply_bindings": [[{"sheet_pad": null}]]}}},
+    {"fx": {"set": {"apply_bindings": {"ok": true, "slots": {"toggle": {"state": "saved", "reason": "Works when Rocket League runs.", "value": "ctrl+shift+f8", "label": "Ctrl+Shift+F8"}, "report": {"state": "saved", "reason": "Works when Rocket League runs.", "value": "ctrl+shift+r", "label": "Ctrl+Shift+R"}, "lobby": {"state": "saved", "reason": "Works when Rocket League runs.", "value": "ctrl+shift+l", "label": "Ctrl+Shift+L"}, "sheet_pad": {"state": "not_set", "reason": null, "value": null, "label": "Not set"}, "report_pad": {"state": "not_set", "reason": null, "value": null, "label": "Not set"}, "lobby_pad": {"state": "not_set", "reason": null, "value": null, "label": "Not set"}}}}}, "click": "#hk-report-default", "then": {"expect": {"#hk-report": "Ctrl Shift R", "#hk-report-was": "Was Ctrl Alt M", "#hk-applied": null, "#hk-pending": "1 change pending. Leaving Settings without Apply drops it."}, "calls": {"apply_bindings": []}}},
+    {"fx": {"merge": {"settings": {"slots": {"toggle": {"state": "saved", "reason": "Works when Rocket League runs.", "value": "ctrl+shift+f8", "label": "Ctrl+Shift+F8"}, "report": {"state": "saved", "reason": "Works when Rocket League runs.", "value": "ctrl+shift+r", "label": "Ctrl+Shift+R"}, "lobby": {"state": "saved", "reason": "Works when Rocket League runs.", "value": "ctrl+shift+l", "label": "Ctrl+Shift+L"}, "sheet_pad": {"state": "not_set", "reason": null, "value": null, "label": "Not set"}, "report_pad": {"state": "not_set", "reason": null, "value": null, "label": "Not set"}, "lobby_pad": {"state": "not_set", "reason": null, "value": null, "label": "Not set"}}}}}, "click": "#hk-apply", "then": {"expect": {"#hk-report": "Ctrl Shift R", "#hk-applied": "Applied"}, "calls": {"apply_bindings": [[{"report": "ctrl+shift+r"}]]}}}
+   ]
+  },
+  "pending-dropped-on-leave": {
+   "_comment": "leaving Settings drops a pending change: another tab, back to Settings, nothing is pending and nothing was sent",
+   "set": {"settings": "@base"},
+   "steps": [
+    {"click": "#hk-toggle-clear", "then": {"expect": {"#hk-toggle": "Not set", "#hk-toggle-state": "Pending"}}},
+    {"open": "session"},
+    {"open": "settings", "then": {"expect": {"#hk-toggle": "Ctrl Shift F8", "#hk-toggle-state": "Saved", "#hk-toggle-was": null, "#hk-pending": null, "#hotkeys-note": "Shortcuts and controller buttons work only while Rocket League is running."}, "calls": {"apply_bindings": []}}}
+   ]
+  },
+  "apply-no-answer": {
+   "_comment": "Apply with no answer: the foot says so and the pending change stays",
+   "set": {"settings": "@base"},
+   "fail": ["apply_bindings"],
+   "steps": [
+    {"click": "#hk-lobby-clear"},
+    {"click": "#hk-apply", "then": {"expect": {"#hk-apply-err": "Backpost did not answer. Try again.", "#hk-lobby-state": "Pending", "#hk-lobby": "Not set"}, "calls": {"apply_bindings": [[{"lobby": null}]]}}}
+   ]
+  },
+  "low-disk": {
+   "set": {"settings": "@base"},
+   "merge": {"status": {"disk": {"low": true, "free_gb": 4.2, "drive": "C:", "threshold_gb": 10}}},
+   "expect": {
+    "#st-disk": "Low disk space C: has 4 GB free. Free up space on it."
+   },
+   "attr": {"#st-disk": {"data-tone": "warn"}}
+  },
+  "diagnostics-idle": {
+   "set": {"settings": "@base"},
+   "mark": "#help-card",
+   "expect": {
+    "[data-key=\"diagnostics\"] .st-name": "Diagnostics",
+    "#diagnostics-note": "A zip of the app's logs for a bug report. Your account ids, Windows user name and most player names are taken out. Nothing is sent.",
+    "#copy-diagnostics": "Copy diagnostics",
+    "#diagnostics-msg": null
+   },
+   "attr": {"#copy-diagnostics": {"disabled": "false"}}
+  },
+  "diagnostics-busy": {
+   "set": {"settings": "@base"},
+   "pending": ["copy_diagnostics"],
+   "mark": "#help-card",
+   "pre": [{"click": "#copy-diagnostics"}],
+   "expect": {"#copy-diagnostics": "Copying…", "#diagnostics-msg": null},
+   "attr": {"#copy-diagnostics": {"aria-busy": "true", "disabled": "true"}},
+   "calls": {"copy_diagnostics": [[]]}
+  },
+  "diagnostics-done": {
+   "set": {"settings": "@base", "copy_diagnostics": {"ok": true, "path": "C:\\Downloads\\Backpost-diagnostics-20261125-184200.zip", "text": "Saved to Downloads and copied. Attach it to a GitHub bug report."}},
+   "mark": "#help-card",
+   "pre": [{"click": "#copy-diagnostics"}],
+   "expect": {"#copy-diagnostics": "Copy diagnostics", "#diagnostics-msg": "Saved to Downloads and copied. Attach it to a GitHub bug report."},
+   "tone": {"#diagnostics-msg": "ok"},
+   "calls": {"copy_diagnostics": [[]]}
+  },
+  "diagnostics-failed": {
+   "set": {"settings": "@base", "copy_diagnostics": {"ok": false, "path": "", "text": "Couldn't save the diagnostics zip: Access is denied."}},
+   "mark": "#help-card",
+   "pre": [{"click": "#copy-diagnostics"}],
+   "expect": {"#copy-diagnostics": "Copy diagnostics", "#diagnostics-msg": "Couldn't save the diagnostics zip: Access is denied."},
+   "tone": {"#diagnostics-msg": "problem"},
+   "calls": {"copy_diagnostics": [[]]}
+  },
+  "help-actions": {
+   "_comment": "Help's Support link (with an address: the answer's support true), Report a bug, Open logs folder and Check for updates rows (up to date, update ready, error; downloading, then the 5 s poll's update_status: its failed download replaces the note, and once the update is ready the note goes)",
+   "set": {"settings": "@base", "open_support": {"ok": true, "url": "https://example.com/support"}, "open_issues": {"ok": true, "url": "https://github.com/example/backpost/issues/new/choose"}, "open_folder": {"ok": true, "path": "C:\\Backpost\\logs"}, "check_updates": {"ok": true, "state": "up_to_date", "message": "You are on the latest version."}},
+   "merge": {"settings": {"support": true}},
+   "mark": "#help-card",
+   "expect": {
+    "#open-support": "Support Backpost",
+    "#open-issues": "Report a bug",
+    "#open-logs": "Open logs folder",
+    "#check-updates": "Check for updates",
+    "#updates-msg": null
+   },
+   "steps": [
+    {"click": "#open-support", "then": {"calls": {"open_support": [[]]}}},
+    {"click": "#open-issues", "then": {"calls": {"open_issues": [[]]}}},
+    {"click": "#open-logs", "then": {"calls": {"open_folder": [["logs"]]}}},
+    {"click": "#check-updates", "then": {"expect": {"#updates-msg": "Up to date."}, "tone": {"#updates-msg": "ok"}, "calls": {"check_updates": [[]]}}},
+    {"fx": {"set": {"check_updates": {"ok": true, "state": "ready", "version": "0.2.0", "message": "Update 0.2.0 is ready. Restart to update."}}}, "click": "#check-updates", "then": {"expect": {"#updates-msg": "Update 0.2.0 is ready. Restart to update."}, "tone": {"#updates-msg": "ok"}, "calls": {"check_updates": [[]]}}},
+    {"fx": {"set": {"check_updates": {"ok": false, "state": "error", "message": "Couldn't check for updates. Try again later."}}}, "click": "#check-updates", "then": {"expect": {"#updates-msg": "Couldn't check for updates. Try again later."}, "tone": {"#updates-msg": "problem"}, "calls": {"check_updates": [[]]}}},
+    {"fx": {"set": {"check_updates": {"ok": true, "state": "downloading", "version": "0.2.0", "message": "Version 0.2.0 is downloading. The bar shows when it is ready."}}}, "click": "#check-updates", "then": {"expect": {"#updates-msg": "Version 0.2.0 is downloading. The bar shows when it is ready."}, "tone": {"#updates-msg": "ok"}, "calls": {"check_updates": [[]]}}},
+    {"fx": {"merge": {"update_status": {"check_error": "Couldn't check for updates. Try again later."}}}, "wait": 5600, "then": {"expect": {"#updates-msg": "Couldn't check for updates. Try again later."}, "tone": {"#updates-msg": "problem"}}},
+    {"fx": {"set": {"check_updates": {"ok": true, "state": "downloading", "version": "0.2.0", "message": "Version 0.2.0 is downloading. The bar shows when it is ready."}}, "merge": {"update_status": {"check_error": null}}}, "click": "#check-updates", "then": {"expect": {"#updates-msg": "Version 0.2.0 is downloading. The bar shows when it is ready."}, "tone": {"#updates-msg": "ok"}, "calls": {"check_updates": [[]]}}},
+    {"fx": {"merge": {"update_status": {"ready": true, "version": "0.2.0", "check_error": null}}}, "wait": 5600, "then": {"expect": {"#updates-msg": null}}}
+   ]
+  },
+  "restore-row": {
+   "_comment": "with the checks' stats_api item saying undo, Help has the Restore row (what Setup's Undo did); its click calls Api.stats_api_undo, the answer shows under the row and the button stays off",
+   "set": {"settings": "@base", "checks": {"items": [{"name": "stats_api", "level": "ok", "label": "Live match stats", "text": "On. Rocket League sends live stats once a second.", "fix": "", "undo": true}], "problems": 0, "running": false}, "stats_api_undo": {"ok": true, "text": "Restored. The original live-stats file is back.", "result": "restored"}},
+   "mark": "#help-card",
+   "expect": {
+    "[data-key=\"stats_restore\"] .st-text": "Restore Rocket League original live-stats file Puts the file back as it was before Backpost turned on live match stats. They are off until you press Turn on in Setup.",
+    "#lbl-stats-restore": "Restore Rocket League original live-stats file",
+    "#stats-restore": "Restore",
+    "#stats-restore-msg": null
+   },
+   "attr": {"#stats-restore": {"disabled": "false", "aria-describedby": "stats-restore-note"}},
+   "count": {"#help-card .st-row": 6},
+   "steps": [
+    {"click": "#stats-restore", "shot": "done", "then": {"expect": {"#stats-restore-msg": "Restored. The original live-stats file is back.", "#stats-restore": "Restore"}, "attr": {"#stats-restore": {"disabled": "true"}, "#stats-restore-msg": {"role": "status"}}, "calls": {"stats_api_undo": [[]]}}}
+   ]
+  },
+  "restore-refused": {
+   "_comment": "the restore refused while Rocket League runs: the engine's words as a problem line, the button back on",
+   "set": {"settings": "@base", "checks": {"items": [{"name": "stats_api", "level": "ok", "label": "Live match stats", "text": "On. Rocket League sends live stats once a second.", "fix": "", "undo": true}], "problems": 0, "running": false}, "stats_api_undo": {"ok": false, "text": "Close Rocket League first.", "result": "refused"}},
+   "mark": "#help-card",
+   "steps": [
+    {"click": "#stats-restore", "then": {"expect": {"#stats-restore-msg": "Close Rocket League first."}, "attr": {"#stats-restore": {"disabled": "false"}, "#stats-restore-msg": {"role": "alert", "data-tone": "problem"}}, "calls": {"stats_api_undo": [[]]}}}
+   ]
+  },
+  "app-controls": {
+   "set": {"settings": "@base", "startup": {"available": true, "enabled": false}, "set_startup": {"ok": true, "message": "", "enabled": true}, "choose_data_folder": {"ok": true, "changed": true, "path": "D:\\BackpostData", "message": "Restart Backpost to apply"}, "open_settings_file": {"ok": true, "path": "C:\\Backpost\\config.yaml"}, "open_notices": {"ok": true, "path": "C:\\Backpost\\THIRD_PARTY_NOTICES.md"}},
+   "steps": [
+    {"click": "#startup", "then": {
+     "expect": {"#saved-startup": "Saved"},
+     "count": {"#startup:checked": 1},
+     "calls": {"set_startup": [[true]]}}},
+    {"click": "#change-root", "shot": true, "then": {
+     "expect": {"#data-root": "D:\\BackpostData", "#root-msg": "Restart Backpost to apply"},
+     "attr": {"#root-msg": {"data-tone": "ok"}},
+     "calls": {"choose_data_folder": [[]]}}},
+    {"fx": {"set": {"set_startup": {"ok": false, "message": "Couldn't turn off Start with Windows: Access is denied.", "enabled": true}}}, "click": "#startup", "shot": "startup-fails", "then": {
+     "expect": {"#err-startup": "Not saved. Couldn't turn off Start with Windows: Access is denied."},
+     "count": {"#startup:checked": 1},
+     "calls": {"set_startup": [[false]]}}},
+    {"click": "#open-settings-file", "then": {"calls": {"open_settings_file": [[]]}}},
+    {"click": "#third-party-notices", "then": {"calls": {"open_notices": [[]]}}},
+    {"fx": {"set": {"open_settings_file": {"ok": false, "path": ""}}}, "click": "#open-settings-file", "shot": "open-failed", "then": {
+     "expect": {"#config-msg": "Couldn't open your settings file. Check your data folder with Change.", "#settings-error-msg": null},
+     "attr": {"#config-msg": {"role": "alert", "data-tone": "problem"}},
+     "calls": {"open_settings_file": [[]]}}},
+    {"fx": {"set": {"open_settings_file": {"ok": true, "path": "C:\\Backpost\\config.yaml"}}}, "click": "#open-settings-file", "then": {
+     "expect": {"#config-msg": null},
+     "calls": {"open_settings_file": [[]]}}}
+   ]
+  },
+  "backup-off": {
+   "_comment": "a new user: backup off (no copy, no scheduled task), the folder field locked; a click saves it on and frees the field",
+   "set": {"settings": "@base", "save_settings": {"ok": true, "message": "Saved."}},
+   "merge": {"settings": {"form": {"backup_dir": "", "backup": false, "overlay": true}}},
+   "expect": {
+    "[data-key=\"backup\"] .st-text": "Back up every night A copy of your matches and reports goes to the backup folder each night and after you close Rocket League. Off: no copy, no scheduled task.",
+    "[data-key=\"backup_dir\"] .st-name": "Backup folder"
+   },
+   "attr": {"#f-backup": {"role": "switch"}, "#backup-folder": {"data-off": "true"}},
+   "count": {"#f-backup:checked": 0, "#f-backup:disabled": 0, "#f-backup_dir:disabled": 1},
+   "steps": [
+    {"fx": {"form": {"backup": true}}, "click": "#f-backup", "shot": "saved-on", "then": {
+     "expect": {"#saved-backup": "Saved"},
+     "attr": {"#backup-folder": {"data-off": "false"}},
+     "count": {"#f-backup:checked": 1, "#f-backup_dir:disabled": 0},
+     "calls": {"save_settings": [[{"backup": true}]]}}}
+   ]
+  },
+  "backup-on": {
+   "_comment": "an existing install with copies already in the backup folder: backup on, the folder field free",
+   "set": {"settings": "@base"},
+   "merge": {"settings": {"form": {"backup_dir": "", "backup": true, "overlay": true}}},
+   "attr": {"#backup-folder": {"data-off": "false"}},
+   "count": {"#f-backup:checked": 1, "#f-backup:disabled": 0, "#f-backup_dir:disabled": 0}
+  },
+  "backup-saving": {
+   "_comment": "turning backup off while the save runs: the switch shows the sent value at once, the folder field locks at once",
+   "set": {"settings": "@base"},
+   "merge": {"settings": {"form": {"backup_dir": "", "backup": true, "overlay": true}}},
+   "pending": ["save_settings"],
+   "steps": [
+    {"click": "#f-backup", "shot": true, "then": {
+     "expect": {"#saved-backup": "Saving…", "#err-backup": null},
+     "attr": {"[data-key=\"backup\"]": {"data-save": "saving"}, "#backup-folder": {"data-off": "true"}},
+     "count": {"#f-backup:checked": 0, "#f-backup_dir:disabled": 1},
+     "calls": {"save_settings": [[{"backup": false}]]}}}
+   ]
+  },
+  "backup-dir-missing": {
+   "_comment": "a backup folder whose drive or parent folder is not there is refused at save (app.BACKUP_DIR_MISSING), under its field",
+   "set": {"settings": "@base", "save_settings": {"ok": false, "field": "backup_dir", "message": "That folder's drive or parent folder was not found. Pick a folder that exists."}},
+   "merge": {"settings": {"form": {"backup_dir": "", "backup": true, "overlay": true}}},
+   "steps": [
+    {"fill": "#f-backup_dir", "text": "Q:\\Backups"},
+    {"click": "#save-backup_dir", "shot": true, "then": {"expect": {"#err-backup_dir": "Not saved. That folder's drive or parent folder was not found. Pick a folder that exists."}, "attr": {"[data-key=\"backup_dir\"]": {"data-save": "failed"}, "#err-backup_dir": {"role": "alert"}}, "value": {"#f-backup_dir": ["Q:\\Backups"]}, "calls": {"save_settings": [[{"backup_dir": "Q:\\Backups"}]]}}},
+    {"fill": "#f-backup_dir", "text": "E:\\Backups", "then": {"expect": {"#err-backup_dir": null, "#save-backup_dir": "Save"}}}
+   ]
+  },
+  "backup-no-onedrive": {
+   "_comment": "on a non-OneDrive PC, enabling Backup fails with field=backup_dir and keeps the Backup folder field editable so the player can enter an existing folder",
+   "set": {"settings": "@base", "save_settings": {"ok": false, "field": "backup_dir", "message": "OneDrive is not on this PC. Enter an existing backup folder first."}},
+   "merge": {"settings": {"form": {"backup_dir": "", "backup": false, "overlay": true}}},
+   "steps": [
+    {"click": "#f-backup", "shot": true, "then": {
+     "expect": {"#err-backup_dir": "Not saved. OneDrive is not on this PC. Enter an existing backup folder first.", "#err-backup": null},
+     "attr": {"#backup-folder": {"data-off": "false"}, "#err-backup_dir": {"role": "alert"}},
+     "count": {"#f-backup:checked": 0, "#f-backup_dir:disabled": 0},
+     "calls": {"save_settings": [[{"backup": true}]]}}},
+    {"fill": "#f-backup_dir", "text": "D:\\Backups", "then": {"expect": {"#save-backup_dir": "Save"}}}
+   ]
+  },
+  "replays-loading": {
+   "_comment": "Replay download card waiting for the first replays_status answer",
+   "set": {"settings": "@base"},
+   "pending": ["replays_status"],
+   "mark": "#epic-card",
+   "expect": {"#epic-card h2": "Replay download", "#epic-sign-in": null},
+   "attr": {"#epic-wait": {"role": "status", "aria-busy": "true", "aria-label": "Loading the Epic sign-in"}}
+  },
+  "replays-failed": {
+   "_comment": "replays_status call fails before any answer; Try again loads the card",
+   "set": {"settings": "@base"},
+   "fail": ["replays_status"],
+   "mark": "#epic-card",
+   "expect": {"#epic-card h2": "Replay download", "#epic-wait": "Couldn't read the Epic sign-in.", "#epic-retry": "Try again", "#epic-sign-in": null},
+   "attr": {"#epic-wait": {"data-state": "failed"}},
+   "steps": [
+    {
+     "fx": {"fail": [], "set": {"replays_status": {"signed_in": false, "expired": false, "replay_download": "off", "name": "", "source": "", "fetching": false, "fetch_message": "", "last_fetch": null, "account_warning": null}}},
+     "click": "#epic-retry",
+     "then": {"expect": {"#epic-wait": null, "#epic-sign-in": "Turn on replay download"}}
+    }
+   ]
+  },
+  "root-change-fails": {
+   "_comment": "choose_data_folder rejects: App card shows a problem note on the Data folder row",
+   "set": {"settings": "@base"},
+   "fail": ["choose_data_folder"],
+   "mark": "#app-card",
+   "expect": {"#root-msg": null},
+   "steps": [
+    {
+     "click": "#change-root",
+     "then": {"expect": {"#root-msg": "Data folder didn't open."}, "tone": {"#root-msg": "problem"}}
+    },
+    {
+     "fx": {"fail": [], "set": {"choose_data_folder": {"ok": true, "changed": false, "message": ""}}},
+     "click": "#change-root",
+     "then": {"expect": {"#root-msg": null}}
+    }
+   ]
+  },
+  "help-open-fails": {
+   "_comment": "Help open actions returning ok: false or rejecting show a problem note by each row and clear on next good action",
+   "set": {
+    "settings": "@base",
+    "open_support": {"ok": false},
+    "open_issues": {"ok": false},
+    "open_folder": {"ok": false}
+   },
+   "fail": ["open_notices"],
+   "merge": {"settings": {"support": true}},
+   "mark": "#help-card",
+   "expect": {"#support-msg": null, "#issues-msg": null, "#logs-msg": null, "#notices-msg": null},
+   "steps": [
+    {"click": "#open-support", "then": {"expect": {"#support-msg": "Support page didn't open."}, "tone": {"#support-msg": "problem"}}},
+    {"click": "#open-issues", "then": {"expect": {"#issues-msg": "Bug report page didn't open."}, "tone": {"#issues-msg": "problem"}}},
+    {"click": "#open-logs", "then": {"expect": {"#logs-msg": "Logs folder didn't open."}, "tone": {"#logs-msg": "problem"}}},
+    {"click": "#third-party-notices", "then": {"expect": {"#notices-msg": "Third-party notices didn't open."}, "tone": {"#notices-msg": "problem"}}},
+    {"fx": {"fail": [], "set": {"open_support": {"ok": true}, "open_issues": {"ok": true}, "open_folder": {"ok": true}, "open_notices": {"ok": true}}}, "click": "#open-support", "then": {"expect": {"#support-msg": null}}},
+    {"click": "#open-issues", "then": {"expect": {"#issues-msg": null}}},
+    {"click": "#open-logs", "then": {"expect": {"#logs-msg": null}}},
+    {"click": "#third-party-notices", "then": {"expect": {"#notices-msg": null}}}
+   ]
+  },
+  "replays-on": {
+   "_comment": "Replay download on: account row with Sign out, Replays row with last download and Download now; Sign out shows Signed out.",
+   "set": {
+    "settings": "@base",
+    "replays_status": {"signed_in": true, "expired": false, "replay_download": "on", "name": "BackpostPlayer", "source": "Signed in. Your replays download after you close Rocket League.", "fetching": false, "fetch_message": "", "last_fetch": {"time": "18:42", "count": 3}, "account_warning": null},
+    "replays_sign_out": {"ok": true, "message": "Signed out."}
+   },
+   "mark": "#epic-card",
+   "expect": {
+    "#epic-card h2": "Replay download",
+    "#epic-status": "Signed in as BackpostPlayer",
+    "#epic-hint": "Backpost uses this account to download your replays.",
+    "#epic-sign-out": "Sign out",
+    "#setup-source": "Last download 18:42: 3 replays",
+    "#setup-fetch": "Download now",
+    "#epic-sign-in": null,
+    "#epic-risk": null,
+    "#epic-msg": null
+   },
+   "attr": {"#epic-card": {"data-state": "on"}, "#setup-fetch": {"disabled": "false"}},
+   "steps": [
+    {"fx": {"set": {"replays_status": {"signed_in": false, "expired": false, "replay_download": "off", "name": "", "fetching": false, "fetch_message": "", "last_fetch": null, "account_warning": null}}}, "click": "#epic-sign-out", "then": {
+     "expect": {"#epic-sign-in": "Turn on replay download", "#epic-msg": "Signed out.", "#epic-sign-out": null},
+     "attr": {"#epic-card": {"data-state": "off"}, "#epic-msg": {"role": "status"}},
+     "calls": {"replays_sign_out": [[]]}}}
+   ]
+  },
+  "replays-account-warning": {
+   "_comment": "Signed in to an Epic account that is not the one Backpost saves matches for",
+   "set": {
+    "settings": "@base",
+    "replays_status": {"signed_in": true, "expired": false, "replay_download": "on", "name": "QuietComet", "source": "Signed in.", "fetching": false, "fetch_message": "", "last_fetch": null, "account_warning": "This is not the account Backpost saves matches for."}
+   },
+   "mark": "#epic-card",
+   "expect": {
+    "#epic-status": "Signed in as QuietComet",
+    "#epic-warning": "This is not the account Backpost saves matches for.",
+    "#epic-hint": null,
+    "#setup-source": null
+   },
+   "attr": {"#epic-warning": {"role": "status"}}
+  },
+  "replays-downloading": {
+   "_comment": "Download now in flight: Downloading with spinner, Sign out stays enabled",
+   "set": {
+    "settings": "@base",
+    "replays_status": {"signed_in": true, "expired": false, "replay_download": "on", "name": "BackpostPlayer", "source": "Signed in.", "fetching": true, "fetch_message": "Downloading…", "last_fetch": {"time": "18:42", "count": 3}, "account_warning": null}
+   },
+   "mark": "#epic-card",
+   "expect": {
+    "#setup-fetch": "Downloading…",
+    "#setup-fetch-msg": null,
+    "#epic-sign-out": "Sign out"
+   },
+   "attr": {"#setup-fetch": {"disabled": "true", "aria-busy": "true"}, "#epic-sign-out": {"disabled": "false"}}
+  },
+  "replays-expired": {
+   "_comment": "Expired sign-in: red status line, no hint, Sign in again primary button",
+   "set": {
+    "settings": "@base",
+    "replays_status": {"signed_in": false, "expired": true, "replay_download": "expired", "name": "BackpostPlayer", "source": "Epic sign-in expired. Sign in again to get your replays.", "fetching": false, "fetch_message": "", "last_fetch": null, "account_warning": null}
+   },
+   "mark": "#epic-card",
+   "expect": {
+    "#epic-status": "Signed in as BackpostPlayer (expired)",
+    "#epic-hint": null,
+    "#epic-risk": null,
+    "#epic-sign-in": "Sign in again",
+    "#epic-sign-out": null,
+    "#setup-fetch": null
+   },
+   "attr": {"#epic-card": {"data-state": "expired"}, "#epic-sign-in": {"disabled": "false"}}
+  },
+  "replays-browser-flow": {
+   "_comment": "Browser sign-in steps, refusal with fallback showing Other way to sign in, device code row, then Cancel",
+   "set": {
+    "settings": "@base",
+    "replays_status": {"signed_in": false, "expired": false, "replay_download": "off", "name": "", "fetching": false, "fetch_message": "", "last_fetch": null, "account_warning": null},
+    "replays_browser_sign_in": {"ok": true, "opened": true, "url": "https://example.com/epic"},
+    "replays_sign_in_code": {"status": "error", "message": "Epic sign-in failed. Try again or use the other way to sign in.", "fallback": true},
+    "replays_sign_in": {"ok": true, "user_code": "ABCD-1234", "url": "https://example.com/device"},
+    "replays_sign_in_poll": {"status": "pending"},
+    "replays_sign_in_cancel": {"ok": true}
+   },
+   "mark": "#epic-card",
+   "expect": {"#epic-steps": null, "#epic-sign-in-other": null, "#epic-code-row": null},
+   "steps": [
+    {"click": "#epic-sign-in", "then": {
+     "expect": {"#epic-browser-open": "Open page again", "#epic-paste-done": "Done", "#epic-browser-cancel": "Cancel", "#epic-sign-in-other": null},
+     "attr": {"#epic-paste-done": {"disabled": "true"}},
+     "calls": {"replays_browser_sign_in": [[]]}}},
+    {"fill": "#epic-paste", "text": "abc123", "then": {"attr": {"#epic-paste-done": {"disabled": "false"}}}},
+    {"click": "#epic-paste-done", "then": {
+     "expect": {"#epic-msg": "Epic sign-in failed. Try again or use the other way to sign in.", "#epic-sign-in-other": "Other way to sign in"},
+     "attr": {"#epic-msg": {"role": "alert", "data-tone": "problem"}},
+     "calls": {"replays_sign_in_code": [["abc123"]]}}},
+    {"click": "#epic-sign-in-other", "then": {
+     "expect": {"#epic-steps": null, "#epic-code": "ABCD-1234", "#epic-code-hint": "Opened in your browser. Waiting for you to approve…", "#epic-open": "Open page", "#epic-cancel": "Cancel"},
+     "calls": {"replays_sign_in": [[]]}}},
+    {"click": "#epic-cancel", "then": {
+     "expect": {"#epic-code-row": null},
+     "calls": {"replays_sign_in_cancel": [[]]}}}
+   ]
+  },
+  "replays-browser-error": {
+   "_comment": "Browser sign-in error without fallback: alert note shown, Other way to sign in stays absent",
+   "set": {
+    "settings": "@base",
+    "replays_status": {"signed_in": false, "expired": false, "replay_download": "off", "name": "", "fetching": false, "fetch_message": "", "last_fetch": null, "account_warning": null},
+    "replays_browser_sign_in": {"ok": true, "opened": true, "url": "https://example.com/epic"},
+    "replays_sign_in_code": {"status": "error", "message": "That is not a sign-in code. Copy the whole text from the Epic page.", "fallback": false}
+   },
+   "mark": "#epic-card",
+   "steps": [
+    {"click": "#epic-sign-in"},
+    {"fill": "#epic-paste", "text": "bad"},
+    {"click": "#epic-paste-done", "then": {
+     "expect": {"#epic-msg": "That is not a sign-in code. Copy the whole text from the Epic page.", "#epic-sign-in-other": null},
+     "attr": {"#epic-msg": {"role": "alert", "data-tone": "problem"}}}}
+   ]
+  },
+  "replays-browser-done": {
+   "_comment": "Browser sign-in completes from off: closes steps, clears note, shows on state without reload",
+   "set": {
+    "settings": "@base",
+    "replays_status": {"signed_in": false, "expired": false, "replay_download": "off", "name": "", "fetching": false, "fetch_message": "", "last_fetch": null, "account_warning": null},
+    "replays_browser_sign_in": {"ok": true, "opened": true, "url": "https://example.com/epic"},
+    "replays_sign_in_code": {"status": "done"}
+   },
+   "mark": "#epic-card",
+   "steps": [
+    {"click": "#epic-sign-in"},
+    {"fill": "#epic-paste", "text": "good-code"},
+    {"fx": {"set": {"replays_status": {"signed_in": true, "expired": false, "replay_download": "on", "name": "BackpostPlayer", "source": "Signed in. Your replays download after you close Rocket League.", "fetching": false, "fetch_message": "", "last_fetch": null, "account_warning": null}}}, "click": "#epic-paste-done", "then": {
+     "expect": {"#epic-steps": null, "#epic-msg": null, "#epic-status": "Signed in as BackpostPlayer", "#epic-sign-out": "Sign out"},
+     "attr": {"#epic-card": {"data-state": "on"}},
+     "calls": {"replays_sign_in_code": [["good-code"]]}}}
+   ]
+  },
+  "replays-browser-done-expired": {
+   "_comment": "Browser sign-in completes from expired: Sign in again opens steps and transitions to on",
+   "set": {
+    "settings": "@base",
+    "replays_status": {"signed_in": false, "expired": true, "replay_download": "expired", "name": "BackpostPlayer", "source": "Epic sign-in expired. Sign in again to get your replays.", "fetching": false, "fetch_message": "", "last_fetch": null, "account_warning": null},
+    "replays_browser_sign_in": {"ok": true, "opened": true, "url": "https://example.com/epic"},
+    "replays_sign_in_code": {"status": "done"}
+   },
+   "mark": "#epic-card",
+   "steps": [
+    {"click": "#epic-sign-in"},
+    {"fill": "#epic-paste", "text": "renewed"},
+    {"fx": {"set": {"replays_status": {"signed_in": true, "expired": false, "replay_download": "on", "name": "BackpostPlayer", "source": "Signed in. Your replays download after you close Rocket League.", "fetching": false, "fetch_message": "", "last_fetch": null, "account_warning": null}}}, "click": "#epic-paste-done", "then": {
+     "expect": {"#epic-steps": null, "#epic-msg": null, "#epic-status": "Signed in as BackpostPlayer"},
+     "attr": {"#epic-card": {"data-state": "on"}}}}
+   ]
+  },
+  "replays-browser-cancel": {
+   "_comment": "Cancel after a refused browser sign-in closes steps, clears note and hides Other way to sign in",
+   "set": {
+    "settings": "@base",
+    "replays_status": {"signed_in": false, "expired": false, "replay_download": "off", "name": "", "fetching": false, "fetch_message": "", "last_fetch": null, "account_warning": null},
+    "replays_browser_sign_in": {"ok": true, "opened": true, "url": "https://example.com/epic"},
+    "replays_sign_in_code": {"status": "error", "message": "Epic sign-in failed. Try again or use the other way to sign in.", "fallback": true}
+   },
+   "mark": "#epic-card",
+   "steps": [
+    {"click": "#epic-sign-in"},
+    {"fill": "#epic-paste", "text": "abc123"},
+    {"click": "#epic-paste-done", "then": {"expect": {"#epic-sign-in-other": "Other way to sign in"}}},
+    {"click": "#epic-browser-cancel", "then": {
+     "expect": {"#epic-steps": null, "#epic-msg": null, "#epic-sign-in-other": null, "#epic-sign-in": "Turn on replay download"}}}
+   ]
+  },
+  "replays-browser-fail": {
+   "_comment": "Failed engine call on Done clears busy state and shows the normal fault line",
+   "set": {
+    "settings": "@base",
+    "replays_status": {"signed_in": false, "expired": false, "replay_download": "off", "name": "", "fetching": false, "fetch_message": "", "last_fetch": null, "account_warning": null},
+    "replays_browser_sign_in": {"ok": true, "opened": true, "url": "https://example.com/epic"}
+   },
+   "mark": "#epic-card",
+   "steps": [
+    {"click": "#epic-sign-in"},
+    {"fill": "#epic-paste", "text": "abc123"},
+    {"fx": {"fail": ["replays_sign_in_code"]}, "click": "#epic-paste-done", "then": {
+     "expect": {"#epic-paste-done": "Done", "#epic-msg": "That didn't work. Try again."},
+     "attr": {"#epic-paste-done": {"disabled": "false"}, "#epic-msg": {"role": "alert", "data-tone": "problem"}}}}
+   ]
+  },
+  "replays-device-refused": {
+   "_comment": "Device-code sign-in refused by engine: shows alert note and leaves card usable",
+   "set": {
+    "settings": "@base",
+    "replays_status": {"signed_in": false, "expired": false, "replay_download": "off", "name": "", "fetching": false, "fetch_message": "", "last_fetch": null, "account_warning": null},
+    "replays_browser_sign_in": {"ok": true, "opened": true, "url": "https://example.com/epic"},
+    "replays_sign_in_code": {"status": "error", "message": "Epic sign-in failed. Try again or use the other way to sign in.", "fallback": true},
+    "replays_sign_in": {"ok": false, "message": "Epic sign-in failed. Try again."}
+   },
+   "mark": "#epic-card",
+   "steps": [
+    {"click": "#epic-sign-in"},
+    {"fill": "#epic-paste", "text": "abc123"},
+    {"click": "#epic-paste-done"},
+    {"click": "#epic-sign-in-other", "then": {
+     "expect": {"#epic-code-row": null, "#epic-msg": "Epic sign-in failed. Try again."},
+     "attr": {"#epic-msg": {"role": "alert", "data-tone": "problem"}, "#epic-sign-in": {"disabled": "false"}}}}
+   ]
+  },
+  "replays-device-expired": {
+   "_comment": "Device-code poll returns expired: closes code row and shows The code expired. Sign in again.",
+   "set": {
+    "settings": "@base",
+    "replays_status": {"signed_in": false, "expired": false, "replay_download": "off", "name": "", "fetching": false, "fetch_message": "", "last_fetch": null, "account_warning": null},
+    "replays_browser_sign_in": {"ok": true, "opened": true, "url": "https://example.com/epic"},
+    "replays_sign_in_code": {"status": "error", "message": "Epic sign-in failed. Try again or use the other way to sign in.", "fallback": true},
+    "replays_sign_in": {"ok": true, "user_code": "K7QM2XPD", "url": "https://example.com/device"},
+    "replays_sign_in_poll": {"status": "expired"}
+   },
+   "mark": "#epic-card",
+   "steps": [
+    {"click": "#epic-sign-in"},
+    {"fill": "#epic-paste", "text": "abc123"},
+    {"click": "#epic-paste-done"},
+    {"click": "#epic-sign-in-other", "wait": 2200, "then": {
+     "expect": {"#epic-code-row": null, "#epic-msg": "The code expired. Sign in again."},
+     "attr": {"#epic-msg": {"role": "alert", "data-tone": "problem"}}}}
+   ]
+  },
+  "replays-device-done": {
+   "_comment": "Device-code poll returns done: closes code row and transitions to on without reload",
+   "set": {
+    "settings": "@base",
+    "replays_status": {"signed_in": false, "expired": false, "replay_download": "off", "name": "", "fetching": false, "fetch_message": "", "last_fetch": null, "account_warning": null},
+    "replays_browser_sign_in": {"ok": true, "opened": true, "url": "https://example.com/epic"},
+    "replays_sign_in_code": {"status": "error", "message": "Epic sign-in failed. Try again or use the other way to sign in.", "fallback": true},
+    "replays_sign_in": {"ok": true, "user_code": "K7QM2XPD", "url": "https://example.com/device"},
+    "replays_sign_in_poll": {"status": "done"}
+   },
+   "mark": "#epic-card",
+   "steps": [
+    {"click": "#epic-sign-in"},
+    {"fill": "#epic-paste", "text": "abc123"},
+    {"click": "#epic-paste-done"},
+    {"fx": {"set": {"replays_status": {"signed_in": true, "expired": false, "replay_download": "on", "name": "BackpostPlayer", "source": "Signed in. Your replays download after you close Rocket League.", "fetching": false, "fetch_message": "", "last_fetch": null, "account_warning": null}}}, "click": "#epic-sign-in-other", "wait": 2200, "then": {
+     "expect": {"#epic-code-row": null, "#epic-msg": null, "#epic-status": "Signed in as BackpostPlayer"},
+     "attr": {"#epic-card": {"data-state": "on"}}}}
+   ]
+  },
+  "replays-sign-out-failed": {
+   "_comment": "Sign out refused by engine: stays on and shows Sign-out failed. Try again.",
+   "set": {
+    "settings": "@base",
+    "replays_status": {"signed_in": true, "expired": false, "replay_download": "on", "name": "BackpostPlayer", "source": "Signed in.", "fetching": false, "fetch_message": "", "last_fetch": null, "account_warning": null},
+    "replays_sign_out": {"ok": false, "message": "Sign-out failed. Try again."}
+   },
+   "mark": "#epic-card",
+   "steps": [
+    {"click": "#epic-sign-out", "then": {
+     "expect": {"#epic-status": "Signed in as BackpostPlayer", "#epic-msg": "Sign-out failed. Try again."},
+     "attr": {"#epic-card": {"data-state": "on"}, "#epic-msg": {"role": "alert", "data-tone": "problem"}},
+     "calls": {"replays_sign_out": [[]]}}}
+   ]
+  },
+  "replays-fetch-click": {
+   "_comment": "Download now calls replays_fetch_now, polls replays_status and shows the result note",
+   "set": {
+    "settings": "@base",
+    "replays_status": {"signed_in": true, "expired": false, "replay_download": "on", "name": "BackpostPlayer", "source": "Signed in.", "fetching": false, "fetch_message": "", "last_fetch": {"time": "18:42", "count": 3}, "account_warning": null},
+    "replays_fetch_now": true
+   },
+   "mark": "#epic-card",
+   "steps": [
+    {"fx": {"set": {"replays_status": {"signed_in": true, "expired": false, "replay_download": "on", "name": "BackpostPlayer", "source": "Signed in.", "fetching": false, "fetch_message": "Downloaded 2 new replays", "last_fetch": {"time": "18:45", "count": 2}, "account_warning": null}}}, "click": "#setup-fetch", "wait": 1700, "then": {
+     "expect": {"#setup-fetch": "Download now", "#setup-source": "Last download 18:45: 2 replays", "#setup-fetch-msg": "Downloaded 2 new replays"},
+     "attr": {"#setup-fetch": {"disabled": "false"}, "#setup-fetch-msg": {"role": "status"}},
+     "calls": {"replays_fetch_now": [[]]}}}
+   ]
+  },
+  "replays-fetch-failed": {
+   "_comment": "Download now failure note trims duplicate reason already on Last download, and bridge failure shows Download failed",
+   "set": {
+    "settings": "@base",
+    "replays_status": {"signed_in": true, "expired": false, "replay_download": "on", "name": "BackpostPlayer", "source": "Signed in.", "fetching": false, "fetch_message": "Could not download 3 replays: HTTP 403", "last_fetch": {"time": "18:42", "count": 0, "error": "HTTP 403"}, "account_warning": null}
+   },
+   "mark": "#epic-card",
+   "expect": {
+    "#setup-source": "Last download 18:42: download failed",
+    "#setup-fetch-msg": "Could not download 3 replays"
+   },
+   "attr": {"#setup-fetch-msg": {"role": "alert", "data-tone": "problem"}},
+   "steps": [
+    {"fx": {"fail": ["replays_fetch_now"]}, "click": "#setup-fetch", "then": {
+     "expect": {"#setup-fetch": "Download now", "#setup-fetch-msg": "Download failed. Try again in a minute."},
+     "attr": {"#setup-fetch": {"disabled": "false"}, "#setup-fetch-msg": {"role": "alert", "data-tone": "problem"}}}}
+   ]
+  },
+  "replays-fetch-rl-open": {
+   "_comment": "Download now refused while Rocket League is open shows problem note",
+   "set": {
+    "settings": "@base",
+    "replays_status": {"signed_in": true, "expired": false, "replay_download": "on", "name": "BackpostPlayer", "source": "Signed in.", "fetching": false, "fetch_message": "Close Rocket League first. Signing in kicks you from the game.", "last_fetch": null, "account_warning": null}
+   },
+   "mark": "#epic-card",
+   "expect": {
+    "#setup-fetch-msg": "Close Rocket League first. Signing in kicks you from the game."
+   },
+   "attr": {"#setup-fetch-msg": {"role": "alert", "data-tone": "problem"}}
+  },
+  "replays-unknown-state": {
+   "_comment": "Missing or unknown replay_download draws the off state cleanly and ignores signed_in/expired",
+   "set": {
+    "settings": "@base",
+    "replays_status": {"signed_in": true, "expired": true, "replay_download": "unknown", "name": "BackpostPlayer", "fetching": false, "fetch_message": "", "last_fetch": null, "account_warning": null}
+   },
+   "mark": "#epic-card",
+   "expect": {
+    "#epic-card h2": "Replay download",
+    "#epic-sign-in": "Turn on replay download",
+    "#epic-sign-out": null,
+    "#epic-status": null
+   },
+   "attr": {"#epic-card": {"data-state": "off"}}
+  },
+  "preview-open": {
+   "set": {"settings": "@base", "data_folder": {"path": "C:\\Users\\user\\AppData\\Local\\Backpost\\data"}},
+   "expect": {".st-h1": "Settings", "#overlay-card h2": "Overlay"},
+   "steps": [
+    {
+     "focus": "#f-lobby_overlay",
+     "wait": 250,
+     "shot": true,
+     "then": {
+      "count": {".pv .pv-fig": 2, ".pv .pv-now": 1},
+      "attr": {".pv": {"data-preview-key": "lobby_overlay", "aria-hidden": "true", "inert": ""}}
+     }
+    },
+    {"key": "#f-lobby_overlay", "press": "Escape", "wait": 250, "then": {"count": {".pv": 0}}}
+   ]
+  },
+  "hostile": {
+   "_comment": "W3: the engine sends key names only (config._hotkey through overlay.parse_hotkey: ctrl, control, shift, alt, win, then a letter, a digit or F1-F24), so the toggle chord is the longest of the Shortcuts card's own (Ctrl Alt Shift F24); the report chord is one a hand-edited config.yaml can hold",
+   "set": {
+    "settings": {
+     "form": {"player_ids": ["<b>x</b><img src=x onerror=alert(1)>"], "demos_dir": "D:\\<b>x</b>", "backup": true, "backup_dir": "\\\\server\\share\\<script>alert(1)</script>\\AnotherVeryLongFolderNameWithNoSpacesAtAllThatGoesOnAndOnAndOnAndOnAndOnAndOnAndOnAndOnAndOn", "overlay": true},
+     "error": null,
+     "path": "C:\\Backpost\\config.yaml",
+     "default_backup": "C:\\Users\\<b>x</b>\\OneDrive\\AVeryLongFolderNameWithNoSpacesAtAllThatGoesOnAndOnAndOnAndOnAndOnAndOnAndOnAndOnAndOnAndOn",
+     "slots": {"toggle": {"state": "taken", "reason": "Another program held Ctrl+Alt+Shift+F24 the last time Rocket League started, so Backpost could not use it. Close that program, or pick other keys with Change.", "value": "ctrl+alt+shift+f24", "label": "Ctrl+Alt+Shift+F24"}, "report": {"state": "taken", "reason": "<b>x</b><img src=x onerror=alert(1)>", "value": "ctrl+shift+alt+win+f24", "label": "Ctrl+Shift+Alt+Win+F24"}},
+     "version": "<b>x</b><img src=x onerror=alert(1)>"
+    },
+    "data_folder": {"path": "C:\\Users\\<b>x</b><img src=x onerror=alert(1)>\\AppData\\Local\\AVeryLongFolderNameWithNoSpacesAtAllThatGoesOnAndOnAndOnAndOnAndOnAndOnAndOnAndOnAndOnAndOnAndOnAndOnAndOnAndOnAndOnAndOn\\Backpost"},
+    "startup": {"available": true, "enabled": true, "message": "<b>x</b><img src=x onerror=alert(1)>"},
+    "save_settings": {"ok": false, "message": "<b>x</b><img src=x onerror=alert(1)> AVeryLongMessageWithNoSpacesAtAllThatGoesOnAndOnAndOnAndOnAndOnAndOnAndOnAndOnAndOnAndOnAndOnAndOnAndOnAndOnAndOnAndOnAndOnAndOnAndOn"}
+   },
+   "expect": {
+    "#hk-toggle": "Ctrl Alt Shift F24",
+    "#hk-report": "Ctrl Shift Alt Win F24", "#hk-report-note": "<b>x</b><img src=x onerror=alert(1)>",
+    "#data-root": "C:\\Users\\<b>x</b><img src=x onerror=alert(1)>\\AppData\\Local\\AVeryLongFolderNameWithNoSpacesAtAllThatGoesOnAndOnAndOnAndOnAndOnAndOnAndOnAndOnAndOnAndOnAndOnAndOnAndOnAndOnAndOnAndOn\\Backpost",
+    "#startup-note": "<b>x</b><img src=x onerror=alert(1)>",
+    "#version-line": "Backpost release <b>x</b><img src=x onerror=alert(1)>. Updates install by themselves when Rocket League and this window are closed.",
+    "#hint-backup_dir": "Leave empty for C:\\Users\\<b>x</b>\\OneDrive\\AVeryLongFolderNameWithNoSpacesAtAllThatGoesOnAndOnAndOnAndOnAndOnAndOnAndOnAndOnAndOnAndOn."
+   },
+   "value": {"#f-backup_dir": ["\\\\server\\share\\<script>alert(1)</script>\\AnotherVeryLongFolderNameWithNoSpacesAtAllThatGoesOnAndOnAndOnAndOnAndOnAndOnAndOnAndOnAndOn"]},
+   "count": {"[data-ui-surface=\"settings\"] img": 0, "[data-ui-surface=\"settings\"] b": 0, "[data-ui-surface=\"settings\"] script": 0},
+   "steps": [
+    {"click": "#f-overlay", "shot": true, "then": {"expect": {"#err-overlay": "Not saved. <b>x</b><img src=x onerror=alert(1)> AVeryLongMessageWithNoSpacesAtAllThatGoesOnAndOnAndOnAndOnAndOnAndOnAndOnAndOnAndOnAndOnAndOnAndOnAndOnAndOnAndOnAndOnAndOnAndOnAndOn"}, "count": {"[data-ui-surface=\"settings\"] img": 0}}}
+   ]
+  }
+ }
+}

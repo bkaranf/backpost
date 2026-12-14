@@ -1,0 +1,125 @@
+/* The overlay pill. Every selector ends inside the surface host, so nothing here reaches
+   the old page. The host carries the chrome once React owns it (mount.ts sets data-astryx-theme on the host at
+   the first update); until then the old page's .pill draws the box and its fallback lines. Unlayered, so it wins
+   over the theme. Colours are the Neutral theme's dark tokens plus the kept praise and danger tokens (the result word
+   only); the type is Figtree on the shared scale of tokens.css: the result in the highlight size 24/32,
+   the line and the chord in the row size 14/20 (14 px is the overlay floor). The box is a fixed 360 x 96: 12 px
+   padding, 1 px border, radius 12. Flat: no shadow. Three rows: the result, one line, the chord. */
+
+[data-ui-surface="pill"] [hidden]{display:none !important}
+
+/* The backing keeps the opacity setting: --ov-o (0.90 to 1.00) is set on <html> by the old page. */
+[data-ui-surface="pill"][data-astryx-theme]{
+box-sizing:border-box;
+position:relative;
+width:100%;
+height:100%;
+padding:12px;
+border:1px solid var(--color-border);
+border-radius:var(--radius-container);
+background:rgb(from var(--color-background-surface) r g b / var(--ov-o,.96));
+color:var(--color-text-primary);
+font-family:var(--font-family-body);
+line-height:1.3;
+overflow:hidden;
+}
+/* Astryx's Theme wrapper takes no box of its own */
+[data-ui-surface="pill"] > [data-astryx-theme]{display:contents}
+
+/* three rows in the 70 px text room: 24 + 4 + 20 + 2 + 20 (row 1's 32 px line gives back its 4 px of leading above
+   and below, so its glyphs sit where they did) */
+[data-ui-surface="pill"] .pl{
+display:flex;
+flex-direction:column;
+box-sizing:border-box;
+min-width:0;
+height:100%;
+}
+[data-ui-surface="pill"] .pl > div{box-sizing:border-box;margin:0;padding:0;min-width:0}
+
+/* line 1: the result in the highlight size, then the muted marks on its baseline. The 32 px line keeps the glyphs whole
+   under overflow:hidden; the negative margins give its leading back, so the row takes 24 px of the box */
+[data-ui-surface="pill"] .pl > .pl-1{
+display:flex;
+align-items:baseline;
+gap:10px;
+flex:none;
+font:700 var(--fs-highlight)/var(--lh-highlight) var(--font-family-body);
+font-variant-numeric:tabular-nums;
+white-space:nowrap;
+overflow:hidden;
+margin-block:calc((var(--fs-highlight) - var(--lh-highlight)) / 2);
+}
+[data-ui-surface="pill"] .pl-res{flex:none;letter-spacing:-.01em}
+[data-ui-surface="pill"] .pl-win{color:var(--pr)}
+[data-ui-surface="pill"] .pl-loss{color:var(--dg)}
+[data-ui-surface="pill"] .pl-mark{
+flex:0 1 auto;
+min-width:0;
+overflow:hidden;
+text-overflow:ellipsis;
+font:500 var(--fs-row)/var(--lh-row) var(--font-family-body);
+color:var(--color-text-secondary);
+}
+[data-ui-surface="pill"] .pl-mark + .pl-mark{margin-left:-2px}
+
+/* The auto-hide ring at the right end of row 1: 20 px, a 3 px stroke, the track in the border colour and the
+   fill in the muted text colour. The fill is a conic gradient from the top, clockwise, to --pl-ring (0% to 100%);
+   pl-ring-run animates it linearly to full over the time on screen (duration and a negative delay from the page). */
+@property --pl-ring{syntax:'<percentage>';inherits:false;initial-value:0%}
+@keyframes pl-ring-fill{from{--pl-ring:0%}to{--pl-ring:100%}}
+[data-ui-surface="pill"] .pl-ring{
+flex:none;
+align-self:center;
+box-sizing:border-box;
+width:20px;
+height:20px;
+margin-left:auto; /* centred on row 1's 32 px line */
+border-radius:50%;
+background:conic-gradient(var(--color-text-secondary) var(--pl-ring), var(--color-border) 0);
+-webkit-mask:radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 3px));
+mask:radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 3px));
+}
+[data-ui-surface="pill"] .pl-ring.pl-ring-run{animation-name:pl-ring-fill;animation-timing-function:linear;animation-fill-mode:both;animation-iteration-count:1}
+
+/* line 2: one row; a line wider than the row ends in an ellipsis */
+[data-ui-surface="pill"] .pl > .pl-2{
+margin-top:4px;
+height:var(--lh-row);
+font:500 var(--fs-row)/var(--lh-row) var(--font-family-body);
+white-space:nowrap;
+overflow:hidden;
+text-overflow:ellipsis;
+}
+[data-ui-surface="pill"] .pl > .pl-2.pl-unsaved{color:var(--color-text-secondary)}
+
+/* line 3: the chord as keycaps, then what it does, muted; it sits on the box's bottom edge */
+[data-ui-surface="pill"] .pl > .pl-3{
+display:flex;
+align-items:center;
+gap:6px;
+margin-top:auto;
+height:var(--lh-row);
+font:500 var(--fs-row)/var(--lh-row) var(--font-family-body);
+color:var(--color-text-secondary);
+white-space:nowrap;
+overflow:hidden;
+}
+/* The keycaps of the one option and the words: keyhint.css (KeyHint.tsx, shared with the lobby) */
+
+/* no line 2 (a match abandoned): the result and the chord sit together, centred in the box, with no hole between */
+[data-ui-surface="pill"] .pl.pl-two{justify-content:center;gap:10px}
+[data-ui-surface="pill"] .pl.pl-two > .pl-3{margin-top:0}
+
+/* Line 2 as a stat highlight (highlight.css .hl-line): the 14 px row, the label cut first */
+[data-ui-surface="pill"] .pl > .pl-2.pl-hl{display:flex;text-overflow:clip}
+[data-ui-surface="pill"] .pl > .pl-2.pl-hl > .hl-line{flex:0 1 auto}
+
+@media (prefers-reduced-motion:reduce){
+/* Reduced motion: no ring, the seconds left at the count's start as static muted text (not in the row's text) */
+[data-ui-surface="pill"] .pl-ring{width:auto;height:auto;border-radius:0;background:none;-webkit-mask:none;mask:none;
+font:500 var(--fs-row)/var(--lh-row) var(--font-family-body);font-variant-numeric:tabular-nums;color:var(--color-text-secondary)}
+[data-ui-surface="pill"] .pl-ring.pl-ring-run{animation:none}
+[data-ui-surface="pill"] .pl-ring::after{content:attr(data-left)}
+}
+

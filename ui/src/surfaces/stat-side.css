@@ -1,0 +1,15 @@
+/* The one look of a difference, on every surface. The part
+   parts/Diff.tsx draws a span.st-diff with data-side, one of five sides the engine sends (change.ts sideName,
+   highlightSide): better the win green, worse the loss red, neutral (inside the rank's middle half) the secondary
+   grey, none (no better side) and usual (against your usual) the primary white. No mark: no dot, no ring, no word;
+   the signed number alone, in tabular figures, on one line. No host rule sets a colour or a font shorthand on it. */
+[data-ui-surface] .st-diff{
+font-variant-numeric:tabular-nums;
+font-weight:var(--font-weight-semibold);
+white-space:nowrap;
+}
+[data-ui-surface] .st-diff[data-side="better"]{color:var(--pr)}
+[data-ui-surface] .st-diff[data-side="worse"]{color:var(--dg)}
+[data-ui-surface] .st-diff[data-side="neutral"]{color:var(--color-text-secondary)}
+[data-ui-surface] .st-diff[data-side="none"],
+[data-ui-surface] .st-diff[data-side="usual"]{color:var(--color-text-primary)}

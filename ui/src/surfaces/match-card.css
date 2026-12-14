@@ -1,0 +1,267 @@
+/* The match card. Every selector starts at the surface host, so nothing here reaches the old page.
+   Spacing, radii and colours are the Neutral theme's tokens. Every type size is a step of the scale in
+   ui/src/tokens.css (--fs-* with its own --lh-*), picked by role: highlight 24/32 the result and the lead line (no
+   hero on a tab page), title 20/28 a tile's value, body 16/24, row 14/20 the stat rows, caption 13/18 the notes. Hand-set:
+   the judgement colours (--pr, --dg) and the meter's 4 px track with its 2 px reference tick. Unlayered, so it wins
+   over the theme. The Astryx buttons keep their own look (no rule here: the old page's global button rule is gone). */
+
+/* Astryx components set their own display, which would beat the hidden attribute. */
+[data-ui-surface="match-card"] [hidden]{display:none !important}
+
+[data-ui-surface="match-card"] .mc{
+display:flex;
+flex-direction:column;
+min-width:0;
+font-family:var(--font-family-body);
+color:var(--color-text-primary);
+}
+[data-ui-surface="match-card"] .mc p,
+[data-ui-surface="match-card"] .mc h2,
+[data-ui-surface="match-card"] .mc ul{margin:0;padding:0}
+
+/* 1. caption row: kicker left, meta right, caption 13/18, muted */
+[data-ui-surface="match-card"] .mc-cap{
+display:flex;
+justify-content:space-between;
+align-items:baseline;
+gap:var(--spacing-1) var(--spacing-4);
+flex-wrap:wrap;
+}
+/* set on the paragraphs themselves: the scoped reset gives every <p> its own size and colour */
+[data-ui-surface="match-card"] #latest-kicker,
+[data-ui-surface="match-card"] #latest-meta{
+font-size:var(--fs-caption);
+line-height:var(--lh-caption);
+color:var(--color-text-secondary);
+}
+[data-ui-surface="match-card"] #latest-kicker{font-weight:var(--font-weight-medium)}
+/* The stale caption (data shown, the last refresh failed): caption 13/18, muted, no colour */
+[data-ui-surface="match-card"] #latest-stale{
+margin-top:var(--spacing-1);
+font-size:var(--fs-caption);
+line-height:var(--lh-caption);
+color:var(--color-text-secondary);
+font-variant-numeric:tabular-nums;
+}
+/* The failed card leads with the title in the secondary colour (no data) */
+[data-ui-surface="match-card"] .mc[data-state="failed"] #latest-title{color:var(--color-text-secondary)}
+/* The empty card's one sentence under "No matches yet": body 16/24, muted */
+[data-ui-surface="match-card"] #latest-empty{
+margin-top:var(--spacing-2);
+font-size:var(--fs-body);
+line-height:var(--lh-body);
+color:var(--color-text-secondary);
+}
+[data-ui-surface="match-card"] #latest-meta{
+display:flex;
+flex-wrap:wrap;
+gap:0 var(--spacing-3);
+font-variant-numeric:tabular-nums;
+}
+
+/* 2. result row: the highlight step 24/32 bold, as the match view's result (Home is a tab page, no hero;
+   72 is the overlay sheet's only). The word carries the judgement colour, the score stays the text colour. */
+[data-ui-surface="match-card"] .mc-result{
+display:flex;
+align-items:center;
+justify-content:space-between;
+gap:var(--spacing-4);
+margin-top:var(--spacing-2);
+}
+[data-ui-surface="match-card"] #latest-res{
+font-size:var(--fs-highlight);
+line-height:var(--lh-highlight);
+font-weight:var(--font-weight-bold);
+letter-spacing:-0.01em;
+font-variant-numeric:tabular-nums;
+white-space:nowrap;
+}
+[data-ui-surface="match-card"] .mc-win{color:var(--pr)}
+[data-ui-surface="match-card"] .mc-loss{color:var(--dg)}
+[data-ui-surface="match-card"] #latest-rank{flex:none;margin-left:auto}
+
+/* 3. headline: the highlight step 24/32, at most two lines */
+[data-ui-surface="match-card"] #latest-title{
+margin-top:var(--spacing-4);
+font-size:var(--fs-highlight);
+line-height:var(--lh-highlight);
+font-weight:var(--font-weight-semibold);
+letter-spacing:-0.01em;
+overflow-wrap:anywhere;
+display:-webkit-box;
+-webkit-box-orient:vertical;
+-webkit-line-clamp:2;
+overflow:hidden;
+}
+/* the title leads the card when there is no result above it */
+[data-ui-surface="match-card"] .mc-cap + .mc-lead-row,
+[data-ui-surface="match-card"] .mc-result[hidden] + .mc-lead-row{margin-top:var(--spacing-3)}
+
+/* The first stat highlight under the result (24/32 semibold, one row; the label gives way) */
+[data-ui-surface="match-card"] .mc-lead-row{display:flex;flex-wrap:wrap;align-items:center;gap:var(--spacing-4) var(--spacing-6);margin-top:var(--spacing-4)}
+[data-ui-surface="match-card"] .mc-lead-row > #latest-title{flex:1 1 320px;min-width:0;margin-top:0}
+[data-ui-surface="match-card"] .mc-lead-row > .mc-acts{flex:none;margin-top:0;margin-left:auto}
+[data-ui-surface="match-card"] .mc-lead-row:has(> #latest-title[hidden]) > .mc-acts{margin-left:0}
+/* The result (#latest-res, 24 bold) leads the card alone; the lead highlight line takes the title step */
+[data-ui-surface="match-card"] #latest-title.mc-lead{display:block;-webkit-line-clamp:none;font-size:var(--fs-title);line-height:var(--lh-title)}
+[data-ui-surface="match-card"] #latest-lead{width:100%}
+/* On Home the lead line keeps its whole label: a long label wraps over more rows (never an ellipsis), the value
+   and the difference stay whole and follow it */
+[data-ui-surface="match-card"] #latest-lead.hl-line{flex-wrap:wrap;white-space:normal;overflow:visible}
+[data-ui-surface="match-card"] #latest-lead .hl-label{overflow:visible;text-overflow:clip;white-space:normal;overflow-wrap:break-word}
+[data-ui-surface="match-card"] #latest-lead .hl-value,
+[data-ui-surface="match-card"] #latest-lead .hl-cmp{white-space:nowrap}
+
+/* The loading card. Its words ("Loading your last match", #latest-title) are for a screen
+   reader; the eye gets .backpost-skeleton boxes the size of the ready card's rows (the result, the lead line, the stat rows
+   under their rule), drawn by MatchCard.tsx only once the load took 200 ms */
+[data-ui-surface="match-card"] #latest-title.mc-sr{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0}
+[data-ui-surface="match-card"] .mc[data-state="loading"] .mc-lead-row{margin-top:0}
+[data-ui-surface="match-card"] .mc-skel{display:flex;flex-direction:column;margin-top:var(--spacing-2)}
+[data-ui-surface="match-card"] .mc-skel-res{width:96px;max-width:100%;height:var(--lh-highlight)}
+[data-ui-surface="match-card"] .mc-skel-lead{width:460px;max-width:70%;height:var(--lh-highlight);margin-top:var(--spacing-4)}
+[data-ui-surface="match-card"] .mc-skel-rows{display:flex;flex-direction:column;gap:var(--spacing-3);margin-top:var(--spacing-3);padding-top:var(--spacing-3);border-top:1px solid var(--color-border)}
+[data-ui-surface="match-card"] .mc-skel-row{height:var(--lh-row)}
+[data-ui-surface="match-card"] .mc-skel-row:nth-child(even){width:82%}
+
+/* 6. actions */
+[data-ui-surface="match-card"] .mc-acts{
+display:flex;
+flex-wrap:wrap;
+align-items:center;
+gap:var(--spacing-3);
+margin-top:var(--spacing-5);
+}
+
+/* 7. stats: the highlight tiles (up to 3, highlight.css), then the other stat tiles in the same look, then the legend */
+/* Home fits 1280 x 800 with no scroll: 12 px above and below the rule, 10 px tile insets (were 16 and 12) */
+[data-ui-surface="match-card"] .mc-stats{
+margin-top:var(--spacing-3);
+padding-top:var(--spacing-3);
+border-top:1px solid var(--color-border);
+}
+[data-ui-surface="match-card"] .mc-stats .hl-tiles > .hl-tile{padding:10px 14px}
+[data-ui-surface="match-card"] #latest-highlights + #latest-stats{margin-top:var(--spacing-3)}
+/* The stat tiles (up to five) share one row at equal widths, so
+   at 1280 px five stand in one row and each band reference is one line: the longest, "Grand Champ: 71%", is 114 px of
+   caption; the card's stats are 744 px wide from 1280 px, so a tile is 142 px with 120 px inside (8 px gaps, 10 px
+   insets). A card under 722 px (Home at 1200 px: 704) takes rows of three, and the tiles of the last row share the
+   full row (3 + 2, a four 2 + 2): no tile stands alone on a row. */
+[data-ui-surface="match-card"] .mc-stats{container:mc-stats / inline-size}
+[data-ui-surface="match-card"] ul#latest-stats{
+display:grid;
+grid-auto-flow:column;
+grid-auto-columns:minmax(0,1fr);
+gap:var(--spacing-2);
+list-style:none;
+}
+@container mc-stats (max-width:721px){
+[data-ui-surface="match-card"] ul#latest-stats{grid-auto-flow:row;grid-template-columns:repeat(6,minmax(0,1fr))}
+[data-ui-surface="match-card"] ul#latest-stats > li{grid-column:span 2}
+[data-ui-surface="match-card"] ul#latest-stats > li:nth-child(3n+1):nth-last-child(2),
+[data-ui-surface="match-card"] ul#latest-stats > li:nth-child(3n+1):nth-last-child(2) + li,
+[data-ui-surface="match-card"] ul#latest-stats > li:first-child:nth-last-child(4),
+[data-ui-surface="match-card"] ul#latest-stats > li:first-child:nth-last-child(4) ~ li{grid-column:span 3}
+[data-ui-surface="match-card"] ul#latest-stats > li:nth-child(3n+1):last-child{grid-column:1 / -1}
+}
+[data-ui-surface="match-card"] .mc-tile{
+display:flex;
+flex-direction:column;
+min-width:0;
+padding:10px;
+border:1px solid transparent;
+border-radius:var(--radius-element);
+background:none;
+}
+[data-ui-surface="match-card"] .mc-tile-label{
+font-size:var(--fs-caption);
+line-height:var(--lh-caption);
+color:var(--color-text-secondary);
+white-space:nowrap;
+overflow:hidden;
+text-overflow:ellipsis;
+}
+[data-ui-surface="match-card"] .mc-tile-value{
+font-size:var(--fs-title);
+line-height:var(--lh-title);
+font-weight:var(--font-weight-semibold);
+font-variant-numeric:tabular-nums;
+}
+[data-ui-surface="match-card"] .mc-meter{
+position:relative;
+height:4px;
+margin:8px 0 6px;
+border-radius:var(--radius-full);
+background:var(--color-border-emphasized);
+}
+[data-ui-surface="match-card"] .mc-meter > b{
+position:absolute;
+inset:0 auto 0 0;
+border-radius:var(--radius-full);
+background:var(--color-text-secondary);
+}
+[data-ui-surface="match-card"] .mc-meter > i{
+position:absolute;
+top:50%;
+width:2px;
+height:12px;
+transform:translate(-50%,-50%);
+background:var(--color-text-primary);
+}
+/* No colour here: the delta is the Diff part (stat-side.css), the reference sets its own below */
+[data-ui-surface="match-card"] .mc-tile-ref,
+[data-ui-surface="match-card"] .mc-tile-delta{
+font-size:var(--fs-caption);
+line-height:var(--lh-caption);
+font-variant-numeric:tabular-nums;
+overflow-wrap:anywhere;
+}
+/* the reference: its name muted with a colon, its value in the text colour ("Champion I: 2") */
+[data-ui-surface="match-card"] .mc-tile-ref{color:var(--color-text-primary)}
+[data-ui-surface="match-card"] .mc-tile-delta:not(.st-diff){color:var(--color-text-secondary)}/* the dash: no difference */
+[data-ui-surface="match-card"] .mc-tile-ref-name{color:var(--color-text-secondary)}
+[data-ui-surface="match-card"] .mc-tile-ref:empty,
+[data-ui-surface="match-card"] .mc-tile-delta:empty{display:none}
+/* Every graph has a key: the legend stands above the tiles, once; a bar sample before "Bar is you.", the tick
+   before "Tick is ..." */
+[data-ui-surface="match-card"] #latest-legend:not(.mc-legend2){
+display:block;
+margin:0 0 var(--spacing-2);
+font-size:var(--fs-caption);
+line-height:var(--lh-caption);
+color:var(--color-text-secondary);
+}
+/* inline samples, so the words stay one text line for a reader (innerText: "Bar is you. Tick is ...") */
+[data-ui-surface="match-card"] #latest-legend > i{
+display:inline-block;
+width:2px;
+height:12px;
+margin-right:var(--spacing-2);
+vertical-align:middle;
+background:var(--color-text-primary);
+}
+
+/* The card's stats as short rows: this match, your usual and your rank band, each value
+   with its difference in columns; one legend line for each baseline, with the tile's tick marks */
+[data-ui-surface="match-card"] table.mc-rows{width:100%;border-collapse:collapse;table-layout:fixed;font-size:var(--fs-row);line-height:var(--lh-row);font-variant-numeric:tabular-nums}
+[data-ui-surface="match-card"] #latest-highlights + table.mc-rows{margin-top:var(--spacing-3)}
+[data-ui-surface="match-card"] .mc-rows thead th{padding:0 0 var(--spacing-1);font-size:var(--fs-caption);line-height:var(--lh-caption);font-weight:var(--font-weight-medium);color:var(--color-text-secondary);text-align:right}
+[data-ui-surface="match-card"] .mc-rows thead th:first-child{text-align:left}
+[data-ui-surface="match-card"] .mc-rows tbody :is(th,td){height:32px;padding:0;border-top:1px solid var(--color-border);text-align:right}
+[data-ui-surface="match-card"] .mc-rows tbody th{text-align:left;font-weight:var(--font-weight-medium);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+[data-ui-surface="match-card"] .mc-rows .mc-row-v{font-weight:var(--font-weight-semibold)}
+[data-ui-surface="match-card"] .mc-row-num{color:var(--color-text-secondary)}
+/* The difference is the Diff part; its colour is its side's (stat-side.css) */
+[data-ui-surface="match-card"] .mc-row-diff{display:inline-block;min-width:44px}
+/* The key line stands above the tiles and the rows (was under the rows), same height */
+[data-ui-surface="match-card"] .mc-legend2{display:flex;flex-wrap:wrap;gap:var(--spacing-1) var(--spacing-5);margin:0 0 var(--spacing-2);font-size:var(--fs-caption);line-height:var(--lh-caption);color:var(--color-text-secondary)}
+[data-ui-surface="match-card"] .mc-legend2 > span{display:inline-flex;align-items:center;gap:var(--spacing-2)}
+[data-ui-surface="match-card"] .mc-legend2 .hl-key{flex:none;display:inline-block;width:2px;height:10px}
+/* The rank's median sample: a solid 3 px line in the rank's colour, as on the tiles */
+[data-ui-surface="match-card"] .mc-legend2 .hl-key.hl-tick-band{width:3px;border-radius:1px}
+
+/* A lost match: the grey "No result" chip where the rank badge sits, its facts under the result row */
+[data-ui-surface="match-card"] #latest-noresult{flex:none;margin-left:auto}
+[data-ui-surface="match-card"] #latest-lost{margin-top:var(--spacing-4)}
+/* The bar's sample in the tiles' legend: a 16 x 4 piece of the meters' bar (secondary fill, round ends) */
+[data-ui-surface="match-card"] #latest-legend > i.mc-key-bar{width:16px;height:4px;border-radius:var(--radius-full);background:var(--color-text-secondary)}

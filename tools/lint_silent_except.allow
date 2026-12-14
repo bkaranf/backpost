@@ -1,0 +1,136 @@
+# Silent `except` sites on main at the branch point of this lint (tools/lint_silent_except.py has the rule).
+# file | enclosing qualname | caught type | reason. One entry covers every silent handler with that key.
+# Reasons come from the site's old `# silent:` comment; 'baseline' marks a site that had none.
+
+backpost/app.py | _send.attempt | FileNotFoundError | no key file, or the pipe does not exist: no app holds it
+backpost/app.py | acquire_or_signal.signal | Exception | first instance still starting up, or gone: no key or no pipe
+backpost/app.py | _mtime | OSError | a missing file reads as no mtime
+backpost/app.py | _size | OSError | a missing file reads as no size
+backpost/app.py | _data_dir | Exception | the engine reports a config error itself (exit 2)
+backpost/app.py | _header_local_time | OSError | a missing replay file has no cache key
+backpost/app.py | Api.session | TypeError, ValueError | a bad id from the page is refused with player text
+backpost/app.py | Api.match | TypeError, ValueError | a bad id from the page is refused with player text
+backpost/app.py | Api._cfg_or_none | Exception | the engine reports a config error itself
+backpost/app.py | Api.settings | config.ConfigError | the settings page shows check_config's text
+backpost/app.py | Api.save_settings | config.ConfigError | the settings page shows a fix-it message
+backpost/app.py | Api._account_warning | Exception | the engine reports a config error itself
+backpost/app.py | _App.open_session | TypeError, ValueError | a bad session id is ignored
+backpost/app.py | _TitleBar._frame | AttributeError | pre-1607 Windows: system metrics at system DPI
+backpost/app_engine.py | _terminate_job | OSError | cleanup: the job may already be gone
+backpost/app_engine.py | _Engine.send_stop | OSError, ValueError | cleanup: the engine's stdin is already closed
+backpost/app_engine.py | _Engine.close | subprocess.TimeoutExpired | the tree outlived its wait: killed
+backpost/app_engine.py | _Engine.close | OSError, ValueError | cleanup: the engine's stdin is already closed
+backpost/app_engine.py | Supervisor._drain | OSError | cleanup: closing the engine's output pipe
+backpost/app_engine.py | Supervisor._log | OSError | the log sink itself failed: nowhere else to report
+backpost/app_engine.py | Supervisor._prune_logs | OSError | cleanup: a log still open stays for the next prune
+backpost/app_settings.py | _roundtrips | yaml.YAMLError | parse probe: a value that does not round-trip
+backpost/app_settings.py | save_text | FileNotFoundError | cleanup: no temp file left
+backpost/app_settings.py | save_text | OSError | cleanup: temp file removal
+backpost/app_settings.py | _int | TypeError, ValueError | parse fallback: not a number
+backpost/app_settings.py | check_replays | OSError | a replay deleted while scanning
+backpost/app_settings.py | _apply_startup | FileNotFoundError | already off: no shortcut to remove
+backpost/app_settings.py | _guard | Exception | the log line itself failed: nowhere else to report
+backpost/app_settings.py | run_checks | Exception | the engine reports a config error itself
+backpost/backup.py | _decode | UnicodeDecodeError | decode fallback: schtasks output not UTF-8, read in the code page
+backpost/backup.py | _log | Exception | the logger itself: a failed stdout or sink write has nowhere else to report
+backpost/backfill.py | recompute_metrics | TypeError, ValueError | parse fallback: no progress stored, start over
+backpost/config.py | data_dir_at | Exception | the engine reports a config error itself
+backpost/config.py | lobby_at | OSError, ValueError, yaml.YAMLError | the defaults (the engine reports a bad file)
+backpost/config.py | lobby_at | ConfigError | an invalid key: its default (config.load names it)
+backpost/db.py | _epoch | TypeError, ValueError | parse fallback: not epoch seconds, try ISO text
+backpost/db.py | mark_replay | OSError | a missing replay file has no mtime
+backpost/db.py | mmr_input | ValueError | parse fallback: not a number
+backpost/debriefwin.py | parse_line | ValueError, TypeError | parse fallback: not a message, ignored
+backpost/debriefwin.py | _Host._take_focus | TypeError, ValueError | parse fallback: no return code
+backpost/debriefwin.py | _Host.run | queue.Empty | no message this tick: retry and island step
+backpost/debriefwin.py | _read_stdin | AttributeError, OSError | no reconfigure on this stream: default encoding
+backpost/debriefwin.py | main | OSError | an inherited/already configured DPI context is valid
+backpost/epic.py | _post | ValueError | parse fallback: a non-JSON body reads as empty
+backpost/epic.py | _display_name | Exception | parse fallback: a token without readable claims has no display name
+backpost/epic.py | _eos_dead | TypeError, ValueError | parse fallback: no readable expiry
+backpost/epic.py | sign_out | FileNotFoundError | already signed out
+backpost/frozen.py | valid_root | TypeError, ValueError, OSError | an unusable folder is no root
+backpost/frozen.py | _settings_file_state | Exception | the answer is the state "unreadable", which settings_problem reports
+backpost/fsutil.py | can_open_exclusive | OSError | probe: a file that cannot be opened is the answer
+backpost/game_guard.py | GameGuard.run | KeyboardInterrupt | Ctrl+C: terminate and exit 130
+backpost/input_device.py | read_stored | FileNotFoundError | nothing stored yet, the key is the hint
+backpost/live.py | _frozen_build_info | OSError, ValueError, AttributeError | no build_info.json: next step of the version fallback
+backpost/live.py | _installed_sq_version | OSError, ET.ParseError | no sq.version: the version reads unknown
+backpost/live.py | LiveClient._rebuild | TypeError, ValueError | an unreadable stored row adds nothing
+backpost/live.py | LiveClient._session | OSError, TimeoutError, InvalidHandshake, InvalidURI | game closed or API off: retry
+backpost/live.py | LiveClient._session | TimeoutError | no message within a second: poll again
+backpost/live.py | LiveClient._session | ConnectionClosed | the game closed the socket: reconnect
+backpost/live.py | LiveClient._try_write | sqlite3.Error | cleanup: rollback
+backpost/live.py | LiveClient._ledger | sqlite3.Error | a locked read; the insert below reports a locked database
+backpost/livestream.py | StreamWriter._run | queue.Empty | no item this poll
+backpost/livestream.py | StreamWriter._finish | OSError | the tmp name is not a file (e.g. a directory): nothing of ours to delete
+backpost/lobby.py | _xinput | OSError, AttributeError | try the next library
+backpost/lock.py | acquire | OSError | another process holds the lock: fd closed, no lock
+backpost/logutil.py | message | Exception | an exception whose __str__ fails still gets its type logged
+backpost/logutil.py | emit | OSError, ValueError | a closed or unencodable stdout must never break the caller's fallback
+backpost/matches.py | mode_of | TypeError, ValueError | a bad id falls through to the team size
+backpost/matches.py | live_card | OSError, ValueError | no readable live card yet: empty card
+backpost/matches.py | lost_matches | TypeError, ValueError | an unreadable detail keeps the row and its reason
+backpost/metrics.py | compute_extras | KeyError, TypeError, ValueError | a frame without a usable position is skipped
+backpost/overlay.py | read_hotkey_state | OSError, ValueError | no register pass stored yet
+backpost/overlay.py | Overlay._read_look | OSError | an unreadable config keeps the current look
+backpost/overlay.py | Overlay._debrief_writer | OSError, subprocess.TimeoutExpired | cleanup: grace over, checked next
+backpost/overlay.py | Overlay._debrief_writer | OSError | cleanup: a failed poll counts as alive
+backpost/overlay.py | Overlay._debrief_writer | OSError, ValueError | cleanup: the host's stdin is already closed
+backpost/overlay.py | Overlay._start_debrief | OSError | cleanup: the job may already be gone
+backpost/overlay.py | Overlay._stop_debrief.force_stop | OSError | cleanup: the job may already be gone
+backpost/overlay.py | Overlay._tick_off | queue.Empty | queue drained
+backpost/overlay.py | Overlay._tick_debrief | queue.Empty | queue drained
+backpost/overlay.py | Overlay._shown_report | TypeError, ValueError | parse fallback: not a game id
+backpost/pipeline.py | process_game | OSError | a stored replay can still be resumed after its source was removed
+backpost/playback.py | _same | OSError, ValueError | an unresolvable path is not the same path
+backpost/playback.py | guard | Exception | the engine reports a config error itself
+backpost/playback.py | read | ValueError | a torn line at a crash
+backpost/playback.py | read | EOFError, OSError | a truncated gzip: play what was read
+backpost/playback.py | Server._handler | Exception | the engine went away; the next connection resumes from here
+backpost/playback.py | Server._shutdown | Exception | cleanup: server shutdown
+backpost/playback.py | _tail | OSError | no log file: no tail
+backpost/playback.py | cli | Exception | cleanup: the engine did not take stop, killed
+backpost/playback.py | _guid | OSError, ValueError | unreadable recording: guid from the file name
+backpost/psynet.py | _rlapi_read | OSError, ValueError | no readable cache: empty
+backpost/psynet.py | _rlapi_write | OSError | cleanup: temp file removal
+backpost/psynet.py | version | OSError | no launch log: no version
+backpost/psynet.py | Rpc.close | Exception | cleanup: socket close
+backpost/psynet.py | Rpc.request | TimeoutError | no message within the slice: wait on
+backpost/psynet.py | Rpc.request | PsyNetError, ValueError | a push message we do not use
+backpost/psynet.py | match_history | AttributeError | a plain list cannot carry the error
+backpost/psynet.py | _num | TypeError, ValueError | a field PsyNet left out or sent as text
+backpost/psynet.py | store_history | Exception | the connection itself is gone
+backpost/rank_benchmarks.py | band_of_tier | TypeError, ValueError | parse fallback: not a tier
+backpost/replay.py | remote_id_str | TypeError, ValueError | parse fallback: not a local id
+backpost/replay.py | remote_id_str | Exception | an odd remote id is shown as its repr
+backpost/replay_fetch.py | _unlock_file | OSError | cleanup: unlock
+backpost/replay_fetch.py | _match_time | TypeError, ValueError | parse fallback: not epoch seconds, try ISO text
+backpost/replay_fetch.py | _match_time | TypeError, ValueError, OverflowError, OSError | parse fallback: not a stamp
+backpost/replay_fetch.py | ReplayFetcher._say | Exception | the log line itself failed: nowhere else to report
+backpost/replay_fetch.py | ReplayFetcher._locked_fetch | OSError | no lock file (e.g. no demos folder): the in-process lock only
+backpost/replay_fetch.py | ReplayFetcher._write_status | OSError | cleanup: temp file removal
+backpost/replay_fetch.py | ReplayFetcher._download | OSError | cleanup: temp file removal
+backpost/secrets.py | load_token | OSError | no readable token file: no token
+backpost/secrets.py | _yaml_token | yaml.YAMLError | no token from unreadable yaml (its text may hold the token: never logged)
+backpost/secrets.py | _strip_bak | OSError, UnicodeDecodeError | no readable backup: nothing to strip
+backpost/secrets.py | _strip_bak | OSError | cleanup: temp file removal
+backpost/secrets.py | migrate | OSError, UnicodeDecodeError | no readable config: nothing to migrate
+backpost/stat_list.py | match_stat_list | TypeError, ValueError | a bad id from the page is refused with player text
+backpost/timeutil.py | parse_stored | TypeError, OverflowError, OSError, ValueError | parse fallback: not epoch seconds, try text
+backpost/timeutil.py | parse_stored | ValueError | parse fallback: not a stamp
+backpost/timeutil.py | local_played_at | ValueError | parse fallback: ISO text
+backpost/timeutil.py | try_local | TypeError, ValueError | parse fallback: not a stamp
+backpost/watcher.py | Watcher.poll_once | OSError | a replay gone between listing and stat
+backpost/watcher.py | Watcher.still_stable | OSError | transient: back to pending below, never dropped
+backpost/watcher.py | _mtime | OSError | a missing file sorts first
+backpost/watcher.py | _process_watched | Exception | cleanup: rollback
+backpost/watcher.py | _close_session | Exception | cleanup: rollback
+backpost/watcher.py | repair_unreported.say | Exception | the log line itself failed: nowhere else to report
+backpost/watcher.py | repair_unreported | Exception | cleanup: rollback
+backpost/watcher.py | _start_repair.work | Exception | the log line itself failed: nowhere else to report
+backpost/watcher.py | _start_repair | Exception | the log line itself failed: nowhere else to report
+backpost/watcher.py | _requeue_parse_errors | Exception | cleanup: rollback
+backpost/watcher.py | _requeue_zero_length | Exception | cleanup: rollback
+backpost/watcher.py | _live_events_retention | Exception | cleanup: rollback
+backpost/watcher.py | _journal_flags.flags | OSError | no file: read answers with the defaults (and names its own fault)

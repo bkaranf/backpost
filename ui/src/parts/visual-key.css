@@ -1,0 +1,83 @@
+/* The visual key (VisualKey.tsx). Caption type, secondary words, the compared group in primary semibold;
+   no box, no border, no fill. Samples at the size of the drawn marks: a line 16 x 2, a dot 8, the
+   band 16 x 10 (the violet strip with its edge), a bar 6 x 12, a tick 2 x 14, a change square 8 x 8; a ring 8
+   (2 px edge, the Matches side mark). Unlayered and weightless (:where), so a surface's own rule places a key. */
+:where([data-ui-surface]) .vk{
+display:flex;
+flex-wrap:wrap;
+align-items:center;
+gap:var(--spacing-1) var(--spacing-4);
+margin:0;
+padding:0;
+list-style:none;
+font-size:var(--fs-caption);
+line-height:var(--lh-caption);
+font-weight:var(--font-weight-medium);
+color:var(--color-text-secondary);
+font-variant-numeric:tabular-nums;
+}
+:where([data-ui-surface]) .vk :where(.vk-item,.vk-lead){display:inline-flex;align-items:center;gap:var(--spacing-2);white-space:nowrap}
+:where([data-ui-surface]) .vk strong{font-weight:var(--font-weight-semibold);color:var(--color-text-primary)}
+:where([data-ui-surface]) .vk .vk-s{flex:none;display:inline-block;background:var(--vk-tone)}
+:where([data-ui-surface]) .vk .vk-item{--vk-tone:var(--color-text-primary)}
+:where([data-ui-surface]) .vk .vk-item[data-tone="muted"]{--vk-tone:var(--color-text-secondary)}
+:where([data-ui-surface]) .vk .vk-item[data-tone="better"]{--vk-tone:var(--pr)}
+:where([data-ui-surface]) .vk .vk-item[data-tone="worse"]{--vk-tone:var(--dg)}
+:where([data-ui-surface]) .vk [data-mark="line"] .vk-s{width:16px;height:2px;border-radius:var(--radius-full)}
+:where([data-ui-surface]) .vk [data-mark="dot"] .vk-s{width:8px;height:8px;border-radius:50%}
+:where([data-ui-surface]) .vk [data-mark="ring"] .vk-s{width:8px;height:8px;border-radius:50%;background:none;box-shadow:inset 0 0 0 2px var(--vk-tone)}
+:where([data-ui-surface]) .vk [data-mark="band"] .vk-s{width:16px;height:10px;border-radius:2px;background:var(--band-fill);box-shadow:inset 0 0 0 1px var(--band-edge)}
+:where([data-ui-surface]) .vk [data-mark="bar"] .vk-s{width:6px;height:12px;border-radius:2px}
+:where([data-ui-surface]) .vk [data-mark="tick"] .vk-s{width:2px;height:14px}
+:where([data-ui-surface]) .vk [data-mark="square"] .vk-s{width:8px;height:8px;border-radius:2px}
+/* A bullet meter's bar (16 x 4, the meters' fill) and a dashed line (16 x 2, 3 px dashes, as the trends'
+   reference line) */
+:where([data-ui-surface]) .vk [data-mark="meter"] .vk-s{width:16px;height:4px;border-radius:var(--radius-full)}
+:where([data-ui-surface]) .vk [data-mark="dashed-line"] .vk-s{width:16px;height:2px;background:repeating-linear-gradient(to right,var(--vk-tone) 0 3px,transparent 3px 6px)}
+/* a break starts a new row. The rank mark: a solid 3 x 14 line in the rank's colour (--band-colour), the rank's name too. */
+:where([data-ui-surface]) .vk .vk-break{flex-basis:100%;height:0}
+:where([data-ui-surface]) .vk [data-mark="rank"] .vk-s{width:3px;height:14px;border-radius:1px;background:var(--band-colour)}
+:where([data-ui-surface]) .vk .vk-rank{font-weight:var(--font-weight-semibold);color:var(--band-colour)}
+/* The bare samples in a row on the surface fill, each a 36 x 32 button; a 1 x 16 rule between two
+   groups. The tip: under its button, its right edge at the button's, wrapping at 280 px, in after the hover wait (--vk-tip-wait, as Home's .hs-tip) or
+   at once on keyboard focus, out at once; Esc (data-hide) hides it. A tick or a rank line sits on a meter's track, as
+   on the bars. */
+:where([data-ui-surface]) .vk.vk-symbols{flex-wrap:wrap;justify-content:flex-end;gap:var(--spacing-1) 0;padding:0 var(--spacing-1);border-radius:var(--radius-element);background:var(--color-background-surface);--vk-tip-wait:400ms}
+:where([data-ui-surface]) .vk .vk-sym{position:relative;display:flex;flex:none}
+:where([data-ui-surface]) .vk .vk-sym{--vk-tone:var(--color-text-primary)}
+:where([data-ui-surface]) .vk .vk-sym[data-tone="muted"]{--vk-tone:var(--color-text-secondary)}
+:where([data-ui-surface]) .vk .vk-sym[data-tone="better"]{--vk-tone:var(--pr)}
+:where([data-ui-surface]) .vk .vk-sym[data-tone="worse"]{--vk-tone:var(--dg)}
+:where([data-ui-surface]) .vk .vk-b{display:inline-flex;align-items:center;justify-content:center;width:36px;height:32px;padding:0;border-radius:var(--radius-element);color:var(--vk-tone)}
+:where([data-ui-surface]) .vk .vk-rule{flex:none;align-self:center;width:1px;height:16px;margin:0 var(--spacing-1);background:var(--color-border)}
+:where([data-ui-surface]) .vk .vk-sym[data-mark="tick"] .vk-s,
+:where([data-ui-surface]) .vk .vk-sym[data-mark="rank"] .vk-s{position:relative;width:16px;height:4px;border-radius:var(--radius-full);background:color-mix(in srgb,var(--color-text-secondary) 45%,transparent)}
+:where([data-ui-surface]) .vk .vk-sym[data-mark="tick"] .vk-s::after,
+:where([data-ui-surface]) .vk .vk-sym[data-mark="rank"] .vk-s::after{content:"";position:absolute;left:50%;top:-5px;width:2px;height:14px;margin-left:-1px;background:var(--color-text-primary)}
+:where([data-ui-surface]) .vk .vk-sym[data-mark="rank"] .vk-s::after{width:3px;margin-left:-1.5px;border-radius:1px;background:var(--band-colour)}
+:where([data-ui-surface]) .vk .vk-sym[data-mark="trend"] .vk-s{width:18px;height:10px;background:none;color:var(--vk-tone)}
+:where([data-ui-surface]) .vk .vk-sym[data-mark="sign"] .vk-s{width:auto;height:auto;background:none;color:var(--vk-tone);font-size:var(--fs-row);line-height:var(--lh-row);font-weight:var(--font-weight-semibold)}
+:where([data-ui-surface]) .vk .vk-tip{
+position:absolute;
+top:calc(100% + var(--spacing-1));
+right:0;
+z-index:3;
+width:max-content;
+max-width:280px;
+padding:var(--spacing-1) var(--spacing-2);
+border:1px solid var(--color-border);
+border-radius:var(--radius-element);
+background:var(--color-background-surface);
+color:var(--color-text-primary);
+white-space:normal;
+text-wrap:pretty;
+pointer-events:none;
+visibility:hidden;
+opacity:0;
+}
+:where([data-ui-surface]) .vk .vk-sym:hover > .vk-tip{visibility:visible;opacity:1;transition:opacity var(--dur-fast) var(--ease-out) var(--vk-tip-wait),visibility 0s var(--vk-tip-wait)}
+:where([data-ui-surface]) .vk .vk-sym:has(:focus-visible) > .vk-tip{visibility:visible;opacity:1}
+:where([data-ui-surface]) .vk .vk-sym[data-hide="true"] > .vk-tip{visibility:hidden;opacity:0;transition:none}
+@media (forced-colors:active){
+:where([data-ui-surface]) .vk .vk-s{forced-color-adjust:none}
+}

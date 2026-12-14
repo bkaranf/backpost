@@ -1,0 +1,31 @@
+# Public Backpost repository
+.DS_Store
+Thumbs.db
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+build/
+dist/
+ui/node_modules/
+ui/dist/
+ui/build/
+backpost/static/ui/
+*.db
+*.db-*
+*.sqlite
+*.replay
+# A run from source: the repository folder is the data folder (settings, lock files, reports, logs, stream
+# recordings, the database copy before an update, the build's packages, playback sandboxes, temporary files)
+/config.yaml
+/config.yaml.bak
+/config.yaml.damaged
+/*.lock
+/reports/
+/logs/
+/live-streams/
+/backups/
+/releases/
+/playback/
+/*.tmp

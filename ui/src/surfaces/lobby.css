@@ -1,0 +1,91 @@
+/* The lobby over the game, a small card on the right under the pill's place. Every selector ends
+   inside the surface host. The box is 312 stage px wide (the overlay host zooms the page to the window); its height
+   follows the card (backpost.card, backpost/debriefwin.py): 220 for 3v3, 176 for 2v2 (the foot line below). Colours: the Neutral theme's dark
+   tokens; the team colours only on the group's 3 px bar. Type: Figtree on the shared scale of tokens.css:
+   the head in the body size 16/24, the rows in the row size 14/20 (14 px is the overlay floor), tabular figures. Flat, no shadow; the backing keeps the opacity setting. One line per player in every state, so the
+   loading and ready cards have the same height. A long name is cut with an ellipsis; the value never wraps.
+   A foot line with the lobby key (and button) as keycaps and "hides the lobby" (keyhint.css: the pill's keycaps)
+   adds 28 px (the 8 px gap and one 20 px line); with no key held and no button there is no line: 192 and 148. */
+
+[data-ui-surface="lobby"][data-astryx-theme]{
+box-sizing:border-box;
+position:relative;
+width:100%;
+color:var(--color-text-primary);
+font-family:var(--font-family-body);
+}
+[data-ui-surface="lobby"] > [data-astryx-theme]{display:contents}
+
+[data-ui-surface="lobby"] .lb{
+box-sizing:border-box;
+display:flex;
+flex-direction:column;
+gap:8px;
+width:312px;
+padding:10px 12px 12px;
+border:1px solid var(--color-border);
+border-radius:var(--radius-container);
+background:rgb(from var(--color-background-surface) r g b / var(--ov-o,.96));
+font-variant-numeric:tabular-nums;
+}
+/* The weight of one class (0,1,0): a plain element rule (ul{}, li{}) never wins over it, and a part's own padding
+   and margin do (the keycaps of keyhint.css, (0,2,0)) */
+:where([data-ui-surface="lobby"]) .lb :where(*){box-sizing:border-box;margin:0;padding:0}
+
+[data-ui-surface="lobby"] .lb-title{
+font:600 var(--fs-body)/var(--lh-body) var(--font-family-body);
+white-space:nowrap;
+overflow:hidden;
+}
+
+[data-ui-surface="lobby"] .lb-team{
+display:flex;
+flex-direction:column;
+gap:2px;
+min-width:0;
+padding-left:8px;
+border-left:3px solid var(--lb-team);
+list-style:none;
+}
+[data-ui-surface="lobby"] .lb-t0{--lb-team:var(--team-blue)}
+[data-ui-surface="lobby"] .lb-t1{--lb-team:var(--team-orange)}
+
+[data-ui-surface="lobby"] .lb-row{
+display:flex;
+align-items:baseline;
+gap:12px;
+min-width:0;
+font:500 var(--fs-row)/var(--lh-row) var(--font-family-body);
+white-space:nowrap;
+overflow:hidden;
+}
+[data-ui-surface="lobby"] .lb-nm{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}
+[data-ui-surface="lobby"] .lb-you{
+flex:none;
+padding:0 6px;
+border-radius:var(--radius-inner);
+background:var(--color-background-card);
+font:600 var(--fs-row)/var(--lh-row) var(--font-family-body);
+color:var(--color-text-secondary);
+}
+[data-ui-surface="lobby"] .lb-v{flex:none;color:var(--color-text-primary)}
+[data-ui-surface="lobby"] .lb-k,
+[data-ui-surface="lobby"] .lb-mu,
+[data-ui-surface="lobby"] .lb-empty{color:var(--color-text-secondary)}
+
+/* The foot line, as the pill's line 3: the keycaps, then the words in the row size and the muted colour; one
+   20 px line, never wrapped, gap 4 px (the pill's is 6). The words never shrink and never end in an ellipsis here (the
+   pill's do, keyhint.css). The line names one option (the key or the button), so its longest form,
+   "Ctrl+Alt+Shift+F24 hides the lobby", fits the 288 px line whole. */
+[data-ui-surface="lobby"] .lb-hint{
+display:flex;
+align-items:center;
+gap:4px;
+min-width:0;
+height:var(--lh-row);
+font:500 var(--fs-row)/var(--lh-row) var(--font-family-body);
+color:var(--color-text-secondary);
+white-space:nowrap;
+overflow:hidden;
+}
+[data-ui-surface="lobby"] .lb-hint .pl-hint{flex:none;overflow:visible;text-overflow:clip}

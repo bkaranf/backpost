@@ -1,0 +1,59 @@
+name: Bug report
+description: Something in Backpost does not work as this repository's README says.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the report. A security problem goes to the Security tab ("Report a vulnerability"), not here.
+        Do not paste tokens, passwords or other players' names or ids.
+  - type: input
+    id: version
+    attributes:
+      label: Backpost version
+      description: Settings, under Help.
+      placeholder: "0.1.0"
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Where
+      options:
+        - Home, Session or Matches
+        - Progress
+        - Setup or Settings
+        - Over the game (result box, report, lobby)
+        - Install, update or uninstall
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what you expected
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to show it
+      placeholder: |
+        1. Play a ranked 3v3 match
+        2. Open Matches
+        3. ...
+    validations:
+      required: true
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Diagnostics zip
+      description: >
+        Settings, "Copy diagnostics" makes a zip of the app's logs with account ids, most player names and your
+        Windows user name taken out, and saves it to your Downloads folder. Drag the zip into this box. Look
+        inside it first if you want.
+  - type: input
+    id: windows
+    attributes:
+      label: Windows version
+      placeholder: "Windows 11 24H2"

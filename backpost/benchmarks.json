@@ -1,0 +1,95 @@
+{
+  "goals": {
+    "definition": "Goals scored per game.",
+    "context_only": true,
+    "unit": "per game", "higher_is_better": true,
+    "playlists": {
+      "11": {"value": 1.494, "source": "ballchasing population average, GC bucket, all seasons", "url": "https://ballchasing.com/population/average", "read": "2026-10-04", "approximate": true},
+      "13": {"value": 0.784, "source": "ballchasing population average, GC bucket, all seasons", "url": "https://ballchasing.com/population/average", "read": "2026-10-04", "approximate": true}
+    }
+  },
+  "shots": {
+    "definition": "Shots on goal per game.",
+    "context_only": true,
+    "unit": "per game", "higher_is_better": true,
+    "playlists": {
+      "11": {"value": 3.858, "source": "ballchasing population average, GC bucket, all seasons", "url": "https://ballchasing.com/population/average", "read": "2026-10-04", "approximate": true},
+      "13": {"value": 2.470, "source": "ballchasing population average, GC bucket, all seasons", "url": "https://ballchasing.com/population/average", "read": "2026-10-04", "approximate": true}
+    }
+  },
+  "saves": {
+    "definition": "Saves per game.",
+    "context_only": true,
+    "unit": "per game", "higher_is_better": true,
+    "playlists": {
+      "11": {"value": 1.772, "source": "ballchasing population average, GC bucket, all seasons", "url": "https://ballchasing.com/population/average", "read": "2026-10-04", "approximate": true},
+      "13": {"value": 1.220, "source": "ballchasing population average, GC bucket, all seasons", "url": "https://ballchasing.com/population/average", "read": "2026-10-04", "approximate": true}
+    }
+  },
+  "assists": {
+    "definition": "Assists per game.",
+    "context_only": true,
+    "unit": "per game", "higher_is_better": true,
+    "playlists": {
+      "11": {"value": 0.740, "source": "ballchasing population average, GC bucket, all seasons", "url": "https://ballchasing.com/population/average", "read": "2026-10-04", "approximate": true},
+      "13": {"value": 0.549, "source": "ballchasing population average, GC bucket, all seasons", "url": "https://ballchasing.com/population/average", "read": "2026-10-04", "approximate": true}
+    }
+  },
+  "score": {
+    "definition": "In-game score per game.",
+    "context_only": true,
+    "unit": "per game", "higher_is_better": true,
+    "playlists": {
+      "11": {"value": 507.2, "source": "ballchasing population average, GC bucket, all seasons", "url": "https://ballchasing.com/population/average", "read": "2026-10-04", "approximate": true},
+      "13": {"value": 335.5, "source": "ballchasing population average, GC bucket, all seasons", "url": "https://ballchasing.com/population/average", "read": "2026-10-04", "approximate": true}
+    }
+  },
+  "bpm": {
+    "definition": "Boost used per minute.",
+    "unit": "boost/min", "higher_is_better": true,
+    "playlists": {
+      "11": {"value": 410.5, "source": "ballchasing population average, GC bucket, all seasons", "url": "https://ballchasing.com/population/average", "read": "2026-10-04", "approximate": true},
+      "13": {"value": 371.7, "source": "ballchasing population average, GC bucket, all seasons", "url": "https://ballchasing.com/population/average", "read": "2026-10-04", "approximate": true}
+    }
+  },
+  "bcpm": {
+    "definition": "Boost collected per minute.",
+    "unit": "boost/min", "higher_is_better": true,
+    "playlists": {
+      "11": {"value": 400.9, "source": "ballchasing population average, GC bucket, all seasons", "url": "https://ballchasing.com/population/average", "read": "2026-10-04", "approximate": true},
+      "13": {"value": 366.4, "source": "ballchasing population average, GC bucket, all seasons", "url": "https://ballchasing.com/population/average", "read": "2026-10-04", "approximate": true}
+    }
+  },
+  "avg_speed": {
+    "definition": "Average car speed.",
+    "unit": "uu/s", "higher_is_better": true,
+    "playlists": {
+      "11": {"value": 1583.0, "source": "ballchasing.com SSL band median, 200 ranked 2v2 replays (site_baseline.json)", "url": "https://ballchasing.com", "read": "2026-11-26", "approximate": true},
+      "13": {"value": 1517.0, "source": "ballchasing population average, GC bucket, all seasons", "url": "https://ballchasing.com/population/average", "read": "2026-10-04", "approximate": true}
+    }
+  },
+  "percent_supersonic_speed": {
+    "definition": "Percent of time at supersonic speed.",
+    "unit": "%", "higher_is_better": true,
+    "playlists": {
+      "11": {"value": 18.82, "source": "ballchasing.com SSL band median, 200 ranked 2v2 replays (site_baseline.json)", "url": "https://ballchasing.com", "read": "2026-11-26", "approximate": true},
+      "13": {"value": 12.70, "source": "ballchasing population average, GC bucket, all seasons", "url": "https://ballchasing.com/population/average", "read": "2026-10-04", "approximate": true}
+    }
+  },
+  "percent_behind_ball": {
+    "definition": "Percent of time behind the ball (between the ball and own goal).",
+    "unit": "%", "higher_is_better": true,
+    "playlists": {
+      "11": {"value": 74.97, "source": "ballchasing.com SSL band median, 200 ranked 2v2 replays (site_baseline.json)", "url": "https://ballchasing.com", "read": "2026-11-26", "approximate": true},
+      "13": {"value": 71.25, "source": "ballchasing population average, GC bucket, all seasons", "url": "https://ballchasing.com/population/average", "read": "2026-10-04", "approximate": true}
+    }
+  },
+  "percent_defensive_half": {
+    "definition": "Percent of time in own (defensive) half.",
+    "unit": "%", "higher_is_better": false,
+    "playlists": {
+      "11": {"value": 63.78, "source": "ballchasing population average, GC bucket, all seasons", "url": "https://ballchasing.com/population/average", "read": "2026-10-04", "approximate": true},
+      "13": {"value": 64.45, "source": "ballchasing population average, GC bucket, all seasons", "url": "https://ballchasing.com/population/average", "read": "2026-10-04", "approximate": true}
+    }
+  }
+}

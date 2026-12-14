@@ -1,0 +1,32 @@
+/* Home's last-game parts under the match card (HomeLatest.tsx): the live-only details.
+   Moved from backpost/static/app/app.css with the same geometry; the brand tokens became the Neutral dark theme's
+   (card #1b1b1b, surface #262626, gray #303030, border, text) and Barlow became Figtree. Every selector starts at
+   #latest-card, which sits in the shell's surface host, so nothing here reaches outside it.
+   Every size is a token of the scale (tokens.css): the head line is a card title
+   (20/28 semibold), a stat value body (16/24 semibold), every note, label and tag a caption (13/18). */
+
+/* the live details: a card under the match card (the card's look: Neutral card fill, border, 12 px radius, 20 px inset;
+   the match card's inset went from 24 to 20 px so Home fits 1280 x 800); the column's 12 px gap sets it
+   apart from the match card (shell.css) */
+[data-ui-surface] #latest-card > #latest-live{padding:19px;background:var(--color-background-card);
+  border:1px solid var(--color-border);border-radius:var(--radius-container)}
+#latest-card .s-detail{display:grid;gap:16px;padding:0;background:none}
+#latest-card .s-live-head{display:grid;gap:2px}
+#latest-card .s-live-head b{font-family:var(--font-family-body);font-size:var(--fs-title);line-height:var(--lh-title);font-weight:var(--font-weight-semibold)}
+#latest-card .s-live-head small,#latest-card .s-stats small,#latest-card .s-live-goals small{color:var(--color-text-secondary);font-size:var(--fs-caption);line-height:var(--lh-caption)}
+#latest-card .s-stats{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+#latest-card .s-stats li{display:grid;gap:2px;padding:4px 0;min-width:0}
+#latest-card .s-stats .num{font-family:var(--font-family-body);font-size:var(--fs-body);line-height:var(--lh-body);font-weight:var(--font-weight-semibold);font-variant-numeric:tabular-nums}
+#latest-card .s-stats .meter{margin-top:8px}
+#latest-card .hint{color:var(--color-text-secondary);font-size:var(--fs-caption);line-height:var(--lh-caption)}
+#latest-card .parts{display:flex;flex-wrap:wrap;gap:0 12px;font-size:var(--fs-caption);line-height:var(--lh-caption);color:var(--color-text-secondary)}
+#latest-card .meter{position:relative;display:block;height:4px;border-radius:1px;background:var(--color-background-gray)}
+#latest-card .meter > b{position:absolute;left:0;top:0;bottom:0;border-radius:1px;background:var(--color-text-secondary)}
+#latest-card .meter > i{position:absolute;top:50%;width:2px;height:12px;transform:translate(-50%,-50%);border-radius:0;background:var(--color-text-primary)}
+/* a live-only match's goals (clock, side, scorer, speed and assist) */
+#latest-card .s-live-goals{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+#latest-card .s-live-goals li{display:flex;flex-wrap:wrap;align-items:baseline;gap:12px;padding:4px 0}
+#latest-card .s-live-goals .num{font-variant-numeric:tabular-nums}
+#latest-card .s-live-goals .tag{font-size:var(--fs-caption);line-height:var(--lh-caption);color:var(--color-text-secondary)}
+#latest-card .s-live-goals .tag.blue{color:var(--team-blue)}
+#latest-card .s-live-goals .tag.orange{color:var(--team-orange)}

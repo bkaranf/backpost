@@ -1,0 +1,377 @@
+/* The Journal page and its session entry card (JournalPage.tsx,
+   Journal.tsx).
+   Scoped to [data-ui-surface="journal"]. Type sizes: ui/src/tokens.css; colours and spacing: Neutral theme tokens.
+   Control states (hover, pressed, focus, disabled): ui/src/states.css. */
+
+[data-ui-surface="journal"] [hidden]{display:none !important}
+[data-ui-surface="journal"]{min-width:0}
+[data-ui-surface="journal"] .jp{
+display:flex;
+flex-direction:column;
+gap:var(--spacing-4);
+min-width:0;
+font-family:var(--font-family-body);
+font-size:var(--fs-row);
+line-height:var(--lh-row);
+color:var(--color-text-primary);
+}
+[data-ui-surface="journal"] .jp :where(p,h2){margin:0;padding:0}
+[data-ui-surface="journal"] .hm-ico{display:block;flex:none;width:16px;height:16px}
+
+/* the Substances list opens over the card's bottom edge: the card does not clip it */
+[data-ui-surface="journal"] .jr-card{display:flex;flex-direction:column;gap:0;min-width:0;overflow:visible}
+[data-ui-surface="journal"] .jr-head{
+display:flex;
+flex-wrap:wrap;
+align-items:baseline;
+gap:0 var(--spacing-3);
+min-height:28px;
+}
+[data-ui-surface="journal"] .jr-h{
+font-size:var(--fs-title);
+line-height:var(--lh-title);
+font-weight:var(--font-weight-semibold);
+letter-spacing:-0.01em;
+color:var(--color-text-primary);
+}
+[data-ui-surface="journal"] .jr-sub{
+margin:4px 0 18px;
+font-size:var(--fs-row);
+line-height:var(--lh-row);
+color:var(--color-text-secondary);
+}
+/* The kept line sits right under the sub-line, in the same quiet voice */
+[data-ui-surface="journal"] .jr-sub:has(+ .jr-kept){margin-bottom:6px}
+[data-ui-surface="journal"] .jr-kept{
+margin:0 0 18px;
+font-size:var(--fs-row);
+line-height:var(--lh-row);
+color:var(--color-text-secondary);
+}
+[data-ui-surface="journal"] .jr-wait{
+font-size:var(--fs-row);
+line-height:var(--lh-row);
+color:var(--color-text-secondary);
+}
+[data-ui-surface="journal"] .jr-err{
+display:flex;
+flex-direction:column;
+align-items:flex-start;
+gap:var(--spacing-2);
+margin-top:var(--spacing-3);
+}
+
+/* ---- head state: yellow + warn mark while incomplete & reminders on; grey & no mark when reminders off;
+   ok mark + primary text when Recorded */
+[data-ui-surface="journal"] .jr-state{
+display:inline-flex;
+align-items:center;
+gap:var(--spacing-2);
+margin-left:auto;
+align-self:center;
+font-size:var(--fs-row);
+line-height:var(--lh-row);
+font-weight:var(--font-weight-semibold);
+white-space:nowrap;
+}
+[data-ui-surface="journal"] .jr-state-ok{color:var(--color-text-primary)}
+[data-ui-surface="journal"] .jr-state-ok > .hm-ico{color:var(--color-success)}
+[data-ui-surface="journal"] .jr-state-warn{color:var(--color-icon-yellow)}
+[data-ui-surface="journal"] .jr-state-warn > .hm-ico{color:var(--color-icon-yellow)}
+[data-ui-surface="journal"] .jr-state-off{color:var(--color-text-secondary)}
+
+/* ---- Incomplete entry warning box */
+[data-ui-surface="journal"] .jr-warn{
+margin-bottom:var(--spacing-4);
+padding:10px 14px;
+border:1px solid color-mix(in srgb,var(--color-icon-yellow) 50%,transparent);
+border-radius:10px;
+background:color-mix(in srgb,var(--color-icon-yellow) 7%,transparent);
+font-size:var(--fs-row);
+line-height:var(--lh-row);
+color:var(--color-text-primary);
+}
+
+/* ---- the three boxes. From 1280 px one row, the Mood box wider than Sleep and Substances. Under 1280 px Mood takes
+   its own row and its five buttons fill it; Sleep and Substances share the row under it, down to the smallest window.
+   The grid stretches the boxes of a row to one height; in each box the label, then one control that takes all the
+   room under it: no box holds an empty area. */
+[data-ui-surface="journal"] .jr-fields{
+display:grid;
+grid-template-columns:minmax(0,1.5fr) minmax(0,1fr) minmax(0,1fr);
+gap:var(--spacing-4);
+}
+@media (max-width:1279px){
+[data-ui-surface="journal"] .jr-fields{grid-template-columns:repeat(2,minmax(0,1fr))}
+[data-ui-surface="journal"] .jr-fields > .jr-field:first-child{grid-column:1 / -1}
+}
+[data-ui-surface="journal"] .jr-field{
+display:flex;
+flex-direction:column;
+gap:var(--spacing-2);
+min-width:0;
+padding:14px 16px;
+border:1px solid var(--color-border);
+border-radius:10px;
+background:var(--color-background-surface);
+}
+[data-ui-surface="journal"] .jr-label{
+display:flex;
+align-items:baseline;
+justify-content:space-between;
+gap:var(--spacing-3);
+font-size:var(--fs-caption);
+line-height:var(--lh-caption);
+font-weight:var(--font-weight-medium);
+color:var(--color-text-secondary);
+}
+[data-ui-surface="journal"] .jr-link{
+color:var(--color-text-primary);
+font-size:var(--fs-caption);
+line-height:var(--lh-caption);
+font-weight:var(--font-weight-semibold);
+text-decoration:underline;
+text-underline-offset:3px;
+border-radius:var(--radius-inner);
+}
+@media (hover:hover){
+[data-ui-surface="journal"] .jr-link:hover{text-decoration-thickness:2px}
+}
+
+/* ---- the five faces: equal columns, the face over its word, every word on one line */
+[data-ui-surface="journal"] .jr-faces{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:var(--spacing-2);flex:1 1 auto}
+[data-ui-surface="journal"] .jr-face{
+display:flex;
+flex-direction:column;
+align-items:center;
+gap:var(--spacing-1);
+min-width:0;
+padding:var(--spacing-3) var(--spacing-2);
+border-radius:var(--radius-element);
+color:var(--color-text-secondary);
+box-shadow:inset 0 0 0 1px var(--color-border);
+transition:background-color var(--dur-fast) var(--ease-out),color var(--dur-fast) var(--ease-out),scale var(--dur-press) var(--ease-out);
+font-size:var(--fs-caption);
+line-height:var(--lh-caption);
+font-weight:var(--font-weight-medium);
+text-align:center;
+}
+[data-ui-surface="journal"] .jr-face-ico{display:block;flex:none;width:28px;height:28px}
+[data-ui-surface="journal"] .jr-face-word{white-space:nowrap}
+[data-ui-surface="journal"] .jr-face[aria-pressed="true"]{
+color:var(--color-text-primary);
+font-weight:var(--font-weight-semibold);
+box-shadow:inset 0 0 0 1px var(--color-border-emphasized);
+}
+[data-ui-surface="journal"] .jr-tick{display:block;flex:none;width:12px;height:10px}
+
+/* ---- sleep: one control that fills the box: minus, the value, plus. The buttons' edge and radius are the faces' */
+[data-ui-surface="journal"] .jr-step{
+display:grid;
+grid-template-columns:minmax(0,1fr) minmax(0,1.5fr) minmax(0,1fr);
+gap:var(--spacing-2);
+align-items:stretch;
+flex:1 1 auto;
+min-height:84px;
+}
+[data-ui-surface="journal"] .jr-step > .jr-step-b{
+display:flex;
+align-items:center;
+justify-content:center;
+min-width:0;
+height:auto;
+border-radius:var(--radius-element);
+box-shadow:inset 0 0 0 1px var(--color-border);
+color:var(--color-text-primary);
+}
+[data-ui-surface="journal"] .jr-step-ico{display:block;flex:none;width:24px;height:24px}
+[data-ui-surface="journal"] .jr-val{
+display:flex;
+align-items:center;
+justify-content:center;
+min-width:0;
+height:auto;
+padding:0 var(--spacing-2);
+border:0;
+border-radius:var(--radius-element);
+background:none;
+font-size:var(--fs-page);
+line-height:var(--lh-page);
+font-weight:var(--font-weight-semibold);
+font-variant-numeric:tabular-nums;
+letter-spacing:-0.01em;
+color:var(--color-text-primary);
+white-space:nowrap;
+}
+[data-ui-surface="journal"] .jr-val[data-unset="true"]{
+font-size:var(--fs-body);
+line-height:var(--lh-body);
+font-weight:var(--font-weight-medium);
+letter-spacing:0;
+color:var(--color-text-secondary);
+}
+
+/* ---- substances: one field that shows the picks as text (two lines at most) and the word Change / Done; no caret */
+[data-ui-surface="journal"] .jr-pick{position:relative;display:flex;flex:1 1 auto;min-width:0;min-height:84px}
+[data-ui-surface="journal"] .jr-pick-b{
+display:flex;
+align-items:center;
+gap:var(--spacing-3);
+box-sizing:border-box;
+width:100%;
+min-width:0;
+padding:var(--spacing-2) var(--spacing-3);
+border-radius:var(--radius-element);
+box-shadow:inset 0 0 0 1px var(--color-border);
+text-align:left;
+}
+[data-ui-surface="journal"] .jr-pick-b[aria-expanded="true"]{box-shadow:inset 0 0 0 1px var(--color-border-emphasized)}
+[data-ui-surface="journal"] .jr-pick-text{
+display:-webkit-box;
+-webkit-box-orient:vertical;
+-webkit-line-clamp:2;
+flex:1 1 auto;
+min-width:0;
+overflow:hidden;
+overflow-wrap:anywhere;
+font-size:var(--fs-body);
+line-height:var(--lh-body);
+font-weight:var(--font-weight-semibold);
+color:var(--color-text-primary);
+}
+[data-ui-surface="journal"] .jr-pick-b[data-unset="true"] .jr-pick-text{
+font-weight:var(--font-weight-medium);
+color:var(--color-text-secondary);
+}
+[data-ui-surface="journal"] .jr-pick-act{
+flex:none;
+font-size:var(--fs-caption);
+line-height:var(--lh-caption);
+font-weight:var(--font-weight-semibold);
+color:var(--color-text-secondary);
+}
+
+/* ---- the list under the field: the look of the app's other pop (progress.css .pg-find-pop); it scrolls past 336 px
+   with the app's thin bar (shell.css: the one scroll rule) */
+[data-ui-surface="journal"] .jr-pop{
+position:absolute;
+top:calc(100% + var(--spacing-1));
+left:0;
+z-index:3;
+display:flex;
+flex-direction:column;
+gap:2px;
+box-sizing:border-box;
+width:100%;
+max-height:336px;
+overflow-y:auto;
+scrollbar-width:thin;
+scrollbar-color:var(--backpost-field-border) transparent;
+padding:var(--spacing-2);
+background:var(--color-background-card);
+border:1px solid var(--color-border-emphasized);
+border-radius:var(--radius-element);
+box-shadow:var(--shadow-pop);
+}
+[data-ui-surface="journal"] .jr-opt{
+display:flex;
+align-items:center;
+gap:var(--spacing-2);
+flex:none;
+box-sizing:border-box;
+min-height:32px;
+padding:6px var(--spacing-3);
+border-radius:var(--radius-inner);
+font-size:var(--fs-row);
+line-height:var(--lh-row);
+font-weight:var(--font-weight-medium);
+color:var(--color-text-secondary);
+text-align:left;
+}
+[data-ui-surface="journal"] .jr-opt[aria-selected="true"]{font-weight:var(--font-weight-semibold);color:var(--color-text-primary)}
+[data-ui-surface="journal"] .jr-opt .jr-tick{visibility:hidden}
+[data-ui-surface="journal"] .jr-opt[aria-selected="true"] .jr-tick{visibility:visible}
+[data-ui-surface="journal"] .jr-opt-name{min-width:0;overflow-wrap:anywhere}
+[data-ui-surface="journal"] .jr-pop-rule{flex:none;height:1px;margin:3px var(--spacing-1);background:var(--color-border)}
+
+/* ---- Edit list: a box of its own under the three boxes: one field and Remove per name, then New name and Add */
+[data-ui-surface="journal"] .jr-edit{
+display:flex;
+flex-direction:column;
+gap:var(--spacing-2);
+margin-top:var(--spacing-4);
+padding:14px 16px;
+border:1px solid var(--color-border);
+border-radius:10px;
+background:var(--color-background-surface);
+}
+[data-ui-surface="journal"] .jr-edit-rows{
+display:grid;
+grid-template-columns:repeat(auto-fill,minmax(264px,1fr));
+gap:var(--spacing-2) var(--spacing-4);
+}
+[data-ui-surface="journal"] .jr-edit-row{display:flex;align-items:center;gap:var(--spacing-2);min-width:0}
+[data-ui-surface="journal"] .jr-input{
+flex:1 1 auto;
+min-width:0;
+height:32px;
+padding:0 var(--spacing-3);
+border:1px solid var(--backpost-field-border);
+border-radius:var(--radius-element);
+background:var(--color-background-card);
+color:var(--color-text-primary);
+font-family:var(--font-family-body);
+font-size:var(--fs-row);
+line-height:var(--lh-row);
+transition:border-color var(--dur-fast) var(--ease-out);
+}
+[data-ui-surface="journal"] .jr-input::placeholder{color:var(--color-text-secondary)}
+@media (hover:hover){
+[data-ui-surface="journal"] .jr-input:hover:not(:disabled){border-color:var(--color-text-secondary)}
+}
+[data-ui-surface="journal"] .jr-name-msg{
+font-size:var(--fs-caption);
+line-height:var(--lh-caption);
+color:var(--color-error);
+overflow-wrap:anywhere;
+}
+[data-ui-surface="journal"] .jr-edit-help{
+font-size:var(--fs-caption);
+line-height:var(--lh-caption);
+color:var(--color-text-secondary);
+}
+
+/* ---- save fault and foot */
+[data-ui-surface="journal"] .jr-fault{
+display:flex;
+align-items:flex-start;
+gap:var(--spacing-2);
+margin-top:var(--spacing-3);
+font-size:var(--fs-row);
+line-height:var(--lh-row);
+color:var(--color-error);
+}
+[data-ui-surface="journal"] .jr-fault > .hm-ico{margin-top:2px;color:var(--color-error)}
+[data-ui-surface="journal"] .jr-foot{
+display:flex;
+flex-wrap:wrap;
+align-items:baseline;
+justify-content:space-between;
+gap:var(--spacing-2) var(--spacing-3);
+margin-top:var(--spacing-4);
+padding-top:var(--spacing-3);
+border-top:1px solid var(--color-border);
+font-size:var(--fs-caption);
+line-height:var(--lh-caption);
+color:var(--color-text-secondary);
+}
+
+/* ---- loading: the sub-line's shape, then the three boxes with a label shape and a control shape each */
+[data-ui-surface="journal"] .jr-sk{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--spacing-4)}
+[data-ui-surface="journal"] .jr-sk-sub{display:block;width:min(100%,420px);height:14px;margin:7px 0 21px}
+[data-ui-surface="journal"] .jr-sk-label{width:96px;height:18px}
+[data-ui-surface="journal"] .jr-sk-ctl{height:84px}
+
+@media (prefers-reduced-motion:reduce){
+[data-ui-surface="journal"] .jr-face{transition:none}
+}

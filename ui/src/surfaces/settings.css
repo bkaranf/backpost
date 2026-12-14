@@ -1,0 +1,375 @@
+/* The Settings page. Every selector starts at the surface host, so nothing here reaches another page.
+   Spacing, radii and colours are the Neutral theme's tokens; the type sizes are the scale of ui/src/tokens.css (page
+   28/36 for the title, title 20/28 for a card, row 14/20, caption 13/18); motion is --dur-fast with --ease-out.
+   Focus, the hand cursor, hover, pressed and the disabled look are the base of ui/src/states.css: a rule
+   here adds only what the base has not (the switch and the button choice are inputs, which the base does not cover).
+   Unlayered, so it wins over the theme. No text is cut here: a long path or message wraps inside its own column. */
+
+/* Astryx components set their own display, which would beat the hidden attribute. */
+[data-ui-surface="settings"] [hidden]{display:none !important}
+
+[data-ui-surface="settings"]{min-width:0}
+[data-ui-surface="settings"] .st{
+display:flex;
+flex-direction:column;
+gap:var(--spacing-4);
+min-width:0;
+font-family:var(--font-family-body);
+font-size:var(--fs-row);
+line-height:var(--lh-row);
+color:var(--color-text-primary);
+}
+/* :where() keeps this reset weightless, so a class rule below can pad or space an element */
+[data-ui-surface="settings"] .st :where(p,h1,h2,ul,ol,li,label,fieldset){margin:0;padding:0;list-style:none}
+
+/* ---- marks and tones: the icon takes the colour, a word beside it says the same thing */
+[data-ui-surface="settings"] .hm-ico{display:block;flex:none;width:16px;height:16px}
+[data-ui-surface="settings"] .hm-ok > .hm-ico{color:var(--color-success)}
+[data-ui-surface="settings"] .hm-problem > .hm-ico{color:var(--color-error)}
+[data-ui-surface="settings"] .hm-warn > .hm-ico{color:var(--color-icon-warning)}
+[data-ui-surface="settings"] .hm-off > .hm-ico{color:var(--color-text-secondary)}
+
+/* ---- head: the page title (Page 28/36, Setup and Settings only) */
+[data-ui-surface="settings"] .st-head{display:flex;align-items:center;min-width:0}
+[data-ui-surface="settings"] .st-h1{
+font-size:var(--fs-page);
+line-height:var(--lh-page);
+font-weight:var(--font-weight-semibold);
+letter-spacing:-0.01em;
+color:var(--color-text-primary);
+}
+
+/* ---- a bar over the cards: settings that do not load */
+[data-ui-surface="settings"] .st-bar{
+display:flex;
+flex-wrap:wrap;
+align-items:center;
+gap:var(--spacing-3);
+padding:var(--spacing-3) var(--spacing-5);
+border:1px solid var(--color-border);
+border-radius:var(--radius-container);
+background:var(--color-background-card);
+}
+[data-ui-surface="settings"] .st-bar > .hm-ico{align-self:flex-start;margin-top:2px}
+[data-ui-surface="settings"] .st-bar-text{display:flex;flex-direction:column;flex:1 1 280px;min-width:0}
+[data-ui-surface="settings"] .st-bar.hm-problem{border-color:color-mix(in srgb,var(--color-error) 45%,transparent)}
+[data-ui-surface="settings"] .st-bar.hm-problem .st-name{color:var(--color-error)}
+[data-ui-surface="settings"] .st-bar.hm-problem .st-hint{color:var(--color-text-primary)}
+/* Fix settings could not open the file: the note runs under the bar's text, its mark under the bar's */
+[data-ui-surface="settings"] .st-bar > .st-note{flex:1 1 100%;gap:var(--spacing-3)}
+
+/* ---- the cards: one column, and from 1200 px three aligned rows of two cards (Replay download | App, Overlay |
+   Backup and Journal, Shortcuts | Help). Paired cards share one top and one bottom via CSS subgrid on .st-col (which
+   keeps .st-col as a real box for the level check); equal 16 px (--spacing-4) row and column gaps. The shorter card of
+   each row stretches and shares extra height in whole pixels (Settings.tsx settleCards) so every divider lands on a
+   whole pixel and no empty band shows at any card's foot. */
+[data-ui-surface="settings"] .st-cols{display:grid;grid-template-columns:minmax(0,1fr);gap:var(--spacing-4);align-items:stretch}
+[data-ui-surface="settings"] .st-col{display:flex;flex-direction:column;gap:var(--spacing-4);min-width:0}
+[data-ui-surface="settings"] .st-col > .st-card:last-child{flex:1 1 auto}
+/* a grid's auto rows share the free height; each row keeps its content centred, its divider moves */
+[data-ui-surface="settings"] .st-col > .st-card:last-child > .st-rows{flex:1 1 auto}
+/* Shortcuts: the three blocks share the extra height, each keeps its parts together in its middle; the Reset and
+   Apply row stays at the card's foot */
+[data-ui-surface="settings"] .st-col > .st-card:last-child .hk,
+[data-ui-surface="settings"] .st-col > .st-card:last-child .hk-grid,
+[data-ui-surface="settings"] .st-col > .st-card:last-child .hk-rows{flex:1 1 auto}
+[data-ui-surface="settings"] .st-col > .st-card:last-child .hk-row{flex:1 1 auto;align-content:center}
+@media (min-width:1200px){
+[data-ui-surface="settings"] .st-cols{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+[data-ui-surface="settings"] .st-cols.st-paired{grid-template-rows:repeat(3,auto)}
+[data-ui-surface="settings"] .st-cols.st-paired > .st-col{display:grid;grid-template-rows:subgrid;grid-row:1 / span 3;align-items:stretch}
+[data-ui-surface="settings"] .st-cols.st-paired .st-card > .st-rows{flex:1 1 auto}
+[data-ui-surface="settings"] .st-cols.st-paired .st-card > .st-rd{flex:1 1 auto;justify-content:center}
+[data-ui-surface="settings"] .st-cols.st-paired .st-card .hk,
+[data-ui-surface="settings"] .st-cols.st-paired .st-card .hk-grid,
+[data-ui-surface="settings"] .st-cols.st-paired .st-card .hk-rows{flex:1 1 auto}
+[data-ui-surface="settings"] .st-cols.st-paired .st-card .hk-row{flex:1 1 auto;align-content:center}
+}
+[data-ui-surface="settings"] .st-card{display:flex;flex-direction:column;gap:var(--spacing-4);min-width:0}
+/* `sh` is the old page's heading class, kept on the element for the replica's page walk; its look is set here */
+[data-ui-surface="settings"] .st-card > h2.st-h{
+margin:0;
+font-family:var(--font-family-body);
+font-size:var(--fs-title);
+line-height:var(--lh-title);
+font-weight:var(--font-weight-semibold);
+letter-spacing:-0.01em;
+color:var(--color-text-primary);
+}
+[data-ui-surface="settings"] .st-lead{font-size:var(--fs-row);line-height:var(--lh-row);color:var(--color-text-secondary);text-wrap:pretty}
+[data-ui-surface="settings"] .st-state{align-items:flex-start;gap:var(--spacing-2)}
+[data-ui-surface="settings"] .st-state > button{margin-top:var(--spacing-2)}
+[data-ui-surface="settings"] .st-foot{font-size:var(--fs-caption);line-height:var(--lh-caption);color:var(--color-text-secondary);text-wrap:pretty}
+
+/* ---- a setting on one line: name and what it does, then the control; a failure runs under both */
+[data-ui-surface="settings"] .st-rows{display:grid}
+[data-ui-surface="settings"] .st-row{
+display:grid;
+grid-template-columns:minmax(0,1fr) auto;
+column-gap:var(--spacing-5);
+row-gap:var(--spacing-2);
+align-items:center;
+min-width:0;
+min-height:44px;
+padding:var(--spacing-3) 0;
+}
+[data-ui-surface="settings"] .st-row:first-child{padding-top:0}
+[data-ui-surface="settings"] .st-row:last-child{padding-bottom:0}
+[data-ui-surface="settings"] .st-row + .st-row{border-top:1px solid var(--color-border)}
+[data-ui-surface="settings"] .st-text{display:flex;flex-direction:column;align-items:flex-start;min-width:0}
+/* the name, and beside it the state of a change; the state drops under a long name */
+[data-ui-surface="settings"] .st-top{display:flex;flex-wrap:wrap;align-items:center;gap:0 var(--spacing-3);min-width:0}
+[data-ui-surface="settings"] .st-name{
+font-size:var(--fs-row);
+line-height:var(--lh-row);
+font-weight:var(--font-weight-semibold);
+color:var(--color-text-primary);
+overflow-wrap:anywhere;
+}
+[data-ui-surface="settings"] .st-hint{
+font-size:var(--fs-caption);
+line-height:var(--lh-caption);
+font-weight:var(--font-weight-regular,400);
+color:var(--color-text-secondary);
+font-variant-numeric:tabular-nums;
+overflow-wrap:anywhere;
+text-wrap:pretty;
+/* A hint line stays a readable length in a wide card */
+max-width:72ch;
+}
+[data-ui-surface="settings"] .st-ctl{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:var(--spacing-3);min-width:0}
+
+/* the state of a change: a mark and a word (or the engine's after-match sentence) on the name's line */
+[data-ui-surface="settings"] .st-mark{
+display:inline-flex;
+align-items:center;
+gap:var(--spacing-2);
+min-width:0;
+font-size:var(--fs-caption);
+line-height:var(--lh-caption);
+font-weight:var(--font-weight-semibold);
+color:var(--color-text-secondary);
+}
+[data-ui-surface="settings"] .st-mark > span{min-width:0;overflow-wrap:anywhere}
+[data-ui-surface="settings"] .st-mark.hm-ok{color:var(--color-success)}
+[data-ui-surface="settings"] .st-err,
+[data-ui-surface="settings"] .st-note{
+display:flex;
+align-items:flex-start;
+gap:var(--spacing-2);
+grid-column:1 / -1;
+font-size:var(--fs-caption);
+line-height:var(--lh-caption);
+overflow-wrap:anywhere;
+text-wrap:pretty;
+}
+[data-ui-surface="settings"] .st-err{color:var(--color-error);font-weight:var(--font-weight-medium)}
+[data-ui-surface="settings"] .st-err > .hm-ico,
+[data-ui-surface="settings"] .st-note > .hm-ico{margin-top:1px}
+[data-ui-surface="settings"] .st-err > span,
+[data-ui-surface="settings"] .st-note > span{min-width:0}
+[data-ui-surface="settings"] .st-note.hm-plain{color:var(--color-text-secondary)}
+[data-ui-surface="settings"] .st-note.hm-problem{color:var(--color-error);font-weight:var(--font-weight-medium)}
+
+/* a warning row: the mark, then the name and what to do */
+[data-ui-surface="settings"] .st-warn{grid-template-columns:16px minmax(0,1fr);column-gap:var(--spacing-3);align-items:start}
+[data-ui-surface="settings"] .st-warn > .hm-ico{margin-top:2px}
+[data-ui-surface="settings"] .st-warn .st-name{color:var(--color-text-warning)}
+
+/* ---- the switch (Home's first-run switch): the thumb's side and the fill say on or off. An input, so the base gives
+   it the focus ring only: the hand and the disabled look (--backpost-disabled-opacity, the arrow) are set here. It
+   takes the disabled look only after 300 ms of saving (Settings.tsx SAVE_LOOK_MS) */
+[data-ui-surface="settings"] .st-switch{
+appearance:none;
+position:relative;
+flex:none;
+width:44px;
+height:24px;
+margin:0;
+border:1px solid var(--color-border-emphasized);
+border-radius:var(--radius-full);
+background:var(--color-background-surface);
+cursor:pointer;
+transition:background-color var(--dur-fast) var(--ease-out),border-color var(--dur-fast) var(--ease-out);
+}
+[data-ui-surface="settings"] .st-switch::after{
+content:'';
+position:absolute;
+top:3px;
+left:3px;
+width:16px;
+height:16px;
+border-radius:var(--radius-full);
+background:var(--color-text-secondary);
+transition:translate var(--dur-fast) var(--ease-out),background-color var(--dur-fast) var(--ease-out);
+}
+[data-ui-surface="settings"] .st-switch:checked{background:var(--color-text-primary);border-color:var(--color-text-primary)}
+[data-ui-surface="settings"] .st-switch:checked::after{translate:20px;background:var(--color-background-card)}
+[data-ui-surface="settings"] .st-switch:disabled{cursor:default;opacity:var(--backpost-disabled-opacity)}
+
+/* ---- a segmented radio group choice (Overlay: With and Vs records): matches the page's segmented style;
+   outer radius = inner radius + padding (3 px); transition on background-color only (120 ms <= 150 ms);
+   hover inside @media (hover: hover); disabled dims by opacity only and never animates */
+[data-ui-surface="settings"] .st-seg{
+display:inline-flex;
+flex-wrap:wrap;
+gap:2px;
+padding:3px;
+border:1px solid var(--color-border);
+border-radius:calc(var(--radius-inner) + 3px);
+background:var(--color-background-surface);
+}
+[data-ui-surface="settings"] .st-seg [role="radio"]{
+display:inline-flex;
+align-items:center;
+height:30px;
+padding:0 var(--spacing-3);
+border-radius:var(--radius-inner);
+font-size:var(--fs-row);
+line-height:var(--lh-row);
+font-weight:var(--font-weight-medium);
+color:var(--color-text-secondary);
+white-space:nowrap;
+transition:background-color var(--dur-fast) var(--ease-out);
+}
+[data-ui-surface="settings"] .st-seg [role="radio"][aria-checked="true"]{
+background-color:var(--backpost-selected);
+color:var(--color-text-primary);
+font-weight:var(--font-weight-semibold);
+box-shadow:inset 0 0 0 1px var(--color-border-emphasized);
+}
+@media (hover:hover){
+[data-ui-surface="settings"] .st-seg [role="radio"]:hover:not(:disabled){background-color:var(--backpost-hover)}
+[data-ui-surface="settings"] .st-seg [role="radio"][aria-checked="true"]:hover:not(:disabled){background-color:var(--backpost-pressed)}
+}
+[data-ui-surface="settings"] .st-seg[aria-disabled="true"]{opacity:var(--backpost-disabled-opacity)}
+[data-ui-surface="settings"] .st-seg[aria-disabled="true"] [role="radio"]:disabled{opacity:1;cursor:default;transition:none}
+
+/* ---- a text field or a path: its name, what it is for, then the box (with its Save or Change button) */
+[data-ui-surface="settings"] .st-field{display:flex;flex-direction:column;align-items:stretch;gap:0;min-width:0;border:0}
+[data-ui-surface="settings"] fieldset.st-field{min-inline-size:0}
+[data-ui-surface="settings"] .st-entry{display:flex;flex-wrap:wrap;align-items:center;gap:var(--spacing-2) var(--spacing-3);margin-top:var(--spacing-2);min-width:0}
+[data-ui-surface="settings"] .st-field > :is(.st-err,.st-note){margin-top:var(--spacing-2)}
+[data-ui-surface="settings"] .st-input{
+box-sizing:border-box;
+flex:1 1 220px;
+min-width:0;
+min-height:36px;
+margin:0;
+padding:7px var(--spacing-3);
+border:1px solid var(--backpost-field-border);
+border-radius:var(--radius-element);
+background:var(--color-background-surface);
+box-shadow:none;
+font-family:inherit;
+font-size:var(--fs-row);
+line-height:var(--lh-row);
+font-weight:var(--font-weight-regular,400);
+color:var(--color-text-primary);
+/* The border's hover change eases in */
+transition:border-color var(--dur-fast) var(--ease-out);
+}
+/* The rest border (--backpost-field-border, tokens.css) is about 3.1:1 on the surface #262626; hover takes
+   the secondary text; the focus ring is the base's */
+[data-ui-surface="settings"] .st-input::placeholder{color:var(--color-text-secondary)}
+@media (hover:hover){
+[data-ui-surface="settings"] .st-input:hover:not(:disabled){border-color:var(--color-text-secondary)}
+}
+[data-ui-surface="settings"] .st-input[aria-invalid="true"]{border-color:var(--color-error)}
+[data-ui-surface="settings"] .st-input:disabled{cursor:default;opacity:var(--backpost-disabled-opacity)}
+/* a path is read, not typed: plain secondary text, no box, and it wraps instead of being cut */
+[data-ui-surface="settings"] .st-path{
+flex:1 1 220px;
+min-width:0;
+font-size:var(--fs-row);
+line-height:var(--lh-row);
+color:var(--color-text-secondary);
+overflow-wrap:anywhere;
+font-variant-numeric:tabular-nums;
+}
+
+/* ---- Help: the version line and the not-affiliated line under the rows, its link a plain button (.backpost-plain) */
+[data-ui-surface="settings"] .st-about{
+display:flex;
+flex-direction:column;
+gap:var(--spacing-2);
+padding-top:var(--spacing-3);
+border-top:1px solid var(--color-border);
+font-size:var(--fs-caption);
+line-height:var(--lh-caption);
+}
+/* the card's own text rule paints a <p> in the primary colour: the two lines are the quiet ones */
+[data-ui-surface="settings"] .st-about > p{font-size:var(--fs-caption);line-height:var(--lh-caption);color:var(--color-text-secondary)}
+[data-ui-surface="settings"] .st-about > .st-note.hm-problem{color:var(--color-error)}
+[data-ui-surface="settings"] .st-link{
+color:var(--color-text-primary);
+font-weight:var(--font-weight-semibold);
+white-space:nowrap;
+text-decoration:underline;
+text-decoration-color:var(--color-border-emphasized);
+text-underline-offset:2px;
+border-radius:var(--radius-inner);
+}
+@media (hover:hover){
+[data-ui-surface="settings"] .st-link:hover{text-decoration-color:currentColor}
+}
+
+/* ---- The loading shapes, the size of the cards and rows they stand for (.backpost-skeleton, states.css) */
+[data-ui-surface="settings"] .st-sk-card{
+padding:var(--spacing-5);
+border:1px solid var(--color-border);
+border-radius:var(--radius-container);
+background:var(--color-background-card);
+}
+[data-ui-surface="settings"] .st-sk-card .st-text{gap:var(--spacing-1);width:100%}
+[data-ui-surface="settings"] .st-sk-title{width:96px;height:28px}
+[data-ui-surface="settings"] .st-sk-name{width:45%;height:20px}
+[data-ui-surface="settings"] .st-sk-hint{width:85%;height:36px}
+[data-ui-surface="settings"] .st-sk-ctl{width:44px;height:24px;border-radius:var(--radius-full)}
+
+/* ---- Help's Support link: one quiet link on its own row, drawn only while the engine has a support address */
+[data-ui-surface="settings"] .st-support > .st-link{justify-self:start;font-size:var(--fs-row);line-height:var(--lh-row)}
+
+/* ---- Replay download card (#epic-card) */
+[data-ui-surface="settings"] .st-rd{display:flex;flex-direction:column;align-items:flex-start;gap:var(--spacing-2)}
+[data-ui-surface="settings"] .st-steps{
+display:flex;
+flex-direction:column;
+gap:var(--spacing-3);
+padding-top:var(--spacing-3);
+border-top:1px solid var(--color-border);
+}
+[data-ui-surface="settings"] .st-step-list{display:flex;flex-direction:column;gap:var(--spacing-2);margin:0;padding:0}
+[data-ui-surface="settings"] .st-step{display:flex;flex-wrap:wrap;align-items:center;gap:var(--spacing-2) var(--spacing-3)}
+[data-ui-surface="settings"] .st-step-n{
+display:inline-flex;
+align-items:center;
+justify-content:center;
+flex:none;
+width:24px;
+height:24px;
+border:1px solid var(--color-border);
+border-radius:var(--radius-full);
+font-size:var(--fs-caption);
+line-height:var(--lh-caption);
+font-weight:var(--font-weight-semibold);
+font-variant-numeric:tabular-nums;
+color:var(--color-text-secondary);
+}
+[data-ui-surface="settings"] .st-step-text{flex:1 1 200px;min-width:0;font-size:var(--fs-row);line-height:var(--lh-row);overflow-wrap:anywhere}
+[data-ui-surface="settings"] .st-steps .st-input{flex:1 1 100%}
+[data-ui-surface="settings"] #epic-code-row{padding-top:var(--spacing-3);padding-bottom:0;border-top:1px solid var(--color-border)}
+[data-ui-surface="settings"] .st-code-val{
+padding:var(--spacing-1) var(--spacing-3);
+border:1px solid var(--color-border);
+border-radius:var(--radius-element);
+background:var(--color-background-surface);
+font-size:var(--fs-highlight);
+line-height:var(--lh-highlight);
+font-weight:var(--font-weight-bold);
+letter-spacing:.04em;
+font-variant-numeric:tabular-nums;
+user-select:all;
+}
+[data-ui-surface="settings"] .st-hint-warn{color:var(--color-text-warning)}
+[data-ui-surface="settings"] #epic-card[data-state="expired"] #epic-status{color:var(--color-error)}

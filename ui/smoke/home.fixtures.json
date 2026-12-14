@@ -1,0 +1,645 @@
+{
+  "_comment": "the states of Home's Setup card, Last session card and Recent matches (ui/src/surfaces/Home.tsx); the latest-live-* states (part session) also check the live details under the match card (ui/src/surfaces/HomeLatest.tsx). tools/ui_smoke_home.mjs draws each one in backpost/static/app/app.html on its stub api, at 1280 x 800 and at the app's minimum 1000 x 700. A state names its `part` (setup, session or recent). `set` replaces whole api answers by name; a string value that starts with @ names a top-level key of this file. `merge` lays keys over the answer after `set`. `pending` lists api calls that never answer (the loading states). `fail` lists api calls that reject. `expect` maps a selector to its visible text (innerText, white space collapsed), or to null when nothing may show there. `tone` maps a selector to its data-tone. `disabled` maps a control to whether it is disabled. `steps` are clicks (`force`: on a control that is disabled; a step's own `then` is checked right after that click, so one state walks every control of a card: the three Recent matches clicks draw the same card, so they are one state); `then` holds the same checks after them, its `calls` the api calls the clicks themselves must make (name: list of argument lists) and `page` the page that must be open. `clock` is the page clock of every state (a Recent matches row of today, 15 Oct 2026, reads its time only; an older row its date and time).",
+  "clock": "2026-10-15T23:30:00",
+  "watching": {"state": "watching", "label": "On", "rl_connected": false, "last_line": "", "restart_in": null, "rl_closed_at": null, "first_run": false, "rl_running": false},
+  "checks_ok": {"running": false, "problems": 0, "items": [
+    {"name": "config", "level": "ok", "label": "Settings file", "text": "Loaded"}]},
+  "replays_ok": {"signed_in": true, "expired": false, "name": "xX_The_Longest_Epic_Display_Name_Ever_Allowed_Xx", "source": "Epic", "fetching": false, "count": 214},
+  "update_idle": {"ready": false, "version": null, "applying": false, "running": "0.1.3645+t22abcd"},
+  "session": {
+    "ok": true, "id": 9, "state": "ready", "started_at": "2025-10-15T21:10:00", "date": "Wed 15 Oct, 21:10", "day": "Wed 15 Oct", "matches": 6, "wins": 4, "losses": 2,
+    "mmr": [
+      {"mode": "2v2", "playlist": "Ranked Doubles", "band_label": "Diamond II", "before": 1010, "after": 1030, "change": 20},
+      {"mode": "3v3", "playlist": "Ranked Standard", "band_label": "Platinum III", "before": null, "after": 888, "change": null}], "best": null, "band_strip": [], "cards": []},
+  "session_long": {
+    "ok": true, "id": 12, "state": "ready", "started_at": "2025-09-30T23:40:00", "date": "Tue 30 Sep, 23:40", "day": "Tue 30 Sep", "matches": 1, "wins": 0, "losses": 1,
+    "mmr": [
+      {"mode": "2v2", "playlist": "Ranked Doubles", "band_label": "Supersonic Legend", "before": 1900, "after": 1885, "change": -15},
+      {"mode": "3v3", "playlist": "Ranked Standard", "band_label": "Grand Champion III", "before": 1700, "after": 1700, "change": 0},
+      {"mode": "1v1", "playlist": "Ranked Duel", "band_label": "Grand Champion III", "before": null, "after": 1444, "change": null}], "best": null, "band_strip": [], "cards": []},
+  "matches_mixed": {"ok": true, "summary": null, "sessions": [
+    {"label": "Thursday 15 Oct", "wins": 1, "losses": 3, "span": "10:20 to 10:54", "session": true, "rows": [
+      {"replay": false, "match_guid": "T22LIVE0001", "game_id": null, "result": "Loss", "score": "1-2", "own": 1, "opp": 2, "time": "10:54", "n": 4, "played_at": "2026-10-15 10:54", "playlist": "Ranked Standard", "mode": "3v3", "note": "Replay coming", "missing": false, "gsa": [null, null, null, null]},
+      {"replay": false, "match_guid": "T22LIVE0002", "game_id": null, "result": "Loss", "score": "0-3", "own": 0, "opp": 3, "time": "10:40", "n": 3, "played_at": "2026-10-15 10:40", "playlist": "Ranked Standard", "mode": "3v3", "note": "No replay", "missing": true, "ended_early": true, "gsa": [null, null, null, null]},
+      {"game_id": 201, "result": "Loss", "score": "1-3", "own": 1, "opp": 3, "time": "10:33", "n": 2, "played_at": "2026-10-15 10:33", "playlist": "Ranked Standard", "mode": "3v3", "band_label": "Champion I", "points": 183, "gsa": [0, 0, 1, 0]},
+      {"game_id": 202, "result": "Win", "score": "5-2", "own": 5, "opp": 2, "time": "10:20", "n": 1, "played_at": "2026-10-15 10:20", "playlist": "Ranked Standard", "mode": "3v3", "overtime": true, "points": 512, "gsa": [2, 4, 1, 1]}]},
+    {"label": "Tuesday 14 Oct", "wins": 0, "losses": 0, "span": "20:50 to 21:17", "session": true, "rows": [
+      {"game_id": 204, "result": "Abandoned", "score": "0-1", "own": 0, "opp": 1, "time": "21:17", "n": 2, "played_at": "2025-10-14T21:17", "playlist": "Ranked Doubles", "mode": "2v2", "points": 40, "gsa": [0, 0, 0, 0]},
+      {"game_id": 205, "result": "Win", "score": "3-0", "own": 3, "opp": 0, "time": "20:50", "n": 1, "played_at": "2025-10-14T20:50", "playlist": "Ranked Doubles", "mode": "2v2", "points": 300, "gsa": [1, 2, 0, 1]}]}]},
+  "matches_long": {"ok": true, "summary": null, "sessions": [
+    {"label": "Wednesday 30 September", "wins": 1, "losses": 1, "span": "23:40 to 23:59", "session": true, "rows": [
+      {"game_id": 301, "result": "Loss", "score": "10-12", "own": 10, "opp": 12, "time": "23:59", "n": 2, "played_at": "2026-09-30 23:59", "playlist": "Ranked Standard 3v3 Tournament Qualifier", "mode": "3v3", "overtime": true, "band_label": "Grand Champion III", "points": 1183, "gsa": [5, 9, 3, 2]},
+      {"replay": false, "match_guid": "T22LIVE0003", "game_id": null, "result": "Loss", "score": "10-12", "own": 10, "opp": 12, "time": "23:40", "n": 1, "played_at": "2026-09-30 23:40", "playlist": "Ranked Standard 3v3 Tournament Qualifier", "mode": "3v3", "note": "Skipped: The replay could not be read", "missing": false, "ended_early": true, "gsa": [null, null, null, null]}]},
+    {"label": "Tuesday 30 September", "wins": 1, "losses": 0, "span": "22:10", "session": true, "rows": [
+      {"game_id": 302, "result": "Win", "score": "12-10", "own": 12, "opp": 10, "time": "22:10", "n": 1, "played_at": "2025-09-30T22:10", "playlist": "Ranked Standard 3v3 Tournament Qualifier", "mode": "3v3", "band_label": "Supersonic Legend", "points": 2210, "gsa": [9, 14, 2, 1]}]}]},
+  "states": {
+    "setup-loading": {
+      "_comment": "before the first status answer nothing is known to need the player: no card",
+      "part": "setup", "pending": ["status", "checks", "replays_status", "update_status"],
+      "expect": {"#status-card": null, "#status-rows": null, "#setup-rows": null, "#engine-action": null, "#first-run": null},
+      "hostHidden": true
+    },
+    "setup-watching": {
+      "_comment": "all is well: no status card, the rail starts with Last session; no pause button",
+      "part": "setup", "set": {"status": "@watching", "checks": "@checks_ok", "replays_status": "@replays_ok", "update_status": "@update_idle"},
+      "expect": {"#status-card": null, "#status-rows": null, "#setup-rows": null, "#engine-action": null, "#first-run": null, "#home-setup-open": null},
+      "hostHidden": true,
+      "calls": {"pause": [], "resume": []}
+    },
+    "setup-rl-closed": {
+      "_comment": "watching after Rocket League closed: no card (the tab bar's chip reads Rocket League closed hh:mm)",
+      "part": "setup", "set": {"status": "@watching", "checks": "@checks_ok", "replays_status": "@replays_ok", "update_status": "@update_idle"},
+      "merge": {"status": {"rl_closed_at": "2026-11-25T21:40:12"}},
+      "expect": {"#status-card": null, "#engine-action": null},
+      "hostHidden": true,
+      "calls": {"pause": [], "resume": []}
+    },
+    "setup-in-match": {
+      "_comment": "in a match: no card",
+      "part": "setup", "set": {"status": "@watching", "checks": "@checks_ok", "replays_status": "@replays_ok", "update_status": "@update_idle"},
+      "merge": {"status": {"rl_connected": true, "last_line": "21:23:47 OK 3v3 W 2-1 report ready"}},
+      "expect": {"#status-card": null},
+      "hostHidden": true
+    },
+    "setup-voiced": {
+      "_comment": "an old status answer that still carries app_voice: no voiced words anywhere (and no card)",
+      "part": "setup", "set": {"status": "@watching", "checks": "@checks_ok", "replays_status": "@replays_ok", "update_status": "@update_idle"},
+      "merge": {"status": {"rl_connected": true, "app_voice": {"watching": "Ready when you are. Go queue and I will keep the tape rolling for the whole night.", "rl_connected": "On comms. Watching this one, every touch of it."}}},
+      "expect": {"#status-card": null},
+      "hostHidden": true
+    },
+    "setup-starting": {
+      "_comment": "starting is not a fault: no card",
+      "part": "setup", "set": {"status": "@watching", "checks": "@checks_ok", "replays_status": "@replays_ok", "update_status": "@update_idle"}, "merge": {"status": {"state": "starting", "label": "Starting"}},
+      "expect": {"#status-card": null, "#engine-action": null},
+      "hostHidden": true
+    },
+    "setup-restarting": {
+      "_comment": "restarting needs the player to know: the card, no button (the engine starts again by itself)",
+      "part": "setup", "set": {"status": "@watching"}, "merge": {"status": {"state": "restarting", "label": "Restarting in 8 s", "restart_in": 8}},
+      "expect": {"#status-rows": "Restarting in 8 s Backpost hit a snag and is restarting.", "#engine-action": null},
+      "tone": {"#status-rows > :nth-child(1)": "warn"}
+    },
+    "setup-paused": {
+      "_comment": "the short pause ends by itself (app_engine.Supervisor.auto_resume): no card, no resume button",
+      "part": "setup", "set": {"status": "@watching", "checks": "@checks_ok", "replays_status": "@replays_ok", "update_status": "@update_idle"}, "merge": {"status": {"state": "paused", "label": "Paused"}},
+      "expect": {"#status-card": null, "#engine-action": null},
+      "hostHidden": true,
+      "calls": {"pause": [], "resume": []}
+    },
+    "setup-switch-off": {
+      "_comment": "the user's Off is not a fault: no card, no button; the tab bar's chip reads Off and is the switch: a click asks set_on(true)",
+      "part": "setup", "set": {"status": "@watching", "checks": "@checks_ok", "replays_status": "@replays_ok", "update_status": "@update_idle"}, "merge": {"status": {"state": "off", "label": "Off", "off": true}},
+      "expect": {"#status-card": null, "#engine-action": null, "#tab-status": "Off"},
+      "hostHidden": true,
+      "steps": [{"click": "#tab-status"}],
+      "then": {"calls": {"set_on": [[true]]}}
+    },
+    "setup-stopping": {
+      "_comment": "the engine's stop before the user's Off (up to 30 s) is no fault: no card, no button; the chip reads Stopping",
+      "part": "setup", "set": {"status": "@watching", "checks": "@checks_ok", "replays_status": "@replays_ok", "update_status": "@update_idle"}, "merge": {"status": {"state": "stopping", "label": "Stopping"}},
+      "expect": {"#status-card": null, "#status-rows": null, "#engine-action": null, "#tab-status": "Stopping"},
+      "hostHidden": true
+    },
+    "setup-crashed": {
+      "_comment": "the card names the stop, one Restart button, the line that says the matches you play now are not counted",
+      "part": "setup", "set": {"status": "@watching", "checks": "@checks_ok", "replays_status": "@replays_ok", "update_status": "@update_idle"}, "merge": {"status": {"state": "crashed", "label": "Stopped", "last_line": "10:00:00 Traceback: boom"}},
+      "expect": {"#status-rows": "Backpost stopped Restart Matches you play now are not counted. Press Restart.", "#status-card .hm-h": "Backpost stopped", "#engine-action": "Restart",
+        ".mbars[data-bars=home] .mbar": null},
+      "tone": {"#status-rows > :nth-child(1)": "problem"},
+      "steps": [{"click": "#engine-action"}],
+      "then": {"calls": {"restart": [[]]}}
+    },
+    "setup-locked": {
+      "part": "setup", "set": {"status": "@watching"}, "merge": {"status": {"state": "locked", "label": "Backpost is already open"}},
+      "expect": {"#status-rows": "Backpost is already open Retry Close the other Backpost, then Retry.", "#engine-action": "Retry", ".mbars[data-bars=home] .mbar": null},
+      "tone": {"#status-rows > :nth-child(1)": "problem"},
+      "steps": [{"click": "#engine-action"}],
+      "then": {"calls": {"restart": [[]]}}
+    },
+    "setup-config-field": {
+      "part": "setup", "set": {"status": "@watching"}, "merge": {"status": {"state": "config_error", "label": "Config error", "last_line": "10:00:00 config.yaml: player_ids must be a list"}},
+      "_comment": "a line naming player_ids (the Your accounts row left Settings) reads the settings text words and Retry",
+      "expect": {"#status-rows": "Settings problem Retry Your settings text has a problem. Fix it in Settings, then Retry.", "#engine-action": "Retry"},
+      "tone": {"#status-rows > :nth-child(1)": "problem"},
+      "steps": [{"click": "#engine-action"}],
+      "then": {"calls": {"restart": [[]]}}
+    },
+    "setup-config-other": {
+      "part": "setup", "set": {"status": "@watching"}, "merge": {"status": {"state": "config_error", "label": "Config error", "last_line": "10:00:00 config.yaml: mapping values are not allowed here"}},
+      "expect": {"#status-rows": "Settings problem Retry Your settings text has a problem. Fix it in Settings, then Retry.", "#engine-action": "Retry"},
+      "steps": [{"click": "#engine-action"}],
+      "then": {"calls": {"restart": [[]]}}
+    },
+    "setup-db-damaged": {
+      "_comment": "the database stop states are problems: the card holds plain words (no engine line, no path) and exactly one action; no Home error bar. A good backup exists: the action opens its folder",
+      "part": "setup", "set": {"status": "@watching", "checks": "@checks_ok", "replays_status": "@replays_ok", "update_status": "@update_idle"}, "merge": {"status": {"state": "database_error", "label": "Database damaged", "last_line": "10:00:00 database: newest good backup: C:\\Backup\\20261115-030000"}},
+      "expect": {"#status-rows": "Match database damaged Open the backup folder Your match database is damaged. Backpost made no change to it. A good backup copy is in the backup folder.", "#engine-action": "Open the backup folder",
+        ".mbars[data-bars=home] .mbar": null},
+      "tone": {"#status-rows > :nth-child(1)": "problem"},
+      "steps": [{"click": "#engine-action"}],
+      "then": {"calls": {"open_folder": [["backup"]], "restart": []}}
+    },
+    "setup-db-damaged-no-backup": {
+      "_comment": "damaged, no good backup: the fix needs the user; the action opens the data folder and the words say nothing changed",
+      "part": "setup", "set": {"status": "@watching", "checks": "@checks_ok", "replays_status": "@replays_ok", "update_status": "@update_idle"}, "merge": {"status": {"state": "database_error", "label": "Database damaged", "last_line": "10:00:00 database: no good backup in C:\\Backup"}},
+      "expect": {"#status-rows": "Match database damaged Open the data folder Your match database is damaged. Backpost made no change to it. No good backup copy was found.", "#engine-action": "Open the data folder",
+        ".mbars[data-bars=home] .mbar": null},
+      "tone": {"#status-rows > :nth-child(1)": "problem"},
+      "steps": [{"click": "#engine-action"}],
+      "then": {"calls": {"open_folder": [["data"]], "restart": []}}
+    },
+    "setup-schema-newer": {
+      "_comment": "no update ready: nothing in the app fixes it; the action opens the data folder",
+      "part": "setup", "set": {"status": "@watching", "checks": "@checks_ok", "replays_status": "@replays_ok", "update_status": "@update_idle"}, "merge": {"status": {"state": "schema_newer", "label": "Database is from a newer Backpost", "last_line": "10:00:00 database: not opened, it was written by a newer Backpost; install the newest Backpost (database schema v9 is newer than this build's v8: C:\\Backpost\\backpost.db)"}},
+      "expect": {"#status-rows": "Match database from a newer Backpost Open the data folder Your match database is from a newer Backpost. Backpost made no change to it.", "#engine-action": "Open the data folder",
+        ".mbars[data-bars=home] .mbar": null},
+      "tone": {"#status-rows > :nth-child(1)": "problem"},
+      "steps": [{"click": "#engine-action"}],
+      "then": {"calls": {"open_folder": [["data"]], "restart_to_update": []}}
+    },
+    "setup-schema-newer-update": {
+      "_comment": "an update is ready: the one action installs it (restart_to_update)",
+      "part": "setup", "set": {"status": "@watching", "checks": "@checks_ok", "replays_status": "@replays_ok", "update_status": {"ready": true, "version": "0.2.0", "applying": false, "running": "0.1.3645+t22abcd"}}, "merge": {"status": {"state": "schema_newer", "label": "Database is from a newer Backpost", "last_line": "10:00:00 database: not opened, it was written by a newer Backpost; install the newest Backpost (database schema v9 is newer than this build's v8: C:\\Backpost\\backpost.db)"}},
+      "expect": {"#status-rows": "Match database from a newer Backpost Update now Your match database is from a newer Backpost. Backpost made no change to it. The new version is ready.", "#engine-action": "Update now",
+        ".mbars[data-bars=home] .mbar": null},
+      "tone": {"#status-rows > :nth-child(1)": "problem"},
+      "steps": [{"click": "#engine-action"}],
+      "then": {"calls": {"restart_to_update": [[]], "open_folder": []}}
+    },
+    "setup-schema-backup-failed": {
+      "part": "setup", "set": {"status": "@watching", "checks": "@checks_ok", "replays_status": "@replays_ok", "update_status": "@update_idle"}, "merge": {"status": {"state": "schema_backup_failed", "label": "Database upgrade stopped: no backup", "last_line": "10:00:00 database: upgrade stopped, the copy before it failed; nothing was changed (backup to C:\\Backup failed: OSError: disk full)"}},
+      "expect": {"#status-rows": "Database upgrade stopped Try again Backpost makes a backup copy before it upgrades your match database, and the copy failed. Backpost made no change to it.", "#engine-action": "Try again",
+        ".mbars[data-bars=home] .mbar": null},
+      "tone": {"#status-rows > :nth-child(1)": "problem"},
+      "steps": [{"click": "#engine-action"}],
+      "then": {"calls": {"restart": [[]], "open_folder": []}}
+    },
+    "setup-db-locked": {
+      "_comment": "the start's connect found the database locked by another program (exit 7, database_unavailable)",
+      "part": "setup", "set": {"status": "@watching", "checks": "@checks_ok", "replays_status": "@replays_ok", "update_status": "@update_idle"}, "merge": {"status": {"state": "database_unavailable", "label": "Database not opened", "last_line": "10:00:00 database: not opened: locked (OperationalError: database is locked)"}},
+      "expect": {"#status-rows": "Match database in use Try again Another program is using your match database. Backpost made no change to it.", "#engine-action": "Try again",
+        ".mbars[data-bars=home] .mbar": null},
+      "tone": {"#status-rows > :nth-child(1)": "problem"},
+      "steps": [{"click": "#engine-action"}],
+      "then": {"calls": {"restart": [[]]}}
+    },
+    "setup-db-full": {
+      "part": "setup", "set": {"status": "@watching", "checks": "@checks_ok", "replays_status": "@replays_ok", "update_status": "@update_idle"}, "merge": {"status": {"state": "database_unavailable", "label": "Database not opened", "last_line": "10:00:00 database: not opened: full (OperationalError: database or disk is full)"}},
+      "expect": {"#status-rows": "Disk full Try again The disk with your match database is full. Backpost made no change to it.", "#engine-action": "Try again",
+        ".mbars[data-bars=home] .mbar": null},
+      "tone": {"#status-rows > :nth-child(1)": "problem"},
+      "steps": [{"click": "#engine-action"}],
+      "then": {"calls": {"restart": [[]]}}
+    },
+    "setup-db-not-opened": {
+      "part": "setup", "set": {"status": "@watching", "checks": "@checks_ok", "replays_status": "@replays_ok", "update_status": "@update_idle"}, "merge": {"status": {"state": "database_unavailable", "label": "Database not opened", "last_line": "10:00:00 database: not opened: open (OperationalError: unable to open database file)"}},
+      "expect": {"#status-rows": "Match database not opened Try again Backpost can't open your match database. Backpost made no change to it.", "#engine-action": "Try again",
+        ".mbars[data-bars=home] .mbar": null},
+      "tone": {"#status-rows > :nth-child(1)": "problem"},
+      "steps": [{"click": "#engine-action"}],
+      "then": {"calls": {"restart": [[]]}}
+    },
+    "setup-steam-only": {
+      "_comment": "a PC with only the Steam version: the card is Setup's Epic-only sentence, no Epic sign-in row and no bare 'Rocket League Problem' row",
+      "part": "setup",
+      "set": {"status": "@watching", "replays_status": {"signed_in": false, "expired": false, "count": 0}, "update_status": "@update_idle",
+        "checks": {"running": false, "problems": 1, "items": [
+          {"name": "rl_install", "level": "problem", "label": "Rocket League", "text": "Backpost works with the Epic Games version of Rocket League only."}]}},
+      "merge": {"status": {"steam_only": true}},
+      "expect": {"#home-steam-only": "Epic Games version only Backpost works with the Epic Games version of Rocket League only.",
+        "#status-card .hm-h": "Epic Games version only",
+        "#home-steam-only .hs-detail": "Backpost works with the Epic Games version of Rocket League only.",
+        "#tab-status": "Epic Games version only",
+        "#su-epic": null, "#su-check-rl_install": null, "#status-rows": null},
+      "tone": {"#home-steam-only": "problem"}
+    },
+    "setup-steam-only-status": {
+      "_comment": "Api.status says steam_only before the checks answer: the same sentence (words.ts EPIC_ONLY_TEXT)",
+      "part": "setup", "pending": ["checks"],
+      "set": {"status": "@watching", "replays_status": {"signed_in": false, "expired": false, "count": 0}, "update_status": "@update_idle"},
+      "merge": {"status": {"steam_only": true}},
+      "expect": {"#home-steam-only": "Epic Games version only Backpost works with the Epic Games version of Rocket League only.",
+        "#tab-status": "Epic Games version only", "#su-epic": null},
+      "tone": {"#home-steam-only": "problem"}
+    },
+    "setup-other-state": {
+      "_comment": "a state this build does not know shows (it may need the player), with its label on a disabled button (stopping is known now: the stop of an Off, no card)",
+      "part": "setup", "set": {"status": "@watching"}, "merge": {"status": {"state": "warming", "label": "Warming up"}},
+      "expect": {"#status-rows": "Warming up Warming up", "#engine-action": "Warming up"},
+      "disabled": {"#engine-action": true}
+    },
+    "setup-low-disk": {
+      "part": "setup", "set": {"status": "@watching", "checks": "@checks_ok", "replays_status": "@replays_ok", "update_status": "@update_idle"},
+      "merge": {"status": {"disk": {"low": true, "free_gb": 8.9, "drive": "D:", "threshold_gb": 10}}},
+      "expect": {"#disk-row": "Low disk space D: has 8 GB free.", "#status-card .hm-h": "Low disk space", "#status-rows": null},
+      "tone": {"#disk-row": "warn"}
+    },
+    "setup-disk-ok": {
+      "part": "setup", "set": {"status": "@watching", "checks": "@checks_ok", "replays_status": "@replays_ok", "update_status": "@update_idle"},
+      "merge": {"status": {"disk": {"low": false, "free_gb": 212.4, "drive": "D:", "threshold_gb": 10}}},
+      "expect": {"#disk-row": null, "#status-card": null},
+      "hostHidden": true
+    },
+    "setup-attention": {
+      "part": "setup",
+      "set": {"status": "@watching", "replays_status": {"signed_in": false, "expired": true, "name": "xX_The_Longest_Epic_Display_Name_Ever_Allowed_Xx", "count": null},
+        "checks": {"running": false, "problems": 1, "items": []},
+        "update_status": {"ready": true, "version": "0.1.99999-rc.12", "applying": false, "running": "0.1.3645+t22abcd"}},
+      "expect": {"#su-epic": null, "#su-replays": "Replays No folder", "#su-updates": "Updates 0.1.99999-rc.12 ready, restart to update",
+        "#status-card .hm-h": "Replays", "#status-rows": null},
+      "tone": {"#su-replays": "warn", "#su-updates": "warn"}
+    },
+    "setup-check-problem": {
+      "_comment": "a Setup check that needs the player (setupVerdict.ts) gets its own row, named as on Setup; a check that is fine gets none",
+      "part": "setup",
+      "set": {"status": "@watching", "replays_status": "@replays_ok", "update_status": "@update_idle",
+        "checks": {"running": false, "problems": 1, "items": [
+          {"name": "config", "level": "ok", "label": "Settings file", "text": "Loaded"},
+          {"name": "stats_api", "level": "problem", "label": "Live match stats", "text": "Off in Rocket League."},
+          {"name": "replays", "level": "warning", "label": "Replay folder", "text": "Couldn't read the replay folder."}]}},
+      "expect": {"#su-check-stats_api": "Live match stats Problem", "#su-check-replays": "Replay folder Warning", "#su-check-config": null, "#status-rows": null, "#home-setup-open": "Open setup"},
+      "tone": {"#su-check-stats_api": "problem", "#su-check-replays": "warn"},
+      "steps": [{"click": "#home-setup-open"}],
+      "then": {"page": "setup"}
+    },
+    "setup-replays-missing-quiet": {
+      "_comment": "a replay folder that does not exist yet is a quiet row (None yet, tone off) on Home when the status card is shown for another problem",
+      "part": "setup",
+      "set": {"status": "@watching", "update_status": "@update_idle",
+        "replays_status": {"signed_in": false, "expired": false, "replay_download": "off", "count": null,
+          "replays": {"state": "missing", "level": "empty", "text": "No replays yet. Save one in Rocket League, or turn on replay download in Settings."}},
+        "checks": {"running": false, "problems": 1, "items": [
+          {"name": "config", "level": "warning", "label": "Your settings", "text": "No account yet."},
+          {"name": "stats_api", "level": "problem", "label": "Live match stats", "text": "Off in Rocket League."},
+          {"name": "replays", "level": "empty", "label": "Replay folder", "text": "No replays yet. Save one in Rocket League, or turn on replay download in Settings."}]}},
+      "expect": {"#su-replays": "Replays None yet", "#su-check-stats_api": "Live match stats Problem", "#home-setup-open": "Open setup"},
+      "tone": {"#su-replays": "off", "#su-check-stats_api": "problem"}
+    },
+    "setup-off": {
+      "part": "setup",
+      "set": {"status": "@watching", "replays_status": {"signed_in": false, "expired": false, "count": 0},
+        "checks": {"running": false, "problems": 0, "items": []},
+        "update_status": {"ready": false, "version": null, "applying": false, "running": null}},
+      "_comment": "the rows that are off stay on the Setup page; no card on Home",
+      "expect": {"#status-card": null, "#su-replays": null, "#su-updates": null},
+      "hostHidden": true
+    },
+    "first-run": {
+      "_comment": "a first start with no account: the card holds the one open item, the pick line; no Got it, no start-with-Windows switch (on by default, the switch is in Settings); the first run is not marked done yet",
+      "part": "setup",
+      "set": {"status": "@watching", "checks": "@checks_ok", "replays_status": "@replays_ok", "update_status": "@update_idle", "startup": {"available": true, "enabled": true},
+        "roster": {"ok": true, "needs_account": true, "players": []}},
+      "merge": {"status": {"first_run": true}},
+      "expect": {"#first-run": "Pick your account on Setup", "#fr-done": null, "#fr-startup": null, "#su-updates": null, "#engine-action": null},
+      "calls": {"set_startup": [], "first_run_done": []}
+    },
+    "first-run-pick-account": {
+      "_comment": "a first start with no account: the pick line sends the player to Setup's Your account card",
+      "part": "setup",
+      "set": {"status": "@watching", "checks": "@checks_ok", "replays_status": "@replays_ok", "update_status": "@update_idle",
+        "roster": {"ok": true, "needs_account": true, "players": []}},
+      "merge": {"status": {"first_run": true}},
+      "expect": {"#fr-account": "Pick your account on Setup", "#status-card .hm-h": "Pick your account on Setup"},
+      "tone": {"#fr-account": "warn"},
+      "disabled": {"#fr-account-open": false},
+      "steps": [{"click": "#fr-account-open"}],
+      "then": {"page": "setup"}
+    },
+    "first-run-has-account": {
+      "_comment": "an account is set: the first run is done by itself (one first_run_done call), no card",
+      "part": "setup",
+      "set": {"status": "@watching", "checks": "@checks_ok", "replays_status": "@replays_ok", "update_status": "@update_idle",
+        "roster": {"ok": true, "needs_account": false, "players": []}},
+      "merge": {"status": {"first_run": true}},
+      "expect": {"#fr-account": null, "#first-run": null, "#status-card": null},
+      "hostHidden": true,
+      "calls": {"first_run_done": [[]]}
+    },
+    "first-run-roster-fails": {
+      "_comment": "no roster answer yet: the first run is not marked done on a guess",
+      "part": "setup", "fail": ["roster"],
+      "set": {"status": "@watching", "checks": "@checks_ok", "replays_status": "@replays_ok", "update_status": "@update_idle"},
+      "merge": {"status": {"first_run": true}},
+      "expect": {"#status-card": null},
+      "hostHidden": true,
+      "calls": {"first_run_done": []}
+    },
+    "session-loading": {
+      "part": "session", "pending": ["sessions"],
+      "expect": {"#home-session-body": "Last session", "#home-session-open": null}
+    },
+    "session-before-first-answer": {
+      "_comment": "before the first latest_report answer arrives: no empty Last session card flashes at start",
+      "part": "session", "pending": ["latest_report", "sessions"],
+      "expect": {"#home-session": null},
+      "hostHidden": true
+    },
+    "latest-report-ok-false": {
+      "_comment": "latest_report answers ok: false (busy database): MatchCard draws its failed state, not No matches yet",
+      "part": "session", "set": {"latest_report": {"ok": false, "error": "Your last match didn't load. Try again."}, "sessions": {"ok": true, "sessions": []}},
+      "expect": {"#latest-title": "Your last match could not be loaded", "#latest-retry": "Try again", "#latest-empty": null, "#home-session": null},
+      "hostHidden": true
+    },
+    "session-none": {
+      "part": "session", "set": {"sessions": {"ok": true, "sessions": []}},
+      "expect": {"#home-session-body": "Last session Shows up when you close Rocket League.", "#home-session-open": null}
+    },
+    "session-none-off": {
+      "_comment": "while the user's Off stands there are no live stats and no overlay (the matches played while Off come in at the next On), so the card says that in its hint's place (no button: the tab bar's chip is the switch)",
+      "part": "session", "set": {"sessions": {"ok": true, "sessions": []}}, "merge": {"status": {"state": "off", "label": "Off", "off": true}},
+      "expect": {"#home-session-body": "Last session Backpost is Off. No live stats, no overlay.", "#home-session-off": "Backpost is Off. No live stats, no overlay.", "#home-session-open": null}
+    },
+    "session-full-off": {
+      "_comment": "the same line above the last session's facts while Off",
+      "part": "session", "set": {"sessions": {"ok": true, "sessions": [{"id": 9, "state": "ready"}]}, "session": "@session"}, "merge": {"status": {"state": "off", "label": "Off", "off": true}},
+      "expect": {"#home-session-off": "Backpost is Off. No live stats, no overlay.", "#home-session-open": "Open session"}
+    },
+    "session-empty-home-off": {
+      "_comment": "an empty Home (no match at all, no session) while Off: the Last session card draws with the Off line (the only Off sign on the page besides the chip), so its host is back in the rail",
+      "part": "session", "set": {"sessions": {"ok": true, "sessions": []}, "latest_report": {"latest": null, "empty": {"no_matches": "No matches yet"}}, "matches": {"ok": true, "summary": null, "sessions": []}}, "merge": {"status": {"state": "off", "label": "Off", "off": true}},
+      "expect": {"#home-session-body": "Last session Backpost is Off. No live stats, no overlay.", "#home-session-off": "Backpost is Off. No live stats, no overlay.", "#home-session-open": null, "#home-recent": null, "#latest-empty": "Your first Ranked 1v1, 2v2 or 3v3 match shows here when it ends."}
+    },
+    "session-empty-home": {
+      "part": "session", "set": {"sessions": {"ok": true, "sessions": []}, "latest_report": {"latest": null, "empty": {"no_matches": "No matches yet"}}, "matches": {"ok": true, "summary": null, "sessions": []}},
+      "_comment": "no match at all (no latest match, no session, no match list): no Last session card and no Recent matches (their hosts leave the rail), so the empty Home says one sentence, on the match card",
+      "expect": {"#home-session": null, "#home-recent": null, "#latest-title": "No matches yet", "#latest-empty": "Your first Ranked 1v1, 2v2 or 3v3 match shows here when it ends."}, "hostHidden": true
+    },
+    "session-empty-home-loading": {
+      "part": "session", "pending": ["sessions"], "set": {"latest_report": {"latest": null, "empty": {"no_matches": "No matches yet"}}, "matches": {"ok": true, "summary": null, "sessions": []}},
+      "_comment": "an empty Home while the session list is still on its way: no loading Last session card that leaves a moment later",
+      "expect": {"#home-session": null, "#latest-empty": "Your first Ranked 1v1, 2v2 or 3v3 match shows here when it ends."}, "hostHidden": true
+    },
+    "session-only-empty-runs": {
+      "part": "session", "set": {"sessions": {"ok": true, "sessions": [{"id": 3, "state": "empty"}]}, "session": "@session"},
+      "expect": {"#home-session-body": "Last session Shows up when you close Rocket League."},
+      "calls": {"session": []}
+    },
+    "session-error": {
+      "part": "session", "set": {"sessions": {"ok": true, "sessions": [{"id": 9, "state": "ready"}]}, "session": {"ok": false, "error": "Session 9 could not be read."}},
+      "expect": {"#home-session-body": "Last session Couldn't load the last session. It tries again in a moment.", "#home-session-open": null, "#home-session-body [data-state=failed]": "Couldn't load the last session. It tries again in a moment."}
+    },
+    "session-list-error": {
+      "part": "session", "set": {"sessions": {"ok": false, "error": "The database is locked."}},
+      "expect": {"#home-session-body": "Last session Couldn't load the last session. It tries again in a moment.", "#home-session-open": null}
+    },
+    "session-call-fails": {
+      "part": "session", "fail": ["sessions"],
+      "expect": {"#home-session-body": "Last session Couldn't load the last session. It tries again in a moment.", "#home-session-open": null}
+    },
+    "session-detail-call-fails": {
+      "part": "session", "fail": ["session"], "set": {"sessions": {"ok": true, "sessions": [{"id": 9, "state": "ready"}]}},
+      "expect": {"#home-session-body": "Last session Couldn't load the last session. It tries again in a moment.", "#home-session-open": null}
+    },
+    "session-full": {
+      "part": "session", "set": {"sessions": {"ok": true, "sessions": [{"id": 11, "state": "empty"}, {"id": 9, "state": "ready"}]}, "session": "@session"},
+      "_comment": "the day is the run's start in the app's one date form (format.ts dateShort; the fixture's year is a past one, so the year shows on every run of the check); a rank's MMR in the one number form (thousands grouped)",
+      "expect": {"#home-session-body": "Last session Wed 15 Oct 2025 6 games 4W 2L 2v2 Diamond II 1,030 +20 3v3 Platinum III 888 Open session",
+        "#home-session .hm-cap": "Last session Wed 15 Oct 2025 6 games"},
+      "calls": {"session": [[9]]},
+      "steps": [{"click": "#home-session-open"}],
+      "then": {"page": "session", "calls": {"session": [[9]]}}
+    },
+    "session-plain": {
+      "part": "session", "set": {"sessions": {"ok": true, "sessions": [{"id": 9, "state": "ready"}]}, "session": "@session"},
+      "_comment": "an answer with no readable start (started_at null) shows no day, never the engine's own date text",
+      "merge": {"session": {"mmr": [], "started_at": null}},
+      "expect": {"#home-session-body": "Last session 6 games 4W 2L Open session"}
+    },
+    "session-no-wins": {
+      "part": "session", "set": {"sessions": {"ok": true, "sessions": [{"id": 9, "state": "ready"}]}, "session": "@session"},
+      "_comment": "a zero count takes the quiet grey (--color-text-secondary); only the loss count is red",
+      "merge": {"session": {"wins": 0, "losses": 1, "matches": 1, "mmr": []}},
+      "expect": {"#home-session-body": "Last session Wed 15 Oct 2025 1 game 0W 1L Open session", "#home-session .hl-wl": "0W 1L"}
+    },
+    "session-no-losses": {
+      "part": "session", "set": {"sessions": {"ok": true, "sessions": [{"id": 9, "state": "ready"}]}, "session": "@session"},
+      "_comment": "a zero count takes the quiet grey (--color-text-secondary); only the win count is green",
+      "merge": {"session": {"wins": 3, "losses": 0, "matches": 3, "mmr": []}},
+      "expect": {"#home-session-body": "Last session Wed 15 Oct 2025 3 games 3W 0L Open session", "#home-session .hl-wl": "3W 0L"}
+    },
+    "session-no-result": {
+      "part": "session", "set": {"sessions": {"ok": true, "sessions": [{"id": 9, "state": "playing"}]}, "session": "@session"},
+      "merge": {"session": {"wins": 0, "losses": 0, "matches": null, "mmr": []}},
+      "expect": {"#home-session-body": "Last session Wed 15 Oct 2025 Open session"}
+    },
+    "session-long": {
+      "part": "session", "set": {"sessions": {"ok": true, "sessions": [{"id": 12, "state": "ready"}]}, "session": "@session_long"},
+      "expect": {"#home-session-body": "Last session Tue 30 Sep 2025 1 game 0W 1L 2v2 Supersonic Legend 1,885 −15 3v3 Grand Champion III 1,700 ±0 1v1 Grand Champion III 1,444 Open session"}
+    },
+    "recent-loading": {
+      "part": "recent", "pending": ["matches"],
+      "expect": {"#home-recent": null}, "hostHidden": true
+    },
+    "recent-none": {
+      "part": "recent", "set": {"matches": {"ok": true, "summary": null, "sessions": []}},
+      "expect": {"#home-recent": null}, "hostHidden": true
+    },
+    "recent-error": {
+      "part": "recent", "set": {"matches": {"ok": false, "error": "Matches could not be loaded. Try again."}},
+      "expect": {"#home-recent": null}, "hostHidden": true
+    },
+    "recent-mixed": {
+      "part": "recent", "set": {"matches": "@matches_mixed"},
+      "expect": {
+        "#home-recent .hm-h": "Recent matches", "#home-all": "All matches",
+        "#home-recent-list > :nth-child(1)": "10:54 L 1-2 Ranked 3v3",
+        "#home-recent-list > :nth-child(2)": "10:40 L 0-3 Ranked 3v3",
+        "#home-recent-list > :nth-child(3)": "10:33 L 1-3 Ranked 3v3",
+        "#home-recent-list > :nth-child(4)": "10:20 W 5-2 Ranked 3v3",
+        "#home-recent-list > :nth-child(5)": "Tue 14 Oct 2025 21:17 – 0-1 Ranked 2v2",
+        "#home-recent-list > :nth-child(6)": null,
+        "#home-strip": null},
+      "count": {"#home-recent-list": 1, "#home-recent-list > li": 5},
+      "steps": [
+        {"click": "#home-recent-list [data-game=\"201\"]", "then": {"page": "matches", "calls": {"match": [[201]]}}},
+        {"click": ".tabbar [role=tab][data-page=home]", "then": {"page": "home"}},
+        {"click": "#home-recent-list [data-live=\"T22LIVE0001\"]", "then": {"page": "matches", "liveOpen": "T22LIVE0001"}},
+        {"click": ".tabbar [role=tab][data-page=home]", "then": {"page": "home"}},
+        {"click": "#home-all", "then": {"page": "matches", "shown": "#m-list"}}]
+    },
+    "recent-voiced": {
+      "part": "recent", "set": {"matches": "@matches_mixed"},
+      "_comment": "an old answer that still carries voiced notes: the row keeps the note as sent",
+      "merge": {"matches": {"app_voice": {"notes": {"Replay coming": "Full film session after you close Rocket League."}}}},
+      "expect": {"#home-recent-list > :nth-child(1)": "10:54 L 1-2 Ranked 3v3"}
+    },
+    "recent-one": {
+      "part": "recent",
+      "_comment": "one match only, live-only with no replay, a long playlist name: one row, the whole label shown (it wraps, nothing cut), the row opens its live details on Matches",
+      "set": {"matches": {"ok": true, "summary": null, "sessions": [{"label": "Thursday 15 Oct", "wins": 1, "losses": 0, "span": "21:05", "session": true, "rows": [
+        {"replay": false, "match_guid": "T159LIVE001", "game_id": null, "result": "Win", "score": "4-1", "own": 4, "opp": 1, "time": "21:05", "n": 1, "played_at": "2026-10-15 21:05", "playlist": "Rumble Spring Cup Heatseeker Weekend Invitational", "mode": "3v3", "note": "No replay", "missing": true, "gsa": [null, null, null, null]}]}]}},
+      "expect": {"#home-recent-list > :nth-child(1)": "21:05 W 4-1 Rumble Spring Cup Heatseeker Weekend Invitational 3v3", "#home-recent-list > :nth-child(2)": null, "#home-strip": null},
+      "count": {"#home-recent-list": 1, "#home-recent-list > li": 1},
+      "steps": [
+        {"click": "#home-recent-list [data-live=\"T159LIVE001\"]", "then": {"page": "matches", "liveOpen": "T159LIVE001"}}
+      ]
+    },
+    "recent-long": {
+      "part": "recent", "set": {"matches": "@matches_long"},
+      "expect": {
+        "#home-recent-list > :nth-child(1)": "Wed 30 Sep 23:59 L 10-12 Ranked 3v3",
+        "#home-recent-list > :nth-child(2)": "Wed 30 Sep 23:40 L 10-12 Ranked 3v3",
+        "#home-recent-list > :nth-child(3)": "Tue 30 Sep 2025 22:10 W 12-10 Ranked 3v3",
+        "#home-strip": null}
+    },
+    "home-owner-shape": {
+      "part": "session",
+      "_comment": "typical active Home shape (watching, so no status card; a run with W/L, two rank chips and four stats with baselines, five recent rows; no results strip): at 1280 x 800 the page does not scroll",
+      "set": {
+        "status": "@watching", "checks": "@checks_ok", "replays_status": "@replays_ok", "update_status": "@update_idle",
+        "sessions": {"ok": true, "sessions": [{"id": 35, "state": "ready"}]},
+        "session": {
+          "ok": true, "id": 35, "state": "ready", "started_at": "2025-10-12T19:30:00", "date": "Sun 12 Oct, 19:30", "day": "Sun 12 Oct", "matches": 5, "wins": 3, "losses": 2,
+          "mmr": [
+            {"mode": "2v2", "playlist": "Ranked 2v2", "playlist_id": 11, "band_label": "Champion", "rank_label": "Champion III", "before": 1320, "after": 1328, "change": 8},
+            {"mode": "3v3", "playlist": "Ranked 3v3", "playlist_id": 13, "band_label": "Champion", "rank_label": "Champion II", "before": 1240, "after": 1229, "change": -11}],
+          "best": null, "band_strip": [], "cards": [],
+          "stats": {
+            "games": 5, "baseline_label": "Champion · 2v2 median",
+            "default": ["boost.amount_collected", "boost.amount_stolen", "boost.count_collected_big", "movement.avg_speed", "positioning.percent_most_back", "demo.inflicted"],
+            "groups": [{"key": "boost", "label": "Boost"}, {"key": "movement", "label": "Movement"}, {"key": "positioning", "label": "Positioning"}, {"key": "demo", "label": "Demolitions"}],
+            "stats": {
+              "boost.amount_collected": {"label": "Boost collected", "unit": "", "scale": 1.0, "precision": 0, "group": "boost"},
+              "boost.amount_stolen": {"label": "Boost stolen", "unit": "", "scale": 1.0, "precision": 0, "group": "boost"},
+              "boost.count_collected_big": {"label": "Big pads collected", "unit": "", "scale": 1.0, "precision": 0, "group": "boost"},
+              "movement.avg_speed": {"label": "Average speed", "unit": "km/h", "scale": 0.036, "precision": 0, "group": "movement"},
+              "positioning.percent_most_back": {"label": "Percent furthest back in the team", "unit": "%", "scale": 1.0, "precision": 0, "group": "positioning"},
+              "demo.inflicted": {"label": "Demolitions", "unit": "", "scale": 1.0, "precision": 0, "group": "demo"}},
+            "values": {"boost.amount_collected": 2640.25, "boost.amount_stolen": 512.25, "boost.count_collected_big": 20.6, "movement.avg_speed": 1506.25, "positioning.percent_most_back": 41.4, "demo.inflicted": 1.4},
+            "baseline": {"boost.amount_collected": 2341.0, "boost.amount_stolen": 483.5, "boost.count_collected_big": 21.0, "movement.avg_speed": 1505.0, "positioning.percent_most_back": 38.0, "demo.inflicted": 1.0}}},
+        "matches": {"ok": true, "summary": null, "sessions": [
+          {"label": "Thursday 15 Oct", "wins": 3, "losses": 7, "span": "20:40 to 22:21", "session": true, "rows": [
+            {"game_id": 410, "result": "Loss", "score": "2-4", "own": 2, "opp": 4, "time": "22:21", "n": 10, "played_at": "2026-10-15 22:21", "playlist": "Ranked 2v2", "playlist_id": 11, "mode": "2v2", "band_label": "Champion III", "points": 326, "gsa": [2, 2, 0, 0]},
+            {"game_id": 409, "result": "Loss", "score": "4-5", "own": 4, "opp": 5, "time": "22:14", "n": 9, "played_at": "2026-10-15 22:14", "playlist": "Ranked 2v2", "playlist_id": 11, "mode": "2v2", "overtime": true, "points": 412, "gsa": [1, 3, 1, 0]},
+            {"game_id": 408, "result": "Win", "score": "5-2", "own": 5, "opp": 2, "time": "22:06", "n": 8, "played_at": "2026-10-15 22:06", "playlist": "Ranked 2v2", "playlist_id": 11, "mode": "2v2", "points": 520, "gsa": [2, 1, 3, 1]},
+            {"game_id": 407, "result": "Loss", "score": "0-2", "own": 0, "opp": 2, "time": "22:00", "n": 7, "played_at": "2026-10-15 22:00", "playlist": "Ranked 3v3", "playlist_id": 13, "mode": "3v3", "points": 210, "gsa": [0, 0, 2, 0]},
+            {"game_id": 406, "result": "Loss", "score": "1-2", "own": 1, "opp": 2, "time": "21:55", "n": 6, "played_at": "2026-10-15 21:55", "playlist": "Ranked 3v3", "playlist_id": 13, "mode": "3v3", "points": 288, "gsa": [1, 0, 1, 0]},
+            {"game_id": 405, "result": "Win", "score": "3-1", "own": 3, "opp": 1, "time": "21:40", "n": 5, "played_at": "2026-10-15 21:40", "playlist": "Ranked 3v3", "playlist_id": 13, "mode": "3v3", "points": 455, "gsa": [1, 1, 2, 0]},
+            {"game_id": 404, "result": "Loss", "score": "2-3", "own": 2, "opp": 3, "time": "21:22", "n": 4, "played_at": "2026-10-15 21:22", "playlist": "Ranked 2v2", "playlist_id": 11, "mode": "2v2", "points": 301, "gsa": [1, 1, 0, 1]},
+            {"game_id": 403, "result": "Loss", "score": "1-4", "own": 1, "opp": 4, "time": "21:10", "n": 3, "played_at": "2026-10-15 21:10", "playlist": "Ranked 2v2", "playlist_id": 11, "mode": "2v2", "points": 190, "gsa": [1, 0, 0, 0]},
+            {"game_id": 402, "result": "Win", "score": "4-1", "own": 4, "opp": 1, "time": "20:52", "n": 2, "played_at": "2026-10-15 20:52", "playlist": "Ranked 2v2", "playlist_id": 11, "mode": "2v2", "points": 498, "gsa": [2, 2, 1, 0]},
+            {"game_id": 401, "result": "Loss", "score": "0-3", "own": 0, "opp": 3, "time": "20:40", "n": 1, "played_at": "2026-10-15 20:40", "playlist": "Ranked 2v2", "playlist_id": 11, "mode": "2v2", "points": 150, "gsa": [0, 0, 1, 0]}]}]}
+      },
+      "expect": {
+        "#home-session-stats .ss-tile:nth-child(1)": "Boost collected 2,640 Champion 2,341",
+        "#home-session-stats .ss-tile:nth-child(4)": "Average speed 54 km/h Champion 54 km/h",
+        "#home-session-stats-legend": "Baseline: Champion · 2v2 median",
+        "#home-recent-list > :nth-child(1)": "22:21 L 2-4 Ranked 2v2",
+        "#home-recent-list > :nth-child(5)": "21:55 L 1-2 Ranked 3v3",
+        "#home-recent-list > :nth-child(6)": null},
+      "count": {"#status-card": 0, "#home-session .hl-chip": 2, "#home-session-stats .ss-tile": 4, "#home-recent-list > li": 5, "#home-strip": 0}
+    },
+    "session-longest-names": {
+      "part": "session",
+      "_comment": "the four longest tile names of the default set (backpost/stat_list.py DEFAULT_KEYS, short names; a run with no Boost stolen): each name on one line, the four values on one line",
+      "set": {
+        "status": "@watching", "checks": "@checks_ok", "replays_status": "@replays_ok", "update_status": "@update_idle",
+        "sessions": {"ok": true, "sessions": [{"id": 36, "state": "ready"}]},
+        "session": {
+          "ok": true, "id": 36, "state": "ready", "started_at": "2025-10-12T19:30:00", "date": "Sun 12 Oct, 19:30", "day": "Sun 12 Oct", "matches": 5, "wins": 3, "losses": 2,
+          "mmr": [
+            {"mode": "2v2", "playlist": "Ranked 2v2", "playlist_id": 11, "band_label": "Champion", "rank_label": "Champion III", "before": 1320, "after": 1328, "change": 8},
+            {"mode": "3v3", "playlist": "Ranked 3v3", "playlist_id": 13, "band_label": "Champion", "rank_label": "Champion II", "before": 1240, "after": 1229, "change": -11}],
+          "best": null, "band_strip": [], "cards": [],
+          "stats": {
+            "games": 5, "baseline_label": "Champion · 2v2 median",
+            "default": ["boost.amount_collected", "boost.count_collected_big", "movement.avg_speed", "positioning.percent_most_back", "demo.inflicted"],
+            "groups": [{"key": "boost", "label": "Boost"}, {"key": "movement", "label": "Movement"}, {"key": "positioning", "label": "Positioning"}, {"key": "demo", "label": "Demolitions"}],
+            "stats": {
+              "boost.amount_collected": {"label": "Boost collected", "short": "Boost collected", "unit": "", "scale": 1.0, "precision": 0, "group": "boost"},
+              "boost.count_collected_big": {"label": "Big pads collected", "short": "Big pads collected", "unit": "", "scale": 1.0, "precision": 0, "group": "boost"},
+              "movement.avg_speed": {"label": "Average speed", "short": "Average speed", "unit": "km/h", "scale": 0.036, "precision": 0, "group": "movement"},
+              "positioning.percent_most_back": {"label": "Percent furthest back in the team", "short": "Furthest back", "unit": "%", "scale": 1.0, "precision": 0, "group": "positioning"},
+              "demo.inflicted": {"label": "Demolitions", "short": "Demolitions", "unit": "", "scale": 1.0, "precision": 0, "group": "demo"}},
+            "values": {"boost.amount_collected": 2640.25, "boost.count_collected_big": 20.6, "movement.avg_speed": 1506.25, "positioning.percent_most_back": 41.0, "demo.inflicted": 1.4},
+            "baseline": {"boost.amount_collected": 2341.0, "boost.count_collected_big": 21.0, "movement.avg_speed": 1505.0, "positioning.percent_most_back": 38.0, "demo.inflicted": 1.0}}}
+      },
+      "expect": {
+        "#home-session-stats .ss-tile:nth-child(1)": "Boost collected 2,640 Champion 2,341",
+        "#home-session-stats .ss-tile:nth-child(2)": "Big pads collected 21 Champion 21",
+        "#home-session-stats .ss-tile:nth-child(3)": "Average speed 54 km/h Champion 54 km/h",
+        "#home-session-stats .ss-tile:nth-child(4)": "Furthest back 41% Champion 38%"},
+      "count": {"#home-session-stats .ss-tile": 4}
+    },
+    "session-mean-of-k-filling": {
+      "part": "session",
+      "_comment": "the Session page's answer and words: 3 of the run's 4 games hold stat rows so far (the fill line replaces 'Per game' while more may come), and Demolitions, held by 2 of the 3, says so on its tile. A 60-replay band cell names its count in the legend.",
+      "set": {
+        "status": "@watching", "checks": "@checks_ok", "replays_status": "@replays_ok", "update_status": "@update_idle",
+        "sessions": {"ok": true, "sessions": [{"id": 37, "state": "ready"}]},
+        "session": {
+          "ok": true, "id": 37, "state": "ready", "started_at": "2025-10-12T19:30:00", "date": "Sun 12 Oct, 19:30", "day": "Sun 12 Oct", "matches": 4, "wins": 3, "losses": 1,
+          "mmr": [{"mode": "3v3", "playlist": "Ranked 3v3", "playlist_id": 13, "band_label": "Champion", "rank_label": "Champion II", "before": 1240, "after": 1251, "change": 11}],
+          "best": null, "band_strip": [], "cards": [],
+          "stats": {
+            "games": 3, "baseline_label": "Champion · 3v3 median", "baseline_replays": 60,
+            "default": ["boost.amount_collected", "boost.amount_stolen", "movement.avg_speed", "demo.inflicted"],
+            "groups": [{"key": "boost", "label": "Boost"}, {"key": "movement", "label": "Movement"}, {"key": "demo", "label": "Demolitions"}],
+            "stats": {
+              "boost.amount_collected": {"label": "Boost collected", "short": "Boost collected", "unit": "", "scale": 1.0, "precision": 0, "group": "boost"},
+              "boost.amount_stolen": {"label": "Boost stolen", "short": "Boost stolen", "unit": "", "scale": 1.0, "precision": 0, "group": "boost"},
+              "movement.avg_speed": {"label": "Average speed", "short": "Average speed", "unit": "km/h", "scale": 0.036, "precision": 0, "group": "movement"},
+              "demo.inflicted": {"label": "Demolitions", "short": "Demolitions", "unit": "", "scale": 1.0, "precision": 0, "group": "demo"}},
+            "values": {"boost.amount_collected": 2640.25, "boost.amount_stolen": 512.25, "movement.avg_speed": 1506.25, "demo.inflicted": 1.5},
+            "counts": {"boost.amount_collected": 3, "boost.amount_stolen": 3, "movement.avg_speed": 3, "demo.inflicted": 2},
+            "baseline": {"boost.amount_collected": 2341.0, "boost.amount_stolen": 483.5, "movement.avg_speed": 1505.0, "demo.inflicted": 1.0},
+            "fill": {"n": 3, "m": 4, "filling": true}}}
+      },
+      "expect": {
+        "#home-session-fill": "Stats for 3 of 4 games so far",
+        "#home-session .hl-sub": "Stats for 3 of 4 games so far",
+        "#home-session-stats .ss-tile:nth-child(1)": "Boost collected 2,640 Champion 2,341",
+        "#home-session-stats .ss-tile:nth-child(4)": "Demolitions 1.5 Champion 1 Mean of 2 of 3 games",
+        "#home-session-stats-legend": "Baseline: Champion · 3v3 median · 60 replays"},
+      "count": {"#home-session-stats .ss-tile": 4, "#home-session-stats .ss-of": 1, "#home-session .hl-sub": 1}
+    },
+    "latest-live-no-report": {
+      "part": "session",
+      "_comment": "the last match is live-only and has no live report (the in-game overlay was off, so no live report was written; an ended-early match is never read from its replay): the engine sends goals_live null, no rows and no headline. Its goals are not known, so the match card shows the score, with no details button and no details card under it (no empty-goals line under a 0-3)",
+      "set": {"status": "@watching", "checks": "@checks_ok", "replays_status": "@replays_ok", "update_status": "@update_idle",
+        "sessions": {"ok": true, "sessions": [{"id": 9, "state": "ready"}]}, "session": "@session", "matches": "@matches_mixed"},
+      "merge": {"latest_report": {"latest": {"replay": false, "match_guid": "T22LIVE0002", "game_id": null, "name": null, "url": null, "report_url": null, "result": "Loss", "won": false, "score": "0-3", "own": 0, "opp": 3, "time": "10:40", "weekday": "Thu", "date": "2026-10-15", "playlist_id": 13, "playlist": "Ranked Standard", "mode": "3v3", "note": "No replay", "missing": true, "ended_early": true,
+        "live_metrics": [], "goals_live": null}}},
+      "expect": {"#latest-res": "Loss 0-3", "#latest-live": null},
+      "count": {"#latest-live": 0, "#open-latest": 0}
+    },
+    "latest-live-no-goal": {
+      "part": "session",
+      "_comment": "a live report with no goal in it: the other team left at 0-0 (ended early). The goals are known and none was scored, so the details card keeps its one empty-goals line under the headline and the stat",
+      "set": {"status": "@watching", "checks": "@checks_ok", "replays_status": "@replays_ok", "update_status": "@update_idle",
+        "sessions": {"ok": true, "sessions": [{"id": 9, "state": "ready"}]}, "session": "@session", "matches": "@matches_mixed"},
+      "merge": {"latest_report": {"latest": {"replay": false, "match_guid": "T22LIVE0005", "game_id": null, "name": null, "url": null, "report_url": null, "result": "Win", "won": true, "score": "0-0", "own": 0, "opp": 0, "time": "11:02", "weekday": "Thu", "date": "2026-10-15", "playlist_id": 13, "playlist": "Ranked Standard", "mode": "3v3", "team": "blue", "note": "No replay", "missing": true, "ended_early": true,
+        "live_metrics": [{"metric": "percent_supersonic_speed", "label": "Time at supersonic", "value": "9%", "ref": "13%", "ref_label": "Champion median", "delta": "−31% · below", "status": "worse", "bar": 0.37, "tick": 0.503}],
+        "live_headline": {"line": "Win 0-0", "sub": "Score 40 · 0 goals · 0 assists · 0 saves · 0 shots"},
+        "goals_live": []}}},
+      "count": {"#open-latest": 1, "#latest-live": 1, "#latest-live .s-live-head": 1, "#latest-live .s-stats > li": 1, "#latest-live .s-detail > p.hint": 1, "#latest-live .s-live-goals > li": 0}
+    },
+    "latest-live-late-join": {
+      "part": "session",
+      "_comment": "a live report with no goal under a scored match: Backpost joined the match after the goals. The engine sends goals_live null (its goals are not known) with the report's headline and stat, so the details card draws them and no goals part: no empty-goals line under a 1-2",
+      "set": {"status": "@watching", "checks": "@checks_ok", "replays_status": "@replays_ok", "update_status": "@update_idle",
+        "sessions": {"ok": true, "sessions": [{"id": 9, "state": "ready"}]}, "session": "@session", "matches": "@matches_mixed"},
+      "merge": {"latest_report": {"latest": {"replay": false, "match_guid": "T22LIVE0006", "game_id": null, "name": null, "url": null, "report_url": null, "result": "Loss", "won": false, "score": "1-2", "own": 1, "opp": 2, "time": "11:14", "weekday": "Thu", "date": "2026-10-15", "playlist_id": 13, "playlist": "Ranked Standard", "mode": "3v3", "team": "blue", "note": "Replay coming", "missing": false,
+        "live_metrics": [{"metric": "percent_supersonic_speed", "label": "Time at supersonic", "value": "12%", "ref": "13%", "ref_label": "Champion median", "delta": "−8% · below", "status": "worse", "bar": 0.46, "tick": 0.503}],
+        "live_headline": {"line": "Loss 1-2", "sub": "Score 96 · 0 goals · 0 assists · 1 save · 2 shots"},
+        "goals_live": null}}},
+      "expect": {"#latest-res": "Loss 1-2"},
+      "count": {"#open-latest": 1, "#latest-live": 1, "#latest-live .s-live-head": 1, "#latest-live .s-stats > li": 1, "#latest-live .s-detail > p.hint": 0, "#latest-live .s-live-goals > li": 0}
+    },
+    "latest-live-goals": {
+      "part": "session",
+      "_comment": "a live report with its goals (the in-game overlay on): the details card draws the headline, the stat and every goal, and no empty-goals line",
+      "set": {"status": "@watching", "checks": "@checks_ok", "replays_status": "@replays_ok", "update_status": "@update_idle",
+        "sessions": {"ok": true, "sessions": [{"id": 9, "state": "ready"}]}, "session": "@session", "matches": "@matches_mixed"},
+      "merge": {"latest_report": {"latest": {"replay": false, "match_guid": "T22LIVE0001", "game_id": null, "name": null, "url": null, "report_url": null, "result": "Loss", "won": false, "score": "1-2", "own": 1, "opp": 2, "time": "10:54", "weekday": "Thu", "date": "2026-10-15", "playlist_id": 13, "playlist": "Ranked Standard", "mode": "3v3", "team": "blue", "note": "Replay coming", "missing": false,
+        "live_metrics": [{"metric": "percent_supersonic_speed", "label": "Time at supersonic", "value": "11%", "ref": "13%", "ref_label": "Champion median", "delta": "−9% · below", "status": "worse", "bar": 0.456, "tick": 0.503}],
+        "live_headline": {"line": "Loss 1-2", "sub": "Score 289 · 1 goal · 1 assist · 1 save · 4 shots"},
+        "goals_live": [
+          {"kind": "against", "clock": "4:46 left", "scorer": "Rival One", "assister": "Rival Two", "speed_kmh": 103.5},
+          {"kind": "for", "clock": "3:12 left", "scorer": "Player One", "assister": "Mate One", "speed_kmh": 88.4},
+          {"kind": "against", "clock": "0:41 left", "scorer": "Rival Two", "assister": null, "speed_kmh": 90.8}]}}},
+      "count": {"#open-latest": 1, "#latest-live": 1, "#latest-live .s-live-head": 1, "#latest-live .s-stats > li": 1, "#latest-live .s-detail > p.hint": 0, "#latest-live .s-live-goals > li": 3}
+    }
+  }
+}

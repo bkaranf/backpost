@@ -1,0 +1,7 @@
+/* Figtree, the Neutral theme's face (latin subset, woff2 only), from the pinned @fontsource/figtree package;
+   see FONTS.md. The theme's own fonts.css imports it from Google Fonts and is never loaded. The build copies
+   the four files next to app.css. */
+@font-face{font-family:'Figtree';font-style:normal;font-weight:400;font-display:swap;src:url(../node_modules/@fontsource/figtree/files/figtree-latin-400-normal.woff2) format('woff2')}
+@font-face{font-family:'Figtree';font-style:normal;font-weight:500;font-display:swap;src:url(../node_modules/@fontsource/figtree/files/figtree-latin-500-normal.woff2) format('woff2')}
+@font-face{font-family:'Figtree';font-style:normal;font-weight:600;font-display:swap;src:url(../node_modules/@fontsource/figtree/files/figtree-latin-600-normal.woff2) format('woff2')}
+@font-face{font-family:'Figtree';font-style:normal;font-weight:700;font-display:swap;src:url(../node_modules/@fontsource/figtree/files/figtree-latin-700-normal.woff2) format('woff2')}

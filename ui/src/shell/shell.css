@@ -1,0 +1,341 @@
+/* The app window's shell (Shell.tsx): one grey scheme. The shell is the surface host
+   [data-ui-surface="shell"] (#app, app-entry.tsx), so every value here is an Astryx Neutral dark token, the page step
+   --backpost-page (Neutral dark 5, ui/src/tokens.css) or a px size from the type scale. Figtree only; tabular figures for
+   every number. No blue: the selected tab is primary text with a 2 px underline in the text colour; focus rings are
+   2 px in the theme's accent, --color-accent (#f1f1f1 in Neutral dark; ui/src/tokens.css makes the Astryx focus token
+   --focus-outline-color the same on every host). Every selector starts at the host, so nothing here reaches outside it
+   (the page change's View Transition styles the document only while it runs: ui/src/motion.ts swap).
+   Every hover is --backpost-hover, every press --backpost-pressed (ui/src/tokens.css); standalone buttons (the gear, a
+   message bar's action) press in to --backpost-press-scale; tabs and the window controls never scale. Every time is a token.
+   Only transform and opacity move (the colour changes of a hover aside). */
+
+[data-ui-surface="shell"]{
+display:flex;
+flex-direction:column;
+flex:1;
+min-width:0;
+min-height:0;
+background:var(--backpost-page);
+color:var(--color-text-primary);
+font:400 14px/20px var(--font-family-body);
+font-variant-numeric:tabular-nums;
+}
+[data-ui-surface="shell"] [hidden]{display:none !important}
+[data-ui-surface="shell"] .sr{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0}
+
+/* ---- the band (48 px): mark, tabs, status chip, gear, window controls. It drags the window (WebView2 non-client
+   regions, app.py _enable_drag_regions); every control in it does not. */
+[data-ui-surface="shell"] .tbar{
+flex:none;
+display:flex;
+align-items:stretch;
+height:48px;
+padding-left:16px;
+background:var(--backpost-page);
+border-bottom:1px solid var(--color-border);
+-webkit-app-region:drag;
+app-region:drag;
+user-select:none;
+}
+[data-ui-surface="shell"] .tbar .wm{
+display:inline-flex;
+align-items:center;
+gap:8px;
+margin-right:20px;
+font:600 16px/24px var(--font-family-body);
+color:var(--color-text-primary);
+white-space:nowrap;
+}
+[data-ui-surface="shell"] .tbar .wm svg{display:block;width:18px;height:18px;flex:none}
+[data-ui-surface="shell"] .tbar .wm .mk{fill:currentColor}
+
+/* the five page tabs: words, secondary text; the selected one is primary text with a 2 px underline */
+[data-ui-surface="shell"] .tbar .seg{position:relative;display:flex;align-items:stretch;gap:2px;min-width:0;-webkit-app-region:no-drag;app-region:no-drag}
+[data-ui-surface="shell"] .tbar .seg button{
+position:relative;
+display:inline-flex;
+align-items:center;
+gap:6px;
+height:100%;
+margin:0;
+padding:0 12px;
+border:0;
+border-radius:0;
+background:none;
+color:var(--color-text-secondary);
+font:600 14px/20px var(--font-family-body);
+white-space:nowrap;
+cursor:pointer;
+isolation:isolate;
+transition:color var(--dur-fast) var(--ease-out);
+}
+/* The hover fill sits inside the tab (8 px from the band's edges, 4 px from the sides), under
+   the word; it fades in (opacity); pressed is the 12 % fill. No scale on a tab. */
+[data-ui-surface="shell"] .tbar .seg button::before{
+content:"";
+position:absolute;
+inset:8px 4px;
+z-index:-1;
+border-radius:var(--radius-element);
+background:var(--backpost-hover);
+opacity:0;
+transition:opacity var(--dur-fast) var(--ease-out);
+pointer-events:none;
+}
+@media (hover: hover){
+[data-ui-surface="shell"] .tbar .seg button:hover{color:var(--color-text-primary)}
+[data-ui-surface="shell"] .tbar .seg button:hover::before{opacity:1}
+}
+[data-ui-surface="shell"] .tbar .seg button:active::before{opacity:1;background:var(--backpost-pressed);transition-duration:var(--dur-press)}
+[data-ui-surface="shell"] .tbar .seg button[aria-selected="true"]{color:var(--color-text-primary)}
+/* The one tab line. parts/tabLine.ts puts it under the selected tab's word span
+   (.tw) with translateX + scaleX against width: 100% (never width: 1px, which stretches under fractional DPI) and it
+   slides there in --dur-line; data-on="false" (Settings open) hides it. */
+[data-ui-surface="shell"] .tbar .seg .ind{
+position:absolute;
+left:0;
+bottom:0;
+width:100%;
+height:2px;
+background:var(--color-text-primary);
+transform-origin:0 0;
+pointer-events:none;
+transition:transform var(--dur-line) var(--ease-out),opacity var(--dur-fast) var(--ease-out);
+}
+[data-ui-surface="shell"] .tbar .seg .ind[data-on="false"]{opacity:0}
+[data-ui-surface="shell"] .tbar .seg button:focus-visible{outline:2px solid var(--color-accent);outline-offset:-6px;border-radius:var(--radius-element)}
+/* the Setup tab's dot: quiet amber while setup waits on the player, red for a real fault */
+[data-ui-surface="shell"] .tab-dot{width:8px;height:8px;flex:none;border-radius:var(--radius-full);background:var(--color-icon-yellow)}
+[data-ui-surface="shell"] .tab-dot[data-tone="fault"]{background:var(--color-error)}
+
+/* the status chip: a dot (green while On: a status mark may be green, a stat may not), the state,
+   the small line from 1180 px. It is the On/Off button
+   (button.st.backpost-plain): hover, pressed, the selected fill while On (aria-pressed), the focus ring and the disabled
+   look come from ui/src/states.css; it does not drag the window */
+[data-ui-surface="shell"] .tbar .st{
+display:flex;
+align-items:center;
+gap:8px;
+align-self:center;
+min-width:0;
+height:28px;
+margin:0 0 0 auto;
+padding:0 12px;
+border:1px solid var(--color-border);
+border-radius:var(--radius-full);
+font:500 13px/18px var(--font-family-body);
+color:var(--color-text-primary);
+white-space:nowrap;
+overflow:hidden;
+-webkit-app-region:no-drag;
+app-region:no-drag;
+}
+/* The busy chip (Starting, Stopping) stays readable: secondary ink in place of the states.css disabled opacity */
+[data-ui-surface="shell"] .tbar .st[aria-disabled="true"]{opacity:1;color:var(--color-text-secondary)}
+[data-ui-surface="shell"] .tbar .st[hidden]{display:none !important}
+/* The pill dot takes its colour from data-tone (green --pr on, grey off/busy, hollow user-off,
+   yellow fault) */
+[data-ui-surface="shell"] .tbar .st-dot{
+width:8px;
+height:8px;
+flex:none;
+border-radius:var(--radius-full);
+box-sizing:border-box;
+background:var(--color-text-secondary);
+transition:background-color var(--dur-fast) var(--ease-out),border-color var(--dur-fast) var(--ease-out);
+}
+[data-ui-surface="shell"] .tbar .st-dot[data-tone="on"]{background:var(--pr)}
+[data-ui-surface="shell"] .tbar .st-dot[data-tone="off"],
+[data-ui-surface="shell"] .tbar .st-dot[data-tone="busy"]{background:var(--color-text-secondary)}
+[data-ui-surface="shell"] .tbar .st-dot[data-tone="user-off"]{
+  background:transparent;border:2px solid var(--color-text-secondary)}
+[data-ui-surface="shell"] .tbar .st-dot[data-tone="fault"]{background:var(--color-icon-yellow)}
+[data-ui-surface="shell"] .tbar .st-text{min-width:0;overflow:hidden;text-overflow:ellipsis}
+[data-ui-surface="shell"] .tbar .st small{min-width:0;overflow:hidden;text-overflow:ellipsis;font-size:var(--fs-caption);color:var(--color-text-secondary)}
+
+/* the gear: a 32 px quiet icon button; Settings open = the selected fill (its hover the pressed fill) and primary ink */
+[data-ui-surface="shell"] .tbar .ib{
+display:inline-grid;
+place-items:center;
+flex:none;
+align-self:center;
+width:32px;
+height:32px;
+margin:0 4px 0 8px;
+padding:0;
+border:0;
+border-radius:var(--radius-inner);
+background:transparent;
+color:var(--color-text-secondary);
+cursor:pointer;
+-webkit-app-region:no-drag;
+app-region:no-drag;
+transition:background-color var(--dur-fast) var(--ease-out),color var(--dur-fast) var(--ease-out),scale var(--dur-press) var(--ease-out);
+}
+@media (hover: hover){[data-ui-surface="shell"] .tbar .ib:hover{background:var(--backpost-hover);color:var(--color-text-primary)}}
+[data-ui-surface="shell"] .tbar .ib[aria-expanded="true"]{background:var(--backpost-selected);color:var(--color-text-primary)}
+@media (hover: hover){[data-ui-surface="shell"] .tbar .ib[aria-expanded="true"]:hover{background:var(--backpost-pressed)}}
+[data-ui-surface="shell"] .tbar .ib:active{background:var(--backpost-pressed);scale:var(--backpost-press-scale);transition-duration:var(--dur-press)}
+[data-ui-surface="shell"] .tbar .ib:focus-visible{outline:2px solid var(--color-accent);outline-offset:2px}
+[data-ui-surface="shell"] .ico{display:block;flex:none;width:16px;height:16px;fill:currentColor}
+
+/* the window controls: three 44 px cells, flush right, the full band high (app.py TITLE_CONTROL_PX) */
+[data-ui-surface="shell"] .tbar .ctl{display:flex;flex:none;height:100%;-webkit-app-region:no-drag;app-region:no-drag}
+[data-ui-surface="shell"] .tbar .ctl button{
+display:grid;
+place-items:center;
+width:44px;
+height:100%;
+margin:0;
+padding:0;
+border:0;
+border-radius:0;
+background:transparent;
+color:var(--color-text-secondary);
+cursor:pointer;
+transition:background-color var(--dur-fast) var(--ease-out),color var(--dur-fast) var(--ease-out);
+}
+@media (hover: hover){
+[data-ui-surface="shell"] .tbar .ctl button:hover{background:var(--backpost-hover);color:var(--color-text-primary)}
+[data-ui-surface="shell"] .tbar .ctl #win-close:hover{background:var(--color-error);color:var(--color-text-primary)}
+}
+[data-ui-surface="shell"] .tbar .ctl button:active{background:var(--backpost-pressed);transition-duration:var(--dur-press)}
+[data-ui-surface="shell"] .tbar .ctl button:focus-visible{outline:2px solid var(--color-accent);outline-offset:-4px}
+[data-ui-surface="shell"] .tbar .ctl svg{width:12px;height:12px;fill:none;stroke:currentColor;stroke-width:1px}
+[data-ui-surface="shell"] .tbar #win-max .g-res,[data-ui-surface="shell"] .tbar #win-max[aria-label="Restore"] .g-max{display:none}
+[data-ui-surface="shell"] .tbar #win-max[aria-label="Restore"] .g-res{display:inline}
+
+/* ---- Lucide icons: strokes keep their width at every size; 1.5 at 14 px and under */
+[data-ui-surface="shell"] .ic{display:block;flex:none}
+[data-ui-surface="shell"] .ic *{vector-effect:non-scaling-stroke}
+[data-ui-surface="shell"] :is(.ic[width="14"],.ic[width="12"]){stroke-width:1.5}
+[data-ui-surface="shell"] .spin{animation:backpost-spin 900ms linear infinite}
+@keyframes backpost-spin{to{transform:rotate(360deg)}}
+
+/* ---- message bars: icon, title, body, action; the tone sits on the icon only */
+[data-ui-surface="shell"] .mbars{display:grid;gap:8px}
+[data-ui-surface="shell"] .mbars:empty{display:none}
+[data-ui-surface="shell"] .mbar{
+position:relative;
+display:flex;
+align-items:center;
+gap:12px;
+min-height:44px;
+padding:8px 12px 8px 16px;
+overflow:hidden;
+border:1px solid var(--color-border);
+border-radius:var(--radius-container);
+background:var(--color-background-surface);
+transition:opacity var(--dur-page) var(--ease-out),transform var(--dur-page) var(--ease-out);
+}
+@starting-style{[data-ui-surface="shell"] .mbar{opacity:0;transform:translateY(-4px)}}
+[data-ui-surface="shell"] .mbar.error{--tone:var(--color-error)}
+[data-ui-surface="shell"] .mbar.warn{--tone:var(--color-warning)}
+[data-ui-surface="shell"] .mbar.ok{--tone:var(--color-success)}
+[data-ui-surface="shell"] .mbar.info{--tone:var(--color-text-secondary)}
+[data-ui-surface="shell"] .mbar .ic{color:var(--tone)}
+[data-ui-surface="shell"] .mbar .txt{flex:1;min-width:0;overflow-wrap:anywhere}
+[data-ui-surface="shell"] .mbar .txt b{font-weight:600;margin-right:4px}
+[data-ui-surface="shell"] .mbar .txt span{color:var(--color-text-secondary)}
+[data-ui-surface="shell"] .mbar button{
+display:inline-flex;
+align-items:center;
+flex:none;
+height:32px;
+margin:0;
+padding:0 12px;
+border:1px solid var(--color-border-emphasized);
+border-radius:var(--radius-inner);
+background:transparent;
+color:var(--color-text-primary);
+font:600 13px/1 var(--font-family-body);
+white-space:nowrap;
+cursor:pointer;
+transition:background-color var(--dur-fast) var(--ease-out),scale var(--dur-press) var(--ease-out);
+}
+@media (hover: hover){[data-ui-surface="shell"] .mbar button:hover{background:var(--backpost-hover)}}
+[data-ui-surface="shell"] .mbar button:active{background:var(--backpost-pressed);scale:var(--backpost-press-scale);transition-duration:var(--dur-press)}
+[data-ui-surface="shell"] .mbar button:focus-visible{outline:2px solid var(--color-accent);outline-offset:2px}
+
+/* ---- the page frames. A tab page's content is 1176 px at most, centred: the side padding grows past 1240 px, so the
+   scroll bar stays at the window's edge */
+[data-ui-surface="shell"] main{flex:1;min-width:0;min-height:0;display:flex}
+[data-ui-surface="shell"] .page{flex:1;min-width:0}
+[data-ui-surface="shell"] :is(#page-home,#page-session,#page-progress,#page-journal,#page-setup,#page-settings){
+display:grid;
+gap:16px;
+align-content:start;
+/* 24 above and below on every tab page, 32 at the sides */
+padding:24px max(32px, calc((100% - 1176px) / 2));
+overflow-y:auto;
+}
+[data-ui-surface="shell"] :is(#page-session,#page-progress,#page-journal,#page-setup,#page-settings)
+  > [data-ui-surface]{min-width:0}
+/* Home: the last game left, the rail (360 px: Setup line, last session, Recent matches as one list)
+   right, so Home at 1280 x 800 does not scroll; one column under 1180 px (where the status chip also drops its small
+   line) */
+[data-ui-surface="shell"] #page-home{grid-template-columns:minmax(0,1fr) 360px;column-gap:32px}
+[data-ui-surface="shell"] #page-home > .mbars{grid-column:1 / -1}
+/* Each Home column is a flex column with one gap (12 px); the last card of a column fills to the shared
+   bottom. A card only grows (flex 1 0 auto; no min-height:0, no overflow), so no row is ever cut. Under 1180 px the
+   page is one column of content height and nothing stretches. */
+[data-ui-surface="shell"] #latest-card{display:flex;flex-direction:column;gap:12px;min-width:0}
+[data-ui-surface="shell"] .home-rail{display:flex;flex-direction:column;gap:12px;min-width:0}
+/* the host that grows: the last child of the Latest match column; in the rail the last host that holds a card (.hm).
+   A host with no card stays hidden by its own rule (home.css, and the home-recent rule below). No id in a :is() list:
+   it would lift the rule over the hide rules */
+[data-ui-surface="shell"] #latest-card > :last-child,
+[data-ui-surface="shell"] .home-rail > :nth-last-child(1 of :has(.hm)){flex:1 0 auto}
+/* it passes its height on: host, theme wrapper, card */
+[data-ui-surface="shell"] #latest-card > [data-ui-surface]:last-child,
+[data-ui-surface="shell"] #latest-card > [data-ui-surface]:last-child > div,
+[data-ui-surface="shell"] .home-rail > :nth-last-child(1 of :has(.hm)),
+[data-ui-surface="shell"] .home-rail > :nth-last-child(1 of :has(.hm)) > div{display:flex;flex-direction:column}
+[data-ui-surface="shell"] #latest-card > [data-ui-surface]:last-child > div,
+[data-ui-surface="shell"] #latest-card > [data-ui-surface]:last-child > div > *,
+[data-ui-surface="shell"] .home-rail > :nth-last-child(1 of :has(.hm)) > div,
+[data-ui-surface="shell"] .home-rail > :nth-last-child(1 of :has(.hm)) > div > *{flex:1 0 auto}
+[data-ui-surface="shell"] .home-rail > [data-ui-surface]{min-width:0}
+/* The rail's cards inset 12 px (border and padding, Astryx step 3; the Card's own inset is step 4), so Setup,
+   Recent matches and Last session fit 1280 x 800 */
+[data-ui-surface="shell"] .home-rail :is(#status-card,#home-recent,#home-session){padding:calc(var(--spacing-3) - 1px)}
+[data-ui-surface="shell"] [data-ui-surface="home-recent"]:not(:has(#home-recent)){display:none}
+@media (max-width:1179px){
+[data-ui-surface="shell"] .tbar .st small{display:none}
+[data-ui-surface="shell"] #page-home{grid-template-columns:minmax(0,1fr)}
+[data-ui-surface="shell"] .home-rail{margin-top:8px;padding-top:24px;border-top:1px solid var(--color-border)}
+}
+/* An empty Home (no match, all well) has no rail card: the rail leaves, so no lone divider shows under the card */
+[data-ui-surface="shell"] .home-rail:not(:has(#status-card,#home-session,#home-recent)){display:none}
+/* Matches: the table when no match is open; the rail (own scroll) beside the match when one is; the match takes the
+   full width under 1200 px */
+[data-ui-surface="shell"] #page-matches{display:flex;flex-direction:column;min-height:0}
+[data-ui-surface="shell"] .m-list{flex:1;min-height:0;overflow-y:auto;padding:24px max(32px, calc((100% - 1176px) / 2)) 48px}
+[data-ui-surface="shell"] .m-split{flex:1;min-height:0;display:grid;grid-template-columns:288px minmax(0,1fr)}
+[data-ui-surface="shell"] .rail{display:flex;flex-direction:column;min-height:0;border-right:1px solid var(--color-border);background:var(--backpost-page)}
+[data-ui-surface="shell"] .rail > [data-ui-surface]{flex:1;min-height:0;display:flex;flex-direction:column}
+[data-ui-surface="shell"] .pane{min-width:0;min-height:0;overflow-y:auto;padding:16px 24px 48px;container-type:inline-size}
+[data-ui-surface="shell"] #pane > [data-ui-surface]{min-width:0}
+/* The one scroll rule. A box that scrolls shows it with a thin bar, its thumb in the
+   field-border grey (3.1:1 on the surface step), its track clear; no edge fade. A surface that owns a scroll box of
+   its own repeats these two lines by its selector */
+[data-ui-surface="shell"] :is(#page-home,#page-session,#page-progress,#page-journal,#page-setup,#page-settings,
+  .m-list,.pane){
+scrollbar-width:thin;
+scrollbar-color:var(--backpost-field-border) transparent;
+}
+@media (max-width:1199px){
+[data-ui-surface="shell"] .m-split{grid-template-columns:minmax(0,1fr)}
+[data-ui-surface="shell"] .m-split > .rail{display:none}
+}
+
+/* reduced motion: no motion at all (the tokens are 0 ms and no press-in); a bar shows at once */
+@media (prefers-reduced-motion:reduce){
+[data-ui-surface="shell"] .spin{animation:none}
+[data-ui-surface="shell"] .mbar{transition:none;transform:none}
+}
+@media (forced-colors:active){
+[data-ui-surface="shell"] .tbar .seg .ind{background:CanvasText;forced-color-adjust:none}
+[data-ui-surface="shell"] .tbar .seg button::before{display:none}
+[data-ui-surface="shell"] :is(.tab-dot,.st-dot){forced-color-adjust:none}
+}

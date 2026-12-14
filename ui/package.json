@@ -1,0 +1,26 @@
+{
+  "name": "backpost-ui",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "description": "Backpost UI: React 19 and Astryx surfaces, built as one file://-safe bundle into backpost/static/ui/.",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "build": "node scripts/build.mjs"
+  },
+  "dependencies": {
+    "@astryxdesign/core": "0.7.11",
+    "@astryxdesign/theme-neutral": "0.7.11",
+    "@fontsource/figtree": "5.3.0",
+    "@stylexjs/stylex": "0.19.1",
+    "echarts": "6.1.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@types/react": "19.3.0",
+    "@types/react-dom": "19.3.0",
+    "typescript": "7.0.2",
+    "vite": "8.3.7"
+  }
+}

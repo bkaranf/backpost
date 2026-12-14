@@ -1,0 +1,86 @@
+{
+  "_comment": "the states of the overlay pill (ui/src/surfaces/Pill.tsx). The UI smoke tool (private) draws each one in backpost/static/debrief/debrief.html#surface=pill at zoom 1 (360 x 96) and zoom 2 (720 x 192) and reads the kept ids. A state's payload is the tool's base sheet payload (a private test fixture), then `replay` or (with `live`: true) `live`, then its `set` keys; `hl` names a list of `highlights` below as the payload's highlights (null: the field is null; absent: the field is absent). `want` is the shown text of lines 1 to 3 with its white space collapsed (null: the line is hidden): l1 the result and its marks, l2 the one line (the first stat highlight, else the live counts), l3 the sheet chord and what it does. `tone` is the colour of the result word (win: praise, loss: danger; none for a line 1 without a score), `diff` the colour class of line 2's difference (good, bad, flat), `over` the page's overflow report (default none; a cut line 2 is reported and carries its whole text as its title). `opacity` is the setting sent with the chords op (default 0.96); `chords`: false sends no chord (line 3 goes); `block` aborts the bundle's two files. A payload's coach keys (voice, next, coaching, verdict.line) are never drawn.",
+  "highlights": {
+    "three": [
+      {"key": "percent_behind_ball", "label": "Time behind the ball", "short": "Behind ball", "unit": "%", "precision": 0, "direction": "higher", "value": 79, "value_text": "79%", "own_mean": 71, "own_mean_text": "71%", "own_n": 20, "own_diff": 8, "own_diff_text": "+8", "own_good": true, "band": "champion", "band_label": "Champion", "band_median": 73, "band_median_text": "73%", "band_date": "2026-11-14T03:00:00", "band_replay_dates": null, "band_diff": 6, "band_diff_text": "+6", "band_good": true, "good": true},
+      {"key": "percent_zero_boost", "label": "Time at zero boost", "short": "Zero boost", "unit": "%", "precision": 0, "direction": "lower", "value": 28, "value_text": "28%", "own_mean": 20, "own_mean_text": "20%", "own_n": 20, "own_diff": 8, "own_diff_text": "+8", "own_good": false, "band": null, "band_label": null, "band_median": null, "band_median_text": null, "band_date": null, "band_replay_dates": null, "band_diff": null, "band_diff_text": null, "band_good": null, "good": false},
+      {"key": "percent_supersonic_speed", "label": "Time at supersonic", "short": "Supersonic", "unit": "%", "precision": 0, "direction": "higher", "value": 14, "value_text": "14%", "own_mean": null, "own_mean_text": null, "own_n": 3, "own_diff": null, "own_diff_text": null, "own_good": null, "band": "champion", "band_label": "Champion", "band_median": 10, "band_median_text": "10%", "band_date": "2026-11-14T03:00:00", "band_replay_dates": null, "band_diff": 4, "band_diff_text": "+4", "band_good": true, "good": true}
+    ],
+    "bad": [
+      {"key": "bcpm", "label": "Boost collected per minute", "short": "Boost/min", "unit": "/min", "precision": 0, "direction": "higher", "value": 416, "value_text": "416/min", "own_mean": 474, "own_mean_text": "474/min", "own_n": 20, "own_diff": -58, "own_diff_text": "−58/min", "own_good": false, "band": "champion", "band_label": "Champion", "band_median": 406, "band_median_text": "406/min", "band_date": "2026-11-14T03:00:00", "band_replay_dates": null, "band_diff": 10, "band_diff_text": "+10/min", "band_good": true, "good": false}
+    ],
+    "band": [
+      {"key": "percent_supersonic_speed", "label": "Time at supersonic", "short": "Supersonic", "unit": "%", "precision": 0, "direction": "higher", "value": 14, "value_text": "14%", "own_mean": null, "own_mean_text": null, "own_n": 3, "own_diff": null, "own_diff_text": null, "own_good": null, "band": "champion", "band_label": "Champion", "band_median": 10, "band_median_text": "10%", "band_date": "2026-11-14T03:00:00", "band_replay_dates": null, "band_diff": 4, "band_diff_text": "+4", "band_good": true, "good": true}
+    ],
+    "flat": [
+      {"key": "percent_zero_boost", "label": "Time at zero boost", "short": "Zero boost", "unit": "%", "precision": 0, "direction": "lower", "value": 21, "value_text": "21%", "own_mean": 21, "own_mean_text": "21%", "own_n": 20, "own_diff": 0, "own_diff_text": "0", "own_good": null, "band": "champion", "band_label": "Champion", "band_median": 12, "band_median_text": "12%", "band_date": null, "band_replay_dates": null, "band_diff": 9, "band_diff_text": "+9", "band_good": false, "good": null}
+    ],
+    "long": [
+      {"key": "percent_behind_ball", "label": "Time behind the ball", "short": "Time spent behind the ball in your own half of the pitch", "unit": "%", "precision": 0, "direction": "higher", "value": 79, "value_text": "79%", "own_mean": 71, "own_mean_text": "71%", "own_n": 20, "own_diff": 8, "own_diff_text": "+8", "own_good": true, "band": null, "band_label": null, "band_median": null, "band_median_text": null, "band_date": null, "band_replay_dates": null, "band_diff": null, "band_diff_text": null, "band_good": null, "good": true}
+    ],
+    "hostile": [
+      {"key": "percent_behind_ball", "label": "<img src=x onerror=alert(1)>", "short": "<b>x</b>", "unit": "%", "precision": 0, "direction": "higher", "value": 79, "value_text": "79%", "own_mean": 71, "own_mean_text": "71%", "own_n": 20, "own_diff": 8, "own_diff_text": "+8", "own_good": true, "band": null, "band_label": null, "band_median": null, "band_median_text": null, "band_date": null, "band_replay_dates": null, "band_diff": null, "band_diff_text": null, "band_good": null, "good": true}
+    ],
+    "none": []
+  },
+  "replay": {"next": null, "voice": null, "coaching": "none"},
+  "live": {"live": true, "coaching": "live", "pill_lead": "Loss 2-5", "pill_fact": "1 goal, 0 assists, 2 saves, 4 shots", "next": null, "voice": null,
+    "result": {"word": "Loss", "own": 2, "opp": 5, "overtime": false, "abandoned": false, "owner_team": 1, "team_name": "Orange"}},
+  "states": [
+    {"id": "replay, three highlights: the first is the line", "hl": "three", "set": {},
+      "want": {"l1": "Win 3-1 3v3", "l2": "Behind ball 79% +8 vs your usual", "l3": "Ctrl+Shift+F8 opens the report", "tone": "win", "diff": "good"}},
+    {"id": "replay, a bad difference", "hl": "bad", "set": {},
+      "want": {"l1": "Win 3-1 3v3", "l2": "Boost/min 416/min −58/min vs your usual", "l3": "Ctrl+Shift+F8 opens the report", "tone": "win", "diff": "bad"}},
+    {"id": "replay, band only: the line compares with the band", "hl": "band", "set": {},
+      "want": {"l1": "Win 3-1 3v3", "l2": "Supersonic 14% +4 vs Champion", "l3": "Ctrl+Shift+F8 opens the report", "tone": "win", "diff": "good",
+        "diffColor": "rgb(59, 224, 122)"}},
+    {"id": "replay, no own difference: neutral", "hl": "flat", "set": {},
+      "want": {"l1": "Win 3-1 3v3", "l2": "Zero boost 21% 0 vs your usual", "l3": "Ctrl+Shift+F8 opens the report", "tone": "win", "diff": "flat"}},
+    {"id": "replay, no highlight ([]): no line 2", "hl": "none", "set": {},
+      "want": {"l1": "Win 3-1 3v3", "l2": null, "l3": "Ctrl+Shift+F8 opens the report", "tone": "win"}},
+    {"id": "replay, highlights null: no line 2", "hl": null, "set": {},
+      "want": {"l1": "Win 3-1 3v3", "l2": null, "l3": "Ctrl+Shift+F8 opens the report", "tone": "win"}},
+    {"id": "replay, an old report without highlights: no line 2", "set": {},
+      "want": {"l1": "Win 3-1 3v3", "l2": null, "l3": "Ctrl+Shift+F8 opens the report", "tone": "win"}},
+    {"id": "replay, coach keys empty", "hl": "three", "set": {"coaching": "none", "next": null, "voice": null, "verdict": {"line": null, "sub": "2nd of 6 on score (230)"}},
+      "want": {"l1": "Win 3-1 3v3", "l2": "Behind ball 79% +8 vs your usual", "l3": "Ctrl+Shift+F8 opens the report", "tone": "win", "diff": "good"}},
+    {"id": "replay, an old report with coach text: the highlight, never the text", "hl": "bad", "set": {"next": "Fix: Call the ball early", "coaching": "ready", "voice": {"mood": "hype", "head": "Kickoff goal on 2 of 6", "pill": "The net filed a complaint.", "next": "Fix: Kickoff goal on 2 of 6"}},
+      "want": {"l1": "Win 3-1 3v3", "l2": "Boost/min 416/min −58/min vs your usual", "l3": "Ctrl+Shift+F8 opens the report", "tone": "win", "diff": "bad"}},
+    {"id": "replay, an old report with coach text and no highlight: no line 2", "set": {"next": "On the tape. Notes in a minute.", "coaching": "pending", "voice": {"head": "Kickoff goal on 2 of 6", "pill": "The net filed a complaint."}},
+      "want": {"l1": "Win 3-1 3v3", "l2": null, "l3": "Ctrl+Shift+F8 opens the report", "tone": "win"}},
+    {"id": "abandoned (a highlight is never drawn)", "hl": "three", "set": {"pill_lead": "Match abandoned", "result": {"word": "Loss", "own": 0, "opp": 2, "abandoned": true, "owner_team": 1}},
+      "want": {"l1": "Match abandoned", "l2": null, "l3": "Ctrl+Shift+F8 opens the report"}},
+    {"id": "live: the counts are the line", "live": true, "set": {},
+      "want": {"l1": "Loss 2-5 3v3", "l2": "1 goal, 0 assists, 2 saves, 4 shots", "l3": "Ctrl+Shift+F8 opens the report", "tone": "loss"}},
+    {"id": "live, an old report with a voiced line: the counts", "live": true, "set": {"voice": {"mood": "blowout", "pill": "The net filed a complaint."}},
+      "want": {"l1": "Loss 2-5 3v3", "l2": "1 goal, 0 assists, 2 saves, 4 shots", "l3": "Ctrl+Shift+F8 opens the report", "tone": "loss"}},
+    {"id": "live, no counts: no line 2", "live": true, "set": {"pill_fact": null},
+      "want": {"l1": "Loss 2-5 3v3", "l2": null, "l3": "Ctrl+Shift+F8 opens the report", "tone": "loss"}},
+    {"id": "live, unsaved replay reminder", "live": true, "set": {"unsaved_replay": true, "replay_hint": "Replay not saved — save in-game for full stats"},
+      "want": {"l1": "Loss 2-5 3v3", "l2": "Replay not saved — save in-game for full stats", "l3": "Ctrl+Shift+F8 opens the report", "tone": "loss"}},
+    {"id": "live, overtime", "live": true, "set": {"result": {"word": "Loss", "own": 4, "opp": 5, "overtime": true, "owner_team": 1}},
+      "want": {"l1": "Loss 4-5 3v3 Overtime", "l2": "1 goal, 0 assists, 2 saves, 4 shots", "l3": "Ctrl+Shift+F8 opens the report", "tone": "loss"}},
+    {"id": "live, ended early", "live": true, "set": {"result": {"word": "Loss", "own": 2, "opp": 5, "ended_early": true, "owner_team": 1}},
+      "want": {"l1": "Loss 2-5 3v3 Ended early", "l2": "1 goal, 0 assists, 2 saves, 4 shots", "l3": "Ctrl+Shift+F8 opens the report", "tone": "loss"}},
+    {"id": "live, two-digit score, overtime and ended early", "live": true, "set": {"result": {"word": "Win", "own": 12, "opp": 11, "overtime": true, "ended_early": true, "owner_team": 1}},
+      "want": {"l1": "Win 12-11 3v3 Overtime Ended early", "l2": "1 goal, 0 assists, 2 saves, 4 shots", "l3": "Ctrl+Shift+F8 opens the report", "tone": "win"}},
+    {"id": "a long highlight label is cut, never its numbers", "hl": "long", "set": {},
+      "want": {"l1": "Win 3-1 3v3", "l2": "Time spent behind the ball in your own half of the pitch 79% +8 vs your usual", "l3": "Ctrl+Shift+F8 opens the report", "tone": "win", "diff": "good", "labelCut": true}},
+    {"id": "a counts line wider than the row is cut with an ellipsis", "live": true, "set": {"pill_fact": "11 goals, 10 assists, 12 saves, 14 shots, 1,204 points, 3 demos, 2 epic saves"},
+      "want": {"l1": "Loss 2-5 3v3", "l2": "11 goals, 10 assists, 12 saves, 14 shots, 1,204 points, 3 demos, 2 epic saves", "l3": "Ctrl+Shift+F8 opens the report", "tone": "loss", "over": "#pill-roast"}},
+    {"id": "no sheet chord bound", "hl": "three", "chords": false, "set": {},
+      "want": {"l1": "Win 3-1 3v3", "l2": "Behind ball 79% +8 vs your usual", "l3": null, "tone": "win", "diff": "good"}},
+    {"id": "hostile stat label: drawn as its own characters", "hl": "hostile", "set": {},
+      "want": {"l1": "Win 3-1 3v3", "l2": "<b>x</b> 79% +8 vs your usual", "l3": "Ctrl+Shift+F8 opens the report", "tone": "win", "diff": "good"}},
+    {"id": "loss with a highlight", "hl": "three", "set": {"result": {"word": "Loss", "own": 1, "opp": 3, "overtime": false, "abandoned": false, "owner_team": 0}},
+      "want": {"l1": "Loss 1-3 3v3", "l2": "Behind ball 79% +8 vs your usual", "l3": "Ctrl+Shift+F8 opens the report", "tone": "loss", "diff": "good"}},
+    {"id": "overtime win with a highlight", "hl": "bad", "set": {"result": {"word": "Win", "own": 4, "opp": 3, "overtime": true, "abandoned": false, "owner_team": 0}},
+      "want": {"l1": "Win 4-3 3v3 Overtime", "l2": "Boost/min 416/min −58/min vs your usual", "l3": "Ctrl+Shift+F8 opens the report", "tone": "win", "diff": "bad"}},
+    {"id": "opacity 0.90", "hl": "three", "opacity": 0.9, "set": {},
+      "want": {"l1": "Win 3-1 3v3", "l2": "Behind ball 79% +8 vs your usual", "l3": "Ctrl+Shift+F8 opens the report", "tone": "win", "diff": "good"}},
+    {"id": "opacity 1.00", "live": true, "opacity": 1, "set": {},
+      "want": {"l1": "Loss 2-5 3v3", "l2": "1 goal, 0 assists, 2 saves, 4 shots", "l3": "Ctrl+Shift+F8 opens the report", "tone": "loss"}},
+    {"id": "bundle missing (no window.backpost, no painted frame)", "block": true, "hl": "three", "set": {},
+      "want": {"l1": null, "l2": null, "l3": null}}
+  ]
+}

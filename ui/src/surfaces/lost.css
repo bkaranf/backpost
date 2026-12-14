@@ -1,0 +1,61 @@
+/* A lost match (Lost.tsx) on Home, Matches and Session. Every selector starts at a surface host. Neutral
+   tokens, grey only: no judgement colour (--pr, --dg) and no team colour. Tabular figures on every number.
+   Every type size is a step of the scale (ui/src/tokens.css --fs-* with its --lh-*), picked by role.
+   No control here: the row or card around these facts takes the focus ring of ui/src/states.css. */
+[data-ui-surface] .lx{display:flex;flex-direction:column;gap:var(--spacing-2);min-width:0}
+[data-ui-surface] .lx p,
+[data-ui-surface] .lx dl,
+[data-ui-surface] .lx dd{margin:0;padding:0}
+[data-ui-surface] .lx-text{
+font-size:var(--fs-body);
+line-height:var(--lh-body);
+font-weight:var(--font-weight-semibold);
+color:var(--color-text-primary);
+overflow-wrap:anywhere;
+}
+[data-ui-surface] .lx-cells{
+display:grid;
+grid-template-columns:repeat(auto-fill,minmax(96px,1fr));
+gap:var(--spacing-2);
+}
+[data-ui-surface] .lx-cell{
+display:flex;
+flex-direction:column;
+min-width:0;
+padding:8px 12px;
+border:1px solid transparent;
+border-radius:var(--radius-element);
+background:none;
+}
+[data-ui-surface] .lx-cell dt{
+font-size:var(--fs-caption);
+line-height:var(--lh-caption);
+color:var(--color-text-secondary);
+overflow-wrap:anywhere;
+}
+/* a cell's number: the card-title step (20/28) */
+[data-ui-surface] .lx-cell dd{
+font-size:var(--fs-title);
+line-height:var(--lh-title);
+font-weight:var(--font-weight-semibold);
+color:var(--color-text-primary);
+font-variant-numeric:tabular-nums;
+}
+[data-ui-surface] .lx-note{font-size:var(--fs-caption);line-height:var(--lh-caption);color:var(--color-text-secondary)}
+/* compact: inside a list row (Session, Matches details) */
+[data-ui-surface] .lx-compact .lx-text{font-size:var(--fs-row);line-height:var(--lh-row)}
+[data-ui-surface] .lx-compact .lx-cell{padding:4px 8px}
+[data-ui-surface] .lx-compact .lx-cell dd{font-size:var(--fs-body);line-height:var(--lh-body)}
+/* the result chip: grey, never a win or loss colour; 1 px above and below the caption line keeps its 22 px height */
+[data-ui-surface] .lx-chip{
+display:inline-flex;
+align-items:center;
+padding:1px 8px;
+border:1px solid var(--color-border);
+border-radius:var(--radius-full);
+font-size:var(--fs-caption);
+line-height:var(--lh-caption);
+font-weight:var(--font-weight-medium);
+color:var(--color-text-secondary);
+white-space:nowrap;
+}

@@ -1,0 +1,2359 @@
+{
+ "_comment": "tools/ui_smoke.mjs stub answers for window.pywebview.api. Unlisted methods resolve to {}.",
+ "status": {
+  "state": "watching",
+  "label": "On",
+  "rl_connected": false,
+  "last_line": "21:23:47 report ready",
+  "rl_install": true,
+  "steam_only": false
+ },
+ "latest_report": {
+  "latest": {
+   "name": "2026-10-09 20-47 Ranked Standard 3v3 W 2-1 g105.html",
+   "url": "about:blank",
+   "own": 2,
+   "opp": 1,
+   "won": true,
+   "mode": "3v3",
+   "team": "blue",
+   "playlist": "Ranked Standard 3v3",
+   "arena": "Neo Tokyo Arcade",
+   "played": "5:00",
+   "_highlights_note": "No coach headline or Fix; the card leads with the first stat highlight (insights.highlights)",
+   "insights": {"highlights": [{"key": "percent_behind_ball", "label": "Time behind the ball", "short": "Behind ball", "unit": "%", "precision": 0, "direction": "higher", "value": 79, "value_text": "79%", "own_mean": 71, "own_mean_text": "71%", "own_n": 20, "own_diff": 8, "own_diff_text": "+8", "own_good": true, "band": "champion", "band_label": "Champion", "band_median": 73, "band_median_text": "73%", "band_date": "2026-11-14T03:00:00", "band_replay_dates": null, "band_diff": 6, "band_diff_text": "+6", "band_good": true, "good": true}, {"key": "percent_zero_boost", "label": "Time at zero boost", "short": "Zero boost", "unit": "%", "precision": 0, "direction": "lower", "value": 28, "value_text": "28%", "own_mean": 20, "own_mean_text": "20%", "own_n": 20, "own_diff": 8, "own_diff_text": "+8", "own_good": false, "band": null, "band_label": null, "band_median": null, "band_median_text": null, "band_date": null, "band_replay_dates": null, "band_diff": null, "band_diff_text": null, "band_good": null, "good": false}]},
+   "band_label": "Champion I",
+   "stats": [
+    {
+     "label": "Shots",
+     "value": "0",
+     "ref": "2",
+     "ref_label": "Grand Champ",
+     "ref_mode": "3v3",
+     "bar": 0,
+     "tick": 0.4,
+     "delta": "your last 10: 2.5",
+     "ref_legend": "Grand Champ · 3v3 median"
+    },
+    {
+     "label": "Score",
+     "value": "194",
+     "ref": "324",
+     "ref_label": "Grand Champ",
+     "ref_mode": "3v3",
+     "bar": 0.3233333333333333,
+     "tick": 0.54,
+     "delta": "your last 10: 378",
+     "ref_legend": "Grand Champ · 3v3 median"
+    },
+    {
+     "label": "Saves",
+     "value": "1",
+     "ref": "1",
+     "ref_label": "Grand Champ",
+     "ref_mode": "3v3",
+     "bar": 0.25,
+     "tick": 0.25,
+     "delta": "your last 10: 1.6",
+     "ref_legend": "Grand Champ · 3v3 median"
+    },
+    {
+     "label": "Behind ball",
+     "value": "68%",
+     "ref": "71%",
+     "ref_label": "Grand Champ",
+     "ref_mode": "3v3",
+     "bar": 0.6847624227285095,
+     "tick": 0.71180285,
+     "delta": "your last 10: 71%",
+     "ref_legend": "Grand Champ · 3v3 median"
+    },
+    {
+     "label": "Supersonic",
+     "value": "14%",
+     "ref": "16%",
+     "ref_label": "Grand Champ",
+     "ref_mode": "3v3",
+     "bar": 0.5738517369122779,
+     "tick": 0.63471113,
+     "delta": "your last 10: 11%",
+     "ref_legend": "Grand Champ · 3v3 median"
+    }
+   ],
+   "text": {
+    "report_ready": "Report ready",
+    "review_ready": "Report ready for review.",
+    "tag_for": "Your team",
+    "tag_against": "Against",
+    "clean_sheet": null,
+    "replaying": "Replaying goal {n} of {total}",
+    "replaying_next": "Replaying goal {n} of {total} · then from goal 1",
+    "goal_pin": "goal {clock}",
+    "goal_poster": "Goal {num} · {clock}",
+    "empty_span": "boost 0 for {s} s",
+    "last": "your last {n}: {value}",
+    "last_label": "your last {n}",
+    "no_pattern": "No confirmed pattern",
+    "flow_hint": "boost held, 0 to 100 · goals as pins at their clock",
+    "rated": "rated {verdict}",
+    "pattern_across": "Pattern across the 1 goal against",
+    "gc_label": "GC avg"
+   }
+  },
+  "empty": {
+   "no_goals": "No goals",
+   "no_goals_yet": "No goals yet",
+   "no_goals_against": "No goals against",
+   "no_replay": "Replay not analysed yet"
+  }
+ },
+ "checks": {
+  "items": [
+   {
+    "level": "ok",
+    "label": "Rocket League Stats API",
+    "text": "Enabled"
+   }
+  ],
+  "problems": 0,
+  "running": false
+ },
+ "update_status": {
+  "ready": false,
+  "running": "0.1.3645+abc1234"
+ },
+ "matches": {
+  "ok": true,
+  "_live_row_note": "A live-only row (replay false) and game rows for the 1000 px Matches fit check",
+  "sessions": [{"label": "Thursday 15 Oct", "wins": 1, "losses": 3, "span": "10:10 to 10:54", "rows": [{"replay": false, "match_guid": "LIVEROW0001", "result": "Loss", "score": "1-2", "time": "10:54", "n": 4, "played_at": "2026-10-15 10:54", "playlist": "Ranked Standard", "mode": "3v3", "note": "Replay pending", "gsa": [null, null, null, null], "opp": 2}, {"game_id": 201, "result": "Loss", "score": "1-3", "time": "10:33", "n": 3, "played_at": "2026-10-15 10:33", "playlist": "Ranked Standard", "mode": "3v3", "points": 183, "points_ref": 315, "points_ref_label": "Champion", "bar": 0.27, "tick": 0.48, "gsa": [0, 0, 1, 0], "opp": 3}, {"game_id": 202, "result": "Win", "score": "5-2", "time": "10:20", "n": 2, "played_at": "2026-10-15 10:20", "playlist": "Ranked Standard", "mode": "3v3", "points": 530, "points_ref": 315, "points_ref_label": "Champion", "bar": 0.79, "tick": 0.48, "gsa": [1, 2, 1, 3], "opp": 2}, {"game_id": 203, "result": "Loss", "score": "2-3", "time": "10:10", "n": 1, "played_at": "2026-10-15 10:10", "playlist": "Ranked Standard", "mode": "3v3", "points": 353, "points_ref": 315, "points_ref_label": "Champion", "bar": 0.53, "tick": 0.48, "gsa": [0, 1, 4, 0], "opp": 3}]}, {"label": "Tuesday 13 Oct", "wins": 1, "losses": 0, "span": "10:41", "rows": [{"game_id": 204, "result": "Win", "score": "2-1", "time": "10:41", "n": 1, "played_at": "2026-10-15 10:41", "playlist": "Ranked Doubles", "mode": "2v2", "points": 297, "points_ref": 315, "points_ref_label": "Champion", "bar": 0.44, "tick": 0.48, "gsa": [null, 4, 1, null], "opp": 1}]}],
+  "summary": {"games": 10, "wins": 5, "losses": 5, "form": ["Loss", "Loss", "Win", "Loss", "Win", "Win", "Win", "Loss", "Win", "Loss"], "points": 341, "points_ref": 364, "points_ref_label": "Champion", "against": 23},
+  "summaries": {"all": {"games": 10, "wins": 5, "losses": 5, "form": ["Loss", "Loss", "Win", "Loss", "Win", "Win", "Win", "Loss", "Win", "Loss"], "label": "Last 10 ranked games"}, "1v1": {"games": 0, "wins": 0, "losses": 0, "form": [], "label": "Last 10 ranked games"}, "2v2": {"games": 1, "wins": 1, "losses": 0, "form": ["Win"], "label": "Last ranked game"}, "3v3": {"games": 4, "wins": 1, "losses": 3, "form": ["Loss", "Loss", "Win", "Loss"], "label": "Last 4 ranked games"}},
+  "bands": [{"mode": "3v3", "label": "Champion", "score": 315}, {"mode": "2v2", "label": "Champion", "score": 477}],
+  "empty": {
+   "no_goals": "No goals",
+   "no_goals_yet": "No goals yet",
+   "no_goals_against": "No goals against",
+   "no_replay": "Replay not analysed yet"
+  },
+  "text": {
+   "report_ready": "Report ready",
+   "review_ready": "Report ready for review.",
+   "tag_for": "Your team",
+   "tag_against": "Against",
+   "clean_sheet": "You made {saves}",
+   "replaying": "Replaying goal {n} of {total}",
+   "replaying_next": "Replaying goal {n} of {total} · then from goal 1",
+   "goal_pin": "goal {clock}",
+   "goal_poster": "Goal {num} · {clock}",
+   "empty_span": "boost 0 for {s} s",
+   "last": "your last {n}: {value}",
+   "last_label": "your last {n}",
+   "no_pattern": "No confirmed pattern",
+   "flow_hint": "boost held, 0 to 100 · goals as pins at their clock",
+   "rated": "rated {verdict}",
+   "pattern_across": "Pattern across the {goals}",
+   "gc_label": "GC avg"
+  }
+ },
+ "sessions": {
+  "ok": true,
+  "sessions": []
+ },
+ "settings": {
+  "slots": {
+   "toggle": {"state": "saved", "reason": "Works when Rocket League runs.", "value": "ctrl+shift+f8", "label": "Ctrl+Shift+F8"},
+   "report": {"state": "saved", "reason": "Works when Rocket League runs.", "value": "ctrl+shift+r", "label": "Ctrl+Shift+R"},
+   "lobby": {"state": "saved", "reason": "Works when Rocket League runs.", "value": "ctrl+shift+l", "label": "Ctrl+Shift+L"},
+   "sheet_pad": {"state": "not_set", "reason": null, "value": null, "label": "Not set"},
+   "report_pad": {"state": "not_set", "reason": null, "value": null, "label": "Not set"},
+   "lobby_pad": {"state": "not_set", "reason": null, "value": null, "label": "Not set"}
+  },
+  "defaults": {"toggle": "ctrl+shift+f8", "report": "ctrl+shift+r", "lobby": "ctrl+shift+l", "sheet_pad": null, "report_pad": null, "lobby_pad": null},
+  "form": {
+   "player_ids": [
+    "Epic:00000000000000000000000000000000"
+   ],
+   "demos_dir": "",
+   "overlay": true,
+   "pause_rl_on_sheet": false
+  },
+  "error": null
+ },
+ "config_text": {
+  "text": "playlists: [11, 13]\n"
+ },
+ "data_folder": {
+  "path": "C:\\Backpost"
+ },
+ "startup": {
+  "enabled": false,
+  "available": false
+ },
+ "replays_status": {
+  "signed_in": false,
+  "source": "Local replays folder",
+  "fetching": false,
+  "count": 214
+ },
+ "match": {
+  "ok": true,
+  "hero": {
+   "result": "Win",
+   "own": 2,
+   "opp": 1,
+   "team": "blue",
+   "opp_team": "orange",
+   "playlist": "Ranked Standard 3v3",
+   "date": "2026-10-11",
+   "played": "5:00",
+   "overtime": false,
+   "session_label": "Sunday",
+   "session": "game 3",
+   "newer": null,
+   "older": null
+  },
+  "verdict": {
+   "line": null,
+   "sub": "2nd of 6 on score (194) · 0 saves"
+  },
+  "highlights": [{"key": "percent_behind_ball", "label": "Time behind the ball", "short": "Behind ball", "unit": "%", "precision": 0, "direction": "higher", "value": 79, "value_text": "79%", "own_mean": 71, "own_mean_text": "71%", "own_n": 20, "own_diff": 8, "own_diff_text": "+8", "own_good": true, "band": "champion", "band_label": "Champion", "band_median": 73, "band_median_text": "73%", "band_date": "2026-11-14T03:00:00", "band_replay_dates": null, "band_diff": 6, "band_diff_text": "+6", "band_good": true, "good": true}, {"key": "percent_zero_boost", "label": "Time at zero boost", "short": "Zero boost", "unit": "%", "precision": 0, "direction": "lower", "value": 28, "value_text": "28%", "own_mean": 20, "own_mean_text": "20%", "own_n": 20, "own_diff": 8, "own_diff_text": "+8", "own_good": false, "band": null, "band_label": null, "band_median": null, "band_median_text": null, "band_date": null, "band_replay_dates": null, "band_diff": null, "band_diff_text": null, "band_good": null, "good": false}],
+  "report_url": null,
+  "flow": {
+   "series": [],
+   "goals": [],
+   "length": 300,
+   "zero": null,
+   "scorers": {"blue": [], "orange": []}
+  },
+  "benchmarks": [],
+  "rank": null,
+  "scoreboard": {
+   "teams": [],
+   "mvp": null
+  }
+ },
+ "detail_shapes": {
+  "_comment": "Checks in tools/ui_smoke.mjs detailShapes(): payload shapes of match_detail 179/180/113/74, session 9/11, match_list and the g83 boost marks",
+  "match_179": {
+   "ok": true,
+   "hero": {
+    "result": "Loss",
+    "own": 1,
+    "opp": 5,
+    "team": "blue",
+    "opp_team": "orange",
+    "playlist": "Ranked Standard 3v3",
+    "date": "2026-10-11",
+    "played": "5:00",
+    "overtime": false,
+    "session_label": "Sunday",
+    "session": "game 3",
+    "newer": null,
+    "older": null
+   },
+   "verdict": {
+    "line": null,
+    "sub": "2nd of 6 on score (194) · 0 saves"
+   },
+   "highlights": [{"key": "percent_behind_ball", "label": "Time behind the ball", "short": "Behind ball", "unit": "%", "precision": 0, "direction": "higher", "value": 79, "value_text": "79%", "own_mean": 71, "own_mean_text": "71%", "own_n": 20, "own_diff": 8, "own_diff_text": "+8", "own_good": true, "band": "champion", "band_label": "Champion", "band_median": 73, "band_median_text": "73%", "band_date": "2026-11-14T03:00:00", "band_replay_dates": null, "band_diff": 6, "band_diff_text": "+6", "band_good": true, "good": true}, {"key": "percent_zero_boost", "label": "Time at zero boost", "short": "Zero boost", "unit": "%", "precision": 0, "direction": "lower", "value": 28, "value_text": "28%", "own_mean": 20, "own_mean_text": "20%", "own_n": 20, "own_diff": 8, "own_diff_text": "+8", "own_good": false, "band": null, "band_label": null, "band_median": null, "band_median_text": null, "band_date": null, "band_replay_dates": null, "band_diff": null, "band_diff_text": null, "band_good": null, "good": false}],
+   "report_url": null,
+   "flow": {
+    "series": [[0, 30], [15, 75], [30, 60], [45, 45], [60, 30], [75, 75], [90, 60], [105, 45], [120, 30], [135, 75], [150, 60], [165, 45], [180, 30], [195, 75], [210, 60], [225, 45], [240, 30], [255, 75], [270, 60], [285, 45], [300, 40]],
+    "goals": [],
+    "length": 300,
+    "zero": null,
+    "scorers": {"blue": [], "orange": []}
+   },
+   "benchmarks": [],
+   "rank": null,
+   "scoreboard": {
+    "teams": [],
+    "mvp": null
+   },
+   "text": {
+    "report_ready": "Report ready",
+    "review_ready": "Report ready for review.",
+    "tag_for": "Your team",
+    "tag_against": "Against",
+    "clean_sheet": null,
+    "replaying": "Replaying goal {n} of {total}",
+    "replaying_next": "Replaying goal {n} of {total} · then from goal 1",
+    "goal_pin": "goal {clock}",
+    "goal_poster": "Goal {num} · {clock}",
+    "empty_span": "boost 0 for {s} s",
+    "last": "your last {n}: {value}",
+    "last_label": "your last {n}",
+    "no_pattern": "No confirmed pattern",
+    "flow_hint": "boost held, 0 to 100 · goals as pins at their clock",
+    "rated": "rated {verdict}",
+    "pattern_across": "Pattern across the 5 goals against",
+    "gc_label": "GC avg"
+   }
+  },
+  "latest_180": {
+   "latest": {
+    "name": "2026-10-20 22-14 Ranked Standard 3v3 L 1-3 g180.html",
+    "url": "about:blank",
+    "own": 1,
+    "opp": 3,
+    "won": false,
+    "mode": "3v3",
+    "team": "blue",
+    "playlist": "Ranked Standard 3v3",
+    "arena": "Neo Tokyo Arcade",
+    "played": "5:00",
+    "stats": [
+     {
+      "label": "Shots",
+      "value": "0",
+      "ref": "2",
+      "ref_label": "Grand Champ",
+      "ref_mode": "3v3",
+      "bar": 0,
+      "tick": 0.4,
+      "delta": "your last 10: 2.5",
+      "ref_legend": "Grand Champ · 3v3 median"
+     },
+     {
+      "label": "Score",
+      "value": "194",
+      "ref": "324",
+      "ref_label": "Grand Champ",
+      "ref_mode": "3v3",
+      "bar": 0.3233333333333333,
+      "tick": 0.54,
+      "delta": "your last 10: 378",
+      "ref_legend": "Grand Champ · 3v3 median"
+     },
+     {
+      "label": "Saves",
+      "value": "1",
+      "ref": "1",
+      "ref_label": "Grand Champ",
+      "ref_mode": "3v3",
+      "bar": 0.25,
+      "tick": 0.25,
+      "delta": "your last 10: 1.6",
+      "ref_legend": "Grand Champ · 3v3 median"
+     },
+     {
+      "label": "Behind ball",
+      "value": "68%",
+      "ref": "71%",
+      "ref_label": "Grand Champ",
+      "ref_mode": "3v3",
+      "bar": 0.6847624227285095,
+      "tick": 0.71180285,
+      "delta": "your last 10: 71%",
+      "ref_legend": "Grand Champ · 3v3 median"
+     },
+     {
+      "label": "Supersonic",
+      "value": "14%",
+      "ref": "16%",
+      "ref_label": "Grand Champ",
+      "ref_mode": "3v3",
+      "bar": 0.5738517369122779,
+      "tick": 0.63471113,
+      "delta": "your last 10: 11%",
+      "ref_legend": "Grand Champ · 3v3 median"
+     }
+    ],
+    "text": {
+     "report_ready": "Report ready",
+     "review_ready": "Report ready for review.",
+     "tag_for": "Your team",
+     "tag_against": "Against",
+     "clean_sheet": null,
+     "replaying": "Replaying goal {n} of {total}",
+     "replaying_next": "Replaying goal {n} of {total} · then from goal 1",
+     "goal_pin": "goal {clock}",
+     "goal_poster": "Goal {num} · {clock}",
+     "empty_span": "boost 0 for {s} s",
+     "last": "your last {n}: {value}",
+     "last_label": "your last {n}",
+     "no_pattern": "No confirmed pattern",
+     "flow_hint": "boost held, 0 to 100 · goals as pins at their clock",
+     "rated": "rated {verdict}",
+     "pattern_across": "Pattern across the 3 goals against",
+     "gc_label": "GC avg"
+    }
+   },
+   "empty": {
+    "no_goals": "No goals",
+    "no_goals_yet": "No goals yet",
+    "no_goals_against": "No goals against",
+    "no_replay": "Replay not analysed yet"
+   }
+  },
+  "match_113": {
+   "ok": true,
+   "hero": {
+    "result": "Loss",
+    "own": 1,
+    "opp": 2,
+    "team": "blue",
+    "opp_team": "orange",
+    "playlist": "Ranked Standard 3v3",
+    "date": "2026-10-11",
+    "played": "5:00",
+    "overtime": false,
+    "session_label": "Sunday",
+    "session": "game 3",
+    "newer": null,
+    "older": null
+   },
+   "verdict": {
+    "line": null,
+    "sub": "2nd of 6 on score (194) · 0 saves"
+   },
+   "highlights": [{"key": "percent_behind_ball", "label": "Time behind the ball", "short": "Behind ball", "unit": "%", "precision": 0, "direction": "higher", "value": 79, "value_text": "79%", "own_mean": 71, "own_mean_text": "71%", "own_n": 20, "own_diff": 8, "own_diff_text": "+8", "own_good": true, "band": "champion", "band_label": "Champion", "band_median": 73, "band_median_text": "73%", "band_date": "2026-11-14T03:00:00", "band_replay_dates": null, "band_diff": 6, "band_diff_text": "+6", "band_good": true, "good": true}, {"key": "percent_zero_boost", "label": "Time at zero boost", "short": "Zero boost", "unit": "%", "precision": 0, "direction": "lower", "value": 28, "value_text": "28%", "own_mean": 20, "own_mean_text": "20%", "own_n": 20, "own_diff": 8, "own_diff_text": "+8", "own_good": false, "band": null, "band_label": null, "band_median": null, "band_median_text": null, "band_date": null, "band_replay_dates": null, "band_diff": null, "band_diff_text": null, "band_good": null, "good": false}],
+   "report_url": null,
+   "flow": {
+    "series": [[0, 30], [15, 75], [30, 60], [45, 45], [60, 30], [75, 75], [90, 60], [105, 45], [120, 30], [135, 75], [150, 60], [165, 45], [180, 30], [195, 75], [210, 60], [225, 45], [240, 30], [255, 75], [270, 60], [285, 45], [299, 40]],
+    "goals": [],
+    "length": 299,
+    "zero": null,
+    "scorers": {"blue": [], "orange": []}
+   },
+   "benchmarks": [],
+   "rank": null,
+   "scoreboard": {
+    "teams": [],
+    "mvp": null
+   }
+  },
+  "match_74": {
+   "ok": true,
+   "hero": {
+    "result": "Loss",
+    "own": 1,
+    "opp": 1,
+    "team": "blue",
+    "opp_team": "orange",
+    "playlist": "Ranked Standard 3v3",
+    "date": "2026-10-11",
+    "played": "5:00",
+    "overtime": false,
+    "session_label": "Sunday",
+    "session": "game 3",
+    "newer": null,
+    "older": null
+   },
+   "verdict": {
+    "line": null,
+    "sub": "2nd of 6 on score (194) · 0 saves"
+   },
+   "highlights": [{"key": "percent_behind_ball", "label": "Time behind the ball", "short": "Behind ball", "unit": "%", "precision": 0, "direction": "higher", "value": 79, "value_text": "79%", "own_mean": 71, "own_mean_text": "71%", "own_n": 20, "own_diff": 8, "own_diff_text": "+8", "own_good": true, "band": "champion", "band_label": "Champion", "band_median": 73, "band_median_text": "73%", "band_date": "2026-11-14T03:00:00", "band_replay_dates": null, "band_diff": 6, "band_diff_text": "+6", "band_good": true, "good": true}, {"key": "percent_zero_boost", "label": "Time at zero boost", "short": "Zero boost", "unit": "%", "precision": 0, "direction": "lower", "value": 28, "value_text": "28%", "own_mean": 20, "own_mean_text": "20%", "own_n": 20, "own_diff": 8, "own_diff_text": "+8", "own_good": false, "band": null, "band_label": null, "band_median": null, "band_median_text": null, "band_date": null, "band_replay_dates": null, "band_diff": null, "band_diff_text": null, "band_good": null, "good": false}],
+   "report_url": null,
+   "flow": {
+    "series": [[0, 30], [15, 75], [30, 60], [45, 45], [60, 30], [75, 75], [90, 60], [105, 45], [120, 30], [135, 75], [150, 60], [165, 45], [180, 30], [195, 75], [210, 60], [225, 45], [240, 30], [255, 75], [270, 60], [285, 45], [300, 40]],
+    "goals": [
+     {
+      "s": 152,
+      "team": "orange",
+      "name": "AmberOtter",
+      "pin": "2:28",
+      "against": true,
+      "n": 1
+     },
+     {
+      "s": 155,
+      "team": "blue",
+      "name": "Me",
+      "pin": "2:25",
+      "against": false
+     }
+    ],
+    "length": 300,
+    "zero": null,
+    "scorers": {"blue": ["Me"], "orange": ["AmberOtter"]}
+   },
+   "benchmarks": [],
+   "rank": null,
+   "scoreboard": {
+    "teams": [],
+    "mvp": null
+   },
+   "goals": [
+    {
+     "n": 1,
+     "num": 1,
+     "pin": "2:28",
+     "clock": "2:28",
+     "scorer": "AmberOtter",
+     "side": "against"
+    },
+    {
+     "n": 1,
+     "num": 2,
+     "pin": "2:25",
+     "clock": "2:25",
+     "scorer": "Me",
+     "side": "for",
+     "k": 1
+    }
+   ]
+  },
+  "sessions_9": {
+   "ok": true,
+   "sessions": [
+    {
+     "id": 10,
+     "state": "empty"
+    },
+    {
+     "id": 9,
+     "state": "ready"
+    }
+   ]
+  },
+  "sessions_11": {
+   "ok": true,
+   "sessions": [
+    {
+     "id": 11,
+     "state": "ready"
+    },
+    {
+     "id": 10,
+     "state": "empty"
+    },
+    {
+     "id": 9,
+     "state": "ready"
+    }
+   ]
+  },
+  "session_9": {
+   "ok": true,
+   "id": 9,
+   "state": "ready",
+   "date": "Thursday 15 Oct",
+   "day": "Thursday 15 Oct",
+   "started_at": null,
+   "ended_at": null,
+   "duration": "40 min",
+   "matches": 4,
+   "wins": 1,
+   "losses": 3,
+   "mmr": [],
+   "history_note": "",
+   "best": null,
+   "band_strip": [],
+   "cards": []
+  },
+  "session_11": {
+   "ok": true,
+   "id": 11,
+   "state": "ready",
+   "date": "Tuesday 20 Oct",
+   "day": "Tuesday 20 Oct",
+   "started_at": null,
+   "ended_at": null,
+   "duration": "40 min",
+   "matches": 5,
+   "wins": 4,
+   "losses": 1,
+   "mmr": [],
+   "history_note": "",
+   "best": null,
+   "band_strip": [],
+   "cards": []
+  },
+  "boost_83": {
+   "series": [[0, 30], [15, 75], [30, 60], [45, 45], [60, 30], [75, 75], [90, 60], [105, 45], [120, 30], [135, 75], [150, 60], [165, 45], [180, 30], [195, 75], [210, 60], [225, 45], [240, 30], [255, 75], [270, 60], [285, 45], [300, 40]],
+   "goals": [
+    {
+     "s": 26,
+     "team": 1
+    },
+    {
+     "s": 82,
+     "team": 1
+    },
+    {
+     "s": 107,
+     "team": 1
+    },
+    {
+     "s": 152,
+     "team": 1
+    }
+   ],
+   "zero": [],
+   "want": [
+    "4:34",
+    "3:38",
+    "3:13",
+    "2:28"
+   ]
+  },
+  "rank_medians": {
+   "rank_medians": {
+    "at": "2026-10-12T01:30:00+00:00",
+    "stale": false,
+    "refreshing": null
+   },
+   "timezone": "America/New_York",
+   "want": "11 Oct 2026"
+  },
+  "matches_error": {
+   "ok": false,
+   "error": "Matches unavailable: OperationalError. Try again."
+  }
+ },
+ "_sign_in_states": {
+  "replays_status_updated": {
+   "signed_in": true,
+   "expired": false,
+   "name": "BackpostPlayer",
+   "source": "Built-in replay fetch (signed in to Epic)",
+   "source_level": "ok",
+   "fetching": false,
+   "fetch_message": "Rocket League updated (260918.75141.528314); replay downloads need a Backpost update",
+   "last_fetch": {
+    "time": "18:42",
+    "count": 0,
+    "failed": 0,
+    "error": "Rocket League updated (260918.75141.528314); replay downloads need a Backpost update"
+   }
+  },
+  "replays_status_failed": {
+   "signed_in": true,
+   "expired": false,
+   "name": "BackpostPlayer",
+   "source": "Built-in replay fetch (signed in to Epic)",
+   "source_level": "ok",
+   "fetching": false,
+   "fetch_message": "Could not download 3 replays: OSError: download failed: HTTP 403",
+   "last_fetch": {
+    "time": "18:42",
+    "count": 0,
+    "failed": 3,
+    "error": "OSError: download failed: HTTP 403"
+   }
+  },
+  "replays_status_expired": {
+   "signed_in": false,
+   "expired": true,
+   "name": "BackpostPlayer",
+   "source": "Epic sign-in expired - sign in again",
+   "source_level": "problem",
+   "fetching": false,
+   "fetch_message": ""
+  },
+  "checks_expired": {
+   "running": false,
+   "problems": 1,
+   "items": [
+    {
+     "name": "replay_source",
+     "label": "Replay source",
+     "level": "problem",
+     "text": "Epic sign-in expired - sign in again"
+    }
+   ]
+  }
+ },
+ "overview_layout": {
+  "_comment": "Synthetic Overview layout data, laid on a copy of detail_shapes.match_74 by ui_smoke.mjs detailShapes(). table_rows are the Overview stat table's rows in the matches.stat_table row shape, each key without its prefix: ui_smoke.mjs adds 'overview.', ui_walk.mjs adds 'walk.' (the walk's stat table).",
+  "table_rows": [
+   {"key": "shots", "label": "Shots", "value_text": "0", "bar": 0, "band_text": "2.5", "band_tick": 0.5, "usual_text": "2.3"},
+   {"key": "score", "label": "Score", "value_text": "183", "bar": 0.305, "band_text": "336", "band_tick": 0.56, "usual_text": "329"},
+   {"key": "saves", "label": "Saves", "value_text": "1", "bar": 0.25, "band_text": "1.2", "band_tick": 0.3, "usual_text": "1.1"},
+   {"key": "percent_behind_ball", "label": "Behind ball", "value_text": "69%", "bar": 0.69, "band_text": "71%", "band_tick": 0.713, "usual_text": "69%"},
+   {"key": "percent_supersonic", "label": "Supersonic", "value_text": "14%", "bar": 0.56, "band_text": "13%", "band_tick": 0.508, "usual_text": "11%"},
+   {"key": "goals", "label": "Goals", "value_text": "0", "bar": 0, "band_text": "0.8", "band_tick": 0.625, "band_diff_text": "−0.8", "usual_text": null},
+   {"key": "avg_speed", "label": "Average speed", "value_text": "54 km/h", "bar": 0.65, "band_text": "51 km/h", "band_tick": 0.62, "band_diff_text": "+2 km/h", "usual_text": null},
+   {"key": "percent_defensive_half", "label": "Time in your half", "value_text": "64%", "bar": 0.64, "band_text": "63%", "band_tick": 0.63, "band_diff_text": "+1.0 pts", "usual_text": null}
+  ],
+  "rank": {
+   "available": [
+    {
+     "band": "grand-champion",
+     "label": "Grand Champ"
+    }
+   ],
+   "default": [
+    "grand-champion"
+   ],
+   "current_label": "Grand Champ",
+   "playlist_label": "3v3",
+   "detected_at": "2026-10-11"
+  },
+  "flow_goals": [
+   {
+    "s": 40,
+    "team": "orange",
+    "name": "AmberOtter",
+    "pin": "4:20",
+    "against": true,
+    "n": 1
+   },
+   {
+    "s": 152,
+    "team": "orange",
+    "name": "AmberOtter",
+    "pin": "2:28",
+    "against": true,
+    "n": 2
+   },
+   {
+    "s": 155,
+    "team": "blue",
+    "name": "Me",
+    "pin": "2:25",
+    "against": false
+   }
+  ],
+  "scorers": {
+   "blue": [
+    "Me"
+   ],
+   "orange": [
+    "AmberOtter"
+   ]
+  }
+ },
+ "_stalled_fetching": {
+  "_comment": "Checks in tools/ui_smoke.mjs: the Settings > Replays account_warning line and a signed-out 'fetching' run's stalled Session progress",
+  "replays_status_other_account": {
+   "signed_in": true,
+   "expired": false,
+   "name": "QuietComet",
+   "source": "Signed in. Your replays download after you close Rocket League.",
+   "source_level": "ok",
+   "fetching": false,
+   "fetch_message": "",
+   "account_warning": "Signed in as QuietComet, which is not in Your accounts"
+  },
+  "sessions_fetching": {
+   "ok": true,
+   "sessions": [
+    {
+     "id": 12,
+     "state": "fetching"
+    }
+   ]
+  },
+  "session_fetching": {
+   "ok": true,
+   "id": 12,
+   "state": "fetching",
+   "date": "Thursday 15 Oct",
+   "day": "Thursday 15 Oct",
+   "started_at": null,
+   "ended_at": null,
+   "duration": "40 min",
+   "matches": 4,
+   "wins": 1,
+   "losses": 3,
+   "mmr": [],
+   "history_note": "",
+   "best": null,
+   "band_strip": [],
+   "cards": [],
+   "progress": {
+    "text": "Turn on replay download in Settings first.",
+    "done": null,
+    "total": null,
+    "stalled": true
+   }
+  }
+ },
+ "_hostile_live_row": {
+  "_comment": "tools/ui_hostile.mjs puts live_row first in its Matches list and opens it in the match pane (MatchViewLive.tsx); the shape of matches.live_fields with its live sheet (matches.live_card). No other tool reads it.",
+  "live_row": {
+   "replay": false,
+   "game_id": null,
+   "match_guid": "HOSTILELIVE0001",
+   "note": "Replay pending",
+   "missing": false,
+   "result": "Win",
+   "won": true,
+   "own": 2,
+   "opp": 1,
+   "score": "2-1",
+   "time": "11:05",
+   "weekday": "Thu",
+   "date": "2026-10-15",
+   "played_at": "2026-10-15 11:05",
+   "n": 5,
+   "playlist": "Ranked Standard",
+   "mode": "3v3",
+   "team": "blue",
+   "report_url": null,
+   "gsa": [1, 3, 2, 1],
+   "live_metrics": [
+    {"metric": "score", "label": "Score", "value": "412", "ref": "380", "ref_label": "Grand Champ", "delta": "+32", "status": "par", "bar": 0.62, "tick": 0.57},
+    {"metric": "saves", "label": "Saves", "value": "2", "ref": "1.6", "ref_label": "Grand Champ", "delta": "+0.4", "status": "par", "bar": 0.5, "tick": 0.4}
+   ],
+   "live_headline": {"line": "Win 2-1", "sub": "Score 412 · 1 goal · 1 assist · 2 saves · 3 shots"},
+   "goals_live": [
+    {"kind": "for", "clock": "4:12 left", "scorer": "Player One", "assister": "Mate One", "speed_kmh": 88.4},
+    {"kind": "against", "clock": "2:40 left", "scorer": "Opp One", "assister": "Opp Two", "speed_kmh": 61.0},
+    {"kind": "for", "clock": "1:05 left", "scorer": "Mate One", "assister": "Player One", "speed_kmh": 102.7}
+   ]
+  }
+ },
+ "progress": {"_comment": "An api.progress answer, the engine's 90 days of 2v2 over tests/helpers_progress_page.py's database (ui/smoke/progress-setup.fixtures.json pg2_90d)", "ok": true, "playlist": "2v2", "range": "90d", "ranges": ["last20", "30d", "90d", "all"], "empty": false, "need": 0, "total_games": 207, "games": 137, "with_replay": 135, "first": "2026-08-15", "last": "2026-11-12", "sessions": 31, "rank": {"value": 1148, "label": "Champion II", "readings": 15, "first": 1050, "since": "2026-09-01", "delta": 98, "series": [[1788300000000, 1050], [1788732000000, 1057], [1789164000000, 1064], [1789596000000, 1071], [1790028000000, 1078], [1790460000000, 1085], [1790892000000, 1092], [1791324000000, 1099], [1791756000000, 1106], [1792188000000, 1113], [1792620000000, 1120], [1793052000000, 1127], [1793484000000, 1134], [1793916000000, 1141], [1794348000000, 1148]]}, "record": {"wins": 76, "losses": 61, "rate": 55.5, "rolling": [40.0, 30.0, 30.0, 40.0, 50.0, 50.0, 60.0, 50.0, 60.0, 50.0, 50.0, 60.0, 70.0, 60.0, 50.0, 60.0, 50.0, 60.0, 50.0, 60.0, 60.0, 50.0, 40.0, 40.0, 40.0, 40.0, 50.0, 40.0, 40.0, 30.0, 30.0, 40.0, 40.0, 50.0, 60.0, 60.0, 50.0, 50.0, 60.0, 60.0, 60.0, 60.0, 60.0, 60.0, 50.0, 50.0, 50.0, 50.0, 50.0, 60.0, 50.0, 50.0, 50.0, 50.0, 60.0, 60.0, 60.0, 60.0, 50.0, 50.0, 50.0, 50.0, 50.0, 50.0, 50.0, 40.0, 50.0, 50.0, 50.0, 40.0, 50.0, 40.0, 50.0, 40.0, 30.0, 40.0, 40.0, 50.0, 60.0, 70.0, 60.0, 70.0, 70.0, 80.0, 90.0, 80.0, 80.0, 80.0, 80.0, 80.0, 80.0, 80.0, 70.0, 60.0, 50.0, 50.0, 50.0, 50.0, 40.0, 30.0, 40.0, 40.0, 40.0, 50.0, 50.0, 60.0, 60.0, 60.0, 60.0, 70.0, 70.0, 70.0, 80.0, 70.0, 80.0, 80.0, 80.0, 80.0, 90.0, 80.0, 80.0, 80.0, 80.0, 80.0, 80.0, 70.0, 60.0, 50.0, 40.0, 50.0, 40.0, 30.0, 20.0, 30.0, 30.0, 30.0, 40.0]}, "activity": {"unit": "week", "buckets": [{"start": "2026-08-10", "games": 4, "wins": 2}, {"start": "2026-08-17", "games": 10, "wins": 6}, {"start": "2026-08-24", "games": 13, "wins": 6}, {"start": "2026-08-31", "games": 11, "wins": 5}, {"start": "2026-09-07", "games": 10, "wins": 5}, {"start": "2026-09-14", "games": 12, "wins": 7}, {"start": "2026-09-21", "games": 9, "wins": 4}, {"start": "2026-09-28", "games": 9, "wins": 5}, {"start": "2026-10-05", "games": 11, "wins": 9}, {"start": "2026-10-12", "games": 8, "wins": 3}, {"start": "2026-10-19", "games": 9, "wins": 5}, {"start": "2026-10-26", "games": 12, "wins": 10}, {"start": "2026-11-02", "games": 10, "wins": 5}, {"start": "2026-11-09", "games": 9, "wins": 4}]}},
+ "_walk": {
+  "_comment": "tools/ui_walk.mjs: answers for the controls the shared answers give no target: the Progress blocks (progress), the Epic sign-in steps (replays_sign_in, replays_sign_in_poll, replays_browser_sign_in, replays_sign_out), the saves (save_settings, save_config_text), the folder dialog (choose_data_folder), startup (set_startup) and a run with games (sessions, session). Keys without _ override the api answers in the walk only; _-keys are the answers a row switches to (_session_sign_in, _replays_signed_in, _save_restart).",
+  "progress": {
+   "ok": true,
+   "playlist": "2v2",
+   "range": "90d",
+   "ranges": [
+    "last20",
+    "30d",
+    "90d",
+    "all"
+   ],
+   "empty": false,
+   "need": 0,
+   "total_games": 207,
+   "games": 137,
+   "with_replay": 135,
+   "first": "2026-08-15",
+   "last": "2026-11-12",
+   "sessions": 31,
+   "rank": {
+    "value": 1148,
+    "label": "Champion II",
+    "readings": 15,
+    "first": 1050,
+    "since": "2026-09-01",
+    "delta": 98,
+    "series": [
+     [
+      1788300000000,
+      1050
+     ],
+     [
+      1788732000000,
+      1057
+     ],
+     [
+      1789164000000,
+      1064
+     ],
+     [
+      1789596000000,
+      1071
+     ],
+     [
+      1790028000000,
+      1078
+     ],
+     [
+      1790460000000,
+      1085
+     ],
+     [
+      1790892000000,
+      1092
+     ],
+     [
+      1791324000000,
+      1099
+     ],
+     [
+      1791756000000,
+      1106
+     ],
+     [
+      1792188000000,
+      1113
+     ],
+     [
+      1792620000000,
+      1120
+     ],
+     [
+      1793052000000,
+      1127
+     ],
+     [
+      1793484000000,
+      1134
+     ],
+     [
+      1793916000000,
+      1141
+     ],
+     [
+      1794348000000,
+      1148
+     ]
+    ]
+   },
+   "record": {
+    "wins": 76,
+    "losses": 61,
+    "rate": 55.5,
+    "rolling": [
+     40.0,
+     30.0,
+     30.0,
+     40.0,
+     50.0,
+     50.0,
+     60.0,
+     50.0,
+     60.0,
+     50.0,
+     50.0,
+     60.0,
+     70.0,
+     60.0,
+     50.0,
+     60.0,
+     50.0,
+     60.0,
+     50.0,
+     60.0,
+     60.0,
+     50.0,
+     40.0,
+     40.0,
+     40.0,
+     40.0,
+     50.0,
+     40.0,
+     40.0,
+     30.0,
+     30.0,
+     40.0,
+     40.0,
+     50.0,
+     60.0,
+     60.0,
+     50.0,
+     50.0,
+     60.0,
+     60.0,
+     60.0,
+     60.0,
+     60.0,
+     60.0,
+     50.0,
+     50.0,
+     50.0,
+     50.0,
+     50.0,
+     60.0,
+     50.0,
+     50.0,
+     50.0,
+     50.0,
+     60.0,
+     60.0,
+     60.0,
+     60.0,
+     50.0,
+     50.0,
+     50.0,
+     50.0,
+     50.0,
+     50.0,
+     50.0,
+     40.0,
+     50.0,
+     50.0,
+     50.0,
+     40.0,
+     50.0,
+     40.0,
+     50.0,
+     40.0,
+     30.0,
+     40.0,
+     40.0,
+     50.0,
+     60.0,
+     70.0,
+     60.0,
+     70.0,
+     70.0,
+     80.0,
+     90.0,
+     80.0,
+     80.0,
+     80.0,
+     80.0,
+     80.0,
+     80.0,
+     80.0,
+     70.0,
+     60.0,
+     50.0,
+     50.0,
+     50.0,
+     50.0,
+     40.0,
+     30.0,
+     40.0,
+     40.0,
+     40.0,
+     50.0,
+     50.0,
+     60.0,
+     60.0,
+     60.0,
+     60.0,
+     70.0,
+     70.0,
+     70.0,
+     80.0,
+     70.0,
+     80.0,
+     80.0,
+     80.0,
+     80.0,
+     90.0,
+     80.0,
+     80.0,
+     80.0,
+     80.0,
+     80.0,
+     80.0,
+     70.0,
+     60.0,
+     50.0,
+     40.0,
+     50.0,
+     40.0,
+     30.0,
+     20.0,
+     30.0,
+     30.0,
+     30.0,
+     40.0
+    ]
+   },
+   "activity": {
+    "unit": "week",
+    "buckets": [
+     {
+      "start": "2026-08-10",
+      "games": 4,
+      "wins": 2
+     },
+     {
+      "start": "2026-08-17",
+      "games": 10,
+      "wins": 6
+     },
+     {
+      "start": "2026-08-24",
+      "games": 13,
+      "wins": 6
+     },
+     {
+      "start": "2026-08-31",
+      "games": 11,
+      "wins": 5
+     },
+     {
+      "start": "2026-09-07",
+      "games": 10,
+      "wins": 5
+     },
+     {
+      "start": "2026-09-14",
+      "games": 12,
+      "wins": 7
+     },
+     {
+      "start": "2026-09-21",
+      "games": 9,
+      "wins": 4
+     },
+     {
+      "start": "2026-09-28",
+      "games": 9,
+      "wins": 5
+     },
+     {
+      "start": "2026-10-05",
+      "games": 11,
+      "wins": 9
+     },
+     {
+      "start": "2026-10-12",
+      "games": 8,
+      "wins": 3
+     },
+     {
+      "start": "2026-10-19",
+      "games": 9,
+      "wins": 5
+     },
+     {
+      "start": "2026-10-26",
+      "games": 12,
+      "wins": 10
+     },
+     {
+      "start": "2026-11-02",
+      "games": 10,
+      "wins": 5
+     },
+     {
+      "start": "2026-11-09",
+      "games": 9,
+      "wins": 4
+     }
+    ]
+   },
+   "band_position": {
+    "ok": true,
+    "mode": "2v2",
+    "range": "last20",
+    "band": "Champion",
+    "games": 20,
+    "above": 2,
+    "middle": 51,
+    "below": 0,
+    "total": 53,
+    "lead": 13,
+    "stats": [
+     {
+      "key": "core.score",
+      "label": "Score",
+      "unit": "",
+      "mean": 604.7,
+      "lo": 381.0,
+      "median": 506.0,
+      "hi": 638.25,
+      "mean_text": "605",
+      "lo_text": "381",
+      "median_text": "506",
+      "hi_text": "638",
+      "place": "middle"
+     },
+     {
+      "key": "core.goals",
+      "label": "Goals",
+      "unit": "",
+      "mean": 1.75,
+      "lo": 1.0,
+      "median": 1.0,
+      "hi": 2.0,
+      "mean_text": "1.8",
+      "lo_text": "1",
+      "median_text": "1",
+      "hi_text": "2",
+      "place": "middle"
+     },
+     {
+      "key": "core.assists",
+      "label": "Assists",
+      "unit": "",
+      "mean": 1.55,
+      "lo": 0.0,
+      "median": 1.0,
+      "hi": 1.0,
+      "mean_text": "1.6",
+      "lo_text": "0",
+      "median_text": "1",
+      "hi_text": "1",
+      "place": "above"
+     },
+     {
+      "key": "core.saves",
+      "label": "Saves",
+      "unit": "",
+      "mean": 3.05,
+      "lo": 1.0,
+      "median": 2.0,
+      "hi": 3.0,
+      "mean_text": "3.0",
+      "lo_text": "1",
+      "median_text": "2",
+      "hi_text": "3",
+      "place": "above"
+     },
+     {
+      "key": "core.shots",
+      "label": "Shots",
+      "unit": "",
+      "mean": 4.55,
+      "lo": 2.0,
+      "median": 4.0,
+      "hi": 5.0,
+      "mean_text": "4.5",
+      "lo_text": "2",
+      "median_text": "4",
+      "hi_text": "5",
+      "place": "middle"
+     },
+     {
+      "key": "boost.amount_stolen",
+      "label": "Boost stolen",
+      "unit": "",
+      "mean": 616.8811,
+      "lo": 366.75,
+      "median": 483.5,
+      "hi": 633.0,
+      "mean_text": "617",
+      "lo_text": "367",
+      "median_text": "484",
+      "hi_text": "633",
+      "place": "middle"
+     },
+     {
+      "key": "movement.avg_speed",
+      "label": "Average speed",
+      "unit": "km/h",
+      "mean": 55.0993,
+      "lo": 51.984,
+      "median": 54.18,
+      "hi": 56.016,
+      "mean_text": "55 km/h",
+      "lo_text": "52 km/h",
+      "median_text": "54 km/h",
+      "hi_text": "56 km/h",
+      "place": "middle"
+     },
+     {
+      "key": "movement.percent_supersonic_speed",
+      "label": "Percent at supersonic speed",
+      "unit": "%",
+      "mean": 12.8329,
+      "lo": 10.2517,
+      "median": 12.6698,
+      "hi": 15.7503,
+      "mean_text": "13%",
+      "lo_text": "10%",
+      "median_text": "13%",
+      "hi_text": "16%",
+      "place": "middle"
+     },
+     {
+      "key": "movement.percent_high_air",
+      "label": "Percent high in the air",
+      "unit": "%",
+      "mean": 4.6833,
+      "lo": 3.0063,
+      "median": 4.1449,
+      "hi": 5.3742,
+      "mean_text": "5%",
+      "lo_text": "3%",
+      "median_text": "4%",
+      "hi_text": "5%",
+      "place": "middle"
+     },
+     {
+      "key": "positioning.percent_behind_ball",
+      "label": "Percent behind the ball",
+      "unit": "%",
+      "mean": 74.7795,
+      "lo": 70.6712,
+      "median": 73.7375,
+      "hi": 76.9072,
+      "mean_text": "75%",
+      "lo_text": "71%",
+      "median_text": "74%",
+      "hi_text": "77%",
+      "place": "middle"
+     },
+     {
+      "key": "positioning.percent_most_back",
+      "label": "Percent furthest back in the team",
+      "unit": "%",
+      "mean": 52.5191,
+      "lo": 46.8914,
+      "median": 50.5629,
+      "hi": 54.4448,
+      "mean_text": "53%",
+      "lo_text": "47%",
+      "median_text": "51%",
+      "hi_text": "54%",
+      "place": "middle"
+     },
+     {
+      "key": "positioning.percent_offensive_third",
+      "label": "Percent in the offensive third",
+      "unit": "%",
+      "mean": 23.1036,
+      "lo": 18.0296,
+      "median": 21.3992,
+      "hi": 24.7651,
+      "mean_text": "23%",
+      "lo_text": "18%",
+      "median_text": "21%",
+      "hi_text": "25%",
+      "place": "middle"
+     },
+     {
+      "key": "positioning.avg_distance_to_mates",
+      "label": "Average distance to team-mates",
+      "unit": "m",
+      "mean": 33.4232,
+      "lo": 29.3775,
+      "median": 31.86,
+      "hi": 33.46,
+      "mean_text": "33.4 m",
+      "lo_text": "29.4 m",
+      "median_text": "31.9 m",
+      "hi_text": "33.5 m",
+      "place": "middle"
+     },
+     {
+      "key": "boost.amount_collected",
+      "label": "Boost collected",
+      "unit": "",
+      "mean": 2502.0485,
+      "lo": 2091.75,
+      "median": 2341.0,
+      "hi": 2597.25,
+      "mean_text": "2,502",
+      "lo_text": "2,092",
+      "median_text": "2,341",
+      "hi_text": "2,597",
+      "place": "middle"
+     },
+     {
+      "key": "boost.amount_collected_big",
+      "label": "Boost collected from big pads",
+      "unit": "",
+      "mean": 1914.9385,
+      "lo": 1455.0,
+      "median": 1719.0,
+      "hi": 1967.25,
+      "mean_text": "1,915",
+      "lo_text": "1,455",
+      "median_text": "1,719",
+      "hi_text": "1,967",
+      "place": "middle"
+     },
+     {
+      "key": "boost.amount_stolen_big",
+      "label": "Boost stolen from big pads",
+      "unit": "",
+      "mean": 346.4189,
+      "lo": 182.5,
+      "median": 292.5,
+      "hi": 396.0,
+      "mean_text": "346",
+      "lo_text": "182",
+      "median_text": "292",
+      "hi_text": "396",
+      "place": "middle"
+     },
+     {
+      "key": "boost.time_zero_boost",
+      "label": "Time at zero boost",
+      "unit": "s",
+      "mean": 45.8144,
+      "lo": 30.61,
+      "median": 40.83,
+      "hi": 53.21,
+      "mean_text": "46 s",
+      "lo_text": "31 s",
+      "median_text": "41 s",
+      "hi_text": "53 s",
+      "place": "middle"
+     },
+     {
+      "key": "boost.time_boost_0_25",
+      "label": "Time with 0 to 25 boost",
+      "unit": "s",
+      "mean": 123.1406,
+      "lo": 94.2325,
+      "median": 111.86,
+      "hi": 133.08,
+      "mean_text": "123 s",
+      "lo_text": "94 s",
+      "median_text": "112 s",
+      "hi_text": "133 s",
+      "place": "middle"
+     },
+     {
+      "key": "boost.time_boost_50_75",
+      "label": "Time with 50 to 75 boost",
+      "unit": "s",
+      "mean": 62.9635,
+      "lo": 52.41,
+      "median": 62.44,
+      "hi": 71.9575,
+      "mean_text": "63 s",
+      "lo_text": "52 s",
+      "median_text": "62 s",
+      "hi_text": "72 s",
+      "place": "middle"
+     },
+     {
+      "key": "movement.avg_speed_percentage",
+      "label": "Average speed, % of supersonic",
+      "unit": "%",
+      "mean": 67.2699,
+      "lo": 62.7826,
+      "median": 65.4348,
+      "hi": 67.6522,
+      "mean_text": "67%",
+      "lo_text": "63%",
+      "median_text": "65%",
+      "hi_text": "68%",
+      "place": "middle"
+     },
+     {
+      "key": "movement.total_distance",
+      "label": "Distance driven",
+      "unit": "km",
+      "mean": 5.0308,
+      "lo": 4.7623,
+      "median": 4.9866,
+      "hi": 5.3037,
+      "mean_text": "5.0 km",
+      "lo_text": "4.8 km",
+      "median_text": "5.0 km",
+      "hi_text": "5.3 km",
+      "place": "middle"
+     },
+     {
+      "key": "movement.time_supersonic_speed",
+      "label": "Time at supersonic speed",
+      "unit": "s",
+      "mean": 53.6628,
+      "lo": 37.51,
+      "median": 46.075,
+      "hi": 57.625,
+      "mean_text": "54 s",
+      "lo_text": "38 s",
+      "median_text": "46 s",
+      "hi_text": "58 s",
+      "place": "middle"
+     },
+     {
+      "key": "movement.time_boost_speed",
+      "label": "Time at boost speed",
+      "unit": "s",
+      "mean": 146.7077,
+      "lo": 127.9275,
+      "median": 138.895,
+      "hi": 151.64,
+      "mean_text": "147 s",
+      "lo_text": "128 s",
+      "median_text": "139 s",
+      "hi_text": "152 s",
+      "place": "middle"
+     },
+     {
+      "key": "movement.percent_boost_speed",
+      "label": "Percent at boost speed",
+      "unit": "%",
+      "mean": 40.2514,
+      "lo": 35.8501,
+      "median": 38.4101,
+      "hi": 41.2796,
+      "mean_text": "40%",
+      "lo_text": "36%",
+      "median_text": "38%",
+      "hi_text": "41%",
+      "place": "middle"
+     },
+     {
+      "key": "movement.time_slow_speed",
+      "label": "Time at slow speed",
+      "unit": "s",
+      "mean": 186.5291,
+      "lo": 156.325,
+      "median": 176.22,
+      "hi": 194.145,
+      "mean_text": "187 s",
+      "lo_text": "156 s",
+      "median_text": "176 s",
+      "hi_text": "194 s",
+      "place": "middle"
+     },
+     {
+      "key": "movement.percent_slow_speed",
+      "label": "Percent at slow speed",
+      "unit": "%",
+      "mean": 49.4911,
+      "lo": 44.1546,
+      "median": 48.4075,
+      "hi": 52.5369,
+      "mean_text": "49%",
+      "lo_text": "44%",
+      "median_text": "48%",
+      "hi_text": "53%",
+      "place": "middle"
+     },
+     {
+      "key": "movement.time_ground",
+      "label": "Time on the ground",
+      "unit": "s",
+      "mean": 212.8372,
+      "lo": 190.8525,
+      "median": 209.23,
+      "hi": 229.285,
+      "mean_text": "213 s",
+      "lo_text": "191 s",
+      "median_text": "209 s",
+      "hi_text": "229 s",
+      "place": "middle"
+     },
+     {
+      "key": "movement.percent_ground",
+      "label": "Percent on the ground",
+      "unit": "%",
+      "mean": 60.2422,
+      "lo": 54.294,
+      "median": 58.1501,
+      "hi": 61.5698,
+      "mean_text": "60%",
+      "lo_text": "54%",
+      "median_text": "58%",
+      "hi_text": "62%",
+      "place": "middle"
+     },
+     {
+      "key": "movement.time_low_air",
+      "label": "Time low in the air",
+      "unit": "s",
+      "mean": 135.9736,
+      "lo": 123.4875,
+      "median": 136.315,
+      "hi": 150.3825,
+      "mean_text": "136 s",
+      "lo_text": "123 s",
+      "median_text": "136 s",
+      "hi_text": "150 s",
+      "place": "middle"
+     },
+     {
+      "key": "movement.percent_low_air",
+      "label": "Percent low in the air",
+      "unit": "%",
+      "mean": 39.685,
+      "lo": 34.6883,
+      "median": 37.6503,
+      "hi": 40.6186,
+      "mean_text": "40%",
+      "lo_text": "35%",
+      "median_text": "38%",
+      "hi_text": "41%",
+      "place": "middle"
+     },
+     {
+      "key": "movement.time_high_air",
+      "label": "Time high in the air",
+      "unit": "s",
+      "mean": 17.9472,
+      "lo": 11.085,
+      "median": 14.935,
+      "hi": 19.6025,
+      "mean_text": "18 s",
+      "lo_text": "11 s",
+      "median_text": "15 s",
+      "hi_text": "20 s",
+      "place": "middle"
+     },
+     {
+      "key": "positioning.avg_distance_to_ball",
+      "label": "Average distance to the ball",
+      "unit": "m",
+      "mean": 24.4537,
+      "lo": 22.515,
+      "median": 24.185,
+      "hi": 26.055,
+      "mean_text": "24.5 m",
+      "lo_text": "22.5 m",
+      "median_text": "24.2 m",
+      "hi_text": "26.1 m",
+      "place": "middle"
+     },
+     {
+      "key": "positioning.avg_distance_to_ball_possession",
+      "label": "Average distance to the ball when your team has the ball",
+      "unit": "m",
+      "mean": 24.5882,
+      "lo": 20.59,
+      "median": 22.52,
+      "hi": 24.7825,
+      "mean_text": "24.6 m",
+      "lo_text": "20.6 m",
+      "median_text": "22.5 m",
+      "hi_text": "24.8 m",
+      "place": "middle"
+     },
+     {
+      "key": "positioning.avg_distance_to_ball_no_possession",
+      "label": "Average distance to the ball when the other team has the ball",
+      "unit": "m",
+      "mean": 26.9198,
+      "lo": 23.8375,
+      "median": 25.845,
+      "hi": 27.6625,
+      "mean_text": "26.9 m",
+      "lo_text": "23.8 m",
+      "median_text": "25.8 m",
+      "hi_text": "27.7 m",
+      "place": "middle"
+     },
+     {
+      "key": "positioning.time_defensive_third",
+      "label": "Time in the defensive third",
+      "unit": "s",
+      "mean": 180.889,
+      "lo": 153.62,
+      "median": 170.63,
+      "hi": 189.125,
+      "mean_text": "181 s",
+      "lo_text": "154 s",
+      "median_text": "171 s",
+      "hi_text": "189 s",
+      "place": "middle"
+     },
+     {
+      "key": "positioning.percent_defensive_third",
+      "label": "Percent in the defensive third",
+      "unit": "%",
+      "mean": 50.1398,
+      "lo": 43.114,
+      "median": 47.2945,
+      "hi": 51.2262,
+      "mean_text": "50%",
+      "lo_text": "43%",
+      "median_text": "47%",
+      "hi_text": "51%",
+      "place": "middle"
+     },
+     {
+      "key": "positioning.time_neutral_third",
+      "label": "Time in the middle third",
+      "unit": "s",
+      "mean": 119.934,
+      "lo": 103.065,
+      "median": 112.9,
+      "hi": 123.2875,
+      "mean_text": "120 s",
+      "lo_text": "103 s",
+      "median_text": "113 s",
+      "hi_text": "123 s",
+      "place": "middle"
+     },
+     {
+      "key": "positioning.percent_neutral_third",
+      "label": "Percent in the middle third",
+      "unit": "%",
+      "mean": 32.2533,
+      "lo": 28.707,
+      "median": 31.1082,
+      "hi": 33.5594,
+      "mean_text": "32%",
+      "lo_text": "29%",
+      "median_text": "31%",
+      "hi_text": "34%",
+      "place": "middle"
+     },
+     {
+      "key": "positioning.time_offensive_third",
+      "label": "Time in the offensive third",
+      "unit": "s",
+      "mean": 82.5093,
+      "lo": 66.0825,
+      "median": 76.64,
+      "hi": 90.5475,
+      "mean_text": "83 s",
+      "lo_text": "66 s",
+      "median_text": "77 s",
+      "hi_text": "91 s",
+      "place": "middle"
+     },
+     {
+      "key": "positioning.time_defensive_half",
+      "label": "Time in the defensive half",
+      "unit": "s",
+      "mean": 234.8229,
+      "lo": 209.1425,
+      "median": 229.585,
+      "hi": 251.34,
+      "mean_text": "235 s",
+      "lo_text": "209 s",
+      "median_text": "230 s",
+      "hi_text": "251 s",
+      "place": "middle"
+     },
+     {
+      "key": "positioning.percent_defensive_half",
+      "label": "Percent in the defensive half",
+      "unit": "%",
+      "mean": 64.7918,
+      "lo": 59.5937,
+      "median": 63.7309,
+      "hi": 67.7186,
+      "mean_text": "65%",
+      "lo_text": "60%",
+      "median_text": "64%",
+      "hi_text": "68%",
+      "place": "middle"
+     },
+     {
+      "key": "positioning.time_offensive_half",
+      "label": "Time in the offensive half",
+      "unit": "s",
+      "mean": 135.4185,
+      "lo": 116.5075,
+      "median": 131.02,
+      "hi": 146.2325,
+      "mean_text": "135 s",
+      "lo_text": "117 s",
+      "median_text": "131 s",
+      "hi_text": "146 s",
+      "place": "middle"
+     },
+     {
+      "key": "positioning.percent_offensive_half",
+      "label": "Percent in the offensive half",
+      "unit": "%",
+      "mean": 37.307,
+      "lo": 32.2814,
+      "median": 36.2691,
+      "hi": 40.4063,
+      "mean_text": "37%",
+      "lo_text": "32%",
+      "median_text": "36%",
+      "hi_text": "40%",
+      "place": "middle"
+     },
+     {
+      "key": "positioning.time_behind_ball",
+      "label": "Time behind the ball",
+      "unit": "s",
+      "mean": 274.6353,
+      "lo": 248.62,
+      "median": 265.055,
+      "hi": 286.1925,
+      "mean_text": "275 s",
+      "lo_text": "249 s",
+      "median_text": "265 s",
+      "hi_text": "286 s",
+      "place": "middle"
+     },
+     {
+      "key": "positioning.time_infront_ball",
+      "label": "Time in front of the ball",
+      "unit": "s",
+      "mean": 105.7026,
+      "lo": 83.225,
+      "median": 95.84,
+      "hi": 108.0425,
+      "mean_text": "106 s",
+      "lo_text": "83 s",
+      "median_text": "96 s",
+      "hi_text": "108 s",
+      "place": "middle"
+     },
+     {
+      "key": "positioning.percent_infront_ball",
+      "label": "Percent in front of the ball",
+      "unit": "%",
+      "mean": 26.2969,
+      "lo": 23.0928,
+      "median": 26.2625,
+      "hi": 29.3288,
+      "mean_text": "26%",
+      "lo_text": "23%",
+      "median_text": "26%",
+      "hi_text": "29%",
+      "place": "middle"
+     },
+     {
+      "key": "positioning.time_most_back",
+      "label": "Time furthest back in the team",
+      "unit": "s",
+      "mean": 187.1141,
+      "lo": 160.5,
+      "median": 174.3,
+      "hi": 191.3,
+      "mean_text": "187 s",
+      "lo_text": "160 s",
+      "median_text": "174 s",
+      "hi_text": "191 s",
+      "place": "middle"
+     },
+     {
+      "key": "positioning.time_most_forward",
+      "label": "Time furthest forward in the team",
+      "unit": "s",
+      "mean": 175.6714,
+      "lo": 157.275,
+      "median": 172.45,
+      "hi": 188.225,
+      "mean_text": "176 s",
+      "lo_text": "157 s",
+      "median_text": "172 s",
+      "hi_text": "188 s",
+      "place": "middle"
+     },
+     {
+      "key": "positioning.percent_most_forward",
+      "label": "Percent furthest forward in the team",
+      "unit": "%",
+      "mean": 50.7913,
+      "lo": 46.1286,
+      "median": 49.9405,
+      "hi": 53.6298,
+      "mean_text": "51%",
+      "lo_text": "46%",
+      "median_text": "50%",
+      "hi_text": "54%",
+      "place": "middle"
+     },
+     {
+      "key": "positioning.time_closest_to_ball",
+      "label": "Time closest to the ball",
+      "unit": "s",
+      "mean": 177.3791,
+      "lo": 156.4,
+      "median": 171.75,
+      "hi": 189.45,
+      "mean_text": "177 s",
+      "lo_text": "156 s",
+      "median_text": "172 s",
+      "hi_text": "189 s",
+      "place": "middle"
+     },
+     {
+      "key": "positioning.percent_closest_to_ball",
+      "label": "Percent closest to the ball",
+      "unit": "%",
+      "mean": 51.578,
+      "lo": 45.9868,
+      "median": 49.8608,
+      "hi": 53.7304,
+      "mean_text": "52%",
+      "lo_text": "46%",
+      "median_text": "50%",
+      "hi_text": "54%",
+      "place": "middle"
+     },
+     {
+      "key": "positioning.time_farthest_from_ball",
+      "label": "Time farthest from the ball",
+      "unit": "s",
+      "mean": 178.8082,
+      "lo": 159.1,
+      "median": 174.8,
+      "hi": 191.55,
+      "mean_text": "179 s",
+      "lo_text": "159 s",
+      "median_text": "175 s",
+      "hi_text": "192 s",
+      "place": "middle"
+     },
+     {
+      "key": "positioning.percent_farthest_from_ball",
+      "label": "Percent farthest from the ball",
+      "unit": "%",
+      "mean": 53.0112,
+      "lo": 46.8734,
+      "median": 50.8371,
+      "hi": 54.524,
+      "mean_text": "53%",
+      "lo_text": "47%",
+      "median_text": "51%",
+      "hi_text": "55%",
+      "place": "middle"
+     }
+    ],
+    "words": {
+     "band_title": "You and {band}",
+     "band_rank": "your rank band",
+     "band_legend": "Shaded: the middle half of {band} {mode} players (25th to 75th percentile). Tick: their median. Dot: your average over {n} games.",
+     "band_above": "above",
+     "band_middle": "in the middle half",
+     "band_below": "below",
+     "band_of": "of {n} stats",
+     "band_place_above": "Above the middle half",
+     "band_place_middle": "In the middle half",
+     "band_place_below": "Below the middle half",
+     "band_range": "{band} {lo} to {hi}",
+     "band_more": "Show all {n} stats",
+     "band_less": "Show fewer stats",
+     "band_none": "No {mode} stats in this range yet. Stats come when a replay is read.",
+     "band_no_band": "No {mode} numbers for your rank yet."
+    },
+    "state": "ready"
+   },
+   "moving": {
+    "state": "ready",
+    "mode": "2v2",
+    "own": "grand-champion",
+    "own_label": "Grand Champ",
+    "base_band": "ssl",
+    "base_label": "SSL",
+    "top": false,
+    "games": 119,
+    "last": 10,
+    "least": 20,
+    "away": [
+     {
+      "key": "boost.percent_zero_boost",
+      "label": "Percent at zero boost",
+      "short": "Zero boost",
+      "info": {
+       "label": "Percent at zero boost",
+       "short": "Zero boost",
+       "unit": "%",
+       "scale": 1.0,
+       "precision": 0,
+       "group": "boost"
+      },
+      "now": 21.8651,
+      "before": 18.9787,
+      "change": 2.8864,
+      "base": 12.6765,
+      "better": null,
+      "n": 119,
+      "move": -0.5085
+     },
+     {
+      "key": "positioning.percent_behind_ball",
+      "label": "Percent behind the ball",
+      "short": "Behind the ball",
+      "info": {
+       "label": "Percent behind the ball",
+       "short": "Behind the ball",
+       "unit": "%",
+       "scale": 1.0,
+       "precision": 0,
+       "group": "positioning"
+      },
+      "now": 71.2702,
+      "before": 73.3825,
+      "change": -2.1123,
+      "base": 74.9702,
+      "better": "higher",
+      "n": 119,
+      "move": -0.3344
+     },
+     {
+      "key": "positioning.avg_distance_to_ball_possession",
+      "label": "Average distance to the ball when your team has the ball",
+      "short": "Distance, your ball",
+      "info": {
+       "label": "Average distance to the ball when your team has the ball",
+       "short": "Distance, your ball",
+       "unit": "m",
+       "scale": 0.01,
+       "precision": 1,
+       "group": "positioning"
+      },
+      "now": 2240.3331,
+      "before": 2126.5567,
+      "change": 113.7764,
+      "base": 2103.5,
+      "better": null,
+      "n": 119,
+      "move": -0.3109
+     },
+     {
+      "key": "core.score",
+      "label": "Score",
+      "short": "Score",
+      "info": {
+       "label": "Score",
+       "short": "Score",
+       "unit": "",
+       "scale": 1.0,
+       "precision": 0,
+       "group": "core"
+      },
+      "now": 476.8,
+      "before": 625.3,
+      "change": -148.5,
+      "base": 585.0,
+      "better": "higher",
+      "n": 119,
+      "move": -0.257
+     },
+     {
+      "key": "positioning.percent_infront_ball",
+      "label": "Percent in front of the ball",
+      "short": "In front of ball",
+      "info": {
+       "label": "Percent in front of the ball",
+       "short": "In front of ball",
+       "unit": "%",
+       "scale": 1.0,
+       "precision": 0,
+       "group": "positioning"
+      },
+      "now": 27.2722,
+      "before": 24.3344,
+      "change": 2.9378,
+      "base": 25.0298,
+      "better": "lower",
+      "n": 119,
+      "move": -0.2449
+     },
+     {
+      "key": "boost.amount_overfill_stolen",
+      "label": "Stolen boost lost to overfill",
+      "short": "Stolen overfill",
+      "info": {
+       "label": "Stolen boost lost to overfill",
+       "short": "Stolen overfill",
+       "unit": "",
+       "scale": 1.0,
+       "precision": 0,
+       "group": "boost"
+      },
+      "now": 30.1087,
+      "before": 47.9465,
+      "change": -17.8378,
+      "base": 49.0,
+      "better": null,
+      "n": 119,
+      "move": -0.223
+     },
+     {
+      "key": "movement.total_distance",
+      "label": "Distance driven",
+      "short": "Distance driven",
+      "info": {
+       "label": "Distance driven",
+       "short": "Distance driven",
+       "unit": "km",
+       "scale": 1e-05,
+       "precision": 1,
+       "group": "movement"
+      },
+      "now": 490374.5035,
+      "before": 503918.0772,
+      "change": -13543.5736,
+      "base": 520782.5,
+      "better": "higher",
+      "n": 119,
+      "move": -0.2087
+     }
+    ],
+    "toward": [
+     {
+      "key": "movement.percent_ground",
+      "label": "Percent on the ground",
+      "short": "On the ground",
+      "info": {
+       "label": "Percent on the ground",
+       "short": "On the ground",
+       "unit": "%",
+       "scale": 1.0,
+       "precision": 0,
+       "group": "movement"
+      },
+      "now": 60.3117,
+      "before": 62.7741,
+      "change": -2.4624,
+      "base": 52.3545,
+      "better": "lower",
+      "n": 119,
+      "move": 0.4332
+     },
+     {
+      "key": "movement.percent_low_air",
+      "label": "Percent low in the air",
+      "short": "Low in the air",
+      "info": {
+       "label": "Percent low in the air",
+       "short": "Low in the air",
+       "unit": "%",
+       "scale": 1.0,
+       "precision": 0,
+       "group": "movement"
+      },
+      "now": 35.6188,
+      "before": 33.5007,
+      "change": 2.1181,
+      "base": 40.9742,
+      "better": "higher",
+      "n": 119,
+      "move": 0.3983
+     },
+     {
+      "key": "core.shooting_percentage",
+      "label": "Shooting percentage",
+      "short": "Shooting",
+      "info": {
+       "label": "Shooting percentage",
+       "short": "Shooting",
+       "unit": "%",
+       "scale": 1.0,
+       "precision": 0,
+       "group": "core"
+      },
+      "now": 27.6429,
+      "before": 42.5357,
+      "change": -14.8929,
+      "base": 28.5714,
+      "better": null,
+      "n": 118,
+      "move": 0.3911
+     }
+    ]
+   }
+  },
+  "replays_sign_in": {
+   "ok": true,
+   "url": "https://www.epicgames.com/activate",
+   "user_code": "WALK-CODE"
+  },
+  "replays_sign_in_poll": {
+   "status": "pending"
+  },
+  "replays_browser_sign_in": {
+   "ok": true,
+   "opened": true,
+   "url": "https://www.epicgames.com/id/login"
+  },
+  "replays_sign_out": {
+   "ok": true,
+   "message": "Signed out."
+  },
+  "save_settings": {
+   "ok": true,
+   "message": "Saved."
+  },
+  "save_config_text": {
+   "ok": true,
+   "message": "Saved."
+  },
+  "choose_data_folder": {
+   "ok": true,
+   "changed": true,
+   "path": "D:\\BackpostData",
+   "message": "Data folder moved."
+  },
+  "set_startup": {
+   "enabled": true,
+   "message": ""
+  },
+  "sessions": {
+   "ok": true,
+   "sessions": [
+    {
+     "id": 9,
+     "state": "ready"
+    }
+   ]
+  },
+  "session": {
+   "ok": true,
+   "id": 9,
+   "state": "ready",
+   "date": "Thursday 15 Oct",
+   "day": "Thursday 15 Oct",
+   "started_at": null,
+   "ended_at": null,
+   "duration": "40 min",
+   "matches": 2,
+   "wins": 1,
+   "losses": 1,
+   "mmr": [],
+   "history_note": "",
+   "best": null,
+   "band_strip": [],
+   "cards": [
+    {
+     "game_id": 201,
+     "result": "Loss",
+     "score": "1-3",
+     "replay": true,
+     "playlist": "Ranked Standard",
+     "time": "10:33",
+     "duration_s": 300,
+     "metrics": [],
+     "mode": "3v3"
+    },
+    {
+     "game_id": 202,
+     "result": "Win",
+     "score": "5-2",
+     "replay": true,
+     "playlist": "Ranked Standard",
+     "time": "10:20",
+     "duration_s": 300,
+     "metrics": [],
+     "mode": "3v3"
+    }
+   ]
+  },
+  "_session_sign_in": {
+   "ok": true,
+   "id": 9,
+   "state": "fetching",
+   "date": "Thursday 15 Oct",
+   "day": "Thursday 15 Oct",
+   "started_at": null,
+   "ended_at": null,
+   "duration": "40 min",
+   "matches": 2,
+   "wins": 1,
+   "losses": 1,
+   "mmr": [],
+   "history_note": "",
+   "best": null,
+   "band_strip": [],
+   "cards": [],
+   "progress": {
+    "text": "Sign in to Epic to download this run's replays",
+    "done": null,
+    "total": null,
+    "sign_in": true
+   }
+  },
+  "_replays_signed_in": {
+   "signed_in": true,
+   "expired": false,
+   "name": "BackpostPlayer",
+   "source": "Built-in replay fetch (signed in to Epic)",
+   "fetching": false
+  },
+  "_save_restart": {
+   "ok": true,
+   "restart": true,
+   "message": "Saved. Restart watching to apply."
+  }
+ },
+ "_setup_video": {
+  "_comment": "tools/setup_video.mjs states not present in other smoke fixtures: Stats API problem+fix, account pick with demo names, and signed-in Replay download for Player One.",
+  "checks_stats_problem": {
+   "running": false,
+   "problems": 1,
+   "items": [
+    {
+     "name": "config",
+     "level": "ok",
+     "label": "Your settings",
+     "text": "Your settings are fine."
+    },
+    {
+     "name": "stats_api",
+     "level": "problem",
+     "fix": "stats_api",
+     "label": "Live match stats",
+     "text": "Off in Rocket League. Close Rocket League, then press Turn on."
+    },
+    {
+     "name": "replays",
+     "level": "empty",
+     "label": "Replay folder",
+     "text": "No replays yet. Save one in Rocket League, or turn on replay download in Settings."
+    },
+    {
+     "name": "replay_source",
+     "level": "off",
+     "label": "Replay source",
+     "text": "Replay download is off. Turn it on in Settings."
+    }
+   ]
+  },
+  "checks_stats_ok": {
+   "running": false,
+   "problems": 0,
+   "items": [
+    {
+     "name": "config",
+     "level": "ok",
+     "label": "Your settings",
+     "text": "Your settings are fine."
+    },
+    {
+     "name": "stats_api",
+     "level": "ok",
+     "label": "Live match stats",
+     "text": "On. Rocket League sends live stats 10 times a second."
+    },
+    {
+     "name": "replays",
+     "level": "empty",
+     "label": "Replay folder",
+     "text": "No replays yet. Save one in Rocket League, or turn on replay download in Settings."
+    },
+    {
+     "name": "replay_source",
+     "level": "off",
+     "label": "Replay source",
+     "text": "Replay download is off. Turn it on in Settings."
+    }
+   ]
+  },
+  "stats_api_enable": {
+   "ok": true,
+   "text": "Turned on. Live match stats will run next time Rocket League starts."
+  },
+  "roster_pick": {
+   "ok": true,
+   "needs_account": true,
+   "players": [
+    {
+     "id": "Epic:me",
+     "name": "Player One",
+     "platform": "Epic",
+     "source": "last match"
+    },
+    {
+     "id": "Epic:mate1",
+     "name": "Mate One",
+     "platform": "Epic",
+     "source": "last match"
+    },
+    {
+     "id": "Epic:demo02",
+     "name": "Player Two",
+     "platform": "Epic",
+     "source": "last match"
+    },
+    {
+     "id": "Epic:demo03",
+     "name": "Player Three",
+     "platform": "Epic",
+     "source": "last match"
+    }
+   ]
+  },
+  "pick_account": {
+   "ok": true,
+   "message": "Saved. Tracking Player One."
+  },
+  "roster_picked": {
+   "ok": true,
+   "needs_account": false,
+   "account": {
+    "name": "Player One",
+    "source": "From your last match"
+   },
+   "players": []
+  },
+  "replays_status_off": {
+   "signed_in": false,
+   "expired": false,
+   "replay_download": "off",
+   "source": "Replay download is off.",
+   "fetching": false,
+   "count": 0
+  },
+  "replays_status_signed_in": {
+   "signed_in": true,
+   "expired": false,
+   "replay_download": "on",
+   "name": "Player One",
+   "source": "Signed in. Your replays download after you close Rocket League.",
+   "source_level": "ok",
+   "fetching": false,
+   "count": 180
+  },
+  "replays_browser_sign_in": {
+   "ok": true,
+   "url": ""
+  },
+  "replays_sign_in_code": {
+   "status": "done"
+  }
+ }
+}

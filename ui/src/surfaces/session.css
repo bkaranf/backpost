@@ -1,0 +1,450 @@
+/* The Session page. Every selector starts at the surface host ([data-ui-surface="session"]), so nothing here
+   reaches the old page. Spacing, radii and colours are the Neutral theme's tokens. Every size is a type token
+   of ui/src/tokens.css with its line height (hero, card title, highlight, body, row, caption); the control states
+   (hover, pressed, focus, the hand cursor) are ui/src/states.css (.backpost-plain, .backpost-row); the judgement colours
+   (--pr, --dg) mark win, loss and the MMR change only. Unlayered, so it wins over the theme.
+   No text is cut here: a long line wraps inside its own column. */
+
+/* Astryx components set their own display, which would beat the hidden attribute. */
+[data-ui-surface="session"] [hidden]{display:none !important}
+
+/* ---- the page and what its cards share */
+[data-ui-surface="session"] .sx-page{
+display:flex;
+flex-direction:column;
+gap:var(--spacing-5);
+min-width:0;
+font-family:var(--font-family-body);
+font-size:var(--fs-row);
+line-height:var(--lh-row);
+color:var(--color-text-primary);
+}
+/* :where() keeps this reset weightless, so a class rule below can pad a list item */
+[data-ui-surface="session"] .sx-page :where(p,h1,h2,ul,ol,li){margin:0;padding:0;list-style:none}
+[data-ui-surface="session"] .sx{
+display:flex;
+flex-direction:column;
+min-width:0;
+font-size:var(--fs-row);
+line-height:var(--lh-row);
+color:var(--color-text-primary);
+}
+[data-ui-surface="session"] .ui-ico{display:block;flex:none}
+[data-ui-surface="session"] .sx-h{
+font-size:var(--fs-title);
+line-height:var(--lh-title);
+font-weight:var(--font-weight-semibold);
+letter-spacing:-0.01em;
+color:var(--color-text-primary);
+}
+/* a caption of parts: separate spans with a gap, never a middle dot */
+[data-ui-surface="session"] .sx-cap{
+display:flex;
+flex-wrap:wrap;
+gap:0 var(--spacing-3);
+font-size:var(--fs-caption);
+line-height:var(--lh-caption);
+font-weight:var(--font-weight-medium);
+color:var(--color-text-secondary);
+font-variant-numeric:tabular-nums;
+}
+[data-ui-surface="session"] .sx-hint{
+font-size:var(--fs-row);
+line-height:var(--lh-row);
+color:var(--color-text-secondary);
+max-width:70ch;
+text-wrap:pretty;
+}
+[data-ui-surface="session"] .sx-quiet{color:var(--color-text-secondary)}
+[data-ui-surface="session"] .sx-w{color:var(--pr)}
+[data-ui-surface="session"] .sx-l{color:var(--dg)}
+[data-ui-surface="session"] .sx-num{font-weight:var(--font-weight-semibold);font-variant-numeric:tabular-nums}
+[data-ui-surface="session"] .sx-up{color:var(--pr)}
+[data-ui-surface="session"] .sx-down{color:var(--dg)}
+[data-ui-surface="session"] .sx-flat{color:var(--color-text-secondary)}
+[data-ui-surface="session"] .sx-top{
+display:flex;
+flex-wrap:wrap;
+align-items:center;
+gap:var(--spacing-1) var(--spacing-3);
+}
+[data-ui-surface="session"] .sx-top-cap{margin-left:auto}
+
+/* ---- the lines above the cards: a load that failed, the replays lost to the 20-match history */
+[data-ui-surface="session"] .sx-error{
+display:flex;
+align-items:flex-start;
+gap:var(--spacing-2);
+padding:var(--spacing-3) var(--spacing-4);
+border:1px solid var(--color-border);
+border-radius:var(--radius-element);
+background:var(--color-background-card);
+font-weight:var(--font-weight-medium);
+overflow-wrap:anywhere;
+}
+/* a fault icon is primary text: --pr and --dg mark win, loss and the MMR change only */
+[data-ui-surface="session"] .sx-error > .ui-ico{margin-top:2px;color:var(--color-text-primary)}
+[data-ui-surface="session"] .sx-note{
+font-size:var(--fs-caption);
+line-height:var(--lh-caption);
+color:var(--color-text-secondary);
+max-width:70ch;
+}
+
+/* ---- The first load, after 200 ms (ui/src/loading.ts): grey boxes the size of the hero (one
+   compact row with its rank chips, 70 px), of Stats per game and of the matches of a run of six games at
+   1280 px (.backpost-skeleton: the fill, the radius, the words transparent for a screen reader) */
+[data-ui-surface="session"] .sx-loading{display:flex;flex-direction:column;gap:var(--spacing-5)}
+[data-ui-surface="session"] .sx-skel-hero{height:70px;padding:var(--spacing-3) var(--spacing-5);font-size:var(--fs-row);line-height:var(--lh-row)}
+[data-ui-surface="session"] .sx-skel-card{height:368px}
+[data-ui-surface="session"] .sx-skel-list{height:372px}
+
+/* ---- the header: one compact row. Columns: the record | the session line | games and replays | the steps.
+   Line 1: session line, games and replays, steps. Line 2: the rank chips, across everything right of the record. */
+[data-ui-surface="session"] .sx-hero{
+display:grid;
+grid-template-columns:auto auto minmax(0,1fr) auto;
+grid-template-rows:auto auto;
+column-gap:var(--spacing-5);
+row-gap:0;
+align-items:center;
+padding:calc(var(--spacing-3) - 1px) calc(var(--spacing-5) - 1px);
+}
+/* no rank chip: one line, every part centred on it */
+[data-ui-surface="session"] .sx-hero:not(:has(.sx-chips)){grid-template-rows:auto}
+[data-ui-surface="session"] .sx-hero > .sx-title{grid-column:1;grid-row:1 / -1;white-space:nowrap}
+[data-ui-surface="session"] .sx-hero > #s-when{grid-column:2;grid-row:1}
+/* #s-res keeps its box and its text (the count line, then the chips); a subgrid lays its two parts on the header's
+   own lines (display:contents would drop its box and the spaces of its text) */
+[data-ui-surface="session"] .sx-hero > .sx-res{
+grid-column:2 / -1;
+grid-row:1 / -1;
+display:grid;
+grid-template-columns:subgrid;
+grid-template-rows:subgrid;
+gap:0 var(--spacing-5);
+align-items:center;
+min-width:0;
+}
+[data-ui-surface="session"] .sx-res > .sx-cap{grid-column:2;grid-row:1}
+[data-ui-surface="session"] .sx-res > .sx-chips{grid-column:1 / -1;grid-row:2;margin-top:var(--spacing-1)}
+/* the chips at the size of Home's (2 px / 8 px inset): 24 px tall */
+[data-ui-surface="session"] .sx-hero .sx-chip{padding:2px var(--spacing-2)}
+/* the steps on the first line, at the right. The 28 px buttons hang 5 px over the 18 px line on each side, so the line
+   keeps its height; the last label ends on the card's inner edge */
+[data-ui-surface="session"] .sx-hero > .sx-steps{
+grid-column:4;
+grid-row:1;
+display:flex;
+flex-wrap:nowrap;
+gap:0 var(--spacing-1);
+margin:-5px calc(-1 * var(--spacing-2)) -5px 0;
+}
+/* no next (or no previous) session: the word stays in its place, dimmed and not a control, so the other button does
+   not move when a session comes on that side */
+[data-ui-surface="session"] .sx-step-none{
+display:inline-flex;
+align-items:center;
+height:28px;
+padding:0 var(--spacing-2);
+font-size:var(--fs-caption);
+line-height:var(--lh-caption);
+font-weight:var(--font-weight-medium);
+color:var(--color-text-primary);
+white-space:nowrap;
+opacity:var(--backpost-disabled-opacity);
+}
+[data-ui-surface="session"] .sx-step-none::before{content:attr(data-label)}
+/* the record "4W 2L" is a highlight line (on a tab page 32 and 40 px become highlight 24); with no game
+   yet the word "Session" is a card title */
+[data-ui-surface="session"] .sx-title{
+font-size:var(--fs-highlight);
+line-height:var(--lh-highlight);
+font-weight:var(--font-weight-semibold);
+letter-spacing:-0.01em;
+font-variant-numeric:tabular-nums;
+color:var(--color-text-primary);
+overflow-wrap:anywhere;
+text-wrap:balance;
+}
+[data-ui-surface="session"] .sx-title.sx-title-word{
+font-size:var(--fs-title);
+line-height:var(--lh-title);
+font-weight:var(--font-weight-semibold);
+letter-spacing:-0.01em;
+}
+[data-ui-surface="session"] .sx-chips{display:flex;flex-wrap:wrap;gap:var(--spacing-2)}
+[data-ui-surface="session"] .sx-chip{
+display:flex;
+flex-wrap:wrap;
+gap:0 var(--spacing-2);
+max-width:100%;
+padding:var(--spacing-1) var(--spacing-3);
+border:1px solid var(--color-border);
+border-radius:var(--radius-full);
+background:var(--color-background-surface);
+font-size:var(--fs-caption);
+line-height:var(--lh-caption);
+font-weight:var(--font-weight-medium);
+overflow-wrap:anywhere;
+}
+[data-ui-surface="session"] .sx-chip .sx-quiet{font-weight:var(--font-weight-normal)}
+
+/* ---- the state of the run. Playing now is a still note: nothing in it moves. */
+[data-ui-surface="session"] .sx-progress{gap:var(--spacing-2)}
+[data-ui-surface="session"] .sx-progress-text{
+display:flex;
+align-items:flex-start;
+gap:var(--spacing-2);
+font-size:var(--fs-body);
+line-height:var(--lh-body);
+font-weight:var(--font-weight-semibold);
+overflow-wrap:anywhere;
+}
+[data-ui-surface="session"] .sx-progress-text > .ui-ico{margin-top:4px}
+[data-ui-surface="session"] .sx-progress.failed .sx-progress-text > .ui-ico{color:var(--color-text-primary)}
+[data-ui-surface="session"] .sx-bar{
+position:relative;
+height:4px;
+margin-top:var(--spacing-2);
+border-radius:var(--radius-full);
+background:var(--color-border-emphasized);
+overflow:clip;
+}
+/* the fill scales to done / total in --dur-page (0 ms under reduced motion, tokens.css); with no total a 30% piece
+   slides (still under reduced motion) */
+[data-ui-surface="session"] .sx-bar > b{
+position:absolute;
+inset:0;
+border-radius:var(--radius-full);
+background:var(--color-text-primary);
+transform-origin:left center;
+transition:transform var(--dur-page) var(--ease-out);
+}
+[data-ui-surface="session"] .sx-progress.indeterminate .sx-bar > b{
+width:30%;
+transition:none;
+animation:sx-slide 1.4s linear infinite;
+}
+@keyframes sx-slide{from{transform:translateX(-100%)}to{transform:translateX(334%)}}
+@media (prefers-reduced-motion:reduce){
+[data-ui-surface="session"] .sx-progress.indeterminate .sx-bar > b{animation:none}
+}
+
+/* ---- the board: your usual, stats per game, then this session's matches */
+[data-ui-surface="session"] .sx-board{display:flex;flex-direction:column;gap:var(--spacing-5);min-width:0}
+
+[data-ui-surface="session"] .sx-empty{gap:var(--spacing-2)}
+
+/* Previous session / Next session, plain text buttons (button.backpost-plain) at the header's right (no chevron) */
+[data-ui-surface="session"] button.sx-step{
+display:inline-flex;
+align-items:center;
+height:28px;
+padding:0 var(--spacing-2);
+font-size:var(--fs-caption);
+line-height:var(--lh-caption);
+font-weight:var(--font-weight-medium);
+color:var(--color-text-primary);
+white-space:nowrap;
+border-radius:var(--radius-element);
+}
+
+/* The usual card's line that names the games of the other playlist it leaves out */
+[data-ui-surface="session"] .sv-legend.sv-left{color:var(--color-text-primary);font-weight:var(--font-weight-semibold)}
+
+/* ---- this session's matches: one grid for the list, each row a subgrid, so the columns line up down the list */
+[data-ui-surface="session"] .sx-games{gap:var(--spacing-3)}
+[data-ui-surface="session"] .sx-game-list{
+display:grid;
+grid-template-columns:max-content max-content max-content max-content minmax(0,1fr);
+column-gap:var(--spacing-5);
+/* the row's own padding sits outside the text column, so the text lines up with the heading */
+margin:0 calc(-1 * var(--spacing-2));
+}
+[data-ui-surface="session"] .sx-game{display:grid;grid-template-columns:subgrid;grid-column:1 / -1}
+[data-ui-surface="session"] .sx-game + .sx-game{border-top:1px solid var(--color-border)}
+/* a row is a button.backpost-plain.backpost-row (its hover, pressed fill, focus ring and hand cursor are ui/src/states.css; a row
+   never scales), or a div when it opens nothing */
+[data-ui-surface="session"] .sx-game-row{
+display:grid;
+grid-template-columns:subgrid;
+grid-column:1 / -1;
+align-items:center;
+gap:0;
+column-gap:var(--spacing-5);
+width:100%;
+height:auto;
+min-height:48px;
+padding:var(--spacing-2);
+text-align:left;
+white-space:normal;
+border-radius:var(--radius-element);
+}
+[data-ui-surface="session"] .sx-game-no{
+min-width:1.5em;
+color:var(--color-text-secondary);
+font-weight:var(--font-weight-semibold);
+font-variant-numeric:tabular-nums;
+}
+[data-ui-surface="session"] .sx-game-time{color:var(--color-text-secondary);font-variant-numeric:tabular-nums;white-space:nowrap}
+[data-ui-surface="session"] .sx-game-res{
+display:flex;
+flex-wrap:wrap;
+align-items:baseline;
+gap:0 var(--spacing-2);
+font-weight:var(--font-weight-semibold);
+font-variant-numeric:tabular-nums;
+}
+[data-ui-surface="session"] .sx-mark{width:1em;font-weight:var(--font-weight-bold)}
+[data-ui-surface="session"] .sx-game-early{font-weight:var(--font-weight-normal);color:var(--color-text-secondary)}
+[data-ui-surface="session"] .sx-game-mode{
+display:flex;
+flex-wrap:wrap;
+gap:0 var(--spacing-3);
+max-width:200px;
+color:var(--color-text-secondary);
+overflow-wrap:anywhere;
+}
+[data-ui-surface="session"] .sx-game-head{min-width:0;font-weight:var(--font-weight-semibold);overflow-wrap:anywhere}
+/* A replay row's first stat highlight, one row, the label cut first */
+[data-ui-surface="session"] .sx-game-head .hl-line{font-weight:var(--font-weight-medium)}
+/* The line's difference is the Diff part; its weight and its side colour come from stat-side.css */
+[data-ui-surface="session"] .sx-game-note{font-weight:var(--font-weight-normal);color:var(--color-text-secondary)}
+
+/* A lost match: its facts at the cut under its row, inset like the row's text, across the row's width */
+[data-ui-surface="session"] .sx-lost{grid-column:1 / -1;padding:0 var(--spacing-2) var(--spacing-3)}
+
+/* Stats per game (PerGameTable.tsx) */
+[data-ui-surface="session"] .sx-stats{gap:0}
+[data-ui-surface="session"] .sx-stats-sub{
+margin:4px 0 18px;
+font-size:var(--fs-row);
+line-height:var(--lh-row);
+color:var(--color-text-secondary);
+text-wrap:pretty;
+}
+[data-ui-surface="session"] .pgt-wrap{overflow-x:auto;min-width:0}
+[data-ui-surface="session"] .pgt{
+display:grid;
+grid-template-columns:var(--pgt-cols);
+width:max-content;
+min-width:100%;
+font-variant-numeric:tabular-nums;
+}
+[data-ui-surface="session"] .pgt-head,
+[data-ui-surface="session"] .pgt-body{
+display:grid;
+grid-column:1 / -1;
+grid-template-columns:subgrid;
+}
+[data-ui-surface="session"] .pgt-row{
+display:grid;
+grid-column:1 / -1;
+grid-template-columns:subgrid;
+align-items:stretch;
+}
+[data-ui-surface="session"] .pgt-hrow{
+border-bottom:1px solid var(--color-border-emphasized);
+font-size:var(--fs-caption);
+line-height:var(--lh-caption);
+font-weight:var(--font-weight-medium);
+color:var(--color-text-secondary);
+}
+[data-ui-surface="session"] .pgt-th{
+display:flex;
+align-items:center;
+justify-content:flex-end;
+gap:6px;
+padding:0 12px 8px;
+white-space:nowrap;
+}
+[data-ui-surface="session"] .pgt-th-stat{justify-content:flex-start}
+[data-ui-surface="session"] .pgt-th-mean{color:var(--color-text-primary);font-weight:var(--font-weight-semibold)}
+[data-ui-surface="session"] .pgt-badge{
+display:inline-flex;
+align-items:center;
+justify-content:center;
+flex:none;
+width:22px;
+height:22px;
+border-radius:6px;
+font-size:var(--fs-caption);
+line-height:var(--lh-caption);
+font-weight:var(--font-weight-bold);
+}
+[data-ui-surface="session"] .pgt-badge-w{
+color:var(--pr);
+background:color-mix(in srgb, var(--pr) 16%, transparent);
+}
+[data-ui-surface="session"] .pgt-badge-l{
+color:var(--dg);
+background:color-mix(in srgb, var(--dg) 16%, transparent);
+}
+[data-ui-surface="session"] .pgt-glabel,
+[data-ui-surface="session"] .pgt-gscore{color:var(--color-text-secondary)}
+[data-ui-surface="session"] .pgt-brow{
+min-height:48px;
+border-bottom:1px solid var(--color-border);
+font-size:var(--fs-row);
+line-height:var(--lh-row);
+color:var(--color-text-primary);
+}
+[data-ui-surface="session"] .pgt-name{
+display:flex;
+align-items:center;
+padding:0 12px;
+text-align:left;
+color:var(--color-text-primary);
+min-width:0;
+overflow-wrap:anywhere;
+}
+[data-ui-surface="session"] .pgt-shell{position:relative;min-width:0}
+[data-ui-surface="session"] .pgt-fade{
+position:absolute;
+top:0;
+bottom:0;
+left:var(--pgt-stat-w,180px);
+width:20px;
+z-index:2;
+pointer-events:none;
+background:linear-gradient(to right,var(--color-background-card),transparent);
+opacity:0;
+transition:opacity 150ms var(--ease-out);
+}
+[data-ui-surface="session"] .pgt-shell[data-scrolled="true"] .pgt-fade{opacity:1}
+@media (prefers-reduced-motion:reduce){
+[data-ui-surface="session"] .pgt-fade{transition-duration:0ms}
+}
+[data-ui-surface="session"] .pgt-sticky{
+position:sticky;
+left:0;
+z-index:1;
+background:var(--color-background-card);
+}
+[data-ui-surface="session"] .pgt-cell{
+display:flex;
+align-items:center;
+justify-content:flex-end;
+padding:0 12px;
+white-space:nowrap;
+text-align:right;
+color:var(--color-text-primary);
+}
+[data-ui-surface="session"] .pgt-game-cell[data-side="toward"]{
+background:color-mix(in srgb, var(--pr) 10%, transparent);
+}
+[data-ui-surface="session"] .pgt-game-cell[data-side="away"]{
+background:color-mix(in srgb, var(--dg) 10%, transparent);
+}
+[data-ui-surface="session"] .pgt-mean{font-weight:var(--font-weight-bold);color:var(--color-text-primary)}
+[data-ui-surface="session"] .pgt-usual{color:var(--color-text-secondary)}
+[data-ui-surface="session"] .pgt-key{
+margin-top:16px;
+font-size:var(--fs-caption);
+line-height:var(--lh-caption);
+color:var(--color-text-secondary);
+text-wrap:pretty;
+}
+[data-ui-surface="session"] .pgt-key-toward{color:var(--pr);font-weight:var(--font-weight-semibold)}
+[data-ui-surface="session"] .pgt-key-away{color:var(--dg);font-weight:var(--font-weight-semibold)}

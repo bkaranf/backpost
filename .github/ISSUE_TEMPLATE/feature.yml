@@ -1,0 +1,21 @@
+name: Idea
+description: A stat, a view or a change you would like.
+labels: ["idea"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Backpost shows stats, stat highlights and trends. It gives no advice or coaching text, works with the Epic
+        Games version of Rocket League on Windows, and covers ranked 1v1, 2v2 and 3v3.
+  - type: textarea
+    id: idea
+    attributes:
+      label: What you would like
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: What it helps you see
+    validations:
+      required: true

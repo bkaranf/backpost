@@ -1,0 +1,26 @@
+# winget default locale manifest (draft). Fill "<VERSION>" for each release (the repository address is set).
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.12.0.schema.json
+PackageIdentifier: Backpost.Backpost
+PackageVersion: "<VERSION>"
+PackageLocale: en-US
+Publisher: Backpost
+PublisherUrl: "https://github.com/bkaranf/backpost"
+PublisherSupportUrl: "https://github.com/bkaranf/backpost/issues"
+PrivacyUrl: "https://github.com/bkaranf/backpost/blob/main/PRIVACY.md"
+PackageName: Backpost
+PackageUrl: "https://github.com/bkaranf/backpost"
+License: GPL-3.0
+LicenseUrl: "https://github.com/bkaranf/backpost/blob/main/LICENSE"
+ShortDescription: Post-game stats for Rocket League (Epic Games version) on Windows.
+Description: >-
+  Backpost shows your Rocket League stats after each ranked 1v1, 2v2 and 3v3 match: a match card, every player's
+  stats, stat highlights and trends. It reads the game's own Stats API on your PC and your saved replays.
+  Backpost is not affiliated with or endorsed by Psyonix or Epic Games. Rocket League and Psyonix are trademarks
+  of Psyonix LLC; Epic Games is a trademark of Epic Games, Inc.
+Tags:
+  - rocket-league
+  - stats
+  - replays
+ReleaseNotesUrl: "https://github.com/bkaranf/backpost/releases/tag/v<VERSION>"
+ManifestType: defaultLocale
+ManifestVersion: 1.12.0

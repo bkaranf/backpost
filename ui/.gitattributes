@@ -1,0 +1,4 @@
+# Text files in ui stay LF on every checkout, whatever core.autocrlf says.
+* text=auto eol=lf
+*.png binary
+*.woff2 binary

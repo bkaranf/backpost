@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Planted page: the page after</title>
+<!-- Swept after cut_text.html in the same shared browser page (tests/test_ui_cut_text_slow.py). It
+     must start clean: no storage of the page before (the script raises an error if any is left) and none of that
+     page's errors. Its own text fits its box. -->
+<style>
+  body { margin: 24px; font: 16px/24px sans-serif; }
+  .box { width: 160px; white-space: nowrap; overflow: hidden; border: 1px solid #888; }
+</style>
+</head>
+<body>
+<div class="box" id="next-name">Mate One</div>
+<script>
+  const left = [localStorage.getItem('planted'), sessionStorage.getItem('planted')].filter(v => v !== null);
+  if (left.length) throw new Error(`storage of the page before: ${left.join(', ')}`);
+</script>
+</body>
+</html>

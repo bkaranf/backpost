@@ -1,0 +1,95 @@
+/* The one set of control states every
+   surface adopts. Tokens in ui/src/tokens.css. Rest: no fill; hover: --backpost-hover (8 % white); pressed: --backpost-pressed
+   (12 % white) and, on a standalone button only, a press-in to --backpost-press-scale (.97) in --dur-press; selected:
+   --backpost-selected (10 % white), primary text and a 1 px inside edge in --color-border-emphasized (the fill
+   alone is near the pressed one, so an option held down looked picked); focus: a 2 px ring in the theme's accent
+   (--color-accent, #f1f1f1 in Neutral dark; tokens.css makes --focus-outline-color the same on every host) on
+   :focus-visible only; disabled: --backpost-disabled-opacity and the arrow cursor; the hand cursor on everything else
+   that can be clicked.
+   No accent colour: the app stays grey. Every selector is :where(), so a surface's own rule (one class) wins without a
+   fight; every one starts at a surface host, so nothing here reaches outside one.
+   Three of these are the base of every control, not only of the two
+   classes: the focus ring (every element that takes a keyboard focus), the hand cursor and the disabled look (every
+   clickable thing: CLICKABLE below).
+
+   Classes:
+   .backpost-plain     a plain button: the browser look reset (no border, no fill, inherited font and colour), the states
+                  above and the press-in. For standalone buttons (icon buttons, text buttons).
+   .backpost-row       a row or tab that is clickable: the same fills and focus ring, no press-in (rows and tabs never scale,
+                  UX principle 19). Add it with or without .backpost-plain. A segment of ui/src/surfaces/Seg.tsx is
+                  button.backpost-plain.backpost-row[role="tab"]: hover, pressed, selected and focus come from here, so a surface
+                  styles only the track and the segment's size.
+   selected       not a class: aria-selected="true", aria-pressed="true" or aria-current on a .backpost-plain or .backpost-row.
+   .backpost-skeleton  a loading placeholder box the size of what it stands for: --backpost-skeleton fill, the element radius, no
+                  shimmer. It shows at once: the wait before it and its least time are ui/src/loading.ts
+                  useDelayedBusy, which says when a surface draws it.
+   .backpost-arc       the 16 px busy spinner arc (ui/src/parts/Spinner.tsx): turns inside its 16 px box; stops under
+                  prefers-reduced-motion: reduce (the word beside it still says what happens).
+   CLICKABLE      button, a[href], [role="button"], [role="tab"], summary, label[for], .backpost-plain, .backpost-row.
+   Only background-color (colour feedback) and scale (a transform) move. Reduced motion: every duration is 0 ms and
+   the press-in is 1, so the states change at once. Forced colours: the system draws the states; the ring uses
+   Highlight. */
+
+:where([data-ui-surface]) :where(.backpost-plain){
+margin:0;
+padding:0;
+border:0;
+background:transparent;
+color:inherit;
+font:inherit;
+text-align:inherit;
+-webkit-tap-highlight-color:transparent;
+transition:background-color var(--dur-fast) var(--ease-out),color var(--dur-fast) var(--ease-out),scale var(--dur-press) var(--ease-out);
+}
+:where([data-ui-surface]) :where(.backpost-row){
+transition:background-color var(--dur-fast) var(--ease-out),color var(--dur-fast) var(--ease-out);
+}
+/* the hand cursor: every clickable thing that is not disabled */
+:where([data-ui-surface]) :where(button,a[href],[role="button"],[role="tab"],summary,label[for],.backpost-plain,.backpost-row):where(:not(:disabled,[aria-disabled="true"])){
+cursor:pointer;
+}
+:where([data-ui-surface]) :where(.backpost-plain,.backpost-row):where([aria-selected="true"],[aria-pressed="true"],[aria-current]:not([aria-current="false"])){
+background-color:var(--backpost-selected);
+color:var(--color-text-primary);
+box-shadow:inset 0 0 0 1px var(--color-border-emphasized);
+}
+@media (hover:hover){
+:where([data-ui-surface]) :where(.backpost-plain,.backpost-row):where(:hover:not(:disabled,[aria-disabled="true"])){background-color:var(--backpost-hover)}
+:where([data-ui-surface]) :where(.backpost-plain,.backpost-row):where([aria-selected="true"],[aria-pressed="true"],[aria-current]:not([aria-current="false"])):where(:hover:not(:disabled,[aria-disabled="true"])){background-color:var(--backpost-pressed)}
+}
+:where([data-ui-surface]) :where(.backpost-plain,.backpost-row):where(:active:not(:disabled,[aria-disabled="true"])){
+background-color:var(--backpost-pressed);
+transition-duration:var(--dur-press);
+}
+:where([data-ui-surface]) :where(.backpost-plain):where(:active:not(:disabled,[aria-disabled="true"]):not(.backpost-row)){scale:var(--backpost-press-scale)}
+/* the focus base: every element of a surface that takes a keyboard focus (a control, a tab stop, a field) */
+:where([data-ui-surface]) :where(:focus-visible){
+outline:2px solid var(--color-accent);
+outline-offset:2px;
+}
+/* the disabled look: every clickable thing that is :disabled or aria-disabled (not a fieldset: its controls carry it) */
+:where([data-ui-surface]) :where(button,a[href],[role="button"],[role="tab"],summary,label[for],.backpost-plain,.backpost-row):where(:disabled,[aria-disabled="true"]){cursor:default;opacity:var(--backpost-disabled-opacity)}
+
+:where([data-ui-surface]) :where(.backpost-skeleton){
+display:block;
+border-radius:var(--radius-element);
+background:var(--backpost-skeleton);
+color:transparent;
+pointer-events:none;
+user-select:none;
+}
+
+/* working: an arc that turns inside its 16 px box (still under reduced motion; the word beside it says what happens) */
+:where([data-ui-surface]) :where(.backpost-arc){
+transform-origin:8px 8px;
+animation:backpost-arc-spin 900ms linear infinite;
+}
+@keyframes backpost-arc-spin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){
+:where([data-ui-surface]) :where(.backpost-arc){animation:none}
+}
+
+@media (forced-colors:active){
+:where([data-ui-surface]) :where(:focus-visible){outline-color:Highlight}
+:where([data-ui-surface]) :where(.backpost-skeleton){background:GrayText}
+}

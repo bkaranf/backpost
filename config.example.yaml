@@ -1,0 +1,28 @@
+# Example config.yaml: the keys you can set by hand. The app writes its own config.yaml at the first start; change
+# settings in the app (Settings) or here. A missing key takes its default.
+player_ids: ["Epic:00000000000000000000000000000000", "Epic:00000000000000000000000000000000"]   # your accounts as "Epic:<32 hex>"; empty [] until you pick yourself on Setup; the old scalar player_id still loads
+demos_dir: null            # the replay folder; null = the game's DemosEpic folder
+playlists: [10, 11, 13]    # ranked duel, ranked doubles, ranked standard
+benchmarks: {}             # optional overrides: {metric: {playlist_id: value}} win over benchmarks.json
+stats_port: 49124          # the WebPort of TAStatsAPI.ini
+overlay: true              # the result box after each match and the report over the game
+overlay_hotkey_toggle: ctrl+shift+f8  # show or hide the report sheet over the game
+overlay_hotkey_report: ctrl+shift+r   # open the match in Backpost
+overlay_hotkey_lobby: ctrl+shift+l    # show or hide the lobby (both teams) during a ranked match
+lobby_overlay: true        # both teams with your record with each player, at the start of a ranked match
+lobby_hide_at_kickoff: true  # the lobby fades out during the kickoff countdown (the shortcut or the button shows it again)
+lobby_records: all_time    # With and Vs records on the lobby card: all_time, session or hidden
+lobby_pad: off             # the controller button for the lobby: off or a button named below
+sheet_pad: off             # the controller button that shows or hides the report sheet after a match
+# report_pad: off          # the controller button that opens the match in Backpost
+# The buttons: l3, r3, back, start, a, b, x, y, lb, rb, dpad_up, dpad_down, dpad_left, dpad_right
+# pause_rl_on_sheet: true  # press Esc once in Free Play when the report opens, and once when it closes; false = off
+# journal_enabled: true    # the Journal; false = no Journal tab and no reminders (stored entries stay)
+# journal_reminders: true  # the Journal notices over the game; false = off
+# Display scale of the app window and the in-game overlay: auto, or 50 to 200 in steps of 10.
+# display_scale: auto
+# live_record: true        # keep recordings of the Stats API stream of ranked matches (<data folder>\live-streams)
+# backup: false            # true = copy the database and reports to the backup folder each night and after a session
+# backup_dir: null         # the backup folder; null = OneDrive\BackpostBackup in your user folder
+# data_dir: 'D:\BackpostData'  # where the database, reports and logs go; left out = the default data folder
+# psynet_build: {version: "...", feature_set: "...", build_secret: "..."}  # only when the replay download reports that the game version is new to Backpost

@@ -1,0 +1,178 @@
+"""The long stat table: read and write db stat_values.
+
+One row = one stat (stat_key, a REAL value) of one player of one match from one source, with the source's version
+text. A player row has the stable player id ('Epic:<hex>'); a team row has team_player(team) ('team:0', 'team:1');
+a match row has MATCH_PLAYER ('match'). The owner's rows carry is_owner = 1 (the Progress trend reads them).
+
+The match key (db._STAT_TABLE) is the normalised MatchGUID, or games.game_key for a game whose replay has none:
+match_key_for_game gives it for a games row. Writes take parameters only (no SQL is built from a key or a name).
+"""
+from __future__ import annotations
+
+import math
+import re
+import sqlite3
+from collections.abc import Iterable, Mapping
+from datetime import timezone
+from functools import lru_cache
+
+from backpost import timeutil
+
+MATCH_PLAYER = "match"
+_GUID = re.compile(r"[0-9A-Fa-f]{8}-?[0-9A-Fa-f]{4}-?[0-9A-Fa-f]{4}-?[0-9A-Fa-f]{4}-?[0-9A-Fa-f]{12}")
+
+
+class StatValueError(ValueError):
+    """A stat row the table refuses (a value that is not a finite number, an empty key or player, a duplicate in
+    one write). Raised before any SQL runs: nothing of that write is stored."""
+
+
+def team_player(team: int) -> str:
+    """The player text of a team row: 'team:0' (blue) or 'team:1' (orange)."""
+    return f"team:{int(team)}"
+
+
+def match_key(match) -> str:
+    """The stored form of a match key: a MatchGUID (with or without dashes, any case) becomes upper-case hex with no
+    dashes (the matches / live_events form); any other text (a games.game_key) is kept as it is, stripped."""
+    text = "" if match is None else str(match).strip()
+    if _GUID.fullmatch(text):
+        return text.replace("-", "").upper()
+    return text
+
+
+def match_key_for_game(con: sqlite3.Connection, game_id: int) -> str | None:
+    """The match key of one games row: its MatchGUID when stored, else its game_key; None for no row or no key."""
+    row = con.execute("SELECT match_guid, game_key FROM games WHERE id = ?", (game_id,)).fetchone()
+    if row is None:
+        return None
+    key = match_key(row[0]) or match_key(row[1])
+    return key or None
+
+
+def _stamp(played_at) -> str | None:
+    """A stored stamp of any form (timeutil.parse_stored) as UTC ISO seconds, so text order is time order."""
+    when = timeutil.parse_stored(played_at)
+    return None if when is None else when.astimezone(timezone.utc).isoformat(timespec="seconds")
+
+
+def _number(value, key, player) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise StatValueError(f"stat {key!r} of {player!r}: {type(value).__name__} is not a number")
+    out = float(value)
+    if not math.isfinite(out):
+        raise StatValueError(f"stat {key!r} of {player!r}: {out} is not finite")
+    return out
+
+
+def _text(value, what) -> str:
+    if not isinstance(value, str) or not value.strip():
+        raise StatValueError(f"{what}: {value!r} is not a non-empty text")
+    return value
+
+
+def _rows(rows: Iterable[Mapping], source: str, source_version: str, played_at: str | None, written_at: str
+          ) -> list[tuple]:
+    out, seen = [], set()
+    for i, row in enumerate(rows):
+        if not isinstance(row, Mapping):
+            raise StatValueError(f"row {i}: {type(row).__name__} is not a mapping")
+        player = _text(row.get("player"), f"row {i} player")
+        key = _text(row.get("key"), f"row {i} key")
+        if (player, key) in seen:
+            raise StatValueError(f"row {i}: stat {key!r} of {player!r} twice in one write")
+        seen.add((player, key))
+        value = _number(row.get("value"), key, player)
+        team = row.get("team")
+        if team is not None and (isinstance(team, bool) or not isinstance(team, int)):
+            raise StatValueError(f"row {i}: team {team!r} is not an integer")
+        name = row.get("name")
+        out.append((player, None if name is None else str(name), 1 if row.get("is_owner") else 0, team, key, value,
+                    source, source_version, played_at, written_at))
+    return out
+
+
+def delete_source(con: sqlite3.Connection, match, source: str) -> int:
+    """Delete every row of one source of one match (other sources stay). Returns the rows deleted. No commit."""
+    deleted = con.execute("DELETE FROM stat_values WHERE match_key = ? AND source = ?",
+                          (match_key(match), source)).rowcount
+    if deleted > 0:
+        from backpost import db
+        db.bump_stat_values_rev(con)
+    return deleted
+
+
+def write_stats(con: sqlite3.Connection, match, rows: Iterable[Mapping], source: str, source_version: str, *,
+                played_at=None) -> int:
+    """Replace the rows of `source` for one match with `rows`, in one transaction (a savepoint: inside the caller's
+    open transaction it commits with the caller; with none open, the release commits it). Each row is a mapping:
+    player (str), key (str), value (int or float, finite), and optional is_owner (truthy), team (int), name (str).
+    `played_at` is the match time (any stored stamp form; kept as UTC ISO). Every row is checked before any SQL:
+    a bad row raises StatValueError and nothing changes. Returns the rows written."""
+    key = match_key(match)
+    if not key:
+        raise StatValueError(f"match {match!r}: no match key")
+    source = _text(source, "source")
+    if not isinstance(source_version, str):
+        raise StatValueError(f"source_version {source_version!r} is not a text")
+    checked = _rows(rows, source, source_version, _stamp(played_at), timeutil.now_iso())
+    con.execute("SAVEPOINT stat_values_write")
+    try:
+        deleted = con.execute("DELETE FROM stat_values WHERE match_key = ? AND source = ?",
+                              (key, source)).rowcount
+        con.executemany("INSERT INTO stat_values (match_key, player, player_name, is_owner, team, stat_key, value, "
+                        "source, source_version, played_at, written_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                        [(key, *row) for row in checked])
+        if deleted > 0 or checked:
+            from backpost import db
+            db.bump_stat_values_rev(con)
+    except BaseException:
+        con.execute("ROLLBACK TO SAVEPOINT stat_values_write")
+        con.execute("RELEASE SAVEPOINT stat_values_write")
+        raise
+    con.execute("RELEASE SAVEPOINT stat_values_write")
+    return len(checked)
+
+
+REPLAY_SOURCE = "replay"
+
+
+@lru_cache(maxsize=1)
+def replay_version() -> str:
+    """The source_version of the replay metrics: the metric definitions' version and the parser package's."""
+    from importlib import metadata
+    from backpost.metrics import METRICS_VERSION
+    # a build without the package metadata names the parser version unknown
+    parser = next((d.version for d in metadata.distributions(name="subtr-actor-py")), "unknown")
+    return f"backpost-metrics {METRICS_VERSION}; subtr-actor-py {parser}"
+
+
+def write_game_metrics(con: sqlite3.Connection, game_id: int, game: Mapping) -> int:
+    """The first writer: the owner's METRICS values of one stored game (the dict db.insert_game stored) as
+    replay rows of its match, is_owner = 1. A None metric is left out. No match key: nothing written, 0.
+    Runs inside the caller's transaction (write_stats' savepoint); returns the rows written."""
+    from backpost.metrics import METRICS
+    key = match_key_for_game(con, game_id)
+    player = game.get("player_id")
+    if not key or not isinstance(player, str) or not player:
+        return 0
+    rows = [{"player": player, "key": m, "value": float(game[m]), "is_owner": True}
+            for m in METRICS if game.get(m) is not None]
+    return write_stats(con, key, rows, REPLAY_SOURCE, replay_version(), played_at=game.get("played_at"))
+
+
+_COLUMNS = ("match_key", "player", "player_name", "is_owner", "team", "stat_key", "value", "source",
+            "source_version", "played_at", "written_at")
+
+
+def match_stats(con: sqlite3.Connection, match, source: str | None = None) -> list[dict]:
+    """Every row of one match (of one source when given) as dicts keyed by the column names, ordered by player,
+    stat_key, source. Works on a read-only connection."""
+    args: tuple = (match_key(match),)
+    where = "match_key = ?"
+    if source is not None:
+        where += " AND source = ?"
+        args += (source,)
+    cur = con.execute(f"SELECT {', '.join(_COLUMNS)} FROM stat_values WHERE {where} "
+                      "ORDER BY player, stat_key, source", args)
+    return [dict(zip(_COLUMNS, r)) for r in cur]

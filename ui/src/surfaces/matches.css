@@ -1,0 +1,499 @@
+/* The Matches list and its rail. Every selector starts at a surface host ([data-ui-surface="matches-list"],
+   "matches-rail"), so nothing here reaches another surface. Spacing, radii and colours are the Neutral theme's tokens.
+   Type sizes are the scale tokens (ui/src/tokens.css --fs-* with --lh-*). Row, rail item and filter option states
+   (hover, pressed, selected, focus, cursor, transitions) come from ui/src/states.css.
+   One card with Matches title + filter in its head, one role="table" subgrid for the whole
+   list (sticky header, 40 px day rows, 48 px match rows, 22 x 22 result badge, muted not-counted rows, Replay state
+   column) and the stat line key drawn under the table. */
+
+/* Astryx components set their own display, which would beat the hidden attribute. */
+[data-ui-surface^="matches-"] [hidden]{display:none !important}
+
+/* ---- shared by the table and the rail */
+[data-ui-surface^="matches-"] :is(.ml,.mr){
+min-width:0;
+font-family:var(--font-family-body);
+font-size:var(--fs-row);
+line-height:var(--lh-row);
+color:var(--color-text-primary);
+}
+/* :where() keeps this reset weightless, so a class rule below can pad a list item */
+[data-ui-surface^="matches-"] :is(.ml,.mr) :where(p,h1,h2,ul,li){margin:0;padding:0;list-style:none}
+[data-ui-surface^="matches-"] .ui-ico{display:block;flex:none}
+[data-ui-surface^="matches-"] .ml-w{color:var(--pr)}
+[data-ui-surface^="matches-"] .ml-l{color:var(--dg)}
+[data-ui-surface^="matches-"] .ml-quiet{color:var(--color-text-secondary)}
+[data-ui-surface^="matches-"] .ml-mark{font-weight:var(--font-weight-bold);font-variant-numeric:tabular-nums}
+[data-ui-surface^="matches-"] .ml-record{font-weight:var(--font-weight-bold);font-variant-numeric:tabular-nums;white-space:nowrap}
+[data-ui-surface^="matches-"] .ml-score{
+font-size:var(--fs-row);
+line-height:var(--lh-row);
+font-variant-numeric:tabular-nums;
+white-space:nowrap;
+}
+[data-ui-surface^="matches-"] .ml-empty{color:var(--color-text-secondary);max-width:70ch;text-wrap:pretty}
+/* the screen-reader line while the first list loads: read, not drawn */
+[data-ui-surface^="matches-"] .ml-sr{position:absolute;clip-path:inset(50%);white-space:nowrap;pointer-events:none}
+[data-ui-surface^="matches-"] .ml-error{
+display:flex;
+flex-wrap:wrap;
+align-items:center;
+gap:var(--spacing-2);
+padding:var(--spacing-3) var(--spacing-4);
+border:1px solid var(--color-border);
+border-radius:var(--radius-container);
+background:var(--color-background-card);
+font-weight:var(--font-weight-medium);
+overflow-wrap:anywhere;
+}
+[data-ui-surface^="matches-"] .ml-error > .ui-ico{color:var(--dg)}
+[data-ui-surface^="matches-"] .ml-error-text{flex:1;min-width:0}
+
+/* the playlist filter: four options in one track (All, 1v1, 2v2, 3v3) */
+[data-ui-surface^="matches-"] .ml-seg{
+display:inline-flex;
+gap:2px;
+padding:2px;
+border:1px solid var(--color-border);
+border-radius:var(--radius-element);
+background:var(--color-background-surface);
+color:var(--color-text-secondary);
+}
+[data-ui-surface^="matches-"] .ml-seg-b{
+display:inline-flex;
+align-items:center;
+justify-content:center;
+flex:1;
+height:30px;
+min-width:48px;
+padding:0 var(--spacing-3);
+font-weight:var(--font-weight-medium);
+white-space:nowrap;
+border-radius:var(--radius-inner);
+}
+[data-ui-surface^="matches-"] .ml-seg-b:focus-visible{outline-offset:-2px}
+
+/* ---- the table page */
+[data-ui-surface="matches-list"] .ml{display:flex;flex-direction:column;gap:var(--spacing-4)}
+[data-ui-surface="matches-list"] .ml-head{
+display:flex;
+flex-wrap:wrap;
+align-items:flex-end;
+gap:var(--spacing-3) var(--spacing-4);
+/* The head keeps the record block's height in every state (the strip shows under every
+   filter, also with no game) */
+min-height:calc(var(--lh-caption) + var(--spacing-1) + var(--lh-highlight));
+}
+
+/* the head's record (the one value at the highlight size on this page); no box */
+[data-ui-surface="matches-list"] .ml-band{flex:1;min-width:0}
+[data-ui-surface="matches-list"] .ml-tile{display:flex;flex-direction:column;min-width:0}
+[data-ui-surface="matches-list"] .ml-tile-label{
+font-size:var(--fs-caption);
+line-height:var(--lh-caption);
+font-weight:var(--font-weight-medium);
+color:var(--color-text-secondary);
+}
+[data-ui-surface="matches-list"] .ml-rec-row{
+display:flex;
+flex-wrap:wrap;
+align-items:center;
+gap:var(--spacing-1) var(--spacing-4);
+margin-top:var(--spacing-1);
+}
+[data-ui-surface="matches-list"] .ml-tile-value{
+font-size:var(--fs-highlight);
+line-height:var(--lh-highlight);
+font-weight:var(--font-weight-semibold);
+font-variant-numeric:tabular-nums;
+}
+/* the form strip: squares of 20 on the inset step, the letter in its judgement colour, oldest left (the
+   picked filter's last ranked games; no game yet: ten empty squares, a 1 px outline each, and one line) */
+[data-ui-surface="matches-list"] .ml-form{
+display:flex;
+gap:var(--spacing-1);
+font-size:var(--fs-caption);
+line-height:var(--lh-caption);
+}
+[data-ui-surface="matches-list"] .ml-form .ml-mark{
+display:inline-flex;
+align-items:center;
+justify-content:center;
+width:20px;
+height:20px;
+border-radius:var(--radius-inner);
+background:var(--color-background-surface);
+}
+[data-ui-surface="matches-list"] .ml-form .ml-slot{
+box-sizing:border-box;
+background:none;
+border:1px solid var(--color-border);
+}
+[data-ui-surface="matches-list"] .ml-form-cap{
+font-size:var(--fs-caption);
+line-height:var(--lh-caption);
+font-weight:var(--font-weight-medium);
+color:var(--color-text-secondary);
+}
+
+/* ---- One card holding head (Matches + filter) and one role="table" subgrid */
+[data-ui-surface="matches-list"] .ml-table{
+display:flex;
+flex-direction:column;
+box-sizing:border-box;
+border:1px solid var(--color-border);
+border-radius:var(--radius-container);
+background:var(--color-background-card);
+}
+[data-ui-surface="matches-list"] .ml-table:empty{display:none}
+[data-ui-surface="matches-list"] .ml-card-head{
+display:flex;
+flex-wrap:wrap;
+align-items:center;
+justify-content:space-between;
+gap:var(--spacing-3) var(--spacing-4);
+padding:var(--spacing-4) var(--spacing-4) var(--spacing-3);
+}
+[data-ui-surface="matches-list"] .ml-card-title{
+font-size:var(--fs-title);
+line-height:var(--lh-title);
+font-weight:var(--font-weight-semibold);
+color:var(--color-text-primary);
+}
+[data-ui-surface="matches-list"] .ml-grid{
+display:grid;
+grid-template-columns:44px 70px 90px 110px 90px minmax(0,1fr) 170px;
+}
+[data-ui-surface="matches-list"] .ml-grid.ml-no-len{
+grid-template-columns:44px 70px 90px 200px minmax(0,1fr) 170px;
+}
+
+/* sticky table header row: 13/18 500 grey, padding 0 12px 8px, 1 px emphasized border under it. It sticks to the top
+   edge of the .m-list scroll box: top is less the box's 24 px top padding (shell.css .m-list), so no row shows above */
+[data-ui-surface="matches-list"] .ml-thead{
+grid-column:1 / -1;
+display:grid;
+grid-template-columns:subgrid;
+align-items:center;
+position:sticky;
+top:-24px;
+z-index:2;
+background:var(--color-background-card);
+border-bottom:1px solid var(--color-border-emphasized);
+}
+[data-ui-surface="matches-list"] .ml-col{
+padding:0 12px 8px;
+font-size:var(--fs-caption);
+line-height:var(--lh-caption);
+font-weight:var(--font-weight-medium);
+color:var(--color-text-secondary);
+white-space:nowrap;
+}
+[data-ui-surface="matches-list"] .ml-col-r{text-align:right}
+
+/* day group row: 40 px high, page fill, 13/18 600 grey, letter-spacing .01em, padding 0 12px */
+[data-ui-surface="matches-list"] .ml-sess{display:grid;grid-template-columns:subgrid;grid-column:1 / -1}
+[data-ui-surface="matches-list"] .ml-day{
+grid-column:1 / -1;
+display:flex;
+align-items:center;
+min-height:40px;
+padding:0 12px;
+background:var(--backpost-page);
+border-bottom:1px solid var(--color-border-emphasized);
+font-size:var(--fs-caption);
+line-height:var(--lh-caption);
+font-weight:var(--font-weight-semibold);
+color:var(--color-text-secondary);
+letter-spacing:.01em;
+font-variant-numeric:tabular-nums;
+}
+[data-ui-surface="matches-list"] .ml-day-cell{
+display:inline-flex;
+flex-wrap:wrap;
+align-items:center;
+gap:0 10px;
+min-width:0;
+}
+[data-ui-surface="matches-list"] .ml-day-name{
+color:var(--color-text-primary);
+font-weight:var(--font-weight-semibold);
+overflow-wrap:anywhere;
+}
+[data-ui-surface="matches-list"] .ml-sess-cap{
+font-size:var(--fs-caption);
+line-height:var(--lh-caption);
+font-weight:var(--font-weight-medium);
+color:var(--color-text-secondary);
+font-variant-numeric:tabular-nums;
+}
+
+/* rows: 48 px high, 1 px border under each row, padding 0 12px per cell */
+[data-ui-surface="matches-list"] .ml-rows,
+[data-ui-surface="matches-list"] .ml-item{display:grid;grid-template-columns:subgrid;grid-column:1 / -1}
+[data-ui-surface="matches-list"] .ml-item{border-bottom:1px solid var(--color-border)}
+[data-ui-surface="matches-list"] .ml-sess:last-of-type .ml-item:last-child{border-bottom:0}
+[data-ui-surface="matches-list"] .ml-row{
+display:grid;
+grid-template-columns:subgrid;
+grid-column:1 / -1;
+align-items:center;
+width:100%;
+min-height:48px;
+padding:0;
+text-align:left;
+border-radius:0;
+}
+[data-ui-surface="matches-list"] .ml-row:focus-visible{outline-offset:-2px}
+[data-ui-surface="matches-list"] .ml-row > *,
+[data-ui-surface="matches-list"] .ml-sk-row > .ml-sk-cell{
+min-width:0;
+padding:0 12px;
+box-sizing:border-box;
+}
+[data-ui-surface="matches-list"] .ml-res{padding:0 10px 0 12px;display:flex;align-items:center}
+
+/* result badge: 22 x 22 px, radius 6, 13 px 700, centred */
+[data-ui-surface="matches-list"] .ml-badge{
+display:inline-flex;
+align-items:center;
+justify-content:center;
+width:22px;
+height:22px;
+border-radius:6px;
+font-size:var(--fs-caption);
+line-height:1;
+font-weight:var(--font-weight-bold);
+}
+[data-ui-surface="matches-list"] .ml-badge.ml-w{background:color-mix(in srgb, var(--pr) 16%, transparent)}
+[data-ui-surface="matches-list"] .ml-badge.ml-l{background:color-mix(in srgb, var(--dg) 16%, transparent)}
+[data-ui-surface="matches-list"] .ml-badge.ml-quiet{background:var(--color-background-surface)}
+
+/* score: right-aligned, own goals 600 primary, the rest grey */
+[data-ui-surface="matches-list"] .ml-score{text-align:right;color:var(--color-text-secondary)}
+[data-ui-surface="matches-list"] .ml-score-own{
+font-weight:var(--font-weight-semibold);
+color:var(--color-text-primary);
+}
+[data-ui-surface="matches-list"] .ml-time{
+color:var(--color-text-secondary);
+font-variant-numeric:tabular-nums;
+white-space:nowrap;
+}
+[data-ui-surface="matches-list"] .ml-pl{
+color:var(--color-text-primary);
+white-space:nowrap;
+overflow:hidden;
+text-overflow:ellipsis;
+}
+[data-ui-surface="matches-list"] .ml-len{
+color:var(--color-text-secondary);
+font-variant-numeric:tabular-nums;
+white-space:nowrap;
+}
+[data-ui-surface="matches-list"] .ml-ot{
+margin-left:4px;
+font-size:var(--fs-caption);
+line-height:var(--lh-caption);
+font-weight:var(--font-weight-semibold);
+color:var(--color-text-secondary);
+}
+/* The stat line wraps inside the row's 48 px (min) instead of being cut: at the 1000 px window a line with a rank
+   reference ("Distance to ball 29.5 m +0.8 m vs Champion I 28.7 m"); the difference (.ml-hl-d) is the Diff part, its weight
+   and its side colour from stat-side.css, one line is wider than its column */
+[data-ui-surface="matches-list"] .ml-line{
+white-space:normal;
+overflow-wrap:anywhere;
+font-variant-numeric:tabular-nums;
+}
+[data-ui-surface="matches-list"] :is(.ml-hl-name,.ml-hl-ref,.ml-note){color:var(--color-text-secondary)}
+[data-ui-surface="matches-list"] .ml-hl-v{
+font-weight:var(--font-weight-semibold);
+color:var(--color-text-primary);
+}
+[data-ui-surface="matches-list"] .ml-hl-usual{margin-left:var(--spacing-1)}
+
+/* replay column: right-aligned; waiting for the file in --color-icon-yellow */
+[data-ui-surface="matches-list"] .ml-rep{
+text-align:right;
+color:var(--color-text-secondary);
+white-space:nowrap;
+}
+[data-ui-surface="matches-list"] .ml-rep-wait{color:var(--color-icon-yellow)}
+
+/* muted not-counted row: all text secondary, no badge, no score colour, reason spans col 6 to end (col 5 without a Length column) */
+[data-ui-surface="matches-list"] .ml-not-counted{color:var(--color-text-secondary)}
+[data-ui-surface="matches-list"] .ml-not-counted :is(.ml-score,.ml-time,.ml-pl,.ml-nc-reason){
+color:var(--color-text-secondary);
+font-weight:var(--font-weight-regular, 400);
+}
+/* the playlist name takes the Playlist and Length columns, on one line; the sentence starts at "Stat that stood out" */
+[data-ui-surface="matches-list"] .ml-not-counted .ml-pl{grid-column:4 / span 2}
+[data-ui-surface="matches-list"] .ml-nc-reason{grid-column:6 / -1}
+[data-ui-surface="matches-list"] .ml-no-len .ml-not-counted .ml-pl{grid-column:4}
+[data-ui-surface="matches-list"] .ml-no-len .ml-nc-reason{grid-column:5 / -1}
+/* only the sentence may wrap inside the row's 48 px (min) */
+[data-ui-surface="matches-list"] .ml-not-counted .ml-nc-reason{
+white-space:normal;
+overflow:visible;
+text-overflow:clip;
+overflow-wrap:anywhere;
+}
+
+/* line key drawn under the table (13/18 grey, 16 px above via .ml gap) */
+[data-ui-surface="matches-list"] .ml-key{
+margin:0;
+font-size:var(--fs-caption);
+line-height:var(--lh-caption);
+font-weight:var(--font-weight-medium);
+color:var(--color-text-secondary);
+}
+[data-ui-surface="matches-list"] .ml-key{gap:0 var(--spacing-3)}
+/* The key names each colour by its word, drawn in that colour */
+[data-ui-surface="matches-list"] .ml-key b{font-weight:var(--font-weight-semibold)}
+[data-ui-surface="matches-list"] .ml-key b[data-side="better"]{color:var(--pr)}
+[data-ui-surface="matches-list"] .ml-key b[data-side="worse"]{color:var(--dg)}
+[data-ui-surface="matches-list"] .ml-key b[data-side="neutral"]{color:var(--color-text-secondary)}
+[data-ui-surface="matches-list"] .ml-key b[data-side="none"]{color:var(--color-text-primary)}
+
+/* empty states: no match at all (#no-matches) and a picked playlist with none (inside card, no header row) */
+[data-ui-surface="matches-list"] .ml-none{display:flex;flex-direction:column;gap:var(--spacing-1)}
+[data-ui-surface="matches-list"] .ml-hits{padding:var(--spacing-2) var(--spacing-4) var(--spacing-5)}
+[data-ui-surface="matches-list"] .ml-table:has(> .ml-hits){min-height:268px}
+[data-ui-surface="matches-list"] .ml-none-title{
+font-size:var(--fs-title);
+line-height:var(--lh-title);
+font-weight:var(--font-weight-semibold);
+}
+[data-ui-surface="matches-list"] .ml-hits .ml-empty{font-size:var(--fs-body);line-height:var(--lh-body)}
+
+/* loading boxes: match the exact 40 px day row and 48 px match row heights */
+[data-ui-surface="matches-list"] .ml-sk-row{
+display:grid;
+grid-template-columns:subgrid;
+grid-column:1 / -1;
+align-items:center;
+min-height:48px;
+}
+/* a loading cell: its own class, no ellipsis or cut (the text cells' ml-pl / ml-line rules never reach a box) */
+[data-ui-surface="matches-list"] .ml-sk-cell{display:flex;align-items:center}
+[data-ui-surface="matches-list"] .ml-sk-row > .ml-sk-cell:first-child{padding:0 10px 0 12px}
+[data-ui-surface="matches-list"] .ml-sk-cap{
+height:var(--fs-caption);
+margin-block:calc((var(--lh-caption) - var(--fs-caption)) / 2);
+}
+[data-ui-surface="matches-list"] .ml-sk-line{
+height:var(--fs-row);
+margin-block:calc((var(--lh-row) - var(--fs-row)) / 2);
+}
+[data-ui-surface="matches-list"] .ml-sk-hl{
+height:var(--fs-highlight);
+margin-block:calc((var(--lh-highlight) - var(--fs-highlight)) / 2);
+}
+[data-ui-surface="matches-list"] .ml-skel .backpost-skeleton{max-width:100%}
+[data-ui-surface="matches-list"] .ml-sk-label{width:96px}
+[data-ui-surface="matches-list"] .ml-sk-record{width:88px}
+[data-ui-surface="matches-list"] .ml-sk-form{width:236px;height:20px}
+[data-ui-surface="matches-list"] .ml-sk-name{width:110px}
+[data-ui-surface="matches-list"] .ml-sk-span{width:180px}
+[data-ui-surface="matches-list"] .ml-sk-badge{width:22px;height:22px;border-radius:6px}
+[data-ui-surface="matches-list"] .ml-sk-w32{width:32px;margin-left:auto}
+[data-ui-surface="matches-list"] .ml-sk-w40{width:40px}
+[data-ui-surface="matches-list"] .ml-sk-w48{width:48px;margin-left:auto}
+[data-ui-surface="matches-list"] .ml-sk-w72{width:72px}
+[data-ui-surface="matches-list"] .ml-sk-fill{width:100%}
+
+/* ---- the rail: head, then the list on its own scroll */
+[data-ui-surface="matches-rail"] .mr{display:flex;flex-direction:column;flex:1;min-height:0}
+[data-ui-surface="matches-rail"] .mr-head{
+display:grid;
+gap:var(--spacing-3);
+padding:var(--spacing-4) var(--spacing-4) var(--spacing-3);
+border-bottom:1px solid var(--color-border);
+}
+[data-ui-surface="matches-rail"] .mr-top{
+display:flex;
+flex-wrap:wrap;
+align-items:center;
+justify-content:space-between;
+gap:var(--spacing-2);
+}
+[data-ui-surface="matches-rail"] .ml-seg{display:flex}
+[data-ui-surface="matches-rail"] .mr-error{margin:var(--spacing-3) var(--spacing-4) 0}
+[data-ui-surface="matches-rail"] .mr-list{
+flex:1;
+min-height:0;
+overflow-y:auto;
+padding:0 var(--spacing-2) var(--spacing-3);
+scrollbar-width:thin;
+scrollbar-color:var(--backpost-field-border) transparent;
+}
+[data-ui-surface="matches-rail"] .mr-pad{padding:var(--spacing-4) var(--spacing-2)}
+[data-ui-surface="matches-rail"] .mr-group-h{
+display:flex;
+flex-wrap:wrap;
+align-items:baseline;
+justify-content:space-between;
+gap:0 var(--spacing-2);
+padding:var(--spacing-4) var(--spacing-2) var(--spacing-1);
+font-size:var(--fs-caption);
+line-height:var(--lh-caption);
+}
+[data-ui-surface="matches-rail"] .mr-group-name{
+font-size:var(--fs-caption);
+line-height:var(--lh-caption);
+font-weight:var(--font-weight-medium);
+color:var(--color-text-secondary);
+overflow-wrap:anywhere;
+}
+[data-ui-surface="matches-rail"] .ml-score{
+font-size:var(--fs-body);
+line-height:var(--lh-body);
+font-weight:var(--font-weight-semibold);
+}
+[data-ui-surface="matches-rail"] .mr-item{
+display:grid;
+grid-template-columns:16px max-content minmax(0,1fr);
+align-items:center;
+column-gap:var(--spacing-3);
+width:100%;
+min-height:52px;
+padding:var(--spacing-2);
+text-align:left;
+border-radius:var(--radius-element);
+}
+[data-ui-surface="matches-rail"] .mr-item:focus-visible{outline-offset:-2px}
+[data-ui-surface="matches-rail"] .mr-text{display:flex;flex-direction:column;min-width:0}
+[data-ui-surface="matches-rail"] .mr-when,
+[data-ui-surface="matches-rail"] .mr-sub{
+display:flex;
+flex-wrap:wrap;
+gap:0 var(--spacing-2);
+font-variant-numeric:tabular-nums;
+}
+[data-ui-surface="matches-rail"] .mr-when{
+font-size:var(--fs-row);
+line-height:var(--lh-row);
+font-weight:var(--font-weight-medium);
+}
+[data-ui-surface="matches-rail"] .mr-sub{
+font-size:var(--fs-caption);
+line-height:var(--lh-caption);
+color:var(--color-text-secondary);
+}
+[data-ui-surface="matches-rail"] .mr-sub > span{min-width:0;overflow-wrap:anywhere}
+/* The note wraps under the time (it was cut with an ellipsis; the larger score left it no room on one line) */
+[data-ui-surface="matches-rail"] .mr-sub > .mr-note{max-width:100%}
+
+/* paged list: scroll sentinel, opacity-only arrival on appended sessions (120 ms; instant under reduced motion),
+   and end-of-list loading skeletons */
+[data-ui-surface^="matches-"] .ml-sentinel{height:1px;flex:none;pointer-events:none}
+@keyframes ml-fade-in{from{opacity:0}to{opacity:1}}
+[data-ui-surface="matches-list"] .ml-sess-new{animation:ml-fade-in 120ms var(--ease-out)}
+@media (prefers-reduced-motion:reduce){
+[data-ui-surface="matches-list"] .ml-sess-new{animation:none}
+}
+[data-ui-surface="matches-list"] .ml-more-skel .ml-item:last-child{border-bottom:0}
+[data-ui-surface="matches-rail"] .mr-sk-item{padding:var(--spacing-2)}
+[data-ui-surface="matches-rail"] .mr-more-skel .ml-sk-cap{height:var(--fs-caption);width:96px}
+[data-ui-surface="matches-rail"] .mr-more-skel .ml-sk-line{height:var(--fs-row);width:100%}

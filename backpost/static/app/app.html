@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<!-- The content security policy. Everything is denied but what the page loads itself:
+     script-src 'self'  ../ui/app.js and chart.js beside it, which app.js loads once, for the match view's charts (no
+                        inline script, no handler attribute, no eval)
+     style-src 'self'   the stylesheets below (React sets styles through the style object, which the policy does not
+                        cover; nothing injects a style element or attribute)
+     font-src 'self'    the Figtree files beside the bundle's stylesheet
+     img-src 'self'     the bundle's own images and preview stills
+     media-src 'self'   the Settings preview clips under ../previews/
+     No frame, object, worker or connection source is allowed: the page uses none. base-uri and form-action close the
+     two holes default-src does not cover. The host cancels every navigation off this page (backpost/app.py). -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; media-src 'self'; base-uri 'none'; form-action 'none'">
+<title>Backpost</title>
+<link rel="stylesheet" href="app.css">
+<!-- The stylesheets both windows share, then the app bundle's own -->
+<link rel="stylesheet" href="../ui/base.css">
+<link rel="stylesheet" href="../ui/app.css">
+<script defer src="../ui/app.js"></script>
+</head>
+<body>
+<!-- The whole window is the React shell (ui/src/shell/Shell.tsx), drawn into #app by ../ui/app.js -->
+<div id="app"></div>
+</body>
+</html>

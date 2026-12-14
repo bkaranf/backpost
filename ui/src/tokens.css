@@ -1,0 +1,139 @@
+@import './states.css';  /* The shared control states (hover, pressed, focus); in base.css with this file */
+
+/* What Backpost sets on top of Astryx, on surface containers only. Nothing here may match
+   an element outside [data-ui-surface]. The app window's shell is a host too (#app), so these reach the whole
+   window; the overlay's pill and sheet are hosts in their own window. */
+
+/* The kept product values: praise and danger (judgement, on the result word and deltas only), the two team colours
+   (identity only), the chip backing on video, and the page step under the cards.
+   One grey scheme. --backpost-page is the Neutral dark palette's step 5 (#111111; the theme's card and body are step 10,
+   #1b1b1b, its surface step 15, #262626); --ov is that step at .94, no navy. */
+[data-ui-surface]{
+--pr:#3BE07A;
+--dg:#FF5A36;
+--ov:rgba(17,17,17,.94);
+--backpost-page:#111111;
+--team-blue:#2f8cff;
+--team-orange:#ff7a1a;
+}
+
+/* The rank band of a chart (Progress Stat trend and the stat cards): a violet fill and its edge lines. Violet
+   is far from the win green and loss red (the line's colours outside the band) and from the two team colours. The
+   white line inside the band stays above 4.5:1 on the fill over the card; the green and red runs end at the band's
+   edges (LineChart.tsx pieces), so they lie on the card, not on the fill. */
+[data-ui-surface]{
+--rank-bronze:#C27C3E;
+--rank-silver:#B9C0CA;
+--rank-gold:#F2C14E;
+--rank-platinum:#7FD8EC;
+--rank-diamond:#4C8DFF;
+--rank-champion:#B07CFF;
+--rank-grand-champion:#E8484F;
+--rank-ssl:#FFD3EE;
+--band-colour:#8B7CF6;
+--band-fill:color-mix(in srgb, var(--band-colour) 25%, transparent);
+--band-edge:color-mix(in srgb, var(--band-colour) 80%, transparent);
+}
+
+/* The shadow of a list that drops over the page (the Progress stat search's list) */
+[data-ui-surface]{
+--shadow-pop:0 8px 24px rgba(0,0,0,.45);
+}
+
+/* The heat ramp of the match view's position map and its legend, a data colour only (not the loss red --dg).
+   One red hue (HSL 0): saturation 35% to 100% and lightness 22% to 50% both rise with the step, so the relative
+   luminance rises at every step (0.029 to 0.213) and the top step is 3.8:1 on the pitch surface (#262626). */
+[data-ui-surface]{
+--heat-1:#4C2424;
+--heat-2:#602525;
+--heat-3:#752424;
+--heat-4:#8D2020;
+--heat-5:#A71B1B;
+--heat-6:#C21414;
+--heat-7:#E00B0B;
+--heat-8:#FF0000;
+}
+
+/* Motion: one set of names and values, page navigation included. Fast:
+   exits, colour changes and changes inside a page; base: things that enter (a side pane); page: a page that enters
+   (tab change); line: the selected tab's line as it moves; press: the press-in of a button. Ease out: everything that
+   enters or moves; ease in: exits only. Not the Astryx names (--duration-*, --ease-standard): ours would shadow the
+   theme. Stagger: the gap between the items of a list that arrive (motion.ts enterAll). --move multiplies every
+   translate a surface writes in CSS (1, or 0 under reduced motion). ui/src/motion.ts reads these.
+   Reduced motion (the Windows Animation effects switch) is no motion: every duration is
+   0 ms, so no fade, slide, press-in or line move runs; the state changes still happen, at once. */
+[data-ui-surface]{
+--dur-press:80ms;
+--dur-fast:120ms;
+--dur-base:180ms;
+--dur-page:200ms;
+--dur-line:220ms;
+--dur-stagger:30ms;
+--ease-out:cubic-bezier(.23,1,.32,1);
+--ease-in:cubic-bezier(.4,0,1,1);
+--move:1;
+--backpost-press-scale:.97;
+}
+@media (prefers-reduced-motion:reduce){
+[data-ui-surface]{--dur-press:0ms;--dur-fast:0ms;--dur-base:0ms;--dur-page:0ms;--dur-line:0ms;--dur-stagger:0ms;--move:0;--backpost-press-scale:1}
+}
+
+/* The state fills of every control, white on the grey (no accent):
+   hover 8 %, pressed 12 % (Astryx's --color-overlay-hover is 5 %, too faint on #111111); selected 10 % (a segment or a
+   row that is the current pick; its hover is the pressed fill). The focus ring is 2 px solid --color-accent (the
+   Neutral theme's focus colour, #f1f1f1), on :focus-visible only (ui/src/states.css).
+   Disabled: .45 opacity, the value the Settings page uses, so the app has one disabled
+   look. "Can I click this" must read in a glance: at .86 (the 4.5:1 text goal) a disabled control looked enabled. An
+   inactive control has no text-contrast need (WCAG 1.4.3 exempts it), so that goal is withdrawn. The arrow cursor
+   says the rest.
+   Skeleton (shapes after 0.2 s): the box fill. One mechanism, ui/src/loading.ts useDelayedBusy owns the wait
+   (BUSY_DELAY_MS) and the least time (BUSY_MIN_MS); .backpost-skeleton has no wait of its own, so a surface draws it
+   only while the hook says so.
+   The focus token: Astryx declares --focus-outline-color as var(--color-accent) on :root, where the accent is the
+   core's blue (#0171e3), and every element inherits that blue; declared again here, it resolves on each host to the
+   theme's accent, so the rings of Astryx components and of rules that read the token are #f1f1f1 too (no blue). */
+[data-ui-surface]{
+--focus-outline-color:var(--color-accent);
+--backpost-hover:rgba(255,255,255,.08);
+--backpost-pressed:rgba(255,255,255,.12);
+--backpost-selected:rgba(255,255,255,.10);
+--backpost-disabled-opacity:.45;
+--backpost-skeleton:rgba(255,255,255,.06);
+}
+
+/* The rest border of a text field, about 3.1:1 on the theme's surface step (#262626), so the
+   box reads as a field (the theme's --color-border is about 1.3:1, its emphasized border about 1.9:1). Neutral grey. */
+[data-ui-surface]{
+--backpost-field-border:#737373;
+}
+
+/* The type scale, one size and line height per role (px). Figtree only; tabular
+   figures for every number. Hero 72/72 bold (the one big number of a page); page 28/36 semibold (Setup and Settings
+   only: tab pages have no h1); highlight 24/32 semibold (a stat highlight line); title 20/28 semibold (a card title);
+   body 16/24; row 14/20 (a table or list row; the overlay floor); caption 13/18 (a note under a value). This file is
+   the one place a raw px size may stay: every other rule reads these. */
+[data-ui-surface]{
+--fs-hero:72px;
+--fs-page:28px;
+--fs-highlight:24px;
+--fs-title:20px;
+--fs-body:16px;
+--fs-row:14px;
+--fs-caption:13px;
+--lh-hero:72px;
+--lh-page:36px;
+--lh-highlight:32px;
+--lh-title:28px;
+--lh-body:24px;
+--lh-row:20px;
+--lh-caption:18px;
+}
+
+/* The base a surface would get from Astryx's reset on <html> and <body>, which the build scopes away:
+   dark colour scheme (the theme's light-dark() pairs resolve dark on the container too), the reset's line
+   height and font smoothing. */
+[data-ui-surface]{
+color-scheme:dark;
+line-height:1.5;
+-webkit-font-smoothing:antialiased;
+}

@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Planted page: a font that comes late</title>
+<!-- The planted page of tests/test_ui_cut_text_slow.py, swept by
+     `node tools/ui_smoke.mjs --cut-text <this file>` at 1000 x 700 and 1600 x 900.
+     The app's Figtree loads late by design (font-display: swap): until it is in, text has the widths of the fallback
+     face. Here a held-back face is played by the page: html.font-in (its widths, by letter-spacing) comes 2 s after
+     the page, and only then document.fonts.ready resolves, as it does while a real face is still loading.
+     With the face in, #late-wide does not fit its 160 px box and #late-narrow fits. With the fallback widths it is
+     the other way round. So a sweep that waits for the fonts reports #late-wide only; one that does not wait reports
+     #late-narrow. -->
+<style>
+  body { margin: 24px; font: 16px/24px sans-serif; }
+  .box { width: 160px; margin: 8px 0; white-space: nowrap; overflow: hidden; border: 1px solid #888; }
+  #late-narrow { letter-spacing: 24px; }
+  .font-in #late-wide { letter-spacing: 24px; }
+  .font-in #late-narrow { letter-spacing: 0; }
+</style>
+</head>
+<body>
+<div class="box" id="late-wide">Latewide</div>
+<div class="box" id="late-narrow">Latenarrow</div>
+<script>
+  const fontIn = new Promise(done => setTimeout(() => {
+    document.documentElement.classList.add('font-in');
+    done(document.fonts);
+  }, 2000));
+  Object.defineProperty(document.fonts, 'ready', { configurable: true, get: () => fontIn });
+</script>
+</body>
+</html>

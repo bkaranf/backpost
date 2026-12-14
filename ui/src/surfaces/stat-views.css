@@ -1,0 +1,51 @@
+/* The stat views (StatViews.tsx) inside the Session and match-card surfaces. Every selector starts at a
+   surface host ([data-ui-surface]), so nothing here reaches outside. Neutral theme tokens for spacing, radii and
+   colours. Every size is a type token of ui/src/tokens.css with its line height. Tabular figures for every number. */
+
+[data-ui-surface] .sv{display:flex;flex-direction:column;gap:0;min-width:0;font-family:var(--font-family-body);
+font-size:var(--fs-row);line-height:var(--lh-row);color:var(--color-text-primary);font-variant-numeric:tabular-nums}
+[data-ui-surface] .sv :where(p,h2,h3,h4,ul,li){margin:0;padding:0;list-style:none}
+[data-ui-surface] .sv-head{display:flex;flex-direction:column;gap:4px;margin-bottom:22px;min-width:0}
+[data-ui-surface] .sv-h{font-size:var(--fs-title);line-height:var(--lh-title);font-weight:var(--font-weight-semibold);letter-spacing:-0.01em;color:var(--color-text-primary)}
+[data-ui-surface] .sv-legend{margin:0;font-size:var(--fs-row);line-height:var(--lh-row);
+color:var(--color-text-secondary);text-wrap:pretty}
+[data-ui-surface] .sv-none{margin-top:0;font-size:var(--fs-row);line-height:var(--lh-row);
+color:var(--color-text-secondary);max-width:70ch}
+[data-ui-surface] .sv-num{font-weight:var(--font-weight-semibold);font-variant-numeric:tabular-nums}
+/* The neutral tag (as the match view's .mv-tag): grey text in a grey border; green and red stay on results only */
+[data-ui-surface] .sv-tag{
+display:inline-flex;align-items:center;flex:none;padding:0 var(--spacing-2);border:1px solid var(--color-border-emphasized);
+border-radius:var(--radius-full);font-size:var(--fs-caption);line-height:var(--lh-caption);font-weight:var(--font-weight-medium);
+color:var(--color-text-secondary);background:transparent;white-space:nowrap}
+
+/* ---- Sort row above the Session ledger */
+[data-ui-surface] .sv-sort{display:flex;align-items:center;justify-content:flex-end;gap:8px;margin-bottom:14px}
+[data-ui-surface] .sv-sort-l{font-size:var(--fs-caption);line-height:var(--lh-caption);
+font-weight:var(--font-weight-medium);color:var(--color-text-secondary)}
+[data-ui-surface] .sv-seg{
+display:inline-flex;gap:2px;padding:4px;background:var(--color-background-card);border:1px solid var(--color-border);
+border-radius:10px}
+[data-ui-surface] .sv-seg [role="tab"]{
+display:inline-flex;align-items:center;padding:4px 10px;border-radius:7px;font-size:var(--fs-caption);
+line-height:var(--lh-caption);
+font-weight:var(--font-weight-semibold);color:var(--color-text-secondary);white-space:nowrap}
+[data-ui-surface] .sv-seg [role="tab"][aria-selected="true"]{
+background:var(--color-background-surface);color:var(--color-text-primary);
+box-shadow:inset 0 0 0 1px var(--color-border-emphasized)}
+
+/* the number columns at their full widths leave the Stat column under 210 px below a 1060 px card (the 1000 px window):
+   there they narrow so each stat name shows whole and the ledger never scrolls */
+[data-ui-surface] .sv-ledger-wrap{min-width:0;container:sv-ledger / inline-size}
+@container sv-ledger (max-width:1060px){
+[data-ui-surface] .sv-ledger-wrap .lg{
+--sv-w-session:124px;--sv-w-usual:100px;--sv-w-change:100px;--sv-w-rank:140px;--sv-w-ssl:168px}}
+[data-ui-surface] .sv-foot{margin-top:16px;font-size:var(--fs-caption);line-height:var(--lh-caption);
+color:var(--color-text-secondary);text-wrap:pretty}
+[data-ui-surface] .sv-foot-toward{color:var(--pr);font-weight:var(--font-weight-semibold)}
+[data-ui-surface] .sv-foot-away{color:var(--dg);font-weight:var(--font-weight-semibold)}
+[data-ui-surface] .sv-new{margin-top:var(--spacing-3);display:flex;flex-wrap:wrap;align-items:center;
+gap:var(--spacing-1) var(--spacing-3);font-size:var(--fs-row);line-height:var(--lh-row)}
+[data-ui-surface] .sv-new-item{white-space:nowrap}
+
+/* ---- Home: the latest match's new highest, beside the result (the badge keeps the right edge) */
+[data-ui-surface] .sv-new-home{margin:0;flex:0 1 auto;min-width:0}

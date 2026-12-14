@@ -1,0 +1,2957 @@
+{
+ "_comment": "W3: the Journal page (JournalPage.tsx: the entry card and the stats table) for tools/ui_smoke_pages.mjs; the answers have the shapes of backpost/app_engine.py JournalApi",
+ "open": "journal",
+ "mark": "#journal-page",
+ "states": {
+  "loading": {
+   "_comment": "the first open: both reads still on their way; the entry card waits under the title 'Session entry' with the shapes of the three boxes, no reminder drawn",
+   "set": {
+    "settings": {
+     "form": {
+      "journal_reminders": true
+     },
+     "error": null
+    }
+   },
+   "pending": [
+    "journal_today",
+    "journal_stats"
+   ],
+   "expect": {
+    "#journal-wait": null,
+    "#journal-warn": null,
+    "#journal-card .jr-h": "Session entry"
+   },
+   "count": {
+    "#journal-card .jr-face": 0,
+    "#jr-stats .js-table": 0,
+    ".jr-sk .jr-field": 3
+   }
+  },
+  "partial": {
+   "_comment": "reminders on, a mood only: the yellow head, the warning box; a face press saves at once",
+   "set": {
+    "settings": {
+     "form": {
+      "journal_reminders": true
+     },
+     "error": null
+    },
+    "journal_today": {
+     "ok": true,
+     "entry": {
+      "day": "s:1",
+      "mood": 3,
+      "substances": null,
+      "sleep": null,
+      "recorded": 1,
+      "complete": false,
+      "incomplete": true,
+      "state": "partial",
+      "words": "1 of 3 recorded"
+     },
+     "names": [
+      {
+       "id": 1,
+       "name": "Coffee"
+      }
+     ],
+     "moods": [
+      "Very low",
+      "Low",
+      "OK",
+      "Good",
+      "Very good"
+     ],
+     "last_sleep": 7,
+     "dot": true
+    },
+    "journal_stats": {
+     "ok": true,
+     "games": 41,
+     "groups": {
+      "mood": [
+       {
+        "label": "Good",
+        "key": 4,
+        "games": 24,
+        "days": 5,
+        "sessions": 5,
+        "tier": "full",
+        "cells": {
+         "win": {
+          "games": 24,
+          "mean": null,
+          "text": "58%",
+          "look": "plain",
+          "arrow": null,
+          "colour": null
+         },
+         "mmr": {
+          "games": 24,
+          "mean": null,
+          "text": "+2.1",
+          "look": "plain",
+          "arrow": null,
+          "colour": null
+         },
+         "mmr_2v2": {
+          "games": 24,
+          "mean": null,
+          "text": "+2.1",
+          "look": "plain",
+          "arrow": null,
+          "colour": null
+         },
+         "mmr_3v3": {
+          "games": 0,
+          "mean": null,
+          "text": null,
+          "look": "plain",
+          "arrow": null,
+          "colour": null
+         },
+         "mmr_1v1": {
+          "games": 0,
+          "mean": null,
+          "text": null,
+          "look": "plain",
+          "arrow": null,
+          "colour": null
+         },
+         "mmr_total": {
+          "games": 24,
+          "mean": null,
+          "text": "+50",
+          "look": "plain",
+          "arrow": null,
+          "colour": null,
+          "series": [
+           0,
+           8,
+           14,
+           30,
+           41,
+           50
+          ]
+         }
+        }
+       },
+       {
+        "label": "OK",
+        "key": 3,
+        "games": 17,
+        "days": 4,
+        "sessions": 4,
+        "tier": "full",
+        "cells": {
+         "win": {
+          "games": 17,
+          "mean": null,
+          "text": "47%",
+          "look": "plain",
+          "arrow": null,
+          "colour": null
+         },
+         "mmr": {
+          "games": 17,
+          "mean": null,
+          "text": "−0.8",
+          "look": "plain",
+          "arrow": null,
+          "colour": null
+         },
+         "mmr_2v2": {
+          "games": 17,
+          "mean": null,
+          "text": "−0.8",
+          "look": "plain",
+          "arrow": null,
+          "colour": null
+         },
+         "mmr_3v3": {
+          "games": 0,
+          "mean": null,
+          "text": null,
+          "look": "plain",
+          "arrow": null,
+          "colour": null
+         },
+         "mmr_1v1": {
+          "games": 0,
+          "mean": null,
+          "text": null,
+          "look": "plain",
+          "arrow": null,
+          "colour": null
+         },
+         "mmr_total": {
+          "games": 17,
+          "mean": null,
+          "text": "−14",
+          "look": "plain",
+          "arrow": null,
+          "colour": null,
+          "series": [
+           0,
+           -4,
+           3,
+           -9,
+           -14
+          ]
+         }
+        }
+       },
+       {
+        "label": "Very low",
+        "key": 1,
+        "games": 3,
+        "days": 1,
+        "tier": "count",
+        "cells": {}
+       }
+      ],
+      "sleep": [
+       {
+        "label": "7 h or more",
+        "key": "long",
+        "games": 30,
+        "days": 6,
+        "sessions": 6,
+        "tier": "full",
+        "cells": {
+         "win": {
+          "games": 30,
+          "mean": null,
+          "text": "55%",
+          "look": "plain",
+          "arrow": null,
+          "colour": null
+         },
+         "mmr": {
+          "games": 30,
+          "mean": null,
+          "text": "+1.2",
+          "look": "plain",
+          "arrow": null,
+          "colour": null
+         },
+         "mmr_2v2": {
+          "games": 30,
+          "mean": null,
+          "text": "+1.2",
+          "look": "plain",
+          "arrow": null,
+          "colour": null
+         },
+         "mmr_3v3": {
+          "games": 0,
+          "mean": null,
+          "text": null,
+          "look": "plain",
+          "arrow": null,
+          "colour": null
+         },
+         "mmr_1v1": {
+          "games": 0,
+          "mean": null,
+          "text": null,
+          "look": "plain",
+          "arrow": null,
+          "colour": null
+         },
+         "mmr_total": {
+          "games": 30,
+          "mean": null,
+          "text": "+36",
+          "look": "plain",
+          "arrow": null,
+          "colour": null,
+          "series": [
+           0,
+           10,
+           5,
+           20,
+           36
+          ]
+         }
+        }
+       }
+      ],
+      "substances": [
+       {
+        "label": "None",
+        "key": "none",
+        "games": 41,
+        "days": 9,
+        "sessions": 9,
+        "tier": "full",
+        "cells": {
+         "win": {
+          "games": 41,
+          "mean": null,
+          "text": "53%",
+          "look": "plain",
+          "arrow": null,
+          "colour": null
+         },
+         "mmr": {
+          "games": 41,
+          "mean": null,
+          "text": "+0.9",
+          "look": "plain",
+          "arrow": null,
+          "colour": null
+         },
+         "mmr_2v2": {
+          "games": 41,
+          "mean": null,
+          "text": "+0.9",
+          "look": "plain",
+          "arrow": null,
+          "colour": null
+         },
+         "mmr_3v3": {
+          "games": 0,
+          "mean": null,
+          "text": null,
+          "look": "plain",
+          "arrow": null,
+          "colour": null
+         },
+         "mmr_1v1": {
+          "games": 0,
+          "mean": null,
+          "text": null,
+          "look": "plain",
+          "arrow": null,
+          "colour": null
+         },
+         "mmr_total": {
+          "games": 41,
+          "mean": null,
+          "text": "+36",
+          "look": "plain",
+          "arrow": null,
+          "colour": null,
+          "series": [
+           0,
+           6,
+           2,
+           20,
+           36
+          ]
+         }
+        }
+       }
+      ]
+     }
+    },
+    "journal_save": {
+     "ok": true,
+     "entry": {
+      "day": "s:1",
+      "mood": 4,
+      "substances": null,
+      "sleep": null,
+      "recorded": 1,
+      "complete": false,
+      "incomplete": true,
+      "state": "partial",
+      "words": "1 of 3 recorded"
+     }
+    }
+   },
+   "expect": {
+    "#journal-state": "1 of 3 recorded",
+    "#journal-sleep": "Not set",
+    "#jr-stats .js-r:nth-child(2) .js-name": "Good",
+    "#journal-card .jr-kept": null
+   },
+   "attr": {
+    "#journal-state": {
+     "data-tone": "warn"
+    },
+    ".jr-face[data-level=\"3\"]": {
+     "aria-pressed": "true"
+    },
+    "#journal-subs": {
+     "data-unset": "true",
+     "aria-expanded": "false"
+    }
+   },
+   "count": {
+    "#journal-warn": 1,
+    "#journal-card .jr-face": 5,
+    "#journal-card .jr-opt": 0
+   },
+   "steps": [
+    {
+     "click": ".jr-face[data-level=\"4\"]",
+     "then": {
+      "calls": {
+       "journal_save": [
+        [
+         "mood",
+         4
+        ]
+       ]
+      }
+     }
+    },
+    {
+     "click": "#journal-subs",
+     "then": {
+      "count": {
+       ".jr-opt": 2
+      },
+      "attr": {
+       "#journal-subs": {
+        "aria-expanded": "true"
+       }
+      }
+     }
+    },
+    {
+     "click": ".jr-opt[data-key=\"1\"]",
+     "then": {
+      "calls": {
+       "journal_save": [
+        [
+         "substances",
+         [
+          1
+         ]
+        ]
+       ]
+      }
+     }
+    }
+   ]
+  },
+  "next-blank": {
+   "_comment": "Rocket League closed: the engine's blank entry for the next session (day 'next'), marked incomplete with reminders on; the card reads as the next session's entry, grey, with no warning box",
+   "set": {
+    "settings": {
+     "form": {
+      "journal_reminders": true
+     },
+     "error": null
+    },
+    "journal_today": {
+     "ok": true,
+     "entry": {
+      "day": "next",
+      "mood": null,
+      "substances": null,
+      "sleep": null,
+      "recorded": 0,
+      "complete": false,
+      "incomplete": true,
+      "state": "empty",
+      "words": "0 of 3 recorded"
+     },
+     "names": [
+      {
+       "id": 1,
+       "name": "Coffee"
+      }
+     ],
+     "moods": [
+      "Very low",
+      "Low",
+      "OK",
+      "Good",
+      "Very good"
+     ],
+     "last_sleep": 7,
+     "dot": false
+    },
+    "journal_stats": {
+     "ok": true,
+     "games": 41,
+     "groups": {
+      "mood": [
+       {
+        "label": "Good",
+        "key": 4,
+        "games": 24,
+        "days": 5,
+        "sessions": 5,
+        "tier": "full",
+        "cells": {
+         "win": {
+          "games": 24,
+          "mean": null,
+          "text": "58%",
+          "look": "plain",
+          "arrow": null,
+          "colour": null
+         },
+         "mmr": {
+          "games": 24,
+          "mean": null,
+          "text": "+2.1",
+          "look": "plain",
+          "arrow": null,
+          "colour": null
+         },
+         "mmr_2v2": {
+          "games": 24,
+          "mean": null,
+          "text": "+2.1",
+          "look": "plain",
+          "arrow": null,
+          "colour": null
+         },
+         "mmr_3v3": {
+          "games": 0,
+          "mean": null,
+          "text": null,
+          "look": "plain",
+          "arrow": null,
+          "colour": null
+         },
+         "mmr_1v1": {
+          "games": 0,
+          "mean": null,
+          "text": null,
+          "look": "plain",
+          "arrow": null,
+          "colour": null
+         },
+         "mmr_total": {
+          "games": 24,
+          "mean": null,
+          "text": "+50",
+          "look": "plain",
+          "arrow": null,
+          "colour": null,
+          "series": [
+           0,
+           8,
+           14,
+           30,
+           41,
+           50
+          ]
+         }
+        }
+       },
+       {
+        "label": "OK",
+        "key": 3,
+        "games": 17,
+        "days": 4,
+        "sessions": 4,
+        "tier": "full",
+        "cells": {
+         "win": {
+          "games": 17,
+          "mean": null,
+          "text": "47%",
+          "look": "plain",
+          "arrow": null,
+          "colour": null
+         },
+         "mmr": {
+          "games": 17,
+          "mean": null,
+          "text": "−0.8",
+          "look": "plain",
+          "arrow": null,
+          "colour": null
+         },
+         "mmr_2v2": {
+          "games": 17,
+          "mean": null,
+          "text": "−0.8",
+          "look": "plain",
+          "arrow": null,
+          "colour": null
+         },
+         "mmr_3v3": {
+          "games": 0,
+          "mean": null,
+          "text": null,
+          "look": "plain",
+          "arrow": null,
+          "colour": null
+         },
+         "mmr_1v1": {
+          "games": 0,
+          "mean": null,
+          "text": null,
+          "look": "plain",
+          "arrow": null,
+          "colour": null
+         },
+         "mmr_total": {
+          "games": 17,
+          "mean": null,
+          "text": "−14",
+          "look": "plain",
+          "arrow": null,
+          "colour": null,
+          "series": [
+           0,
+           -4,
+           3,
+           -9,
+           -14
+          ]
+         }
+        }
+       },
+       {
+        "label": "Very low",
+        "key": 1,
+        "games": 3,
+        "days": 1,
+        "tier": "count",
+        "cells": {}
+       }
+      ],
+      "sleep": [
+       {
+        "label": "7 h or more",
+        "key": "long",
+        "games": 30,
+        "days": 6,
+        "sessions": 6,
+        "tier": "full",
+        "cells": {
+         "win": {
+          "games": 30,
+          "mean": null,
+          "text": "55%",
+          "look": "plain",
+          "arrow": null,
+          "colour": null
+         },
+         "mmr": {
+          "games": 30,
+          "mean": null,
+          "text": "+1.2",
+          "look": "plain",
+          "arrow": null,
+          "colour": null
+         },
+         "mmr_2v2": {
+          "games": 30,
+          "mean": null,
+          "text": "+1.2",
+          "look": "plain",
+          "arrow": null,
+          "colour": null
+         },
+         "mmr_3v3": {
+          "games": 0,
+          "mean": null,
+          "text": null,
+          "look": "plain",
+          "arrow": null,
+          "colour": null
+         },
+         "mmr_1v1": {
+          "games": 0,
+          "mean": null,
+          "text": null,
+          "look": "plain",
+          "arrow": null,
+          "colour": null
+         },
+         "mmr_total": {
+          "games": 30,
+          "mean": null,
+          "text": "+36",
+          "look": "plain",
+          "arrow": null,
+          "colour": null,
+          "series": [
+           0,
+           10,
+           5,
+           20,
+           36
+          ]
+         }
+        }
+       }
+      ],
+      "substances": [
+       {
+        "label": "None",
+        "key": "none",
+        "games": 41,
+        "days": 9,
+        "sessions": 9,
+        "tier": "full",
+        "cells": {
+         "win": {
+          "games": 41,
+          "mean": null,
+          "text": "53%",
+          "look": "plain",
+          "arrow": null,
+          "colour": null
+         },
+         "mmr": {
+          "games": 41,
+          "mean": null,
+          "text": "+0.9",
+          "look": "plain",
+          "arrow": null,
+          "colour": null
+         },
+         "mmr_2v2": {
+          "games": 41,
+          "mean": null,
+          "text": "+0.9",
+          "look": "plain",
+          "arrow": null,
+          "colour": null
+         },
+         "mmr_3v3": {
+          "games": 0,
+          "mean": null,
+          "text": null,
+          "look": "plain",
+          "arrow": null,
+          "colour": null
+         },
+         "mmr_1v1": {
+          "games": 0,
+          "mean": null,
+          "text": null,
+          "look": "plain",
+          "arrow": null,
+          "colour": null
+         },
+         "mmr_total": {
+          "games": 41,
+          "mean": null,
+          "text": "+36",
+          "look": "plain",
+          "arrow": null,
+          "colour": null,
+          "series": [
+           0,
+           6,
+           2,
+           20,
+           36
+          ]
+         }
+        }
+       }
+      ]
+     }
+    }
+   },
+   "expect": {
+    "#journal-card .jr-h": "Next session's entry",
+    "#journal-card .jr-sub": "Fill it in before you play. It goes to your next Rocket League session.",
+    "#journal-warn": null,
+    "#journal-card .jr-kept": null
+   },
+   "attr": {
+    "#journal-state": {
+     "data-tone": "off"
+    }
+   }
+  },
+  "next-filled": {
+   "_comment": "the next session's entry holds an answer (a mood), no session open: the line 'Kept until you quit Backpost or restart the PC.' shows under the title line",
+   "set": {
+    "settings": {
+     "form": {
+      "journal_reminders": true
+     },
+     "error": null
+    },
+    "journal_today": {
+     "ok": true,
+     "entry": {
+      "day": "next",
+      "mood": 4,
+      "substances": null,
+      "sleep": null,
+      "recorded": 1,
+      "complete": false,
+      "incomplete": true,
+      "state": "partial",
+      "words": "1 of 3 recorded"
+     },
+     "names": [
+      {
+       "id": 1,
+       "name": "Coffee"
+      }
+     ],
+     "moods": [
+      "Very low",
+      "Low",
+      "OK",
+      "Good",
+      "Very good"
+     ],
+     "last_sleep": 7,
+     "dot": false
+    },
+    "journal_stats": {
+     "ok": true,
+     "games": 41,
+     "groups": {
+      "mood": [
+       {
+        "label": "Good",
+        "key": 4,
+        "games": 24,
+        "days": 5,
+        "sessions": 5,
+        "tier": "full",
+        "cells": {
+         "win": {
+          "games": 24,
+          "mean": null,
+          "text": "58%",
+          "look": "plain",
+          "arrow": null,
+          "colour": null
+         },
+         "mmr": {
+          "games": 24,
+          "mean": null,
+          "text": "+2.1",
+          "look": "plain",
+          "arrow": null,
+          "colour": null
+         },
+         "mmr_2v2": {
+          "games": 24,
+          "mean": null,
+          "text": "+2.1",
+          "look": "plain",
+          "arrow": null,
+          "colour": null
+         },
+         "mmr_3v3": {
+          "games": 0,
+          "mean": null,
+          "text": null,
+          "look": "plain",
+          "arrow": null,
+          "colour": null
+         },
+         "mmr_1v1": {
+          "games": 0,
+          "mean": null,
+          "text": null,
+          "look": "plain",
+          "arrow": null,
+          "colour": null
+         },
+         "mmr_total": {
+          "games": 24,
+          "mean": null,
+          "text": "+50",
+          "look": "plain",
+          "arrow": null,
+          "colour": null,
+          "series": [
+           0,
+           8,
+           14,
+           30,
+           41,
+           50
+          ]
+         }
+        }
+       },
+       {
+        "label": "OK",
+        "key": 3,
+        "games": 17,
+        "days": 4,
+        "sessions": 4,
+        "tier": "full",
+        "cells": {
+         "win": {
+          "games": 17,
+          "mean": null,
+          "text": "47%",
+          "look": "plain",
+          "arrow": null,
+          "colour": null
+         },
+         "mmr": {
+          "games": 17,
+          "mean": null,
+          "text": "−0.8",
+          "look": "plain",
+          "arrow": null,
+          "colour": null
+         },
+         "mmr_2v2": {
+          "games": 17,
+          "mean": null,
+          "text": "−0.8",
+          "look": "plain",
+          "arrow": null,
+          "colour": null
+         },
+         "mmr_3v3": {
+          "games": 0,
+          "mean": null,
+          "text": null,
+          "look": "plain",
+          "arrow": null,
+          "colour": null
+         },
+         "mmr_1v1": {
+          "games": 0,
+          "mean": null,
+          "text": null,
+          "look": "plain",
+          "arrow": null,
+          "colour": null
+         },
+         "mmr_total": {
+          "games": 17,
+          "mean": null,
+          "text": "−14",
+          "look": "plain",
+          "arrow": null,
+          "colour": null,
+          "series": [
+           0,
+           -4,
+           3,
+           -9,
+           -14
+          ]
+         }
+        }
+       },
+       {
+        "label": "Very low",
+        "key": 1,
+        "games": 3,
+        "days": 1,
+        "tier": "count",
+        "cells": {}
+       }
+      ],
+      "sleep": [
+       {
+        "label": "7 h or more",
+        "key": "long",
+        "games": 30,
+        "days": 6,
+        "sessions": 6,
+        "tier": "full",
+        "cells": {
+         "win": {
+          "games": 30,
+          "mean": null,
+          "text": "55%",
+          "look": "plain",
+          "arrow": null,
+          "colour": null
+         },
+         "mmr": {
+          "games": 30,
+          "mean": null,
+          "text": "+1.2",
+          "look": "plain",
+          "arrow": null,
+          "colour": null
+         },
+         "mmr_2v2": {
+          "games": 30,
+          "mean": null,
+          "text": "+1.2",
+          "look": "plain",
+          "arrow": null,
+          "colour": null
+         },
+         "mmr_3v3": {
+          "games": 0,
+          "mean": null,
+          "text": null,
+          "look": "plain",
+          "arrow": null,
+          "colour": null
+         },
+         "mmr_1v1": {
+          "games": 0,
+          "mean": null,
+          "text": null,
+          "look": "plain",
+          "arrow": null,
+          "colour": null
+         },
+         "mmr_total": {
+          "games": 30,
+          "mean": null,
+          "text": "+36",
+          "look": "plain",
+          "arrow": null,
+          "colour": null,
+          "series": [
+           0,
+           10,
+           5,
+           20,
+           36
+          ]
+         }
+        }
+       }
+      ],
+      "substances": [
+       {
+        "label": "None",
+        "key": "none",
+        "games": 41,
+        "days": 9,
+        "sessions": 9,
+        "tier": "full",
+        "cells": {
+         "win": {
+          "games": 41,
+          "mean": null,
+          "text": "53%",
+          "look": "plain",
+          "arrow": null,
+          "colour": null
+         },
+         "mmr": {
+          "games": 41,
+          "mean": null,
+          "text": "+0.9",
+          "look": "plain",
+          "arrow": null,
+          "colour": null
+         },
+         "mmr_2v2": {
+          "games": 41,
+          "mean": null,
+          "text": "+0.9",
+          "look": "plain",
+          "arrow": null,
+          "colour": null
+         },
+         "mmr_3v3": {
+          "games": 0,
+          "mean": null,
+          "text": null,
+          "look": "plain",
+          "arrow": null,
+          "colour": null
+         },
+         "mmr_1v1": {
+          "games": 0,
+          "mean": null,
+          "text": null,
+          "look": "plain",
+          "arrow": null,
+          "colour": null
+         },
+         "mmr_total": {
+          "games": 41,
+          "mean": null,
+          "text": "+36",
+          "look": "plain",
+          "arrow": null,
+          "colour": null,
+          "series": [
+           0,
+           6,
+           2,
+           20,
+           36
+          ]
+         }
+        }
+       }
+      ]
+     }
+    }
+   },
+   "expect": {
+    "#journal-card .jr-h": "Next session's entry",
+    "#journal-card .jr-sub": "Fill it in before you play. It goes to your next Rocket League session.",
+    "#journal-warn": null,
+    "#journal-card .jr-kept": "Kept until you quit Backpost or restart the PC."
+   },
+   "attr": {
+    "#journal-state": {
+     "data-tone": "off"
+    }
+   }
+  },
+  "reminders-off": {
+   "_comment": "reminders off: the engine drew the entry with incomplete false; grey head, no warning box",
+   "set": {
+    "settings": {
+     "form": {
+      "journal_reminders": false
+     },
+     "error": null
+    },
+    "journal_today": {
+     "ok": true,
+     "entry": {
+      "day": "s:1",
+      "mood": 3,
+      "substances": null,
+      "sleep": null,
+      "recorded": 1,
+      "complete": false,
+      "incomplete": false,
+      "state": "partial",
+      "words": ""
+     },
+     "names": [
+      {
+       "id": 1,
+       "name": "Coffee"
+      }
+     ],
+     "moods": [
+      "Very low",
+      "Low",
+      "OK",
+      "Good",
+      "Very good"
+     ],
+     "last_sleep": 7,
+     "dot": false
+    },
+    "journal_stats": {
+     "ok": true,
+     "games": 41,
+     "groups": {
+      "mood": [
+       {
+        "label": "Good",
+        "key": 4,
+        "games": 24,
+        "days": 5,
+        "sessions": 5,
+        "tier": "full",
+        "cells": {
+         "win": {
+          "games": 24,
+          "mean": null,
+          "text": "58%",
+          "look": "plain",
+          "arrow": null,
+          "colour": null
+         },
+         "mmr": {
+          "games": 24,
+          "mean": null,
+          "text": "+2.1",
+          "look": "plain",
+          "arrow": null,
+          "colour": null
+         },
+         "mmr_2v2": {
+          "games": 24,
+          "mean": null,
+          "text": "+2.1",
+          "look": "plain",
+          "arrow": null,
+          "colour": null
+         },
+         "mmr_3v3": {
+          "games": 0,
+          "mean": null,
+          "text": null,
+          "look": "plain",
+          "arrow": null,
+          "colour": null
+         },
+         "mmr_1v1": {
+          "games": 0,
+          "mean": null,
+          "text": null,
+          "look": "plain",
+          "arrow": null,
+          "colour": null
+         },
+         "mmr_total": {
+          "games": 24,
+          "mean": null,
+          "text": "+50",
+          "look": "plain",
+          "arrow": null,
+          "colour": null,
+          "series": [
+           0,
+           8,
+           14,
+           30,
+           41,
+           50
+          ]
+         }
+        }
+       },
+       {
+        "label": "OK",
+        "key": 3,
+        "games": 17,
+        "days": 4,
+        "sessions": 4,
+        "tier": "full",
+        "cells": {
+         "win": {
+          "games": 17,
+          "mean": null,
+          "text": "47%",
+          "look": "plain",
+          "arrow": null,
+          "colour": null
+         },
+         "mmr": {
+          "games": 17,
+          "mean": null,
+          "text": "−0.8",
+          "look": "plain",
+          "arrow": null,
+          "colour": null
+         },
+         "mmr_2v2": {
+          "games": 17,
+          "mean": null,
+          "text": "−0.8",
+          "look": "plain",
+          "arrow": null,
+          "colour": null
+         },
+         "mmr_3v3": {
+          "games": 0,
+          "mean": null,
+          "text": null,
+          "look": "plain",
+          "arrow": null,
+          "colour": null
+         },
+         "mmr_1v1": {
+          "games": 0,
+          "mean": null,
+          "text": null,
+          "look": "plain",
+          "arrow": null,
+          "colour": null
+         },
+         "mmr_total": {
+          "games": 17,
+          "mean": null,
+          "text": "−14",
+          "look": "plain",
+          "arrow": null,
+          "colour": null,
+          "series": [
+           0,
+           -4,
+           3,
+           -9,
+           -14
+          ]
+         }
+        }
+       },
+       {
+        "label": "Very low",
+        "key": 1,
+        "games": 3,
+        "days": 1,
+        "tier": "count",
+        "cells": {}
+       }
+      ],
+      "sleep": [
+       {
+        "label": "7 h or more",
+        "key": "long",
+        "games": 30,
+        "days": 6,
+        "sessions": 6,
+        "tier": "full",
+        "cells": {
+         "win": {
+          "games": 30,
+          "mean": null,
+          "text": "55%",
+          "look": "plain",
+          "arrow": null,
+          "colour": null
+         },
+         "mmr": {
+          "games": 30,
+          "mean": null,
+          "text": "+1.2",
+          "look": "plain",
+          "arrow": null,
+          "colour": null
+         },
+         "mmr_2v2": {
+          "games": 30,
+          "mean": null,
+          "text": "+1.2",
+          "look": "plain",
+          "arrow": null,
+          "colour": null
+         },
+         "mmr_3v3": {
+          "games": 0,
+          "mean": null,
+          "text": null,
+          "look": "plain",
+          "arrow": null,
+          "colour": null
+         },
+         "mmr_1v1": {
+          "games": 0,
+          "mean": null,
+          "text": null,
+          "look": "plain",
+          "arrow": null,
+          "colour": null
+         },
+         "mmr_total": {
+          "games": 30,
+          "mean": null,
+          "text": "+36",
+          "look": "plain",
+          "arrow": null,
+          "colour": null,
+          "series": [
+           0,
+           10,
+           5,
+           20,
+           36
+          ]
+         }
+        }
+       }
+      ],
+      "substances": [
+       {
+        "label": "None",
+        "key": "none",
+        "games": 41,
+        "days": 9,
+        "sessions": 9,
+        "tier": "full",
+        "cells": {
+         "win": {
+          "games": 41,
+          "mean": null,
+          "text": "53%",
+          "look": "plain",
+          "arrow": null,
+          "colour": null
+         },
+         "mmr": {
+          "games": 41,
+          "mean": null,
+          "text": "+0.9",
+          "look": "plain",
+          "arrow": null,
+          "colour": null
+         },
+         "mmr_2v2": {
+          "games": 41,
+          "mean": null,
+          "text": "+0.9",
+          "look": "plain",
+          "arrow": null,
+          "colour": null
+         },
+         "mmr_3v3": {
+          "games": 0,
+          "mean": null,
+          "text": null,
+          "look": "plain",
+          "arrow": null,
+          "colour": null
+         },
+         "mmr_1v1": {
+          "games": 0,
+          "mean": null,
+          "text": null,
+          "look": "plain",
+          "arrow": null,
+          "colour": null
+         },
+         "mmr_total": {
+          "games": 41,
+          "mean": null,
+          "text": "+36",
+          "look": "plain",
+          "arrow": null,
+          "colour": null,
+          "series": [
+           0,
+           6,
+           2,
+           20,
+           36
+          ]
+         }
+        }
+       }
+      ]
+     }
+    }
+   },
+   "expect": {
+    "#journal-state": "1 of 3 recorded",
+    "#journal-warn": null
+   },
+   "attr": {
+    "#journal-state": {
+     "data-tone": "off"
+    }
+   }
+  },
+  "recorded": {
+   "set": {
+    "settings": {
+     "form": {
+      "journal_reminders": true
+     },
+     "error": null
+    },
+    "journal_stats": {
+     "ok": true,
+     "games": 41,
+     "groups": {
+      "mood": [
+       {
+        "label": "Good",
+        "key": 4,
+        "games": 24,
+        "days": 5,
+        "sessions": 5,
+        "tier": "full",
+        "cells": {
+         "win": {
+          "games": 24,
+          "mean": null,
+          "text": "58%",
+          "look": "plain",
+          "arrow": null,
+          "colour": null
+         },
+         "mmr": {
+          "games": 24,
+          "mean": null,
+          "text": "+2.1",
+          "look": "plain",
+          "arrow": null,
+          "colour": null
+         },
+         "mmr_2v2": {
+          "games": 24,
+          "mean": null,
+          "text": "+2.1",
+          "look": "plain",
+          "arrow": null,
+          "colour": null
+         },
+         "mmr_3v3": {
+          "games": 0,
+          "mean": null,
+          "text": null,
+          "look": "plain",
+          "arrow": null,
+          "colour": null
+         },
+         "mmr_1v1": {
+          "games": 0,
+          "mean": null,
+          "text": null,
+          "look": "plain",
+          "arrow": null,
+          "colour": null
+         },
+         "mmr_total": {
+          "games": 24,
+          "mean": null,
+          "text": "+50",
+          "look": "plain",
+          "arrow": null,
+          "colour": null,
+          "series": [
+           0,
+           8,
+           14,
+           30,
+           41,
+           50
+          ]
+         }
+        }
+       },
+       {
+        "label": "OK",
+        "key": 3,
+        "games": 17,
+        "days": 4,
+        "sessions": 4,
+        "tier": "full",
+        "cells": {
+         "win": {
+          "games": 17,
+          "mean": null,
+          "text": "47%",
+          "look": "plain",
+          "arrow": null,
+          "colour": null
+         },
+         "mmr": {
+          "games": 17,
+          "mean": null,
+          "text": "−0.8",
+          "look": "plain",
+          "arrow": null,
+          "colour": null
+         },
+         "mmr_2v2": {
+          "games": 17,
+          "mean": null,
+          "text": "−0.8",
+          "look": "plain",
+          "arrow": null,
+          "colour": null
+         },
+         "mmr_3v3": {
+          "games": 0,
+          "mean": null,
+          "text": null,
+          "look": "plain",
+          "arrow": null,
+          "colour": null
+         },
+         "mmr_1v1": {
+          "games": 0,
+          "mean": null,
+          "text": null,
+          "look": "plain",
+          "arrow": null,
+          "colour": null
+         },
+         "mmr_total": {
+          "games": 17,
+          "mean": null,
+          "text": "−14",
+          "look": "plain",
+          "arrow": null,
+          "colour": null,
+          "series": [
+           0,
+           -4,
+           3,
+           -9,
+           -14
+          ]
+         }
+        }
+       },
+       {
+        "label": "Very low",
+        "key": 1,
+        "games": 3,
+        "days": 1,
+        "tier": "count",
+        "cells": {}
+       }
+      ],
+      "sleep": [
+       {
+        "label": "7 h or more",
+        "key": "long",
+        "games": 30,
+        "days": 6,
+        "sessions": 6,
+        "tier": "full",
+        "cells": {
+         "win": {
+          "games": 30,
+          "mean": null,
+          "text": "55%",
+          "look": "plain",
+          "arrow": null,
+          "colour": null
+         },
+         "mmr": {
+          "games": 30,
+          "mean": null,
+          "text": "+1.2",
+          "look": "plain",
+          "arrow": null,
+          "colour": null
+         },
+         "mmr_2v2": {
+          "games": 30,
+          "mean": null,
+          "text": "+1.2",
+          "look": "plain",
+          "arrow": null,
+          "colour": null
+         },
+         "mmr_3v3": {
+          "games": 0,
+          "mean": null,
+          "text": null,
+          "look": "plain",
+          "arrow": null,
+          "colour": null
+         },
+         "mmr_1v1": {
+          "games": 0,
+          "mean": null,
+          "text": null,
+          "look": "plain",
+          "arrow": null,
+          "colour": null
+         },
+         "mmr_total": {
+          "games": 30,
+          "mean": null,
+          "text": "+36",
+          "look": "plain",
+          "arrow": null,
+          "colour": null,
+          "series": [
+           0,
+           10,
+           5,
+           20,
+           36
+          ]
+         }
+        }
+       }
+      ],
+      "substances": [
+       {
+        "label": "None",
+        "key": "none",
+        "games": 41,
+        "days": 9,
+        "sessions": 9,
+        "tier": "full",
+        "cells": {
+         "win": {
+          "games": 41,
+          "mean": null,
+          "text": "53%",
+          "look": "plain",
+          "arrow": null,
+          "colour": null
+         },
+         "mmr": {
+          "games": 41,
+          "mean": null,
+          "text": "+0.9",
+          "look": "plain",
+          "arrow": null,
+          "colour": null
+         },
+         "mmr_2v2": {
+          "games": 41,
+          "mean": null,
+          "text": "+0.9",
+          "look": "plain",
+          "arrow": null,
+          "colour": null
+         },
+         "mmr_3v3": {
+          "games": 0,
+          "mean": null,
+          "text": null,
+          "look": "plain",
+          "arrow": null,
+          "colour": null
+         },
+         "mmr_1v1": {
+          "games": 0,
+          "mean": null,
+          "text": null,
+          "look": "plain",
+          "arrow": null,
+          "colour": null
+         },
+         "mmr_total": {
+          "games": 41,
+          "mean": null,
+          "text": "+36",
+          "look": "plain",
+          "arrow": null,
+          "colour": null,
+          "series": [
+           0,
+           6,
+           2,
+           20,
+           36
+          ]
+         }
+        }
+       }
+      ]
+     }
+    },
+    "journal_today": {
+     "ok": true,
+     "entry": {
+      "day": "s:1",
+      "mood": 3,
+      "substances": [
+       "none"
+      ],
+      "sleep": 7.5,
+      "recorded": 3,
+      "complete": true,
+      "incomplete": false,
+      "state": "recorded",
+      "words": "Recorded"
+     },
+     "names": [
+      {
+       "id": 1,
+       "name": "Coffee"
+      }
+     ],
+     "moods": [
+      "Very low",
+      "Low",
+      "OK",
+      "Good",
+      "Very good"
+     ],
+     "last_sleep": 7,
+     "dot": false
+    }
+   },
+   "expect": {
+    "#journal-state": "Recorded",
+    "#journal-sleep": "7.5 h",
+    "#journal-warn": null,
+    "#journal-card .jr-h": "This session's entry",
+    "#journal-card .jr-sub": "One entry per play session. It closes when Rocket League closes.",
+    "#journal-card .jr-kept": null
+   },
+   "attr": {
+    "#journal-state": {
+     "data-tone": "ok"
+    },
+    "#journal-subs": {
+     "data-unset": null
+    }
+   },
+   "steps": [
+    {
+     "click": "#journal-subs",
+     "then": {
+      "attr": {
+       ".jr-opt[data-key=\"none\"]": {
+        "aria-selected": "true"
+       }
+      }
+     }
+    }
+   ]
+  },
+  "failed": {
+   "set": {
+    "settings": {
+     "form": {
+      "journal_reminders": true
+     },
+     "error": null
+    },
+    "journal_today": {
+     "ok": false,
+     "message": "Couldn't read the journal."
+    },
+    "journal_stats": {
+     "ok": true,
+     "games": 41,
+     "groups": {
+      "mood": [
+       {
+        "label": "Good",
+        "key": 4,
+        "games": 24,
+        "days": 5,
+        "sessions": 5,
+        "tier": "full",
+        "cells": {
+         "win": {
+          "games": 24,
+          "mean": null,
+          "text": "58%",
+          "look": "plain",
+          "arrow": null,
+          "colour": null
+         },
+         "mmr": {
+          "games": 24,
+          "mean": null,
+          "text": "+2.1",
+          "look": "plain",
+          "arrow": null,
+          "colour": null
+         },
+         "mmr_2v2": {
+          "games": 24,
+          "mean": null,
+          "text": "+2.1",
+          "look": "plain",
+          "arrow": null,
+          "colour": null
+         },
+         "mmr_3v3": {
+          "games": 0,
+          "mean": null,
+          "text": null,
+          "look": "plain",
+          "arrow": null,
+          "colour": null
+         },
+         "mmr_1v1": {
+          "games": 0,
+          "mean": null,
+          "text": null,
+          "look": "plain",
+          "arrow": null,
+          "colour": null
+         },
+         "mmr_total": {
+          "games": 24,
+          "mean": null,
+          "text": "+50",
+          "look": "plain",
+          "arrow": null,
+          "colour": null,
+          "series": [
+           0,
+           8,
+           14,
+           30,
+           41,
+           50
+          ]
+         }
+        }
+       },
+       {
+        "label": "OK",
+        "key": 3,
+        "games": 17,
+        "days": 4,
+        "sessions": 4,
+        "tier": "full",
+        "cells": {
+         "win": {
+          "games": 17,
+          "mean": null,
+          "text": "47%",
+          "look": "plain",
+          "arrow": null,
+          "colour": null
+         },
+         "mmr": {
+          "games": 17,
+          "mean": null,
+          "text": "−0.8",
+          "look": "plain",
+          "arrow": null,
+          "colour": null
+         },
+         "mmr_2v2": {
+          "games": 17,
+          "mean": null,
+          "text": "−0.8",
+          "look": "plain",
+          "arrow": null,
+          "colour": null
+         },
+         "mmr_3v3": {
+          "games": 0,
+          "mean": null,
+          "text": null,
+          "look": "plain",
+          "arrow": null,
+          "colour": null
+         },
+         "mmr_1v1": {
+          "games": 0,
+          "mean": null,
+          "text": null,
+          "look": "plain",
+          "arrow": null,
+          "colour": null
+         },
+         "mmr_total": {
+          "games": 17,
+          "mean": null,
+          "text": "−14",
+          "look": "plain",
+          "arrow": null,
+          "colour": null,
+          "series": [
+           0,
+           -4,
+           3,
+           -9,
+           -14
+          ]
+         }
+        }
+       },
+       {
+        "label": "Very low",
+        "key": 1,
+        "games": 3,
+        "days": 1,
+        "tier": "count",
+        "cells": {}
+       }
+      ],
+      "sleep": [
+       {
+        "label": "7 h or more",
+        "key": "long",
+        "games": 30,
+        "days": 6,
+        "sessions": 6,
+        "tier": "full",
+        "cells": {
+         "win": {
+          "games": 30,
+          "mean": null,
+          "text": "55%",
+          "look": "plain",
+          "arrow": null,
+          "colour": null
+         },
+         "mmr": {
+          "games": 30,
+          "mean": null,
+          "text": "+1.2",
+          "look": "plain",
+          "arrow": null,
+          "colour": null
+         },
+         "mmr_2v2": {
+          "games": 30,
+          "mean": null,
+          "text": "+1.2",
+          "look": "plain",
+          "arrow": null,
+          "colour": null
+         },
+         "mmr_3v3": {
+          "games": 0,
+          "mean": null,
+          "text": null,
+          "look": "plain",
+          "arrow": null,
+          "colour": null
+         },
+         "mmr_1v1": {
+          "games": 0,
+          "mean": null,
+          "text": null,
+          "look": "plain",
+          "arrow": null,
+          "colour": null
+         },
+         "mmr_total": {
+          "games": 30,
+          "mean": null,
+          "text": "+36",
+          "look": "plain",
+          "arrow": null,
+          "colour": null,
+          "series": [
+           0,
+           10,
+           5,
+           20,
+           36
+          ]
+         }
+        }
+       }
+      ],
+      "substances": [
+       {
+        "label": "None",
+        "key": "none",
+        "games": 41,
+        "days": 9,
+        "sessions": 9,
+        "tier": "full",
+        "cells": {
+         "win": {
+          "games": 41,
+          "mean": null,
+          "text": "53%",
+          "look": "plain",
+          "arrow": null,
+          "colour": null
+         },
+         "mmr": {
+          "games": 41,
+          "mean": null,
+          "text": "+0.9",
+          "look": "plain",
+          "arrow": null,
+          "colour": null
+         },
+         "mmr_2v2": {
+          "games": 41,
+          "mean": null,
+          "text": "+0.9",
+          "look": "plain",
+          "arrow": null,
+          "colour": null
+         },
+         "mmr_3v3": {
+          "games": 0,
+          "mean": null,
+          "text": null,
+          "look": "plain",
+          "arrow": null,
+          "colour": null
+         },
+         "mmr_1v1": {
+          "games": 0,
+          "mean": null,
+          "text": null,
+          "look": "plain",
+          "arrow": null,
+          "colour": null
+         },
+         "mmr_total": {
+          "games": 41,
+          "mean": null,
+          "text": "+36",
+          "look": "plain",
+          "arrow": null,
+          "colour": null,
+          "series": [
+           0,
+           6,
+           2,
+           20,
+           36
+          ]
+         }
+        }
+       }
+      ]
+     }
+    }
+   },
+   "expect": {
+    "#journal-wait": "Couldn't read the journal.",
+    "#journal-retry": "Try again"
+   },
+   "count": {
+    "#journal-card .jr-face": 0
+   },
+   "steps": [
+    {
+     "fx": {
+      "set": {
+       "journal_today": {
+        "ok": true,
+        "entry": {
+         "day": "s:1",
+         "mood": 3,
+         "substances": null,
+         "sleep": null,
+         "recorded": 1,
+         "complete": false,
+         "incomplete": true,
+         "state": "partial",
+         "words": "1 of 3 recorded"
+        },
+        "names": [],
+        "moods": ["Very low", "Low", "OK", "Good", "Great"],
+        "last_sleep": null,
+        "dot": true,
+        "enabled": true,
+        "reminders": true
+       }
+      }
+     },
+     "click": "#journal-retry",
+     "then": {
+      "expect": {
+       "#journal-wait": null
+      },
+      "count": {
+       "#journal-card .jr-face": 5
+      }
+     }
+    }
+   ]
+  },
+  "missing-entry": {
+   "set": {
+    "settings": {
+     "form": {
+      "journal_reminders": true
+     },
+     "error": null
+    },
+    "journal_today": {
+     "ok": true
+    },
+    "journal_stats": {
+     "ok": true
+    }
+   },
+   "expect": {
+    "#journal-wait": "Couldn't read the journal.",
+    "#journal-retry": "Try again",
+    "#jr-stats-error": "Couldn't load the journal stats. Try again"
+   },
+   "count": {
+    "#journal-card .jr-face": 0
+   }
+  },
+  "stats-none": {
+   "set": {
+    "settings": {
+     "form": {
+      "journal_reminders": true
+     },
+     "error": null
+    },
+    "journal_today": {
+     "ok": true,
+     "entry": {
+      "day": "s:1",
+      "mood": 3,
+      "substances": null,
+      "sleep": null,
+      "recorded": 1,
+      "complete": false,
+      "incomplete": true,
+      "state": "partial",
+      "words": "1 of 3 recorded"
+     },
+     "names": [
+      {
+       "id": 1,
+       "name": "Coffee"
+      }
+     ],
+     "moods": [
+      "Very low",
+      "Low",
+      "OK",
+      "Good",
+      "Very good"
+     ],
+     "last_sleep": 7,
+     "dot": true
+    },
+    "journal_stats": {
+     "ok": true,
+     "games": 0,
+     "groups": {
+      "mood": [],
+      "sleep": [],
+      "substances": []
+     }
+    }
+   },
+   "expect": {
+    "#jr-stats-none": "No complete entries yet A session shows here when its entry has all three fields and it has a game."
+   },
+   "count": {
+    "#jr-stats-group": 0
+   }
+  },
+  "stats-failed": {
+   "set": {
+    "settings": {
+     "form": {
+      "journal_reminders": true
+     },
+     "error": null
+    },
+    "journal_today": {
+     "ok": true,
+     "entry": {
+      "day": "s:1",
+      "mood": 3,
+      "substances": null,
+      "sleep": null,
+      "recorded": 1,
+      "complete": false,
+      "incomplete": true,
+      "state": "partial",
+      "words": "1 of 3 recorded"
+     },
+     "names": [
+      {
+       "id": 1,
+       "name": "Coffee"
+      }
+     ],
+     "moods": [
+      "Very low",
+      "Low",
+      "OK",
+      "Good",
+      "Very good"
+     ],
+     "last_sleep": 7,
+     "dot": true
+    },
+    "journal_stats": {
+     "ok": false
+    }
+   },
+   "expect": {
+    "#jr-stats-error": "Couldn't load the journal stats. Try again"
+   },
+   "steps": [
+    {
+     "fx": {
+      "set": {
+       "journal_stats": {
+        "ok": true,
+        "games": 41,
+        "groups": {
+         "mood": [
+          {
+           "label": "Good",
+           "key": 4,
+           "games": 24,
+           "days": 5,
+           "sessions": 5,
+           "tier": "full",
+           "cells": {
+            "win": {
+             "games": 24,
+             "mean": null,
+             "text": "58%",
+             "look": "plain",
+             "arrow": null,
+             "colour": null
+            },
+            "mmr": {
+             "games": 24,
+             "mean": null,
+             "text": "+2.1",
+             "look": "plain",
+             "arrow": null,
+             "colour": null
+            },
+            "mmr_2v2": {
+             "games": 24,
+             "mean": null,
+             "text": "+2.1",
+             "look": "plain",
+             "arrow": null,
+             "colour": null
+            },
+            "mmr_3v3": {
+             "games": 0,
+             "mean": null,
+             "text": null,
+             "look": "plain",
+             "arrow": null,
+             "colour": null
+            },
+            "mmr_1v1": {
+             "games": 0,
+             "mean": null,
+             "text": null,
+             "look": "plain",
+             "arrow": null,
+             "colour": null
+            },
+            "mmr_total": {
+             "games": 24,
+             "mean": null,
+             "text": "+50",
+             "look": "plain",
+             "arrow": null,
+             "colour": null,
+             "series": [
+              0,
+              8,
+              14,
+              30,
+              41,
+              50
+             ]
+            }
+           }
+          },
+          {
+           "label": "OK",
+           "key": 3,
+           "games": 17,
+           "days": 4,
+           "sessions": 4,
+           "tier": "full",
+           "cells": {
+            "win": {
+             "games": 17,
+             "mean": null,
+             "text": "47%",
+             "look": "plain",
+             "arrow": null,
+             "colour": null
+            },
+            "mmr": {
+             "games": 17,
+             "mean": null,
+             "text": "−0.8",
+             "look": "plain",
+             "arrow": null,
+             "colour": null
+            },
+            "mmr_2v2": {
+             "games": 17,
+             "mean": null,
+             "text": "−0.8",
+             "look": "plain",
+             "arrow": null,
+             "colour": null
+            },
+            "mmr_3v3": {
+             "games": 0,
+             "mean": null,
+             "text": null,
+             "look": "plain",
+             "arrow": null,
+             "colour": null
+            },
+            "mmr_1v1": {
+             "games": 0,
+             "mean": null,
+             "text": null,
+             "look": "plain",
+             "arrow": null,
+             "colour": null
+            },
+            "mmr_total": {
+             "games": 17,
+             "mean": null,
+             "text": "−14",
+             "look": "plain",
+             "arrow": null,
+             "colour": null,
+             "series": [
+              0,
+              -4,
+              3,
+              -9,
+              -14
+             ]
+            }
+           }
+          },
+          {
+           "label": "Very low",
+           "key": 1,
+           "games": 3,
+           "days": 1,
+           "tier": "count",
+           "cells": {}
+          }
+         ],
+         "sleep": [
+          {
+           "label": "7 h or more",
+           "key": "long",
+           "games": 30,
+           "days": 6,
+           "sessions": 6,
+           "tier": "full",
+           "cells": {
+            "win": {
+             "games": 30,
+             "mean": null,
+             "text": "55%",
+             "look": "plain",
+             "arrow": null,
+             "colour": null
+            },
+            "mmr": {
+             "games": 30,
+             "mean": null,
+             "text": "+1.2",
+             "look": "plain",
+             "arrow": null,
+             "colour": null
+            },
+            "mmr_2v2": {
+             "games": 30,
+             "mean": null,
+             "text": "+1.2",
+             "look": "plain",
+             "arrow": null,
+             "colour": null
+            },
+            "mmr_3v3": {
+             "games": 0,
+             "mean": null,
+             "text": null,
+             "look": "plain",
+             "arrow": null,
+             "colour": null
+            },
+            "mmr_1v1": {
+             "games": 0,
+             "mean": null,
+             "text": null,
+             "look": "plain",
+             "arrow": null,
+             "colour": null
+            },
+            "mmr_total": {
+             "games": 30,
+             "mean": null,
+             "text": "+36",
+             "look": "plain",
+             "arrow": null,
+             "colour": null,
+             "series": [
+              0,
+              10,
+              5,
+              20,
+              36
+             ]
+            }
+           }
+          }
+         ],
+         "substances": [
+          {
+           "label": "None",
+           "key": "none",
+           "games": 41,
+           "days": 9,
+           "sessions": 9,
+           "tier": "full",
+           "cells": {
+            "win": {
+             "games": 41,
+             "mean": null,
+             "text": "53%",
+             "look": "plain",
+             "arrow": null,
+             "colour": null
+            },
+            "mmr": {
+             "games": 41,
+             "mean": null,
+             "text": "+0.9",
+             "look": "plain",
+             "arrow": null,
+             "colour": null
+            },
+            "mmr_2v2": {
+             "games": 41,
+             "mean": null,
+             "text": "+0.9",
+             "look": "plain",
+             "arrow": null,
+             "colour": null
+            },
+            "mmr_3v3": {
+             "games": 0,
+             "mean": null,
+             "text": null,
+             "look": "plain",
+             "arrow": null,
+             "colour": null
+            },
+            "mmr_1v1": {
+             "games": 0,
+             "mean": null,
+             "text": null,
+             "look": "plain",
+             "arrow": null,
+             "colour": null
+            },
+            "mmr_total": {
+             "games": 41,
+             "mean": null,
+             "text": "+36",
+             "look": "plain",
+             "arrow": null,
+             "colour": null,
+             "series": [
+              0,
+              6,
+              2,
+              20,
+              36
+             ]
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "click": "#jr-stats-retry",
+     "then": {
+      "expect": {
+       "#jr-stats-error": null
+      },
+      "calls": {
+       "journal_stats": [
+        []
+       ]
+      }
+     }
+    }
+   ]
+  },
+  "hostile": {
+   "_comment": "names from the list are text; a long name wraps in its row of the Substances list. the stats table ends a long name in an ellipsis with the full name in its title, as designed (journal-stats.css:89, JournalStats.tsx:143-160)",
+   "set": {
+    "settings": {
+     "form": {
+      "journal_reminders": true
+     },
+     "error": null
+    },
+    "journal_stats": {
+     "ok": true,
+     "games": 41,
+     "groups": {
+      "mood": [
+       {
+        "label": "Good",
+        "key": 4,
+        "games": 24,
+        "days": 5,
+        "sessions": 5,
+        "tier": "full",
+        "cells": {
+         "win": {
+          "games": 24,
+          "mean": null,
+          "text": "58%",
+          "look": "plain",
+          "arrow": null,
+          "colour": null
+         },
+         "mmr": {
+          "games": 24,
+          "mean": null,
+          "text": "+2.1",
+          "look": "plain",
+          "arrow": null,
+          "colour": null
+         },
+         "mmr_2v2": {
+          "games": 24,
+          "mean": null,
+          "text": "+2.1",
+          "look": "plain",
+          "arrow": null,
+          "colour": null
+         },
+         "mmr_3v3": {
+          "games": 0,
+          "mean": null,
+          "text": null,
+          "look": "plain",
+          "arrow": null,
+          "colour": null
+         },
+         "mmr_1v1": {
+          "games": 0,
+          "mean": null,
+          "text": null,
+          "look": "plain",
+          "arrow": null,
+          "colour": null
+         },
+         "mmr_total": {
+          "games": 24,
+          "mean": null,
+          "text": "+50",
+          "look": "plain",
+          "arrow": null,
+          "colour": null,
+          "series": [
+           0,
+           8,
+           14,
+           30,
+           41,
+           50
+          ]
+         }
+        }
+       },
+       {
+        "label": "OK",
+        "key": 3,
+        "games": 17,
+        "days": 4,
+        "sessions": 4,
+        "tier": "full",
+        "cells": {
+         "win": {
+          "games": 17,
+          "mean": null,
+          "text": "47%",
+          "look": "plain",
+          "arrow": null,
+          "colour": null
+         },
+         "mmr": {
+          "games": 17,
+          "mean": null,
+          "text": "−0.8",
+          "look": "plain",
+          "arrow": null,
+          "colour": null
+         },
+         "mmr_2v2": {
+          "games": 17,
+          "mean": null,
+          "text": "−0.8",
+          "look": "plain",
+          "arrow": null,
+          "colour": null
+         },
+         "mmr_3v3": {
+          "games": 0,
+          "mean": null,
+          "text": null,
+          "look": "plain",
+          "arrow": null,
+          "colour": null
+         },
+         "mmr_1v1": {
+          "games": 0,
+          "mean": null,
+          "text": null,
+          "look": "plain",
+          "arrow": null,
+          "colour": null
+         },
+         "mmr_total": {
+          "games": 17,
+          "mean": null,
+          "text": "−14",
+          "look": "plain",
+          "arrow": null,
+          "colour": null,
+          "series": [
+           0,
+           -4,
+           3,
+           -9,
+           -14
+          ]
+         }
+        }
+       },
+       {
+        "label": "Very low",
+        "key": 1,
+        "games": 3,
+        "days": 1,
+        "tier": "count",
+        "cells": {}
+       }
+      ],
+      "sleep": [
+       {
+        "label": "7 h or more",
+        "key": "long",
+        "games": 30,
+        "days": 6,
+        "sessions": 6,
+        "tier": "full",
+        "cells": {
+         "win": {
+          "games": 30,
+          "mean": null,
+          "text": "55%",
+          "look": "plain",
+          "arrow": null,
+          "colour": null
+         },
+         "mmr": {
+          "games": 30,
+          "mean": null,
+          "text": "+1.2",
+          "look": "plain",
+          "arrow": null,
+          "colour": null
+         },
+         "mmr_2v2": {
+          "games": 30,
+          "mean": null,
+          "text": "+1.2",
+          "look": "plain",
+          "arrow": null,
+          "colour": null
+         },
+         "mmr_3v3": {
+          "games": 0,
+          "mean": null,
+          "text": null,
+          "look": "plain",
+          "arrow": null,
+          "colour": null
+         },
+         "mmr_1v1": {
+          "games": 0,
+          "mean": null,
+          "text": null,
+          "look": "plain",
+          "arrow": null,
+          "colour": null
+         },
+         "mmr_total": {
+          "games": 30,
+          "mean": null,
+          "text": "+36",
+          "look": "plain",
+          "arrow": null,
+          "colour": null,
+          "series": [
+           0,
+           10,
+           5,
+           20,
+           36
+          ]
+         }
+        }
+       }
+      ],
+      "substances": [
+       {
+        "label": "<b>x</b>",
+        "key": 1,
+        "games": 20,
+        "days": 4,
+        "sessions": 4,
+        "tier": "full",
+        "cells": {
+         "win": {
+          "games": 20,
+          "mean": null,
+          "text": "50%",
+          "look": "plain",
+          "arrow": null,
+          "colour": null
+         },
+         "mmr": {
+          "games": 20,
+          "mean": null,
+          "text": "+0.1",
+          "look": "plain",
+          "arrow": null,
+          "colour": null
+         },
+         "mmr_2v2": {
+          "games": 20,
+          "mean": null,
+          "text": "+0.1",
+          "look": "plain",
+          "arrow": null,
+          "colour": null
+         },
+         "mmr_3v3": {
+          "games": 0,
+          "mean": null,
+          "text": null,
+          "look": "plain",
+          "arrow": null,
+          "colour": null
+         },
+         "mmr_1v1": {
+          "games": 0,
+          "mean": null,
+          "text": null,
+          "look": "plain",
+          "arrow": null,
+          "colour": null
+         },
+         "mmr_total": {
+          "games": 20,
+          "mean": null,
+          "text": "+2",
+          "look": "plain",
+          "arrow": null,
+          "colour": null,
+          "series": [
+           0,
+           2
+          ]
+         }
+        }
+       },
+       {
+        "label": "Tea",
+        "key": 2,
+        "games": 21,
+        "days": 5,
+        "sessions": 5,
+        "tier": "full",
+        "cells": {
+         "win": {
+          "games": 21,
+          "mean": null,
+          "text": "52%",
+          "look": "plain",
+          "arrow": null,
+          "colour": null
+         },
+         "mmr": {
+          "games": 21,
+          "mean": null,
+          "text": "+0.3",
+          "look": "plain",
+          "arrow": null,
+          "colour": null
+         },
+         "mmr_2v2": {
+          "games": 21,
+          "mean": null,
+          "text": "+0.3",
+          "look": "plain",
+          "arrow": null,
+          "colour": null
+         },
+         "mmr_3v3": {
+          "games": 0,
+          "mean": null,
+          "text": null,
+          "look": "plain",
+          "arrow": null,
+          "colour": null
+         },
+         "mmr_1v1": {
+          "games": 0,
+          "mean": null,
+          "text": null,
+          "look": "plain",
+          "arrow": null,
+          "colour": null
+         },
+         "mmr_total": {
+          "games": 21,
+          "mean": null,
+          "text": "+6",
+          "look": "plain",
+          "arrow": null,
+          "colour": null,
+          "series": [
+           0,
+           6
+          ]
+         }
+        }
+       }
+      ]
+     }
+    },
+    "journal_today": {
+     "ok": true,
+     "entry": {
+      "day": "s:1",
+      "mood": 3,
+      "substances": [
+       1,
+       2
+      ],
+      "sleep": null,
+      "recorded": 1,
+      "complete": false,
+      "incomplete": true,
+      "state": "partial",
+      "words": "1 of 3 recorded"
+     },
+     "names": [
+      {
+       "id": 1,
+       "name": "<b>x</b><img src=x onerror=alert(1)>"
+      },
+      {
+       "id": 2,
+       "name": "Supercalifragilistic_Expialidocious_Two"
+      }
+     ],
+     "moods": [
+      "Very low",
+      "Low",
+      "OK",
+      "Good",
+      "Very good"
+     ],
+     "last_sleep": 7,
+     "dot": true
+    }
+   },
+   "count": {
+    "[data-ui-surface=\"journal\"] img": 0,
+    "[data-ui-surface=\"journal\"] b": 0
+   },
+   "steps": [
+    {
+     "click": "#jr-stats-group [data-jg=\"substances\"]",
+     "then": {
+      "expect": {
+       "#jr-stats .js-r:nth-child(2) .js-name": "<b>x</b>"
+      }
+     }
+    },
+    {
+     "click": "#journal-edit-list",
+     "then": {
+      "count": {
+       "#journal-edit .jr-input": 3
+      }
+     }
+    },
+    {
+     "click": "#journal-subs",
+     "then": {
+      "expect": {
+       ".jr-opt[data-key=\"1\"]": "<b>x</b><img src=x onerror=alert(1)>",
+       ".jr-opt[data-key=\"2\"]": "Supercalifragilistic_Expialidocious_Two"
+      }
+     }
+    }
+   ]
+  }
+ }
+}

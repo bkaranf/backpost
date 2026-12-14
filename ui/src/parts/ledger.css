@@ -1,0 +1,79 @@
+/* Shared Ledger part (Ledger.tsx). Weightless :where([data-ui-surface]) scope so Progress and Session share it. */
+:where([data-ui-surface]) .lg{
+display:flex;
+flex-direction:column;
+min-width:0;
+font-variant-numeric:tabular-nums;
+}
+:where([data-ui-surface]) .lg-row{
+display:grid;
+grid-template-columns:var(--lg-cols);
+align-items:center;
+column-gap:var(--spacing-3);
+min-width:0;
+}
+:where([data-ui-surface]) .lg-hrow{
+padding-bottom:8px;
+border-bottom:1px solid var(--color-border-emphasized);
+font-size:var(--fs-caption);
+line-height:var(--lh-caption);
+font-weight:var(--font-weight-medium);
+color:var(--color-text-secondary);
+}
+:where([data-ui-surface]) .lg-th{
+text-align:right;
+white-space:nowrap;
+overflow:hidden;
+text-overflow:ellipsis;
+}
+:where([data-ui-surface]) .lg-th-stat{text-align:left}
+:where([data-ui-surface]) .lg-col-rank{color:var(--band-colour)}
+:where([data-ui-surface]) .lg-col-ssl{color:var(--rank-ssl)}
+:where([data-ui-surface]) .lg-brow{
+min-height:var(--lg-row-h,48px);
+border-bottom:1px solid var(--color-border);
+font-size:var(--fs-row);
+line-height:var(--lh-row);
+color:var(--color-text-primary);
+}
+:where([data-ui-surface]) .lg-name{
+min-width:0;
+overflow:hidden;
+text-overflow:ellipsis;
+white-space:nowrap;
+text-align:left;
+color:var(--color-text-primary);
+}
+:where([data-ui-surface]) .lg-cell{
+display:inline-flex;
+align-items:baseline;
+justify-content:flex-end;
+gap:10px;
+white-space:nowrap;
+text-align:right;
+}
+:where([data-ui-surface]) .lg-even .lg-th{text-align:left}
+:where([data-ui-surface]) .lg-even .lg-cell{justify-content:flex-start;text-align:left}
+:where([data-ui-surface]) .lg-strong{
+font-size:var(--fs-body);
+line-height:var(--lh-body);
+font-weight:var(--font-weight-bold);
+color:var(--color-text-primary);
+}
+:where([data-ui-surface]) .lg-big{
+font-size:var(--fs-title);
+line-height:var(--lh-title);
+font-weight:var(--font-weight-semibold);
+color:var(--color-text-primary);
+}
+:where([data-ui-surface]) .lg-quiet{color:var(--color-text-secondary)}
+:where([data-ui-surface]) .lg-tone-toward{color:var(--pr);font-weight:var(--font-weight-semibold)}
+:where([data-ui-surface]) .lg-tone-away{color:var(--dg);font-weight:var(--font-weight-semibold)}
+:where([data-ui-surface]) .lg-tone-same{color:var(--color-text-secondary);font-weight:var(--font-weight-medium)}
+:where([data-ui-surface]) .lg-tone-none{color:var(--color-text-primary)}
+:where([data-ui-surface]) .lg-word{
+font-size:var(--fs-row);
+line-height:var(--lh-row);
+font-weight:var(--font-weight-semibold);
+color:var(--rank-ssl);
+}
