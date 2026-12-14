@@ -12,6 +12,7 @@
 
 <p>
   <a href="https://github.com/bkaranf/backpost/releases"><img src="https://img.shields.io/github/v/release/bkaranf/backpost?label=Latest%20Release&color=26c0fd" alt="Latest Release"></a>
+  <a href="https://github.com/bkaranf/backpost/releases"><img src="https://img.shields.io/github/downloads/bkaranf/backpost/BackpostApp-win-Setup.exe?label=Setup%20downloads&color=0a1123" alt="Setup downloads"></a>
   <img src="https://img.shields.io/badge/Status-Public%20Beta-fe761d" alt="Public Beta">
   <img src="https://img.shields.io/badge/Platform-Windows%2011%20x64-0a1123" alt="Windows 11 x64">
   <img src="https://img.shields.io/badge/Rocket%20League-Epic%20Games-0a1123" alt="Epic Games">
