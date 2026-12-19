@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#111111">
 <title>Backpost: post-match Rocket League stats for Windows</title>
 <meta
   name="description"
@@ -54,14 +55,14 @@
       </p>
 
       <div class="dl">
-        <a class="btn" href="https://github.com/bkaranf/backpost/releases/latest/download/BackpostApp-win-Setup.exe" data-release="url">Download for Windows</a>
+        <a class="btn" href="https://github.com/bkaranf/backpost/releases/download/v0.2.3/BackpostApp-win-Setup.exe" data-release="url">Download for Windows</a>
         <p class="ver">
-          <b data-release="version">Version 0.1.1</b>
+          <b data-release="version">Version 0.2.3</b>
           <span>· public beta · BackpostApp-win-Setup.exe</span>
         </p>
         <p class="hash">
           SHA-256
-          <code data-release="sha256">a2d50dbaff7a5d09e010e001429e0210114f7a17448ba8b6752d735d423f8f51</code>
+          <code data-release="sha256">dac0a5243c8724e2d47e454733b034f7d7ac6732827640845762a6977362cfeb</code>
         </p>
         <pre class="cmd"><code>Get-FileHash .\BackpostApp-win-Setup.exe <span
           class="nowrap">-Algorithm SHA256</span></code></pre>
@@ -86,7 +87,7 @@
     </div>
 
     <figure>
-      <div class="shot crop">
+      <a class="shot crop" href="img/home.png">
         <picture>
           <source media="(max-width: 720px)" srcset="img/home-narrow.png" width="784" height="460">
           <img
@@ -96,7 +97,7 @@
             alt="Backpost Home: the latest match card, Win 3-1 in Ranked 2v2"
           >
         </picture>
-      </div>
+      </a>
       <figcaption>
         <b>Home.</b> Your latest match card, each stat beside your usual and a rank's typical value.
       </figcaption>
@@ -104,15 +105,61 @@
   </div>
 </div>
 
+<section id="new">
+  <div class="wrap">
+    <h2>New in 0.2</h2>
+    <p class="sub">The main changes since 0.1.1. The changelog lists the notable changes of each version.</p>
+    <ul class="rows news">
+      <li>
+        <b>Ranked 1v1 rank bands</b>
+        <span>
+          Ranked 1v1 has rank-band comparisons. Most bands of 2v2 and 3v3 rest on a larger sample of replays, and
+          a band under 500 replays shows its replay count.
+        </span>
+      </li>
+      <li>
+        <b>Progress</b>
+        <span>
+          The Rank chart marks the season start. The recent mean of a stat shows above its chart in larger type.
+        </span>
+      </li>
+      <li>
+        <b>Overlay</b>
+        <span>
+          The pill, the report sheet and the lobby fade in. With reduced motion on, they show at once. The pill and
+          the sheet have a darker background.
+        </span>
+      </li>
+      <li>
+        <b>Live stats status</b>
+        <span>
+          The status chip and Session say when Rocket League runs without sending live stats. Session counts the
+          replays it could not read.
+        </span>
+      </li>
+      <li>
+        <b>Speed</b>
+        <span>The app starts sooner, and its pages load faster as match history grows.</span>
+      </li>
+      <li>
+        <b>Backups</b>
+        <span>The automatic database backup keeps its newest 3 copies.</span>
+      </li>
+    </ul>
+    <div class="priv-links">
+      <a class="full" href="https://github.com/bkaranf/backpost/blob/main/CHANGELOG.md" data-release="changelog">The full changelog</a>
+    </div>
+  </div>
+</section>
+
 <section id="screens">
   <div class="wrap">
     <h2>After a match</h2>
     <p class="sub">The pictures show demo data with made-up players and matches.</p>
     <div class="screens">
       <figure>
-        <div class="shot">
+        <a class="shot" href="img/match.png">
           <picture>
-            <source media="(max-width: 720px)" srcset="img/match-narrow.png" width="785" height="493">
             <img
               src="img/match.png"
               width="1280"
@@ -121,34 +168,32 @@
               alt="The match view: scoreboard, rank comparison and the Overview tab"
             >
           </picture>
-        </div>
+        </a>
         <figcaption>
           <b>Match view.</b> Scoreboard, rank-band comparisons and the match's stat tabs.
         </figcaption>
       </figure>
 
       <figure>
-        <div class="shot">
+        <a class="shot" href="img/progress.png">
           <picture>
-            <source media="(max-width: 720px)" srcset="img/progress-narrow.png" width="788" height="676">
             <img
               src="img/progress.png"
               width="1280"
-              height="800"
+              height="936"
               loading="lazy"
               alt="Progress: rank MMR, win rate, games per week and a stat over time"
             >
           </picture>
-        </div>
+        </a>
         <figcaption>
           <b>Progress.</b> Rank MMR, win rate, weekly games and any stat over time against a rank's band.
         </figcaption>
       </figure>
 
       <figure>
-        <div class="shot clip clip-session">
+        <a class="shot clip clip-session" href="img/session.png">
           <picture>
-            <source media="(max-width: 720px)" srcset="img/session-narrow.png" width="712" height="568">
             <img
               src="img/session.png"
               width="1280"
@@ -157,16 +202,15 @@
               alt="Session: one session's record, MMR and stats per game"
             >
           </picture>
-        </div>
+        </a>
         <figcaption>
           <b>Session.</b> One session's record, MMR and stats per game.
         </figcaption>
       </figure>
 
       <figure>
-        <div class="shot">
+        <a class="shot" href="img/journal.png">
           <picture>
-            <source media="(max-width: 720px)" srcset="img/journal-narrow.png" width="792" height="696">
             <img
               src="img/journal.png"
               width="1280"
@@ -175,7 +219,7 @@
               alt="Journal: per-session mood, sleep and substances entry beside games grouped by mood, win rate and MMR"
             >
           </picture>
-        </div>
+        </a>
         <figcaption>
           <b>Journal.</b> Optional local log of mood, sleep and substances tied to your sessions, grouped beside
           your win rate and MMR.
@@ -183,9 +227,8 @@
       </figure>
 
       <figure>
-        <div class="shot shot-lobby">
+        <a class="shot shot-lobby" href="img/lobby.png">
           <picture>
-            <source media="(max-width: 720px)" srcset="img/lobby-narrow.png" width="776" height="435">
             <img
               src="img/lobby.png"
               width="776"
@@ -194,7 +237,7 @@
               alt="Lobby overlay: pre-game Ranked 2v2 card with your stored W-L record for both teams"
             >
           </picture>
-        </div>
+        </a>
         <figcaption>
           <b>Lobby.</b> Pre-game overlay before kickoff showing your stored W–L record with both teams and your
           session record, read from your database only.
