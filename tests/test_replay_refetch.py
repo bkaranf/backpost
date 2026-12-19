@@ -737,7 +737,8 @@ def test_watch_start_queues_fresh_fetched_short_skips_as_historical(tmp_path, mo
 
 # Closed runs in state 'empty' or 'error' never become 'ready': a short skip (>= 90 s) fetched in such a run is
 # freed and enters `historical` once, while one fetched in 'fetching' or 'analysing' stays untouched. _fresh_fetched
-# keeps its old rule (run not 'ready', or fetched within 24 h) so startup_unknown does not change.
+# keeps a file whose run is not closed, or that was fetched within 24 h: a file of an ended 'empty' run fetched 48 h
+# ago is history, so startup_unknown queues it; one of an 'error' run fetched 1 h ago is still fresh.
 def test_watch_start_queues_short_skips_of_empty_and_error_runs_once(tmp_path, monkeypatch, support):
     from datetime import datetime, timedelta
     folder = tmp_path / "demos"
@@ -754,7 +755,7 @@ def test_watch_start_queues_short_skips_of_empty_and_error_runs_once(tmp_path, m
     try:
         for p in (empty_file, error_file, fetch_file, analyse_file):
             _skip(con, p, "too short: 120s < 180s")
-        # empty_file is >24 h old so it also proves _fresh_fetched keeps non-'ready' runs even past FRESH_FETCH_S.
+        # empty_file is >24 h old in a closed run, so it is not fresh; error_file is fresh by its 1 h age only.
         con.execute("INSERT INTO rl_sessions (started_at, ended_at, state) VALUES (?, ?, ?)",
                     ((now - timedelta(hours=49)).isoformat(), (now - timedelta(hours=48, minutes=30)).isoformat(),
                      "empty"))
@@ -778,8 +779,9 @@ def test_watch_start_queues_short_skips_of_empty_and_error_runs_once(tmp_path, m
                     ("ANALYSE1", (now - timedelta(minutes=5)).isoformat(), str(analyse_file)))
         con.commit()
         fresh = watcher._fresh_fetched(con)
-        assert {"empty001.replay", "error001.replay", "fetch001.replay", "analyse1.replay"} <= fresh, fresh
-        assert watcher.startup_unknown(folder, set(), con) == set()
+        assert {"error001.replay", "fetch001.replay", "analyse1.replay"} <= fresh, fresh
+        assert "empty001.replay" not in fresh, fresh
+        assert {Path(p).name for p in watcher.startup_unknown(folder, set(), con)} == {"EMPTY001.replay"}
     finally:
         con.close()
 

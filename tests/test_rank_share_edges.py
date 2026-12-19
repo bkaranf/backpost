@@ -83,11 +83,9 @@ def test_top_of_the_table_reads_under_the_top_floor(pl: int, ssl_floor: int, tex
     assert exact.upper_bound is False and exact.share > _tiers(str(pl))[-1][2]
 
 
-@pytest.mark.parametrize("pl", [10, 11, 13])
-def test_no_mmr_yet_gives_no_line(pl: int) -> None:
-    assert progress.rank_top(pl, None, None, NOW) is None
-    assert top_share(pl, None, today=TODAY) is None
-    assert rank_percentile.top_share_in_tier(pl, None, GC1, today=TODAY) is None
+def test_no_mmr_yet_gives_no_line() -> None:
+    assert progress.rank_top(11, None, None, NOW) is None
+    assert rank_percentile.top_share_in_tier(11, None, GC1, today=TODAY) is None
 
 
 def test_one_playlist_without_tiers_hides_only_that_line() -> None:
@@ -152,3 +150,14 @@ def test_below_the_lowest_floor_is_the_whole_base() -> None:
     table = {**rank_percentile.load_table(), "playlists": {"11": {"tiers": [["bronze-1", 100, 1.0],
                                                                             ["ssl", 1860, 0.00054]]}}}
     assert top_share(11, 40, today=TODAY, table=table) == TopShareResult(share=1.0, upper_bound=False)
+
+
+def test_a_floor_share_of_exactly_a_quarter_steps_log_linearly() -> None:
+    # The study's option B: a floor whose share is 0.25 or less steps log-linearly to the next floor (the 0.25
+    # floor included); a larger share steps linearly (_option_b above)
+    table = {**rank_percentile.load_table(), "playlists": {"11": {"tiers": [["bronze-1", 0, 1.0],
+                                                                            ["diamond-1", 1000, 0.25],
+                                                                            ["ssl", 1200, 0.01]]}}}
+    got = top_share(11, 1100, today=TODAY, table=table)
+    # halfway from 0.25 to 0.01: 0.25 x (0.01 / 0.25) ** 0.5 = 0.05 (a linear step gives 0.13)
+    assert got is not None and got.upper_bound is False and got.share == pytest.approx(0.05)

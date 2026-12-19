@@ -342,7 +342,7 @@ def test_engine_stop_truncates_the_wal(tmp_path, monkeypatch, capsys):
 
     monkeypatch.setattr(watcher, "run", run)
     try:
-        assert cli._run(SimpleNamespace(backfill=False, backfill_extras=False, supervised=True)) == 0
+        assert cli._run(SimpleNamespace(backfill=False, supervised=True)) == 0
         assert sizes and sizes[0] > 1_000_000, sizes
         assert _wal(tmp_path / brand.DB_NAME) == 0
         assert keep.execute("SELECT COUNT(*) FROM wal_rows").fetchone()[0] == 400

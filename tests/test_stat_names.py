@@ -51,7 +51,6 @@ def test_highlights_read_the_one_source():
 def test_review_names():
     """The glossary names: tiles lead with the thing, the value carries the %."""
     short = {k: w["short"] for k, w in stat_list.SITE_STATS.items()}
-    assert short["movement.percent_supersonic_speed"] == "Supersonic"
     assert short["boost.percent_zero_boost"] == "Zero boost"
     assert short["boost.time_zero_boost"] == "Zero boost time"
     assert short["positioning.percent_behind_ball"] == "Behind the ball"
@@ -60,8 +59,6 @@ def test_review_names():
     assert report_fmt.LABELS["percent_zero_boost"] == "Zero boost", "was 'Time on empty boost' over a percent"
     assert report_fmt.LABELS["percent_defensive_half"] == "Defensive half", "was 'Time in your half' over a percent"
     assert stat_list.short_name("movement.avg_speed") == "Average speed", "was 'Speed' on Progress, 'Average speed' elsewhere"
-    assert stat_list.KEPT[0] == "movement.percent_high_air"  # first of KEPT in SSL order
-    assert stat_list.KEPT[1] == "movement.percent_supersonic_speed"
 
 
 def test_one_word_per_thing_in_the_names():

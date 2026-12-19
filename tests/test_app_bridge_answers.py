@@ -29,7 +29,6 @@ def _make_api(tmp_path, status=None, *, clock=None, monkeypatch=None, rl_running
     api = app.Api(sup, tmp_path / "reports", cfg_path, clock=clock)
     if monkeypatch is not None:
         monkeypatch.setattr(rl_launch, "rl_running", lambda: rl_running() if callable(rl_running) else rl_running)
-        monkeypatch.setattr(rl_launch, "install", lambda *a, **k: {"found": True})
         monkeypatch.setattr(api, "_first_run", lambda: False)
         monkeypatch.setattr(api, "disk_state", lambda: None)
     return api, cfg_path

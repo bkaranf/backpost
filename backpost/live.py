@@ -1,6 +1,6 @@
 """Live analysis (silent watcher): a daemon
-thread that reads the Rocket League Stats API WebSocket and stores each match's events in live_events, a 1 Hz
-owner snapshot (BackpostSnap) and the match's live moments. Nothing is said or shown during live play."""
+thread that reads the Rocket League Stats API WebSocket and stores each match's events in live_events.
+Nothing is said or shown during live play."""
 from __future__ import annotations
 
 import json
@@ -19,29 +19,26 @@ from backpost import live_stats, logutil
 from backpost.logutil import warn
 
 UPDATE_STORE_GAP_S = 5.0  # at most one stored UpdateState per 5 s
-SNAP_GAP_S = 1.0  # At most one BackpostSnap per second, whatever PacketSendRate is
 TEARDOWN_LEAVE_S = 1.0  # An owner PlayerLeft this close before MatchDestroyed is RL's teardown
 RETRY_S = 5.0
 END_EVENTS = ("MatchEnded", "PodiumStart", "MatchDestroyed")
-BOOST_EVENT = "BackpostBoost"  # owner boost readings (Stats API; old rows also from screen capture), at most 1/s
-BOOST_STORE_GAP_S = 1.0
-SNAP_EVENT = "BackpostSnap"  # The owner's state at each UpdateState of live play (1 Hz)
 SHORT_EVENT = "BackpostShort"  # The live finding 'owner's team a player down' for the replay pass
 # The team facts stored in the SHORT_EVENT row and the live json result
 TEAM_FACTS = ("short", "full_seconds", "short_goal_clocks", "all_present")
 OT_CLOCK_BASE = 300  # An overtime goal clock is stored as 300 + seconds
 REGULATION_S = 300  # A first clock reading below this means the stream joined after kickoff (full_seconds None)
 SOURCES = ("stats_api", "capture", "backpost")  # "capture": stored rows from the removed boost OCR
-# live moments
-HIT_COLLAPSE_S = 0.35     # BallHit bursts of one player within 0.35 s are one touch
-RUN_MIN_TOUCHES = 3       # possession_run: 3+ same-team touches ending in a shot or a goal
-# live writes: rows wait in a bounded queue. A websocket tick writes its rows in one transaction with a
-# single try (at most LIVE_BUSY_TIMEOUT_MS of lock wait); once rows are queued, the queue is flushed at most once
-# per FLUSH_GAP_S, again with a single try. A direct _store outside a tick retries 3 times 0.5 s apart.
+# live writes: rows wait in a bounded queue (matches rows are never evicted). At the end of an ordinary websocket
+# tick the queue is written in one transaction with a single try (at most LIVE_BUSY_TIMEOUT_MS of lock wait), at
+# most once per WRITE_GAP_S (each commit syncs the WAL to disk). Written at once: a matches row (at the end of its
+# tick, unless the last try failed); the queue before the match-end hooks run, at a disconnect and at shutdown (with
+# the buffered stats rows) retries up to WRITE_RETRIES times, WRITE_BACKOFF_S apart. A direct _store outside a tick
+# uses the same bounded retry.
 WRITE_RETRIES = 3
 WRITE_BACKOFF_S = 0.5
 WRITE_QUEUE_MAX = 500
-FLUSH_GAP_S = 1.0
+WRITE_GAP_S = 2.0
+SHUTDOWN_WRITE_WAIT_S = 3.0  # shutdown waits at most this long for the live thread to write the queue
 LIVE_BUSY_TIMEOUT_MS = 100  # sqlite lock wait per try (connect included) on the live connection
 # outcome ledger: the mode from the owner match's player count
 MODE_BY_PLAYERS = {2: "1v1", 4: "2v2", 6: "3v3"}
@@ -134,6 +131,20 @@ def _ledger_now() -> datetime:
     """The ledger row's ended_at clock (seam: a headless replay pins it to the recording's wall time)
     timeutil.now_iso(), the one clock."""
     return datetime.fromisoformat(timeutil.now_iso())
+
+
+def _started_iso(start_wall: float | None, end_dt: datetime) -> str | None:
+    """UTC ISO text to the second for a match's start wall epoch when known and strictly before end_dt
+    (at the stored second resolution), else None."""
+    if start_wall is None:
+        return None
+    try:
+        started = datetime.fromtimestamp(float(start_wall), timezone.utc).replace(microsecond=0)
+    except (TypeError, ValueError, OverflowError, OSError) as exc:
+        warn("live", exc, "match start time")
+        return None
+    ended = end_dt.astimezone(timezone.utc).replace(microsecond=0)
+    return started.isoformat(timespec="seconds") if started < ended else None
 
 
 def ledger_outcome(st: "LiveState") -> tuple[int, int, int | None, str]:
@@ -362,6 +373,7 @@ class LiveState:
         self.paused = False
         self.game_replay = False   # Game.bReplay
         self.last_t: float | None = None
+        self.started_wall: float | None = None  # Wall epoch of the first fed event of this MatchGuid
         self.owner_name: str | None = None
         self.owner_team: int | None = None
         self.touches: int | None = None
@@ -384,10 +396,6 @@ class LiveState:
         self.card_due = False           # the match just ended (MatchEnded or abandoned): the client posts the card
         self.kicked_off = False         # RoundStarted seen or the game clock moved: the match had play
         self.in_menu = False            # MatchDestroyed seen: back in the menus
-        # rev 6: the owner's own Boost from UpdateState (key absent when boost is 0), fed while bHasCar
-        self.has_car = False
-        self.api_boost_seen = False     # a Boost key seen for the owner this match
-        self.api_boost: int | None = None  # value fed by the latest UpdateState (the client stores it)
         # The owner's live-play speed samples (km/h) and this match's real goals, for the `ended` info
         self.speed_kmh_sum = 0.0
         self.speed_samples = 0
@@ -528,24 +536,6 @@ class LiveState:
         own = counts.get(self.owner_team, 0)
         return own < max((n for t, n in counts.items() if t != self.owner_team), default=0)
 
-    def _owner_boost(self, p: dict) -> None:
-        """Rev 6: the owner's boost from UpdateState. A missing Boost means 0, but only once this match has shown
-        the key (a build that never sends it stores no boost)."""
-        self.api_boost = None
-        self.has_car = p.get("bHasCar") is True
-        if self.game_replay:  # the boost shown during a replay is the replay car's
-            return
-        raw = p.get("Boost")
-        if isinstance(raw, (int, float)) and not isinstance(raw, bool):
-            self.api_boost_seen = True
-            value = int(round(raw))
-        elif self.api_boost_seen:
-            value = 0
-        else:
-            return
-        if self.has_car:
-            self.api_boost = max(0, min(100, value))
-
     def owner_entry(self, data: dict) -> dict | None:
         """The owner's entry in an UpdateState's Players, or None when absent."""
         for p in data.get("Players") or []:
@@ -579,12 +569,11 @@ class LiveState:
         p = self.owner_entry(data)
         if p is not None:
             self.owner_name, self.owner_team = p.get("Name"), p.get("TeamNum")
-            self._owner_boost(p)
             if isinstance(p.get("Touches"), int):
                 self.touches = p["Touches"]
         self._set_clock(game.get("TimeSeconds"), game.get("bOvertime", False))
 
-    def feed(self, event: dict, now_s: float) -> None:
+    def feed(self, event: dict, now_s: float, wall_s: float | None = None) -> None:
         name = event.get("Event")
         data = event.get("Data") if isinstance(event.get("Data"), dict) else {}
         guid = data.get("MatchGuid")
@@ -604,6 +593,8 @@ class LiveState:
                 self.phase = "countdown"
         elif name in ("MatchCreated", "MatchInitialized"):
             return  # rev 8: repeated for the current match (seen twice in real data): changes nothing
+        if self.started_wall is None and wall_s is not None:
+            self.started_wall = float(wall_s)
         self._advance(now_s)
         if name == "UpdateState":
             if not self.ended_seen:
@@ -727,8 +718,8 @@ SNAP_FIELDS = ("boost", "speed", "supersonic", "on_ground", "boosting", "demolis
 
 
 def snapshot(state: LiveState, data: dict) -> dict:
-    """BackpostSnap data for one UpdateState: keys the Stats API omits read 0/false; an owner missing from
-    Players gives nulls (unknown, never 0)."""
+    """The owner's state at one UpdateState of live play (sample_metrics reads it): keys the Stats API omits read
+    0/false; an owner missing from Players gives nulls (unknown, never 0)."""
     p = state.owner_entry(data)
     snap = {"clock": state.clock, "overtime": state.overtime}
     if p is None:
@@ -745,83 +736,10 @@ def snapshot(state: LiveState, data: dict) -> dict:
     return snap
 
 
-class Moments:
-    """Live moments of one match: demo_taken / demo_given, possession_run. Times are the client's now_s (wall
-    seconds); `emit(kind, data)` stores one moment. The per-goal moments (the owner's boost, the hits and the
-    demos before each goal) left with the goal analysis."""
-
-    def __init__(self, state: LiveState, emit):
-        self.state, self.emit = state, emit
-        self.guid: str | None = None
-        self._reset()
-
-    def _reset(self) -> None:
-        self.last_raw: dict[tuple, float] = {}  # (name, team) -> now_s of that player's last raw BallHit
-        self.run_team: int | None = None
-        self.run_touches = 0
-
-    def feed(self, ev: dict, now_s: float) -> None:
-        """Called after LiveState.feed for every decoded event."""
-        st = self.state
-        if st.match_guid != self.guid:
-            self.guid = st.match_guid
-            self._reset()
-        if st.match_guid is None or st.ended_seen:
-            return
-        name, data = ev["Event"], ev["Data"]
-        if normalize_guid(data.get("MatchGuid")) != st.match_guid:
-            return  # another match's (or an empty-guid) event: LiveState ignored it too
-        if name == "RoundStarted":
-            self.run_team, self.run_touches = None, 0
-            self.last_raw = {}
-        elif name == "BallHit" and st.live():
-            self._hit(data, now_s)
-        elif name == "StatfeedEvent" and data.get("EventName") == "Demolish":
-            self._demo(data)
-        elif name == "StatfeedEvent" and data.get("EventName") == "Shot":
-            main = data.get("MainTarget") if isinstance(data.get("MainTarget"), dict) else {}
-            self._end_run(main.get("TeamNum"), "shot")
-        elif name == "GoalScored" and real_goal(data):
-            scorer = data.get("Scorer") if isinstance(data.get("Scorer"), dict) else {}
-            self._end_run(scorer.get("TeamNum"), "goal")
-
-    def _hit(self, data: dict, now_s: float) -> None:
-        for p in data.get("Players") or []:
-            if not isinstance(p, dict):
-                continue
-            key = (p.get("Name"), p.get("TeamNum"))
-            prev, self.last_raw[key] = self.last_raw.get(key), now_s
-            if prev is not None and now_s - prev <= HIT_COLLAPSE_S:
-                continue  # same touch (BallHit burst)
-            if p.get("TeamNum") == self.run_team:
-                self.run_touches += 1
-            else:
-                self.run_team, self.run_touches = p.get("TeamNum"), 1
-
-    def _end_run(self, team, ended: str) -> None:
-        """Any shot or goal (either team) ends the current run, whatever its length; it is stored only when the
-        run's own team shot or scored after 3+ touches. An opponent touch ends a run in `_hit` (never stored)."""
-        if team is not None and team == self.run_team and self.run_touches >= RUN_MIN_TOUCHES:
-            self.emit("possession_run", {"kind": "possession_run", "team": team, "touches": self.run_touches,
-                                         "ended": ended})
-        self.run_team, self.run_touches = None, 0
-
-    def _demo(self, data: dict) -> None:
-        attacker, victim = data.get("MainTarget"), data.get("SecondaryTarget")
-        if not isinstance(attacker, dict) or not isinstance(victim, dict):
-            return
-        if self.state.is_owner(victim):
-            self.emit("demo_taken", {"kind": "demo_taken", "other": attacker.get("Name"),
-                                     "team": attacker.get("TeamNum")})
-        elif self.state.is_owner(attacker):
-            self.emit("demo_given", {"kind": "demo_given", "other": victim.get("Name"),
-                                     "team": victim.get("TeamNum")})
-
-
 # ---------- client ----------
 
 class LiveClient:
-    """Stats API client thread: connect, retry every 5 s while refused, store events, snapshots and moments."""
+    """Stats API client thread: connect, retry every 5 s while refused, store live events and match rows."""
 
     def __init__(self, owner_ids, db_path, port: int = 49124, host: str = "127.0.0.1", overlay=None,
                  on_connection=None, stream=None):
@@ -829,7 +747,6 @@ class LiveClient:
         self.db_path = str(db_path)
         self.state = LiveState(owner_ids=owner_ids)
         self.freeplay = FreePlayTracker(owner_ids=self.state.owner_ids)
-        self.moments = Moments(self.state, self._store_moment)
         # The Stats API in full (backpost/live_stats.py tables), buffered and written in batches
         self.stats = live_stats.Collector(self.state)
         self._last_stats_move: float | None = None
@@ -839,8 +756,6 @@ class LiveClient:
         self.offline_gameplay = False
         self._faults = logutil.Tally()  # Every error counted per kind (type + catch and raise sites)
         self._last_update_store: float | None = None
-        self._last_snap: float | None = None  # now_s of the last gated BackpostSnap
-        self._last_boost_store: float | None = None
         self.overlay = overlay  # backpost.overlay.Overlay or None: gets the match card at MatchEnded
         # The lobby's moments of a ranked match (roster, kickoff, end) go to the overlay queue
         self.lobby = None
@@ -852,8 +767,15 @@ class LiveClient:
         # own insert fails with an error that is not an OperationalError is dropped (_try_write)
         self._pending: list[tuple] = []
         self._last_received: float | None = None
-        self._in_tick = False              # inside _handle: _store only queues; the tick flushes once at its end
-        self._last_flush: float | None = None
+        self._in_tick = False              # inside _handle: _store only queues; the tick end writes when due
+        self._flushed_in_tick = False      # _tick already ran _write_now during this tick
+        self._last_flush: float | None = None  # now_s of the last tick write try
+        self._last_ok = True               # the last write try passed
+        self._at_once = False              # a row written at the end of its tick is queued (matches)
+        self._closing = False              # shutdown asked: every tick writes its queue
+        self._write_retries = 0            # retry attempts taken after an initial failed write try
+        self._write_failures = 0           # flush calls that ended with rows still pending
+        self._write_counts_reported = (0, 0)  # last (retries, failures) printed at close or shutdown
         self.thread: threading.Thread | None = None
         self.coach_version = coach_version()  # Read once; stamped on every ledger row
         self.on_connection = on_connection  # callable(bool) at each connect/disconnect (the RL-run tracker)
@@ -915,6 +837,14 @@ class LiveClient:
                 site = "?"
             logutil.emit(f"{label} total {count} at {site}; latest: {text}")
 
+    def _report_write_counts(self) -> None:
+        """One line at session close and shutdown when write retries or failed flushes changed since the last line."""
+        counts = (self._write_retries, self._write_failures)
+        if counts == self._write_counts_reported:
+            return
+        self._write_counts_reported = counts
+        print(f"live: store write retries {counts[0]}, failed flushes {counts[1]}", flush=True)
+
     def _set_connected(self, value: bool) -> None:
         from backpost import playback
         if playback.active():  # opener.rl_running / rl_foreground follow the fake Stats API connection
@@ -932,7 +862,8 @@ class LiveClient:
             self.freeplay.reset()
 
     def shutdown(self) -> None:
-        """Watch-mode exit (any path): reset Free Play tracking; finish the stream recording."""
+        """Watch-mode exit (any path): write the queued rows; reset Free Play tracking; finish the stream recording."""
+        self._write_at_shutdown()
         self.freeplay.reset()
         guid = self._open_guid()
         if guid:  # Never written from this thread; the next engine start finds it (engine_restart)
@@ -942,8 +873,32 @@ class LiveClient:
                 self.stream.stop()
             except Exception as exc:
                 self._report("stream", exc)
+        self._report_write_counts()
         self._report_totals()
         logutil.warn_totals()
+
+    def _write_at_shutdown(self) -> None:
+        """The queued rows are written before the exit. The live connection belongs to the live thread: while that
+        thread runs it writes the queue at its next tick (every tick writes once _closing is set; a session tick
+        comes at least once a second, an idle one too while rows wait), and this waits at most SHUTDOWN_WRITE_WAIT_S.
+        With no live thread (never started) the queue is written here with the bounded retry."""
+        self._closing = True
+        thread = self.thread
+        if thread is not None and thread is not threading.current_thread() and thread.is_alive():
+            end = time.monotonic() + SHUTDOWN_WRITE_WAIT_S
+            while (self._pending or self.stats.count) and time.monotonic() < end:
+                time.sleep(0.05)
+            if self._pending or self.stats.count:
+                print(f"live: {len(self._pending)} row(s) not written at shutdown", flush=True)
+            return
+        if thread is not None and thread is not threading.current_thread():
+            self._con = None  # the stopped live thread's connection cannot be used from this thread
+        try:
+            self._take_stats()
+            if not self._flush(1 + WRITE_RETRIES):
+                print(f"live: {len(self._pending)} row(s) not written at shutdown", flush=True)
+        except Exception as exc:  # the exit goes on
+            self._report("store", exc)
 
     def _run(self) -> None:
         try:
@@ -1019,7 +974,7 @@ class LiveClient:
         if self._orphan is not None:
             if guid == self._orphan.match_guid:
                 if self.state.match_guid != guid:
-                    vars(self.state).update(vars(self._orphan))  # Moments keeps its reference to self.state
+                    vars(self.state).update(vars(self._orphan))  # self.stats keeps its reference to self.state
                     # The rebuilt times are stored epochs; this client's now_s is monotonic
                     self.state.last_t = self.state.owner_left_t = None
                     self.state.left = {}
@@ -1100,10 +1055,14 @@ class LiveClient:
         clock = scoreboard_clock(st.clock, st.overtime)
         detail = {"reason": reason, "clock": clock, "clock_s": st.clock, "overtime": st.overtime,
                   "owner_team": team, "owner_left": st.owner_left, "line": line, "roster": roster}
-        when = datetime.fromtimestamp(wall, timezone.utc) if wall else _ledger_now().astimezone(timezone.utc)
+        when = (datetime.fromtimestamp(wall, timezone.utc) if wall is not None
+                else _ledger_now().astimezone(timezone.utc))
+        ended_at = when.isoformat(timespec="seconds")
+        started_at = _started_iso(st.started_wall, when)
         mode = MODE_BY_PLAYERS.get(st.player_count, "other")
-        self._put(("matches", (guid, when.isoformat(timespec="seconds"), mode, st.playlist_id, own, opp, None,
-                               "abandoned", self.coach_version, player_id, reason, json.dumps(detail))))
+        self._put(("matches", (guid, ended_at, mode, st.playlist_id, own, opp, None,
+                               "abandoned", self.coach_version, player_id, reason, json.dumps(detail),
+                               started_at)))
         self._lost_done[guid] = reason
         print(f"live: match lost {guid[:8]} ({reason}): {own}-{opp} at {clock or '-'}, playlist {st.playlist_id}",
               flush=True)
@@ -1125,18 +1084,21 @@ class LiveClient:
         if con.execute("SELECT 1 FROM matches WHERE REPLACE(UPPER(match_guid), '-', '') = ?",
                        (guid,)).fetchone() is not None:
             return
-        state, _ = self._rebuild(con, row[0])
+        state, started_t, _ = self._rebuild(con, row[0])
         if state.match_guid != guid or state.ended_seen:
             return
+        if started_t is not None:
+            state.started_wall = started_t
         self._orphan, self._orphan_wall = state, float(row[1])
         print(f"live: match {guid[:8]} was open at the engine start "
               f"({scoreboard_clock(state.clock, state.overtime) or '-'})", flush=True)
 
-    def _rebuild(self, con, raw_guid: str) -> tuple["LiveState", float | None]:
+    def _rebuild(self, con, raw_guid: str) -> tuple["LiveState", float | None, float | None]:
         """A fresh LiveState fed the match's stored Stats API events in received_at order (rows with an unreadable
         stamp or payload left out; legacy rows with no source count as Stats API unless their event is Backpost*),
-        and the received_at of its first end event (None: no end event)."""
+        the received_at of its first fed row, and the received_at of its first end event (None when absent)."""
         state = LiveState(owner_ids=self.state.owner_ids)
+        started_t = None
         ended_t = None
         for received, event, data in con.execute(
                 f"SELECT {_RECEIVED_EPOCH}, event, data FROM live_events WHERE match_guid = ? "
@@ -1147,10 +1109,13 @@ class LiveClient:
             except (TypeError, ValueError):  # silent: an unreadable stored row adds nothing
                 continue
             if isinstance(payload, dict):
-                state.feed({"Event": event, "Data": payload}, float(received))
+                t = float(received)
+                if started_t is None:
+                    started_t = t
+                state.feed({"Event": event, "Data": payload}, t, t)
                 if ended_t is None and state.ended_seen:
-                    ended_t = float(received)
-        return state, ended_t
+                    ended_t = t
+        return state, started_t, ended_t
 
     def repair_ledger(self) -> int:
         """Engine start: every match with a stored end event (END_EVENTS) and no matches row gets its ledger
@@ -1172,15 +1137,17 @@ class LiveClient:
             guid = normalize_guid(raw)
             if guid in stored:  # two stored spellings of one guid
                 continue
-            st, ended_t = self._rebuild(con, raw)
+            st, started_t, ended_t = self._rebuild(con, raw)
             if st.match_guid != guid or ended_t is None or st.owner_team is None:
                 continue
             own, opp, won, outcome = ledger_outcome(st)
-            ended_at = datetime.fromtimestamp(ended_t, timezone.utc).isoformat(timespec="seconds")
+            ended = datetime.fromtimestamp(ended_t, timezone.utc)
+            ended_at = ended.isoformat(timespec="seconds")
+            started_at = _started_iso(started_t, ended)
             owner = st.owner_entry({"Players": st.players})
             player_id = primary_to_player_id(owner.get("PrimaryId")) if owner else None
             rows.append((guid, ended_at, MODE_BY_PLAYERS.get(st.player_count, "other"), st.playlist_id, own, opp,
-                         won, outcome, self.coach_version, player_id))
+                         won, outcome, self.coach_version, player_id, None, None, started_at))
             stored.add(guid)
         if not rows:
             return 0
@@ -1244,7 +1211,15 @@ class LiveClient:
                     if raw is not None and self.stream is not None:
                         self._stream_put(raw, mono, wall)
             finally:
+                try:  # A disconnect writes the queue and the buffered stats rows with bounded retries
+                    self._take_stats()
+                    if not self._write_now(time.monotonic(), tries=1 + WRITE_RETRIES):
+                        print(f"live: {len(self._pending)} row(s) not written at close after {1 + WRITE_RETRIES} tries",
+                              flush=True)
+                except Exception as exc:
+                    self._report("store", exc)
                 self._stream_mark("close")
+                self._report_write_counts()
                 self._report_totals()  # Session close: the totals of repeated errors
 
     def _stream_put(self, raw, mono: float, wall: float) -> None:
@@ -1318,8 +1293,8 @@ class LiveClient:
         return t
 
     def _try_write(self) -> bool:
-        """One try: open the connection if needed and insert every queued row (("live_events" | "moments" |
-        "matches" | "live_stats", values)) in one transaction. Each insert is skipped when its dedupe key is already
+        """One try: open the connection if needed and insert every queued row (("live_events" | "matches" |
+        "live_stats", values)) in one transaction. Each insert is skipped when its dedupe key is already
         stored, so a retry never writes a row twice. Any failed try is rolled back. An OperationalError (a lock, a
         full disk, a disk I/O error: often passing) or any error of the connect or the commit keeps every row
         queued; any other error of one row's insert (a database error, a value that does not bind) drops that row
@@ -1329,7 +1304,7 @@ class LiveClient:
         try:
             con = self._db()
             for at, (table, values) in enumerate(self._pending):
-                {"live_events": db.insert_live_event, "moments": db.insert_moment, "matches": db.insert_match,
+                {"live_events": db.insert_live_event, "matches": db.insert_match,
                  "live_stats": live_stats.insert_batch}[table](con, *values)
             at = None
             con.commit()
@@ -1345,38 +1320,79 @@ class LiveClient:
                 table = self._pending.pop(at)[0]
                 self._report(f"store ({table} row dropped)", exc)
             return False
+        except BaseException:
+            if self._con is not None:
+                try:
+                    if self._con.in_transaction:
+                        self._con.rollback()
+                except sqlite3.Error:  # silent: cleanup: rollback
+                    pass
+            raise
         self._pending = []
         return True
 
     def _flush(self, tries: int = 1) -> bool:
-        """Write the queue: `tries` tries, WRITE_BACKOFF_S apart. True when the queue is empty afterwards."""
+        """Write the queue: up to `tries` attempts, WRITE_BACKOFF_S apart. Counts retries taken and flushes that
+        end with rows still pending. True when the queue is empty afterwards."""
         for attempt in range(tries):
-            if not self._pending or self._try_write():
+            if not self._pending:
+                return True
+            if attempt > 0:
+                self._write_retries += 1
+            if self._try_write() or not self._pending:
                 return True
             if attempt + 1 < tries:
                 time.sleep(WRITE_BACKOFF_S)
+        self._write_failures += 1
         return False
 
     def _queue(self, row: tuple) -> None:
-        """Queue one row; beyond WRITE_QUEUE_MAX the oldest rows are dropped, live_events rows first: a
-        moment row goes only when no live_events row is left, with one extra line naming its kind."""
+        """Queue one row; beyond WRITE_QUEUE_MAX the oldest non-matches rows are dropped (live_events first,
+        then other non-matches rows). A matches row is never evicted."""
         self._pending.append(row)
         dropped = 0
         while len(self._pending) > WRITE_QUEUE_MAX:
-            i = next((n for n, r in enumerate(self._pending) if r[0] == "live_events"), 0)
-            table, values = self._pending.pop(i)
+            i = next((n for n, r in enumerate(self._pending) if r[0] == "live_events"), None)
+            if i is None:
+                i = next((n for n, r in enumerate(self._pending) if r[0] != "matches"), None)
+            if i is None:
+                break
+            self._pending.pop(i)
             dropped += 1
-            if table == "moments":
-                print(f"live: write queue full, dropped a {values[1]} moment", flush=True)
         if dropped:
             print(f"live: write queue full, {dropped} oldest row(s) dropped", flush=True)
 
     def _put(self, row: tuple) -> None:
-        """Inside a tick: queue only (the tick flushes once at its end). Outside a tick (a direct call): write the
-        queue and this row now, with the bounded retry (rollback, up to 3 retries 0.5 s apart)."""
+        """Inside a tick: queue only (the tick end writes when due; a matches row makes it due). Outside a tick (a
+        direct call): write the queue and this row now, with the bounded retry (rollback, up to 3 retries 0.5 s
+        apart)."""
         self._queue(row)
-        if not self._in_tick:
-            self._flush(1 + WRITE_RETRIES)
+        if row[0] == "matches":
+            self._at_once = True
+        if not self._in_tick and self._flush(1 + WRITE_RETRIES):
+            self._at_once = False
+
+    def _write_due(self, now_s: float) -> bool:
+        """Rows are queued and this tick writes them: WRITE_GAP_S after the last try, at once for a matches row
+        unless the last try failed (a held lock is then not tried on every tick), and on every tick after
+        shutdown."""
+        if not self._pending:
+            return False
+        return self._closing or (self._at_once and self._last_ok) or self._gap_passed(now_s)
+
+    def _gap_passed(self, now_s: float) -> bool:
+        """WRITE_GAP_S has passed since the last tick write try (or there was none)."""
+        last = self._last_flush
+        return last is None or now_s < last or now_s - last >= WRITE_GAP_S - 1e-6
+
+    def _write_now(self, now_s: float, tries: int = 1) -> bool:
+        """Write the whole queue in up to `tries` attempts (nothing when it is empty). True when empty afterwards."""
+        if not self._pending:
+            return True
+        self._last_flush = now_s
+        self._at_once = False
+        self._last_ok = self._flush(tries)
+        return self._last_ok
 
     def _store(self, guid, event: str, data: dict, source: str | None = None) -> None:
         """One live_events row with its source (stats_api | capture | backpost) and a sub-second received_at."""
@@ -1384,26 +1400,19 @@ class LiveClient:
             source = "backpost" if event.startswith("Backpost") else "stats_api"
         self._put(("live_events", (str(guid), self._received_at(), event, json.dumps(data), source)))
 
-    def _store_moment(self, kind: str, data: dict) -> None:
-        guid = self.state.match_guid
-        if guid:
-            received_at = self._received_at()
-            self._put(("moments", (normalize_guid(guid), kind, received_at, self.state.clock, json.dumps(data))))
-
     def _handle(self, raw, now_s: float) -> None:
-        """One websocket tick (an event, or None after a 1 s recv timeout). Its rows are written at the end in one
-        transaction with a single try, so the tick never waits more than LIVE_BUSY_TIMEOUT_MS on a lock. While
-        rows are queued from an earlier failure, the queue is flushed at most once per FLUSH_GAP_S."""
-        backlog = bool(self._pending)
+        """One websocket tick (an event, or None after a 1 s recv timeout). Its rows are queued; at the end the
+        queue is written in one transaction with a single try when due (_write_due: at most once per WRITE_GAP_S),
+        so an ordinary tick never waits more than LIVE_BUSY_TIMEOUT_MS on a lock. Shutdown ticks use the bounded
+        retry."""
         self._in_tick = True
+        self._flushed_in_tick = False
         try:
             self._tick(raw, now_s)
         finally:
             self._in_tick = False
-            if self._pending and (not backlog or self._last_flush is None
-                                  or now_s - self._last_flush >= FLUSH_GAP_S):
-                self._last_flush = now_s
-                self._flush()
+            if self._write_due(now_s) and not (self._closing and self._flushed_in_tick):
+                self._write_now(now_s, tries=1 + WRITE_RETRIES if self._closing else 1)
 
     def _tick(self, raw, now_s: float) -> None:
         if raw is not None:
@@ -1416,12 +1425,12 @@ class LiveClient:
                     game.get("PlaylistId") == FREEPLAY_PLAYLIST and len(data.get("Players") or []) == 1)
             elif ev["Data"].get("MatchGuid") or ev["Event"] in ("MatchCreated", "MatchDestroyed"):
                 self.offline_gameplay = False
-            self.state.api_boost = None  # set again only by an UpdateState that fed a boost reading
+            wall = time.time()
             try:
                 self._before_event(ev)  # An event of another match ends the open one as lost
             except Exception as exc:  # a lost-match write never stops event storage
                 self._report("lost", exc)
-            self.state.feed(ev, now_s)
+            self.state.feed(ev, now_s, wall)
             lobby_watch = getattr(self, "lobby", None)  # None: no overlay (or a test's bare client)
             if lobby_watch is not None:
                 try:
@@ -1429,13 +1438,11 @@ class LiveClient:
                 except Exception as exc:  # the lobby never stops event storage
                     self._report("lobby", exc)
             if ev["Data"].get("MatchGuid") and normalize_guid(ev["Data"]["MatchGuid"]) == self.state.match_guid:
-                self._match_wall = time.time()  # the lost row's ended_at: the match's last event
+                self._match_wall = wall  # the lost row's ended_at: the match's last event
             try:
                 self.stats.feed(ev, now_s, self._received_at)
             except Exception as exc:  # the full-stats store never stops event storage
                 self._report("live stats", exc)
-            if ev["Event"] == "UpdateState" and self.state.api_boost is not None:
-                self._store_boost(self.state.api_boost, now_s, "backpost")
             guid = ev["Data"].get("MatchGuid")
             if guid:
                 if ev["Event"] != "UpdateState":
@@ -1443,25 +1450,25 @@ class LiveClient:
                 elif self._last_update_store is None or now_s - self._last_update_store >= UPDATE_STORE_GAP_S:
                     self._last_update_store = now_s
                     self._store(guid, ev["Event"], ev["Data"])
-            try:
-                self.moments.feed(ev, now_s)
-            except Exception as exc:  # a moment error never stops event storage
-                self._report("moments", exc)
             if (ev["Event"] == "UpdateState" and guid and self.state.live() and not self.state.ended_seen
                     and normalize_guid(guid) == self.state.match_guid):
-                snap = snapshot(self.state, ev["Data"])
-                # The stored snapshot at most 1 per second; the live metrics keep the full-rate stream
-                if (self._last_snap is None or now_s < self._last_snap
-                        or now_s - self._last_snap >= SNAP_GAP_S - 1e-6):
-                    self._last_snap = now_s
-                    self._store(self.state.match_guid, SNAP_EVENT, snap, "backpost")
-                self.state.sample_metrics(snap)
+                self.state.sample_metrics(snapshot(self.state, ev["Data"]))  # the full-rate stream
             if self.state.card_due:  # first end event, including a decided match without MatchEnded
                 self.state.card_due = False
                 try:
                     self._ledger()
                 except Exception as exc:  # the ledger never stops event storage or the card
                     self._report("ledger", exc)
+                # The hooks read the database: the queue (the ledger row, the stats batch) is written first with
+                # bounded retries so a brief concurrent write lock does not drop the pre-hook flush
+                try:
+                    self._move_stats(now_s)
+                    self._flushed_in_tick = True
+                    if not self._write_now(now_s, tries=1 + WRITE_RETRIES):
+                        print(f"live: {len(self._pending)} row(s) not written at match end after "
+                              f"{1 + WRITE_RETRIES} tries", flush=True)
+                except Exception as exc:  # a failed write never stops the hooks or the card
+                    self._report("store", exc)
                 for hook in [self.on_match_end, *getattr(self, "match_end_hooks", ())]:
                     if hook is None:
                         continue
@@ -1506,14 +1513,23 @@ class LiveClient:
 
     def _move_stats(self, now_s: float) -> None:
         """The buffered live_stats rows go to the write queue as one batch row when this tick writes anyway
-        (another row is queued), at the match's end, or STATS_BATCH_S after the last batch; else they wait."""
+        (_write_due), at the match's end, or STATS_BATCH_S after the last batch once the write gap has passed too (so
+        the batch is written in this tick and a write never holds two batches); else they wait."""
         if not self.stats.count:
             return
         last = self._last_stats_move
-        if (self._pending or self.state.ended_seen or last is None or now_s < last
-                or now_s - last >= live_stats.STATS_BATCH_S):
+        if (self._closing or self._write_due(now_s) or self.state.ended_seen
+                or (self._gap_passed(now_s)
+                    and (last is None or now_s < last or now_s - last >= live_stats.STATS_BATCH_S))):
+            self._take_stats(now_s)
+
+    def _take_stats(self, now_s: float | None = None) -> None:
+        """The buffered live_stats rows go to the write queue as one batch row (nothing when none is buffered)."""
+        if not self.stats.count:
+            return
+        if now_s is not None:
             self._last_stats_move = now_s
-            self._queue(("live_stats", (self.stats.take(),)))
+        self._queue(("live_stats", (self.stats.take(),)))
 
     def _ledger(self) -> None:
         """Queue the ended match's ledger row: scores as the match card shows them;
@@ -1540,18 +1556,13 @@ class LiveClient:
         player_id = primary_to_player_id(owner.get("PrimaryId")) if owner else None
         # UTC ISO '+00:00' (old naive and local-offset rows stay readable through
         # timeutil.parse_stored)
-        self._put(("matches", (st.match_guid, _ledger_now().astimezone(timezone.utc).isoformat(timespec="seconds"), mode,
-                               st.playlist_id, own, opp, won, outcome, self.coach_version, player_id)))
+        ended = _ledger_now().astimezone(timezone.utc)
+        ended_at = ended.isoformat(timespec="seconds")
+        started_at = _started_iso(st.started_wall, ended)
+        self._put(("matches", (st.match_guid, ended_at, mode, st.playlist_id, own, opp, won, outcome,
+                               self.coach_version, player_id, None, None, started_at)))
         # The one live row of the team facts the replay pass reads (debrief.match_teams)
         self._store(st.match_guid, SHORT_EVENT, {"MatchGuid": st.match_guid, **st.team_facts()}, "backpost")
-
-    def _store_boost(self, value: int, t: float, source: str) -> None:
-        """A BackpostBoost row (Stats API reading), at most 1 per second."""
-        guid = self.state.match_guid
-        if guid and (self._last_boost_store is None or t - self._last_boost_store >= BOOST_STORE_GAP_S):
-            self._last_boost_store = t
-            self._store(guid, BOOST_EVENT, {"MatchGuid": guid, "Boost": value, "TimeSeconds": self.state.clock,
-                                            "bOvertime": self.state.overtime}, source)
 
 
 def start(cfg, db_path, overlay=None, on_connection=None, stream=None) -> LiveClient:

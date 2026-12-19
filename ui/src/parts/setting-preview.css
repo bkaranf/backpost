@@ -71,7 +71,7 @@ box-sizing:border-box;
 pointer-events:none;
 opacity:0;
 transform:translateY(4px);
-transition:opacity 150ms var(--ease-out),transform 150ms var(--ease-out);
+transition:opacity var(--dur-fade) var(--ease-out),transform var(--dur-fade) var(--ease-out);
 }
 /* Twin panel (2 columns): square page-colour mask so nothing of the partner card peeks through corner wedges;
    inside it .pv-k carries the card's 1 px border and --radius-container (12 px) flush on the partner card's box. */
@@ -146,7 +146,7 @@ transform:translateY(0);
 opacity:0;
 transform:translateY(0);
 pointer-events:none;
-transition:opacity 100ms var(--ease-out),transform 100ms var(--ease-out);
+transition:opacity var(--dur-preview-exit) var(--ease-out),transform var(--dur-preview-exit) var(--ease-out);
 }
 @media (prefers-reduced-motion:reduce){
 [data-ui-surface="settings"] .pv,
@@ -290,7 +290,7 @@ inset:0;
 [data-ui-surface="settings"] .pv-layer-pill[data-shown]{opacity:1}
 [data-ui-surface="settings"] .pv-vp[data-step] .pv-over-sheet{opacity:0}
 [data-ui-surface="settings"] .pv-vp[data-step="report"] .pv-over-sheet{opacity:1}
-[data-ui-surface="settings"] .pv-vp.pv-steps-fade[data-step="report"] .pv-over-sheet{transition:opacity 200ms ease-out}
+[data-ui-surface="settings"] .pv-vp.pv-steps-fade[data-step="report"] .pv-over-sheet{transition:opacity var(--dur-page) ease-out}
 @media (prefers-reduced-motion:reduce){
 [data-ui-surface="settings"] .pv-vp.pv-steps-fade[data-step="report"] .pv-over-sheet{transition:none}
 }
@@ -312,7 +312,7 @@ transition:none;
 }
 [data-ui-surface="settings"] .pv-over-lobby.pv-fade-out{
 opacity:0;
-transition:opacity 250ms linear;
+transition:opacity var(--dur-lobby-fade) linear;
 }
 @media (prefers-reduced-motion:reduce){
 [data-ui-surface="settings"] .pv-over-lobby.pv-fade-out{transition:none}
@@ -484,8 +484,9 @@ color:var(--color-text-secondary);
 }
 
 /* ---- one-column facts panels: a hover panel never scrolls. data-fit="tight" (Settings.tsx picks it when the normal
-   layout fits on neither side of the row): less padding, key over value with no dividers, the facts in two columns
-   (Back up every night) or the tree left of the facts (Backup folder), tree rows on their 18 px line. ---- */
+   layout fits on neither side of the row): less padding, key over value with a 1 px divider between facts (6 px
+   above the text, 5 px under it), the facts in two columns (Back up every night) or the tree left of the facts
+   (Backup folder), tree rows on their 20 px line in a tree box 6 px top and bottom. ---- */
 [data-ui-surface="settings"] .pv.pv-one[data-layout="info"]{overflow:hidden}
 [data-ui-surface="settings"] .pv.pv-one[data-fit="tight"]{padding:var(--spacing-3) var(--spacing-4)}
 [data-ui-surface="settings"] .pv.pv-one[data-fit="tight"] > .pv-in{gap:var(--spacing-2)}
@@ -494,10 +495,11 @@ color:var(--color-text-secondary);
 display:flex;
 flex-direction:column;
 align-items:stretch;
-padding:var(--spacing-2) 0 0;
+padding:6px 0 5px;
 }
-[data-ui-surface="settings"] .pv.pv-one[data-fit="tight"] .pv-pi-row + .pv-pi-row{border-top:none}
+[data-ui-surface="settings"] .pv.pv-one[data-fit="tight"] .pv-pi-row + .pv-pi-row{border-top:1px solid var(--color-border)}
 [data-ui-surface="settings"] .pv.pv-one[data-fit="tight"] .pv-pi-row:first-child{padding-top:0}
+[data-ui-surface="settings"] .pv.pv-one[data-fit="tight"] .pv-pi-row:last-child{padding-bottom:0}
 [data-ui-surface="settings"] .pv.pv-one[data-fit="tight"][data-preview-key="backup"] .pv-pi{
 display:grid;
 grid-template-columns:repeat(2,minmax(0,1fr));
@@ -506,16 +508,38 @@ grid-auto-flow:column;
 column-gap:var(--spacing-6);
 }
 [data-ui-surface="settings"] .pv.pv-one[data-fit="tight"][data-preview-key="backup"] .pv-pi-row:nth-child(4n+1){
+border-top:none;
 padding-top:0;
 }
+[data-ui-surface="settings"] .pv.pv-one[data-fit="tight"][data-preview-key="backup"] .pv-pi-row:nth-child(4n){
+padding-bottom:0;
+}
+[data-ui-surface="settings"] .pv.pv-one[data-fit="tight"][data-preview-key="backup"] .pv-pi-row:nth-child(-n+4){
+grid-column:1;
+}
+[data-ui-surface="settings"] .pv.pv-one[data-fit="tight"][data-preview-key="backup"] .pv-pi-row:nth-child(n+5){
+grid-column:2;
+}
+[data-ui-surface="settings"] .pv.pv-one[data-fit="tight"] .pv-pi-row[data-col-end]{padding-bottom:0}
+[data-ui-surface="settings"] .pv.pv-one[data-fit="tight"] [data-cut],
+[data-ui-surface="settings"] .pv.pv-one[data-fit="tight"] .pv-pi-row[data-cut]:last-child{display:none}
 [data-ui-surface="settings"] .pv.pv-one[data-fit="tight"][data-preview-key="backup_dir"] .pv-info{
 display:grid;
 grid-template-columns:repeat(2,minmax(0,1fr));
 column-gap:var(--spacing-6);
 align-items:start;
 }
-[data-ui-surface="settings"] .pv.pv-one[data-fit="tight"] .pv-tree{padding:var(--spacing-2) var(--spacing-3)}
-[data-ui-surface="settings"] .pv.pv-one[data-fit="tight"] .pv-tree-path{padding-bottom:var(--spacing-1)}
+[data-ui-surface="settings"] .pv.pv-one[data-fit="tight"] .pv-tree{padding:6px var(--spacing-3)}
+[data-ui-surface="settings"] .pv.pv-one[data-fit="tight"] .pv-tree{min-width:0}
+/* the tight fit holds the folder path to one line cut with an ellipsis, so a long path adds no line above the copies */
+[data-ui-surface="settings"] .pv.pv-one[data-fit="tight"] .pv-tree-path{
+padding-bottom:var(--spacing-1);
+min-width:0;
+overflow:hidden;
+white-space:nowrap;
+text-overflow:ellipsis;
+overflow-wrap:normal;
+}
 [data-ui-surface="settings"] .pv.pv-one[data-fit="tight"] .pv-tree-row,
-[data-ui-surface="settings"] .pv.pv-one[data-fit="tight"] .pv-tree-sub{height:18px}
-[data-ui-surface="settings"] .pv.pv-one[data-fit="tight"] .pv-tree-row::before{top:9px}
+[data-ui-surface="settings"] .pv.pv-one[data-fit="tight"] .pv-tree-sub{height:20px}
+[data-ui-surface="settings"] .pv.pv-one[data-fit="tight"] .pv-tree-row::before{top:10px}

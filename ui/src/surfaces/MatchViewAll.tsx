@@ -260,7 +260,7 @@ export function AllStats({state, onRetry}: {state: MatchStatsState | null | unde
             {q.trim()
               ? `${numText(hits, 0)} of ${numText(shown.total, 0)} stats`
               : `${numText(shown.total, 0)} stats in ${numText(shown.groups.length, 0)} ${shown.groups.length === 1 ? 'group' : 'groups'}`}
-            {/* A rank cell under 100 replays names its count, in the form of the Progress note */}
+            {/* A rank cell under 500 replays names its count, in the form of the Progress note */}
             {hasBase && replays ? <span id="as-legend" className="mv-as-legend">{` · ${words.replace(/ median$/, '')}: ${replays}`}</span> : null}
           </p>
           {hasVar ? (

@@ -6,20 +6,24 @@ AuthPlayer over HTTPS (PsySig-signed), then the per-connection WebSocket: `Key: 
 JSON; replies matched on PsyResponseID; PsyPing every 20 s. Only Matches/GetMatchHistory v1 is used. The game
 version comes from Rocket League's Launch.log, else GAME_VERSION; the feature set and build secret come from the
 build table KNOWN_BUILDS (or config psynet_build); no third-party service; an unknown build
-fetches dank/rlapi's table once per 6 h."""
+fetches dank/rlapi's table once per 6 h (or once per 60 s on a manual retry)."""
 from __future__ import annotations
 
 import base64
 import gzip
 import hashlib
 import hmac
+import io
+import ipaddress
 import itertools
 import json
+import math
 import os
 import re
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from collections.abc import Mapping
 from pathlib import Path
@@ -37,13 +41,23 @@ KNOWN_BUILDS: dict[str, tuple[str, str]] = {  # version -> (feature set, build s
                             "eba094a6fd9abbdf913dcbadf18ab59682671cdcc7cebc4902b81113273f5fa3"),
 }
 GAME_VERSION = "261031.63733.533021"
-# The page shows this line as it is (Settings): the one verb, "download"
-UPDATE_MESSAGE = "Rocket League updated ({}); replay downloads need a " + brand.NAME + " update"
+# The page shows this line as it is (Settings)
+UPDATE_MESSAGE = "Rocket League updated ({}); rank and replay sync need a " + brand.NAME + " update"
 BUILD_ERRORS = ("BuildNotFound", "VersionMismatch")
 PSY_SIG_KEY = b"c338bd36fb8c42b1a431d30add939fc7"
 PING_S = 20.0
 HISTORY_TIMEOUT_S = 15.0  # Rockpload rlapi.go GetReplays
 HTTP_TIMEOUT_S = 30.0
+MAX_HTTP_BYTES = 2 * 1024 * 1024
+MAX_GZIP_BYTES = 2 * 1024 * 1024
+MAX_WS_BYTES = 4 * 1024 * 1024
+_NAT64_NET = ipaddress.IPv6Network("64:ff9b::/96")
+_NON_PUBLIC_SUFFIXES = (
+    "localhost", "local", "internal", "localdomain", "lan", "home", "home.arpa", "corp", "intranet", "private",
+)
+_LABEL_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
+_TLD_RE = re.compile(r"^(?:[a-z]{2,63}|xn--[a-z0-9](?:[a-z0-9-]{0,57}[a-z0-9])?)$")
+_CHECKED_CONNECTION = None
 
 _ids = itertools.count()
 _ids_lock = threading.Lock()
@@ -65,33 +79,47 @@ def builds(override=None) -> dict:
     """KNOWN_BUILDS, plus the config psynet_build override ({version, feature_set, build_secret}) when given."""
     table = dict(KNOWN_BUILDS)
     if isinstance(override, Mapping):
+        table.pop(override["version"], None)
         table[override["version"]] = (override["feature_set"], override["build_secret"])
     return table
+
+
+def fallback_entry(override=None) -> tuple[str, str, str]:
+    """(version, feature_set, build_secret) of the newest known build (the last entry of builds(override))."""
+    table = builds(override)
+    if not table:
+        raise PsyNetError("no known PsyNet build")
+    ver, (feature_set, build_secret) = next(reversed(table.items()))
+    return ver, feature_set, build_secret
 
 
 RLAPI_URL = "https://raw.githubusercontent.com/dank/rlapi/master/psynet.go"
 RLAPI_CACHE_NAME = "rlapi-build.json"
 RLAPI_HOLD_S = 6 * 3600
+RLAPI_MANUAL_HOLD_S = 60
 RLAPI_MAX_BYTES = 256 * 1024
 _RLAPI_CONST_RE = re.compile(r'^\s*(gameVersion|featureSet|buildSecret)\s*=\s*"([^"]*)"\s*$', re.M)
 _RLAPI_KEYS = {"gameVersion": "version", "featureSet": "feature_set", "buildSecret": "build_secret"}
 
 
-def rlapi_build(version: str, data_dir, now: float | None = None) -> tuple[dict | None, str]:
+def rlapi_build(version: str, data_dir, now: float | None = None, *,
+                manual: bool = False) -> tuple[dict | None, str]:
     """The build table entry {version, feature_set, build_secret} for `version` from dank/rlapi
     master psynet.go, with "fetched" or "cached"; (None, reason) when the table names another version, the fetch or
-    the parse failed, or the last try for this version is under RLAPI_HOLD_S old. One GET at most; never raises.
+    the parse failed, or the last try for this version is under the hold (RLAPI_MANUAL_HOLD_S when manual, else
+    RLAPI_HOLD_S). One GET at most; never raises.
     The cache is <data_dir>/logs/rlapi-build.json (no cache when data_dir is falsy)."""
     try:
         now = time.time() if now is None else float(now)
+        hold_s = RLAPI_MANUAL_HOLD_S if manual else RLAPI_HOLD_S
         path = Path(data_dir) / "logs" / RLAPI_CACHE_NAME if data_dir else None
         cache = _rlapi_read(path)
         if cache.get("version") == version and _rlapi_valid(cache):
             return {k: cache[k] for k in _RLAPI_KEYS.values()}, "cached"
         fetched = cache.get("fetched")
         if (cache.get("asked") == version and isinstance(fetched, (int, float))
-                and now - fetched < RLAPI_HOLD_S):
-            until = time.strftime("%H:%M", time.localtime(fetched + RLAPI_HOLD_S))
+                and not isinstance(fetched, bool) and 0 <= now - fetched < hold_s):
+            until = time.strftime("%H:%M", time.localtime(fetched + hold_s))
             why = f"rlapi table is at {cache['version']}" if cache.get("version") else cache.get("error") or "no table"
             return None, f"held until {until}: {why}"
         record = {"fetched": now, "time": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now)), "asked": version}
@@ -215,7 +243,158 @@ def version(log_path=None, override=None) -> tuple[str, str]:
     return ver, (entry[0] if entry else "")
 
 
-def _post_json(path: str, params: dict, game_version: str, build_secret: str) -> dict:
+def _is_public_ip(ip) -> bool:
+    """True only for globally routable unicast IP addresses."""
+    if isinstance(ip, ipaddress.IPv6Address):
+        if ip.ipv4_mapped is not None:
+            return _is_public_ip(ip.ipv4_mapped)
+        if ip.sixtofour is not None and not _is_public_ip(ip.sixtofour):
+            return False
+        if ip.teredo is not None and any(not _is_public_ip(addr) for addr in ip.teredo):
+            return False
+        if ip in _NAT64_NET:
+            return _is_public_ip(ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF))
+    return bool(ip.is_global and not ip.is_private and not ip.is_loopback and not ip.is_link_local
+                and not ip.is_multicast and not ip.is_reserved and not ip.is_unspecified)
+
+
+def _check_public_ip_text(text) -> None:
+    if not isinstance(text, str) or not text or "%" in text:
+        raise PsyNetError("WebSocket URL refused: non-public peer address")
+    try:
+        ip = ipaddress.ip_address(text)
+    except ValueError:
+        raise PsyNetError("WebSocket URL refused: non-public peer address") from None
+    if not _is_public_ip(ip):
+        raise PsyNetError("WebSocket URL refused: non-public peer address")
+
+
+def _check_public_host(host: str) -> str:
+    """Return normalized host when it is a public IP or public DNS hostname; raise PsyNetError otherwise."""
+    if not isinstance(host, str) or not host or "%" in host:
+        raise PsyNetError("WebSocket URL refused: missing or invalid host")
+    if any(ord(ch) <= 0x20 or ord(ch) == 0x7F for ch in host):
+        raise PsyNetError("WebSocket URL refused: invalid host characters")
+    norm = host[:-1] if host.endswith(".") else host
+    norm = norm.lower()
+    if not norm or len(norm) > 253:
+        raise PsyNetError("WebSocket URL refused: invalid host")
+    if ":" in norm:
+        try:
+            ip = ipaddress.IPv6Address(norm)
+        except ValueError:
+            raise PsyNetError("WebSocket URL refused: invalid host") from None
+        if not _is_public_ip(ip):
+            raise PsyNetError("WebSocket URL refused: non-public host")
+        return norm
+    labels = norm.split(".")
+    if len(labels) == 4 and all(part.isdigit() for part in labels):
+        try:
+            ip = ipaddress.IPv4Address(norm)
+        except ValueError:
+            raise PsyNetError("WebSocket URL refused: invalid host") from None
+        if not _is_public_ip(ip):
+            raise PsyNetError("WebSocket URL refused: non-public host")
+        return norm
+    if len(labels) < 2:
+        raise PsyNetError("WebSocket URL refused: non-public host")
+    if any(norm == suffix or norm.endswith("." + suffix) for suffix in _NON_PUBLIC_SUFFIXES):
+        raise PsyNetError("WebSocket URL refused: non-public host")
+    if not all(_LABEL_RE.fullmatch(label) for label in labels) or not _TLD_RE.fullmatch(labels[-1]):
+        raise PsyNetError("WebSocket URL refused: invalid host")
+    return norm
+
+
+def check_ws_url(url) -> str:
+    """Validate a PsyNet WebSocket URL: wss:// on a public host, no userinfo, fragment, or control chars."""
+    if not isinstance(url, str) or not url:
+        raise PsyNetError("WebSocket URL refused: missing URL")
+    if "\\" in url or any(ord(ch) <= 0x20 or ord(ch) == 0x7F for ch in url):
+        raise PsyNetError("WebSocket URL refused: invalid URL characters")
+    try:
+        parts = urllib.parse.urlsplit(url)
+    except ValueError:
+        raise PsyNetError("WebSocket URL refused: unreadable URL") from None
+    scheme = parts.scheme.lower()
+    if scheme != "wss":
+        raise PsyNetError(f"WebSocket URL refused: {scheme or 'missing'} scheme")
+    if parts.username is not None or parts.password is not None or "@" in parts.netloc:
+        raise PsyNetError("WebSocket URL refused: userinfo not allowed")
+    if parts.fragment:
+        raise PsyNetError("WebSocket URL refused: fragment not allowed")
+    try:
+        port = parts.port
+    except ValueError:
+        raise PsyNetError("WebSocket URL refused: invalid port") from None
+    if port is not None and not (1 <= port <= 65535):
+        raise PsyNetError("WebSocket URL refused: invalid port")
+    _check_public_host(parts.hostname or "")
+    return url
+
+
+def _auth_ws_url(auth: Mapping) -> str:
+    """Extract and validate PerConURLv2 or its fallback PerConURL from an AuthPlayer answer."""
+    url = auth.get("PerConURLv2")
+    if url is None or url == "":
+        url = auth.get("PerConURL")
+    if url is None or url == "":
+        raise PsyNetError("AuthPlayer: no WebSocket URL")
+    return check_ws_url(url)
+
+
+def _read_limited(resp, limit: int, label: str = "response") -> bytes:
+    """Read up to `limit` bytes from `resp`, raising PsyNetError if the body exceeds `limit`."""
+    headers = getattr(resp, "headers", None)
+    length = str(headers.get("Content-Length") or "").strip() if headers is not None else ""
+    if length.isdigit() and int(length) > limit:
+        raise PsyNetError(f"{label}: response exceeds {limit} bytes")
+    raw = resp.read(limit + 1)
+    if len(raw) > limit:
+        raise PsyNetError(f"{label}: response exceeds {limit} bytes")
+    return raw
+
+
+def _gunzip_limited(raw: bytes, limit: int, label: str = "response") -> bytes:
+    """Decompress gzip bytes under `limit`, raising PsyNetError if the output exceeds `limit`."""
+    chunks: list[bytes] = []
+    total = 0
+    with gzip.GzipFile(fileobj=io.BytesIO(raw)) as gz:
+        while True:
+            step = min(65536, limit + 1 - total)
+            part = gz.read(step)
+            if not part:
+                break
+            total += len(part)
+            if total > limit:
+                raise PsyNetError(f"{label}: decompressed response exceeds {limit} bytes")
+            chunks.append(part)
+    return b"".join(chunks)
+
+
+def _checked_ws_connection():
+    """Return a ClientConnection subclass that refuses non-wss redirects and non-public peers before handshake."""
+    global _CHECKED_CONNECTION
+    if _CHECKED_CONNECTION is None:
+        from websockets.sync.client import ClientConnection
+
+        class _CheckedConnection(ClientConnection):
+            def __init__(self, sock, protocol, **kwargs):
+                if not protocol.ws_uri.secure:
+                    raise PsyNetError("WebSocket URL refused: non-wss redirect")
+                _check_public_host(protocol.ws_uri.host)
+                try:
+                    peer = sock.getpeername()
+                except OSError:
+                    raise PsyNetError("WebSocket URL refused: peer address unavailable") from None
+                _check_public_ip_text(peer[0] if peer else None)
+                super().__init__(sock, protocol, **kwargs)
+
+        _CHECKED_CONNECTION = _CheckedConnection
+    return _CHECKED_CONNECTION
+
+
+def _post_json(path: str, params: dict, game_version: str, build_secret: str,
+               reported_version: str | None = None) -> dict:
     body = _dumps(params)
     req = urllib.request.Request(f"{BASE_URL}/{path}", data=body, method="POST")
     req.add_header("Content-Type", "application/x-www-form-urlencoded")
@@ -227,16 +406,19 @@ def _post_json(path: str, params: dict, game_version: str, build_secret: str) ->
     req.add_header("PsyBuildSecret", build_secret)
     try:
         with urllib.request.urlopen(req, timeout=HTTP_TIMEOUT_S) as resp:
-            raw = resp.read()
-            if resp.headers.get("Content-Encoding", "").lower() == "gzip":
-                raw = gzip.decompress(raw)
+            raw = _read_limited(resp, MAX_HTTP_BYTES, path)
+            encoding = str(resp.headers.get("Content-Encoding") or "").strip().lower()
+            if encoding in ("gzip", "x-gzip"):
+                raw = _gunzip_limited(raw, MAX_GZIP_BYTES, path)
     except urllib.error.HTTPError as exc:
         raise PsyNetError(f"{path}: HTTP {exc.code}") from None
     wrapper = json.loads(raw.decode("utf-8"))
+    if not isinstance(wrapper, Mapping):
+        raise PsyNetError(f"{path}: unexpected response")
     if wrapper.get("Error"):
         err = wrapper["Error"]
         if err.get("Type") in BUILD_ERRORS:
-            raise GameUpdated(game_version)
+            raise GameUpdated(reported_version or game_version)
         raise PsyNetError(f"{path}: {err.get('Type', '')}: {err.get('Message', '')}")
     return wrapper.get("Result") or {}
 
@@ -244,18 +426,21 @@ def _post_json(path: str, params: dict, game_version: str, build_secret: str) ->
 def auth_player(access_token: str, account_id: str, name: str = "", game_version: str | None = None,
                 feature_set: str | None = None, build_secret: str | None = None) -> dict:
     """Auth/AuthPlayer/v2 with the EOS access token: {SessionID, PsyToken, PerConURLv2, VerifiedPlayerName, ...}."""
+    reported = game_version
     if game_version is None or feature_set is None or build_secret is None:
-        game_version, feature_set = version()
-        entry = builds().get(game_version)
-        if not entry:
-            raise GameUpdated(game_version)
-        build_secret = entry[1]
+        reported = version()[0]
+        entry = builds().get(reported)
+        if entry:
+            game_version, feature_set, build_secret = reported, entry[0], entry[1]
+        else:
+            game_version, feature_set, build_secret = fallback_entry()
     local = f"Epic|{account_id}|0"
     return _post_json("Auth/AuthPlayer/v2", {
         "Platform": "Epic", "PlayerName": name, "PlayerID": account_id, "Language": "INT",
         "AuthTicket": access_token, "BuildRegion": "", "FeatureSet": feature_set, "Device": "PC",
         "LocalFirstPlayerID": local, "bSkipAuth": False, "bSetAsPrimaryAccount": True,
-        "EpicAuthTicket": access_token, "EpicAccountID": account_id}, game_version, build_secret)
+        "EpicAuthTicket": access_token, "EpicAccountID": account_id},
+        game_version, build_secret, reported_version=reported)
 
 
 def build_message(headers: dict, body=None) -> str:
@@ -287,11 +472,14 @@ class Rpc:
 
     def __init__(self, url: str, psy_token: str, session_id: str, game_version: str):
         from websockets.sync.client import connect
+        url = check_ws_url(url)
+        self._game_version = game_version
         self.ws = connect(url, additional_headers={
             "PsyBuildID": str(build_id(game_version)), "PsyEnvironment": "Prod",
             "PsyToken": psy_token, "PsySessionID": session_id},
             user_agent_header=f"RL Win/{game_version} gzip", open_timeout=HTTP_TIMEOUT_S,
-            ping_interval=None, compression=None, max_size=None, proxy=None)
+            ping_interval=None, compression=None, max_size=MAX_WS_BYTES, proxy=None,
+            create_connection=_checked_ws_connection())
         self._last_ping = time.monotonic()
 
     def close(self) -> None:
@@ -306,6 +494,8 @@ class Rpc:
             self.ws.send(build_message({"PsyPing": ""}))
 
     def request(self, service: str, data: dict, timeout: float = HISTORY_TIMEOUT_S) -> dict:
+        from websockets.exceptions import ConnectionClosedError, PayloadTooBig
+        from websockets.frames import CloseCode
         req_id = _request_id()
         self.ws.send(build_message({"PsyService": service, "PsyRequestID": req_id}, data))
         deadline = time.monotonic() + timeout
@@ -318,6 +508,14 @@ class Rpc:
                 raw = self.ws.recv(timeout=min(left, 1.0))
             except TimeoutError:  # silent: no message within the slice: wait on
                 continue
+            except ConnectionClosedError as exc:
+                # websockets 17.2 rejects frames over max_size by sending 1009 and raising ConnectionClosedError
+                # (recv's `from self.recv_exc` clears __cause__ when recv_exc is None).
+                if (isinstance(exc.__cause__, PayloadTooBig)
+                        or (exc.sent is not None and exc.sent.code == CloseCode.MESSAGE_TOO_BIG
+                            and not exc.rcvd_then_sent)):
+                    raise PsyNetError(f"{service}: response exceeds {MAX_WS_BYTES} bytes") from None
+                raise
             text = raw.decode("utf-8", errors="replace") if isinstance(raw, bytes) else raw
             if text.startswith("PsyPong:"):
                 continue
@@ -329,6 +527,8 @@ class Rpc:
                 continue
             if payload.get("Error"):
                 err = payload["Error"]
+                if err.get("Type") in BUILD_ERRORS:
+                    raise GameUpdated(self._game_version)
                 raise PsyNetError(f"{service}: {err.get('Type', '')}: {err.get('Message', '')}")
             return payload.get("Result") or {}
 
@@ -338,9 +538,11 @@ def match_history(account_id: str, access_token: str, display_name: str = "", sk
     """The signed-in player's PsyNet match history (20 matches / 30 days):
     [{guid, replay_url, start, playlist}], plus `player_name` (PsyNet's verified name) on each entry.
     When `skills` is a list, the same session also sends Skills/GetPlayerSkill v1 and appends one
-    {playlist, mu, tier, division, matches, mmr} per playlist (mmr = round(Mu*20+100)); a skills failure leaves it
-    empty (and sets `skills.error` when the list allows it), never losing the history.
-    A version not in the build table (plus `override`) raises GameUpdated before any auth or WebSocket call.
+    {playlist, mu, tier, division, matches, mmr, placement_matches, placement_matches_played, keys} per playlist
+    (mmr = round(Mu*20+100)); a skills request failure leaves it empty; one bad skills item is left out and the other items stay. Either
+    sets `skills.error` when the list allows it; the history is never lost.
+    A version not in the build table (plus `override`) falls back to the newest known build (fallback_entry);
+    BuildNotFound or VersionMismatch raises GameUpdated naming the Launch.log build.
     BACKPOST_FAKE_PSYNET=<json path> (replica) returns the file's entries/skills, or raises its "error"; no PsyNet.
     `auth_cache` (a dict the caller keeps for one close) holds the AuthPlayer answer: a later call skips the
     sign-in and opens the WebSocket with it; a refused WebSocket or request drops it and signs in again once.
@@ -354,31 +556,42 @@ def match_history(account_id: str, access_token: str, display_name: str = "", sk
         if skills is not None:
             skills.extend(data.get("skills") or [])
         return list(data.get("entries") or [])
-    game_version = version(override=override)[0]
-    entry = builds(override).get(game_version)
-    if not entry:
-        raise GameUpdated(game_version)
+    launch_version = version(override=override)[0]
+    entry = builds(override).get(launch_version)
+    if entry:
+        send_version, feature_set, build_secret = launch_version, entry[0], entry[1]
+    else:
+        send_version, feature_set, build_secret = fallback_entry(override)
+
     def allowed():
         if may_sign_in is not None and not may_sign_in():
             raise PsyNetError("Rocket League running")
 
     def sign_in() -> dict:
         allowed()
-        got = auth_player(access_token, account_id, display_name, game_version, entry[0], entry[1])
-        if not (got.get("PerConURLv2") or got.get("PerConURL")):
-            raise PsyNetError("AuthPlayer: no WebSocket URL")
+        try:
+            got = auth_player(access_token, account_id, display_name, send_version, feature_set, build_secret)
+        except GameUpdated:
+            if auth_cache is not None:
+                auth_cache.clear()
+            raise GameUpdated(launch_version) from None
+        try:
+            _auth_ws_url(got)
+        except PsyNetError:
+            if auth_cache is not None:
+                auth_cache.clear()
+            raise
         if auth_cache is not None:
             auth_cache.clear()
-            auth_cache.update(got, _account=account_id, _version=game_version)
+            auth_cache.update(got, _account=account_id, _version=send_version)
         return got
 
     def connect(a):
         allowed()
-        return Rpc(a.get("PerConURLv2") or a.get("PerConURL"), a.get("PsyToken", ""), a.get("SessionID", ""),
-                   game_version)
+        return Rpc(_auth_ws_url(a), a.get("PsyToken", ""), a.get("SessionID", ""), send_version)
 
     cached = (auth_cache is not None and auth_cache.get("_account") == account_id
-              and auth_cache.get("_version") == game_version and bool(auth_cache.get("PsyToken")))
+              and auth_cache.get("_version") == send_version and bool(auth_cache.get("PsyToken")))
     auth = dict(auth_cache) if cached else sign_in()
     rpc = None
     try:
@@ -387,30 +600,48 @@ def match_history(account_id: str, access_token: str, display_name: str = "", sk
     except Exception as exc:
         if rpc is not None:
             rpc.close()
+        if isinstance(exc, GameUpdated):
+            if auth_cache is not None:
+                auth_cache.clear()
+            raise GameUpdated(launch_version) from None
         if not cached or str(exc) == "Rocket League running":
             if auth_cache is not None and str(exc) != "Rocket League running":
                 auth_cache.clear()  # a failed fresh session is not kept
             raise
         auth = sign_in()  # the kept session was refused (expired): one fresh sign-in
-        rpc = connect(auth)
+        rpc = None
         try:
+            rpc = connect(auth)
             result = rpc.request("Matches/GetMatchHistory v1", {"PlayerID": f"Epic|{account_id}|0"})
-        except Exception:
-            rpc.close()
-            auth_cache.clear()
+        except Exception as exc2:
+            if rpc is not None:  # the fresh session's request failed: not kept (a failed connect keeps it)
+                rpc.close()
+                auth_cache.clear()
+            if isinstance(exc2, GameUpdated):
+                raise GameUpdated(launch_version) from None
             raise
     try:
         if skills is not None:
             try:
                 reply = rpc.request("Skills/GetPlayerSkill v1", {"PlayerID": f"Epic|{account_id}|0"})
-                found = []
-                for entry in reply.get("Skills") or []:
-                    mu = float(entry.get("Mu") or 0.0)
-                    found.append({"playlist": int(entry.get("Playlist") or 0), "mu": mu,
-                                  "tier": int(entry.get("Tier") or 0), "division": int(entry.get("Division") or 0),
-                                  "matches": int(entry.get("MatchesPlayed") or 0), "mmr": round(mu * 20 + 100)})
+                found, bad = [], None
+                for item in reply.get("Skills") or []:
+                    try:  # one bad item is kept out and reported; the items after it still count
+                        mu = float(item.get("Mu") or 0.0)
+                        found.append({"playlist": int(item.get("Playlist") or 0), "mu": mu,
+                                      "tier": int(item.get("Tier") or 0), "division": int(item.get("Division") or 0),
+                                      "matches": int(item.get("MatchesPlayed") or 0), "mmr": round(mu * 20 + 100),
+                                      "placement_matches": _num(item.get("PlacementMatches"), int),
+                                      "placement_matches_played": _num(item.get("PlacementMatchesPlayed"), int),
+                                      "keys": sorted(item)})
+                    except (AttributeError, TypeError, ValueError, OverflowError) as item_exc:
+                        bad = bad or item_exc
                 skills.extend(found)
+                if bad is not None:
+                    raise bad
             except Exception as exc:  # A connection-level failure too; the history is kept
+                if isinstance(exc, GameUpdated):
+                    exc = GameUpdated(launch_version)
                 try:
                     skills.error = exc  # a list subclass from the caller carries it; a plain list cannot
                 except AttributeError:  # silent: a plain list cannot carry the error
@@ -418,11 +649,11 @@ def match_history(account_id: str, access_token: str, display_name: str = "", sk
     finally:
         rpc.close()
     out = []
-    for entry in result.get("Matches") or []:
-        match = entry.get("Match") or {}
+    for item in result.get("Matches") or []:
+        match = item.get("Match") or {}
         if not match.get("MatchGUID"):
             continue
-        out.append({"guid": match["MatchGUID"], "replay_url": entry.get("ReplayUrl") or "",
+        out.append({"guid": match["MatchGUID"], "replay_url": item.get("ReplayUrl") or "",
                     "start": match.get("RecordStartTimestamp"), "playlist": match.get("Playlist"),
                     "player_name": auth.get("VerifiedPlayerName") or "", "match": match})  # The whole Match
     return out
@@ -431,6 +662,8 @@ def match_history(account_id: str, access_token: str, display_name: str = "", sk
 # --- the match history kept in full (db psynet_matches) ---------------------------------------------------------------
 
 def _num(value, kind=float):
+    if isinstance(value, float) and not math.isfinite(value):
+        return None  # JSON 1e400 or NaN: no int, no usable number
     try:
         return None if value is None or isinstance(value, bool) else kind(value)
     except (TypeError, ValueError):  # silent: a field PsyNet left out or sent as text

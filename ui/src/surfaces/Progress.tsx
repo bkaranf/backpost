@@ -39,6 +39,8 @@ import {
   END_INSET,
   labelWidth,
   lineChart,
+  OVER_ROOM,
+  SEASON_ROOM,
   sideOf,
   tickText,
   X_ROOM,
@@ -399,15 +401,37 @@ const fullCount = (full: unknown, drawn: number): number => (isNum(full) && full
 
 const TREND_H = 112;
 const STAT_H = 168;
-const CHART_SIZES = {'--pg-chart': `${TREND_H + 22}px`, '--pg-trend-chart': `${STAT_H + 22}px`} as CSSProperties;
+const CHART_SIZES = {
+  '--pg-chart': `${TREND_H + 22}px`,
+  '--pg-trend-chart': `${STAT_H + 22}px`,
+  '--pg-trend-gap': `${OVER_ROOM}px`,
+} as CSSProperties;
 
-function RankChart({series, playlist}: {series: [number, number][]; playlist: string}): ReactElement {
+function seasonLabels(current?: number | null, first?: number | null): [string, string] | null {
+  if (!isNum(current)) return null;
+  const previous = whole(current - 1);
+  const prior = isNum(first) && first < current - 1
+    ? `Seasons ${whole(first)}–${previous}`
+    : `${first === null ? '≤ ' : ''}Season ${previous}`;
+  return [prior, `Season ${whole(current)}`];
+}
+
+function RankChart({
+  series,
+  playlist,
+  boundary,
+}: {
+  series: [number, number][];
+  playlist: string;
+  boundary: {at: number; labels: [string, string] | null} | null;
+}): ReactElement {
+  const labels = boundary?.labels;
   const label = `${playlist} MMR readings: ${series.map(p => whole(p[1])).join(', ')}.`;
   const scale = mmrScale(series.map(p => p[1]));
   return (
     <Plot
-      label={label}
-      height={TREND_H + X_ROOM}
+      label={labels ? `${labels[0]} to ${labels[1]}. ${label}` : label}
+      height={TREND_H + X_ROOM + (labels ? SEASON_ROOM : 0)}
       draw={(width, px) =>
         lineChart(
           {
@@ -416,6 +440,8 @@ function RankChart({series, playlist}: {series: [number, number][]; playlist: st
             scale,
             height: TREND_H,
             axis: v => whole(v),
+            breakAt: boundary?.at,
+            seasonLabels: labels,
             point: i => ({value: withUnit(whole(series[i]?.[1]), 'MMR'), label: when(series[i]?.[0] ?? 0)}),
           },
           width,
@@ -644,6 +670,24 @@ function RankCard({data, words: rangeWords, range}: {data: ProgressReply; words:
   const delta = rank.delta;
   const since = parseDay(rank.since);
   const period = since ? `since ${day(since)}` : words;
+  const seasonStart = isNum(rank.season_start) ? rank.season_start : null;
+  const split = seasonStart === null ? -1 : series.findIndex(p => p[0] >= seasonStart);
+  const boundary = seasonStart !== null && split !== 0 && series.length > 1
+    ? {at: split < 0 ? series.length : split, labels: seasonLabels(rank.season, rank.first_season)}
+    : null;
+  const key: KeyItem[] = [
+    {mark: 'line', tone: 'muted', text: boundary ? 'MMR' : 'MMR per reading'},
+    {mark: 'dot', text: 'Latest'},
+  ];
+  const subText = isNum(delta)
+    ? period
+    : seasonStart !== null
+      ? rank.readings === 1
+        ? `One reading ${series.length === 1 ? words : period}`
+        : `No reading since ${day(seasonStart)}`
+      : series.length === 1
+        ? `One reading ${words}`
+        : `No reading ${words}`;
   const aside =
     str(rank.label) || str(rank.top?.text) ? (
       <>
@@ -661,19 +705,12 @@ function RankCard({data, words: rangeWords, range}: {data: ProgressReply; words:
         {isNum(delta) ? (
           <span className={`pg-${tone(delta)}`}>{delta === 0 ? 'No change' : withUnit(signed(delta, 0), 'MMR')}</span>
         ) : null}
-        <span>{isNum(delta) ? period : series.length === 1 ? `One reading ${words}` : `No reading ${words}`}</span>
+        <span>{subText}</span>
       </p>
       {series.length > 1 ? (
         <>
-          <TopKey
-            id="pg-rank-key"
-            label="Key: Rank"
-            items={[
-              {mark: 'line', tone: 'muted', text: 'MMR per reading'},
-              {mark: 'dot', text: 'Latest'},
-            ]}
-          />
-          <RankChart series={series} playlist={data.playlist} />
+          <TopKey id="pg-rank-key" label="Key: Rank" items={key} />
+          <RankChart series={series} playlist={data.playlist} boundary={boundary} />
         </>
       ) : (
         <p className="pg-gap">The line starts with the next reading.</p>
@@ -1053,7 +1090,7 @@ function StatPicker({
   );
 }
 
-// ---- Stat trend card (Items 1, 2, 3)
+// ---- Stat trend card
 
 const TREND_LOADING = 'Loading the stat list';
 
@@ -1490,7 +1527,6 @@ function Compare({
 export const TREND_GRACE_MS = 300;
 const DUR_BASE_MS = 180;
 const DUR_STAGGER_MS = 30;
-const EASE_OUT = 'cubic-bezier(.23,1,.32,1)';
 
 export type SwitchPhase = 'idle' | 'wait' | 'arrival';
 export type SwitchKind = 'page' | 'rank';
@@ -1961,7 +1997,7 @@ export function Progress(props: ProgressProps): ReactElement {
     const css = getComputedStyle(root);
     const durBase = tokenMs(root, '--dur-base', DUR_BASE_MS);
     const durStagger = tokenMs(root, '--dur-stagger', DUR_STAGGER_MS);
-    const easeOut = css.getPropertyValue('--ease-out').trim() || EASE_OUT;
+    const easeOut = css.getPropertyValue('--ease-out').trim() || 'ease-out';
     if (durBase <= 0) {
       return;
     }

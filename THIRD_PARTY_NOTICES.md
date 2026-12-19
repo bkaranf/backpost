@@ -418,13 +418,6 @@ The package metadata of proxy_tools 0.1.0 says MIT; the project's repository (gi
 holds that BSD text as in the source, including its errors; both licences are permissive and fit distribution under
 GPL-3.0 when the copyright and licence notices are kept.
 
-### Settled: Cython (build-time compiler)
-
-Cython 3.3.2 (Apache-2.0, `cython-3.3.2.dist-info/METADATA`) translates the core `backpost` modules to C at build time
-and does not ship. Cython's documentation (FAQ) states that Cython's generated C output may be used and licensed
-however the author chooses (including GPL-3.0), with no Apache-2.0 notice requirement on the compiled
-`backpost/*.pyd` extensions.
-
 ## 5. Notice text not complete
 
 These components ship, but the licence text or the copyright lines of some of their parts were not found in the

@@ -42,6 +42,68 @@ def band(tmp_path, monkeypatch, cells: dict, playlist: int = 11, name: str = "ch
     return path
 
 
+class HeldLoad:
+    """A stand-in for stat_views._read_games that runs the real load and counts each call. The first call keeps its
+    result until `release` is set (or raises `fail` then), so a test can start other callers while that load
+    is in flight. `started` is set when the first call has its result."""
+
+    def __init__(self, real, fail: Exception | None = None):
+        import threading
+        self.real, self.fail, self.calls = real, fail, 0
+        self.started, self.release, self._lock = threading.Event(), threading.Event(), threading.Lock()
+
+    def __call__(self, con):
+        with self._lock:
+            self.calls += 1
+            first = self.calls == 1
+        games = self.real(con)
+        if first:
+            self.started.set()
+            self.release.wait(30)
+            if self.fail is not None:
+                raise self.fail
+        return games
+
+
+class SeenWaits:
+    """A stand-in for stat_views._Load that builds the real one and sets `waiting` when a caller starts to wait for
+    it, so a test lets a held load go on only once another caller waits for it."""
+
+    def __init__(self, real):
+        import threading
+        self.real, self.waiting = real, threading.Event()
+        seen = self.waiting
+
+        class Done(threading.Event):
+            def wait(self, timeout=None):
+                seen.set()
+                return super().wait(timeout)
+
+        self._done = Done
+
+    def __call__(self, stamp):
+        load = self.real(stamp)
+        load.done = self._done()
+        return load
+
+
+def in_thread(work):
+    """Run `work()` on a thread of its own (a pywebview page call). Returns (thread, out): out["value"] or
+    out["error"] once the thread ends."""
+    import threading
+    out: dict = {}
+
+    def run():
+        try:
+            out["value"] = work()
+        except Exception as exc:  # the test reads it from out
+            out["error"] = exc
+
+    t = threading.Thread(target=run, daemon=True)
+    t.start()
+    return t, out
+
+
 # ---------------------------------------------------------------- the smoke fixtures (python tests/helpers_stat_views.py)
 
 COUNTS = frozenset({"core.goals", "core.shots", "core.saves", "core.assists", "core.score", "demo.inflicted",

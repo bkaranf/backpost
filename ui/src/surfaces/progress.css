@@ -108,7 +108,8 @@ font-variant-numeric:tabular-nums;
 /* The title and the tools on one row, as tall as the chip group (.pg-pick: 4 px padding and a 1 px
    border around a 6 px + row line + 6 px chip) */
 --pg-trend-head:calc(2 * (4px + 1px) + 2 * 6px + var(--lh-row));
---pg-trend-body:calc(var(--spacing-1) + var(--lh-row) + 18px + var(--pg-trend-chart));
+/* Reserve the 4 px top margin plus the 36 px line box: the smaller caption adds 4 px below the shared baseline. */
+--pg-trend-body:calc(var(--spacing-1) + var(--lh-highlight) + var(--spacing-1) + var(--pg-trend-gap) + var(--pg-trend-chart));
 }
 [data-ui-surface="progress"] .pg :where(p,h2,h3,ul){margin:0;padding:0}
 
@@ -311,7 +312,12 @@ font-variant-numeric:tabular-nums;
 fill:var(--color-text-secondary);
 }
 [data-ui-surface="progress"] .pg-grid{stroke:var(--color-border);stroke-width:1}
-[data-ui-surface="progress"] .pg-line{fill:none;stroke:var(--color-text-secondary);stroke-width:2;stroke-linejoin:round;stroke-linecap:round}
+[data-ui-surface="progress"] :is(.pg-line,.pg-season-step){fill:none;stroke:var(--color-text-secondary);stroke-width:2;stroke-linejoin:round;stroke-linecap:round}
+[data-ui-surface="progress"] #pg-rank:has(.pg-season-shade) .pg-top-key{column-gap:var(--spacing-5)}
+[data-ui-surface="progress"] .pg-season-shade{fill:var(--color-text-primary);fill-opacity:.07}
+[data-ui-surface="progress"] .pg-season-label.pg-current{fill:var(--color-text-primary);font-weight:var(--font-weight-semibold)}
+[data-ui-surface="progress"] :is(.pg-line-before,.pg-season-step){stroke-opacity:.75}
+[data-ui-surface="progress"] #pg-rank:has(.pg-season-step) .pg-line:not(.pg-line-before){stroke:var(--color-text-primary);stroke-width:2.5}
 [data-ui-surface="progress"] .pg-dot{fill:var(--color-text-primary);stroke:var(--color-background-surface);stroke-width:2}
 [data-ui-surface="progress"] .pg-bar{fill:var(--color-text-secondary)}
 [data-ui-surface="progress"] .pg-line.pg-tone.pg-plain{stroke:var(--color-text-primary)}
@@ -399,13 +405,15 @@ color:var(--color-text-primary);
 box-shadow:inset 0 0 0 1px var(--color-border-emphasized);
 }
 [data-ui-surface="progress"] .pg-trend-sub{
-margin:4px 0 18px;
+margin:4px 0 var(--pg-trend-gap);
 font-size:var(--fs-row);
-line-height:var(--lh-row);
+line-height:var(--lh-highlight);
 color:var(--color-text-secondary);
 }
 [data-ui-surface="progress"] .pg-trend-val{
-font-weight:var(--font-weight-semibold);
+font-size:var(--fs-highlight);
+line-height:var(--lh-highlight);
+font-weight:var(--font-weight-bold);
 color:var(--color-text-primary);
 }
 [data-ui-surface="progress"] .pg-find{position:relative;flex:0 1 230px;min-width:230px}

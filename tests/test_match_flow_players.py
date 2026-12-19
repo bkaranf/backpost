@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from backpost import backfill, db, match_store, matches, pipeline, replay, report_data, report_fmt
+from backpost import backfill, db, match_store, matches, pipeline, replay, report_data
 from backpost.config import Config
 from backpost.metrics import METRICS
 
@@ -461,7 +461,6 @@ def test_backfill_dry_run_lists_every_v1_row_as_to_parse(tmp_path):
 
 def test_slow_speed_border_is_1410_uu_per_s():
     """SLOW_SPEED is 1410 uu/s: 1405 counts as slow, 1410 counts as boost (Fast), and _speed_tab labels 51 km/h."""
-    assert report_fmt.SLOW_SPEED == 1410.0
     times = [0.0, 1.0, 2.0, 3.0]
     pframes = [_frame(100.0, speed_x=1405.0), _frame(100.0, speed_x=1410.0),
                _frame(100.0, speed_x=2200.0), _frame(100.0, speed_x=0.0)]

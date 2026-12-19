@@ -202,7 +202,7 @@ def test_failing_foreground_check_counts_as_rocket_league(rig, capsys, monkeypat
 # without the focus) closes it.
 #
 # No real window, hotkey or foreground is touched: user32, the windows and the Esc hotkey thread are stand-ins.
-RL_HWND, OTHER_HWND, SHEET, PILL, SCRIM = 77, 55, 102, 101, 103
+RL_HWND, OTHER_HWND, SHEET, PILL = 77, 55, 102, 101
 NOACT = 0x08000000
 
 
@@ -289,7 +289,7 @@ def make_host(monkeypatch, grant, front=RL_HWND, esc=True, esc_ok=True):
         hwnd, "? ?"), raising=False)
     monkeypatch.setattr(opener, "_processes", lambda: [])
     h = debriefwin._Host()
-    h.windows = {"pill": Page(PILL), "sheet": Page(SHEET), "scrim": Page(SCRIM)}
+    h.windows = {"pill": Page(PILL), "sheet": Page(SHEET)}
     for event in h.loaded.values():
         event.set()
     if esc:
@@ -628,7 +628,7 @@ def test_no_input_injection_or_thread_input_sharing_for_the_focus():
 # input removed`, `focus back to RL`. Engine side (debrief_ui controller) and host side (debriefwin._Host with a fake
 # user32: no real window, no real foreground change).
 GUID = "AA22BB33000000000000000000000011"  # a made-up match id
-RL_HWND_sheet_new_match, PILL_sheet_new_match, SHEET_sheet_new_match, SCRIM_sheet_new_match = 77, 101, 102, 103
+RL_HWND_sheet_new_match, PILL_sheet_new_match, SHEET_sheet_new_match = 77, 101, 102
 RIDEV_REMOVE = 0x01
 
 
@@ -750,7 +750,7 @@ def _host(tmp_path, monkeypatch):
     monkeypatch.setattr(opener, "foreground_desc", lambda: opener.window_desc(fake.fg))
     monkeypatch.setattr(opener, "_processes", lambda: [])
     h = debriefwin._Host()
-    h.windows = {"pill": Page(PILL_sheet_new_match), "sheet": Page(SHEET_sheet_new_match), "scrim": Page(SCRIM_sheet_new_match)}
+    h.windows = {"pill": Page(PILL_sheet_new_match), "sheet": Page(SHEET_sheet_new_match)}
     for event in h.loaded.values():
         event.set()
     report = tmp_path / "live-next-match.json"

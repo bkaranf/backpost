@@ -18,8 +18,6 @@ export interface Status {
   disk?: DiskState | null;
   /** RocketLeague.exe runs (a cached process read, refreshed in the background); null before the first read. */
   rl_running?: boolean | null;
-  /** An Epic install of Rocket League was found. */
-  rl_install?: boolean;
   /** This PC has only the Steam version, which Backpost does not work with (the checks hold one rl_install
    *  row, level "problem"). */
   steam_only?: boolean;
@@ -256,7 +254,7 @@ export interface MatchStats {
   /** The owner's band median per stat of the match's playlist (site units), and its legend. */
   baseline?: Record<string, number>;
   baseline_label?: string | null;
-  /** The band cell's replay count, only when it is under 100 ("N replays" beside the baseline). */
+  /** The band cell's replay count, only when it is under 500 ("N replays" beside the baseline). */
   baseline_replays?: number | null;
 }
 
@@ -516,7 +514,7 @@ export interface PickReply {
   message?: string;
 }
 
-/** Api.update_status (backpost/app.py). `running` is the version that runs now ("0.1.3645+abc1234"). */
+/** Api.update_status (backpost/app.py). `running` is the version that runs now ("0.1.1+abc1234"). */
 export interface UpdateStatus {
   ready?: boolean;
   version?: string | null;
@@ -575,7 +573,7 @@ export interface OwnerStats {
   baseline?: Record<string, number>;
   /** "Champion · 2v2 median"; null when no stat has a baseline. */
   baseline_label?: string | null;
-  /** The band cell's replay count, only when it is under 100 ("N replays" beside the baseline). */
+  /** The band cell's replay count, only when it is under 500 ("N replays" beside the baseline). */
   baseline_replays?: number | null;
   /** The stat's better side (stat_list.better_side) for each key with a baseline. */
   better?: Record<string, 'higher' | 'lower' | null>;
@@ -778,7 +776,7 @@ export interface BandPosition {
   /** "ready", "none" (no analysed game in the range), "no_band" (no baseline of the band). */
   state: string;
   band: string | null;
-  /** The band cell's replay count when it is under 100 (the page shows "N replays" beside its band values). */
+  /** The band cell's replay count when it is under 500 (the page shows "N replays" beside its band values). */
   replays?: number | null;
   mode: string;
   games: number;
@@ -900,10 +898,17 @@ export interface ProgressReply {
   last?: string | null;
   sessions?: number;
   rank?: {value: number | null; label: string | null; readings: number; first: number | null;
-    /** The first reading's local date when the readings start after the range's first game, else null. */
+    /** Local date "YYYY-MM-DD" of the first reading at or after a season start, or the first reading when it starts
+     * after the range's first game, else null. */
     since?: string | null; delta: number | null;
     /** [epoch ms, MMR], oldest first. */
     series: [number, number][];
+    /** Epoch ms of the newest ranked season start inside the range (unit of series times); null or absent: none. */
+    season_start?: number | null;
+    /** The season that starts at season_start, independent of the percentile table's season. */
+    season?: number | null;
+    /** Season of the first plotted reading, or null if it predates the calendar or there is no boundary. */
+    first_season?: number | null;
     /** The share of the playlist's players at or above the newest reading; null or absent: no line. */
     top?: ProgressTop | null};
   /** The shown MMR at each queue start, from the game's own Launch.log (backpost/launchlog.py). */
@@ -1028,7 +1033,7 @@ export interface SettingsReply {
   slots?: Record<BindingSlot, BindingSlotReply>;
   /** Each slot's default value; null: not set by default (the controller slots). */
   defaults?: Record<BindingSlot, string | null>;
-  /** The release version for the version line ("0.1.3645"; a dev run: the git short sha); null when
+  /** The release version for the version line ("0.1.1"; a dev run: the git short sha); null when
    * it cannot be read. */
   version?: string | null;
   /** True while the engine has a support address (app.SUPPORT_URL): Help draws its Support link only then. */

@@ -22,41 +22,6 @@ REPO = Path(__file__).resolve().parents[1]
 # the pins on the page, the controller and the surface sources left; the page as drawn is checked in
 # test_settings_page_slow.py (tests/ui_render.py over ui/smoke/settings.fixtures.json). The checks here read the smoke
 # fixtures (data) and the engine's form.
-HOSTILE = "<b>x</b><img src=x onerror=alert(1)>"
-# the states, as rows of ui/smoke/settings.fixtures.json
-# (the advanced, replays-signed-in and accounts-epic states left with the text view, the Replays card and
-# Your accounts)
-STATES = ("loading", "call-fails", "defaults", "all-off", "all-on-installed",
-          "pads-set",  # set controller slots show their button name (no game-receives warning)
-          "mouse-binding", "pad-capture-wait", "pad-capture-failed", "reminders-off",  # mouse, capture, reminders
-          "journal-off",  # the Journal switch off greys the reminders row
-          "pause-off", "pause-on", "pause-overlay-off",  # the Esc pause switch, on by default
-          "lobby-records-session", "lobby-records-hidden", "lobby-records-lobby-off",  # With and Vs records
-          "save-in-flight", "save-ok", "save-fails",
-          "data-folder-unreadable", "settings-typo", "chord-taken", "chord-unbound",
-          "key-unset-pad-set",  # an unset key with a set controller button
-          "chord-change", "chord-refused",  # the shared Change control, a refusal; pending, then Apply
-          "chord-conflict",  # the clash with the other shortcut (was Setup's setup-hotkeys-conflict)
-          "chord-reset",  # Reset all to defaults
-          "slot-clear-and-reset", "pending-dropped-on-leave", "apply-no-answer",  # Clear, Reset, Apply
-          "low-disk",
-          "diagnostics-idle", "diagnostics-busy", "diagnostics-done", "diagnostics-failed",  # Copy diagnostics
-          "help-actions",  # Report a bug, Open logs folder, Check for updates
-          "restore-row", "restore-refused",  # Help's Restore row
-          "app-controls",
-          "backup-off", "backup-on", "backup-saving",  # the backup switch (new user off, existing backup on, a save)
-          "backup-dir-missing",  # a backup folder whose parent is missing is refused at save
-          "backup-no-onedrive",  # non-OneDrive PC backup error keeps folder field editable
-          "replays-loading", "replays-failed", "root-change-fails", "help-open-fails",
-          "replays-on", "replays-account-warning",
-          "replays-downloading", "replays-expired", "replays-browser-flow", "replays-browser-error",
-          "replays-browser-done", "replays-browser-done-expired", "replays-browser-cancel", "replays-browser-fail",
-          "replays-device-refused", "replays-device-expired", "replays-device-done", "replays-sign-out-failed",
-          "replays-fetch-click", "replays-fetch-failed", "replays-fetch-rl-open", "replays-unknown-state",
-          "preview-open",
-          "hostile")
-
-
 def read_settings(path):
     data = path.read_bytes()
     assert b"\r" not in data, f"{path.relative_to(REPO)} has CR line endings"
@@ -65,16 +30,6 @@ def read_settings(path):
 
 def spec():
     return json.loads(read_settings(REPO / "ui" / "smoke" / "settings.fixtures.json"))
-
-
-def answer(data, st, name):
-    """The api answer `name` of a state: its `set` value (an "@key" names a top-level key), then `merge` laid over."""
-    value = (st.get("set") or {}).get(name)
-    if isinstance(value, str) and value.startswith("@"):
-        value = data[value[1:]]
-    out = json.loads(json.dumps(value)) if value is not None else {}
-    out.update(json.loads(json.dumps((st.get("merge") or {}).get(name, {}))))
-    return out
 
 
 def test_every_old_setting_is_on_the_page_and_the_toast_switch_is_gone():
@@ -86,117 +41,12 @@ def test_every_old_setting_is_on_the_page_and_the_toast_switch_is_gone():
     assert not [k for k in app_settings.FORM_KEYS if k.startswith("clip")], app_settings.FORM_KEYS
 
 
-def test_both_chords_with_what_each_does_and_their_true_state():
-    # the four truths a chord can be in are drawn per state (test_settings_page_slow.py
-    # test_surface_renders_data_as_react_text over chord-taken, chord-unbound, all-off, defaults); the shortcut rows'
-    # height: test_row_css_without_a_number_box. Here the fixture rows those states are.
+def test_settings_fixture_words_have_no_chevrons_or_invalid_numbers():
     states = spec()["states"]
-    # a taken chord is Not working; a registered one Working; one Rocket League has not run with yet Saved
-    assert states["chord-taken"]["expect"]["#hk-report-state"] == "Not working"
-    assert states["chord-taken"]["expect"]["#hk-toggle-state"] == "Working"
-    assert states["chord-unbound"]["expect"]["#hk-report"] == "Not set"
-    # An off chord shows no state word; its line is the one off sentence of
-    # the page (was the word "Off" and a second sentence)
-    for k in ("toggle", "report", "lobby"):
-        assert states["all-off"]["expect"][f"#hk-{k}-state"] is None, k
-        assert states["all-off"]["expect"][f"#hk-{k}-note"] == "Off while the in-game overlay is off.", k
-    # A chord saved but not yet registered says Saved
-    assert states["defaults"]["expect"]["#hk-toggle-state"] == "Saved"
-    assert states["defaults"]["expect"]["#hk-report-state"] == "Saved"
-
-# ---------------------------------------------------------------- the smoke states
-def test_fixtures_cover_every_state():
-    data = spec()
-    states = data["states"]
-    assert tuple(states) == STATES, f"settings.fixtures.json states are {list(states)}"
-    assert data["open"] == "settings"
-    # loading (the shapes, no words), and the call failing with a way out
-    assert states["loading"]["pending"] == ["settings"]
-    assert states["loading"]["attr"]["#settings-wait"] == {"data-state": "loading", "aria-busy": "true",
-                                                           "aria-label": "Loading your settings"}
-    failed = states["call-fails"]
-    assert failed["fail"] == ["settings"]
-    assert failed["steps"][0]["click"] == "#settings-retry" and failed["steps"][0]["then"]["calls"] == {"settings": [[]]}
-    # defaults and all-off: the overlay in its two positions (each named switch per state: test_settings_page_slow.py)
-    on, off = answer(data, states["defaults"], "settings")["form"], answer(data, states["all-off"], "settings")["form"]
-    assert on["overlay"] is True and off["overlay"] is False, (on, off)
-    assert states["defaults"]["attr"]["#startup"] == {"role": "switch", "disabled": "true"}
-    # the Coach voice row left; no state's form carries the key
-    assert all("coach_voice" not in answer(data, states[name], "settings")["form"] for name in ("defaults", "all-on-installed", "all-off"))
-    assert "toast" not in on and "#f-toast" not in states["defaults"]["expect"]  # the old toast leftover left the fixtures
-    assert not [k for k in on if k.startswith("clip")] and "clip" not in json.dumps(states["defaults"]["expect"])
-    # a save in flight: the one key is sent, the switch shows it at once and the row says so
-    flight = states["save-in-flight"]
-    assert flight["pending"] == ["save_settings"]
-    assert flight["steps"][0]["then"]["expect"]["#saved-overlay"] == "Saving…"
-    assert flight["steps"][0]["then"]["count"] == {"#f-overlay:checked": 0}
-    assert flight["steps"][0]["then"]["calls"] == {"save_settings": [[{"overlay": False}]]}
-    assert flight["steps"][2]["then"]["calls"] == {"save_settings": [[{"backup_dir": "D:\\Backups"}]]}
-    # a save that worked: the row says Saved, or (a live match holds the restart) when it applies; no restart bar
-    ok = states["save-ok"]["steps"]
-    assert ok[0]["then"]["calls"] == {"save_settings": [[{"lobby_overlay": False}]]} and ok[0]["then"]["expect"]["#saved-lobby_overlay"] == "Saved"
-    assert ok[1]["then"]["expect"]["#saved-pause_rl_on_sheet"] == "Saved. It applies when this match ends"
-    assert all(step["then"]["expect"]["#restart-bar"] is None for step in ok)
-    assert "restart" not in json.dumps([answer(data, st, "save_settings") for st in states.values()])
-    # a save that fails: the engine's sentence under the row, the switch back where it was
-    bad = states["save-fails"]["steps"]
-    refused = "Not saved. Couldn't save your settings: Permission denied."
-    assert bad[0]["then"]["expect"]["#err-overlay"] == refused
-    assert bad[0]["then"]["count"] == {"#f-overlay:checked": 1}
-    assert bad[1]["then"]["count"] == {"#f-journal_reminders:checked": 1}
-    assert bad[1]["then"]["expect"]["#err-journal_reminders"] == refused
-    # a data folder that cannot be read: the engine's words, the folder with Change, and Fix settings opens the text
-    gone = states["data-folder-unreadable"]
-    assert answer(data, gone, "settings")["form"] is None
-    assert gone["expect"]["#overlay-card"] is None
-    assert gone["steps"][0]["then"]["expect"]["#root-msg"] == "That folder has no Backpost data."
-    assert gone["steps"][1]["then"]["calls"] == {"open_settings_file": [[]]}
-    typo = states["settings-typo"]["steps"]
-    assert typo[0]["click"] == "#settings-error-fix" and typo[0]["then"]["calls"] == {"open_settings_file": [[]]}
-    # low disk, the App card's own controls
-    low = states["low-disk"]
-    assert low["merge"]["status"]["disk"]["low"] is True
-    assert states["defaults"]["expect"]["#st-disk"] is None
-    shown = json.dumps([st.get("expect") for st in states.values()])
-    assert not any(w in shown for w in ("Build table", "Fetch now", "Last fetch", "Hide at kickoff")), shown
-    # the hide row stays; controller slots live in Shortcuts, unset shows Not set; no warning
-    for sel in ("#warn-lobby_pad", "#warn-sheet_pad", "#warn-report_pad"):
-        assert states["pads-set"]["expect"][sel] is None, sel
-    assert states["mouse-binding"]["expect"]["#hk-toggle"] == "Mouse 4"
-    assert states["mouse-binding"]["expect"]["#warn-toggle-mouse"] is None
-    assert states["pad-capture-wait"]["steps"][0]["then"]["expect"]["#hk-toggle-pad-rec"] == "Press a button"
-    assert states["pad-capture-failed"]["steps"][0]["then"]["expect"]["#hk-toggle-err"] == "No controller found."
-    assert states["reminders-off"]["count"]["#f-journal_reminders:checked"] == 0
-    ctl = states["app-controls"]["steps"]
-    # no token row; the App card's controls are start with Windows and the data folder; Help's
-    # Open and Third-party notices ask the engine to open the files
-    assert "set_token" not in json.dumps(states["app-controls"]) and "#token" not in json.dumps(ctl)
-    assert all(states["defaults"]["expect"][sel] is None for sel in ('[data-key="token"]', "#token-input"))
-    assert ctl[0]["then"]["calls"] == {"set_startup": [[True]]} and ctl[1]["then"]["expect"]["#data-root"] == "D:\\BackpostData"
-    assert ctl[2]["then"]["expect"]["#err-startup"].startswith("Not saved. Couldn't turn off Start with Windows")
-    assert ctl[3] == {"click": "#open-settings-file", "then": {"calls": {"open_settings_file": [[]]}}}
-    assert ctl[4] == {"click": "#third-party-notices", "then": {"calls": {"open_notices": [[]]}}}
-    # long paths and hostile strings show as text
-    hostile = states["hostile"]
-    blob = json.dumps(hostile["set"])
-    # The toggle chord is a legal one (the engine sends key names only), so the chord holds no "<b>x</b>"
-    assert blob.count("<b>x</b>") >= 7 and "AVeryLongFolderNameWithNoSpaces" in blob and "<script>" in blob
-    for sel in ("#data-root", "#startup-note", "#version-line", "#hint-backup_dir"):
-        assert "<b>x</b>" in hostile["expect"][sel], f"the hostile state does not read {sel} as text"
-    assert hostile["count"] == {'[data-ui-surface="settings"] img': 0, '[data-ui-surface="settings"] b': 0,
-                                '[data-ui-surface="settings"] script': 0}
-    assert HOSTILE in hostile["steps"][0]["then"]["expect"]["#err-overlay"]
     # plain words in everything a state expects on screen: no chevron, no "undefined", no percent with a decimal
     shown = " ".join(str(v) for st in states.values() for block in [st] + [s.get("then", {}) for s in st.get("steps", [])]
                      for v in (block.get("expect") or {}).values() if v)
     assert not re.search(rf"{CHEVRONS}|\d\.\d+%|\bundefined\b|\bNaN\b", shown)
-
-
-def test_page_checks_run_the_states():
-    # the pins on the gate's ui tools left (the page checks are the drawn ones of test_settings_page_slow.py);
-    # the shared smoke answers (data the drawn checks use) hold the form the engine sends now
-    form = json.loads(read_settings(REPO / "tools" / "ui_smoke_fixtures.json"))["settings"]["form"]
-    assert "toast" not in form and form["overlay"] is True and not [k for k in form if k.startswith("clip")], form
 
 
 def test_setup_sentence_is_true_at_every_width():

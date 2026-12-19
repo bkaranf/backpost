@@ -12,7 +12,7 @@ import pytest
 
 from backpost import brand, db
 
-ARGS = SimpleNamespace(backfill=False, backfill_extras=False, supervised=True)
+ARGS = SimpleNamespace(backfill=False, supervised=True)
 
 
 def _engine_folder(tmp_path, monkeypatch) -> Path:

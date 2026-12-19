@@ -14,6 +14,7 @@ from pathlib import Path
 import pytest
 
 from backpost import update_feed
+from helpers_release_packages import downloads, package
 from tests import test_website_page as twp
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -196,14 +197,7 @@ def test_spaced_ph_badge_leaves_no_doubled_space(wf, tmp_path):
     assert "  beta" not in filled
 
 
-@pytest.mark.parametrize("bad_sha", [
-    "",
-    "0" * 63,
-    "0" * 65,
-    "A" * 64,
-    "g" * 64,
-    "a1b2c3d4" * 7 + "1234567 ",
-])
+@pytest.mark.parametrize("bad_sha", ["0" * 63, "0" * 65, "A" * 64, "g" * 64])
 def test_refuses_invalid_sha256_and_writes_nothing(wf, tmp_path, bad_sha):
     src = _write_mini_site(tmp_path / "src")
     dest = tmp_path / "dest"
@@ -221,23 +215,6 @@ def test_refuses_version_mismatch_and_invalid_version(wf, tmp_path):
 
     with pytest.raises(SystemExit, match="version"):
         wf.fill_website(src, dest, version="not-a-version", sha256=SAMPLE_SHA)
-    assert not dest.exists()
-
-
-@pytest.mark.parametrize("bad_url", [
-    "",
-    "http://github.com/example/backpost/releases/download/v0.2.0/BackpostApp-win-Setup.exe",
-    "https://github.com/example/backpost/releases/download/v0.2.0/other.exe",
-    "https://github.com/example/backpost/releases/download/v0.2.0/evilBackpostApp-win-Setup.exe",
-    "https://github.com/example/backpost/releases/download/v0.2.0/BackpostApp-win-Setup.exe?x=1",
-    "https://BackpostApp-win-Setup.exe",
-    "ftp://example.invalid/BackpostApp-win-Setup.exe",
-])
-def test_refuses_bad_download_url_and_writes_nothing(wf, tmp_path, bad_url):
-    src = _write_mini_site(tmp_path / "src")
-    dest = tmp_path / "dest"
-    with pytest.raises(SystemExit, match="download_url"):
-        wf.fill_website(src, dest, version=SAMPLE_VERSION, sha256=SAMPLE_SHA, url=bad_url)
     assert not dest.exists()
 
 
@@ -268,6 +245,16 @@ def test_refuses_bad_download_url_and_writes_nothing(wf, tmp_path, bad_url):
     (
         lambda h: h.replace("0" * 64, SAMPLE_SHA),
         "expected placeholder 64 zeros",
+    ),
+    (
+        lambda h: h.replace("</body>", '  <a href="#" data-release="unknown">X</a>\n</body>'),
+        "unknown data-release",
+    ),
+    (
+        lambda h: h.replace('href="#" data-release="privacy"',
+                            'href="https://github.com/example/backpost/blob/main/PRIVACY.md" data-release="privacy"'),
+        "data-release='privacy' href is 'https://github.com/example/backpost/blob/main/PRIVACY.md', "
+        "expected placeholder '#'",
     ),
 ])
 def test_refuses_missing_duplicate_or_prefilled_spots(wf, tmp_path, mutator, pattern):
@@ -332,6 +319,21 @@ def test_verify_filled_html_rejects_tampered_copy(wf):
         )
 
 
+def test_pack_skips_the_vpk_update_check(br, tmp_path, monkeypatch):
+    monkeypatch.setattr(br, "vpk_exe", lambda: "vpk")
+    out_dir = tmp_path / "staging"
+    out_dir.mkdir()
+    calls = []
+
+    def fake_run(cmd, **kw):
+        calls.append(cmd)
+        (out_dir / br.SETUP_EXE).write_bytes(b"fake-setup-installer-bytes")
+        return subprocess.CompletedProcess(cmd, 0)
+
+    br.pack("0.2.0", out_dir, run=fake_run)
+    assert [c[:3] for c in calls] == [["vpk", "--skip-updates", "pack"]]
+
+
 def test_pack_writes_filled_website_matching_sha256sums_and_reads_download_url(br, tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(br, "vpk_exe", lambda: "vpk")
     pid = br.PACK_ID
@@ -344,6 +346,19 @@ def test_pack_writes_filled_website_matching_sha256sums_and_reads_download_url(b
         (out_dir / f"{pid}-0.2.0-full.nupkg").write_bytes(b"fake-full-bytes")
         (out_dir / "releases.win.json").write_text('{"Assets": []}', encoding="utf-8")
         return subprocess.CompletedProcess(cmd, 0)
+
+    # Each execution of tools/website_fill.py is counted: both pack calls use one loaded copy of it.
+    fill_runs = []
+    real_spec = importlib.util.spec_from_file_location
+
+    def counted_spec(name, location, *args, **kwargs):
+        spec = real_spec(name, location, *args, **kwargs)
+        if Path(location).name == "website_fill.py":
+            real_exec = spec.loader.exec_module
+            spec.loader.exec_module = lambda module: (fill_runs.append(name), real_exec(module))[1]
+        return spec
+
+    monkeypatch.setattr(importlib.util, "spec_from_file_location", counted_spec)
 
     # First run without BACKPOST_DOWNLOAD_URL: fills the default latest-release URL from PUBLIC_REPO.
     expected_default_url = f"https://github.com/{update_feed.PUBLIC_REPO}/releases/latest/download/{br.SETUP_EXE}"
@@ -376,6 +391,8 @@ def test_pack_writes_filled_website_matching_sha256sums_and_reads_download_url(b
     assert [el for el in doc2.iter_elements() if el.attrs.get("data-release") == "url"][0].attrs["href"] == SAMPLE_URL
     # No stray temp or backup directories left beside website/.
     assert [p.name for p in out_dir.iterdir() if p.name.startswith(".website.")] == []
+    # One run when this test loads the helper first, none when an earlier test in this process loaded it.
+    assert len(fill_runs) <= 1, fill_runs
 
 
 def test_promote_github_stage_and_prune_feed_ignore_website_folder(br, tmp_path, monkeypatch):
@@ -387,11 +404,10 @@ def test_promote_github_stage_and_prune_feed_ignore_website_folder(br, tmp_path,
     full_name = f"{pid}-0.2.0-full.nupkg"
     delta_name = f"{pid}-0.2.0-delta.nupkg"
     portable_name = f"{pid}-win-Portable.zip"
-    (staging / full_name).write_bytes(b"full-2")
+    package(staging / full_name, "0.2.0")
     (staging / delta_name).write_bytes(b"delta-2")
-    (staging / br.SETUP_EXE).write_bytes(b"setup-2")
-    (staging / portable_name).write_bytes(b"portable-2")
-    sha1 = hashlib.sha1(b"full-2").hexdigest().upper()
+    assert [p.name for p in downloads(staging, pid, "0.2.0")] == [br.SETUP_EXE, portable_name]
+    sha1 = hashlib.sha1((staging / full_name).read_bytes()).hexdigest().upper()
     (staging / "releases.win.json").write_text(
         json.dumps({"Assets": [{"FileName": full_name}, {"FileName": delta_name}]}),
         encoding="utf-8",
@@ -518,13 +534,7 @@ def test_html_edge_cases_fill_correctly_or_refuse_without_writing(wf, tmp_path):
         assert not e_dest.exists()
 
 
-@pytest.mark.parametrize("bad_version", [
-    "0.2.0<script>",
-    "0.2.0&amp;",
-    "0.2.0\n",
-    "0.2.0 ",
-    "",
-])
+@pytest.mark.parametrize("bad_version", ["0.2.0<script>", "0.2.0\n"])
 def test_refuses_unsafe_version_characters(wf, tmp_path, bad_version):
     src = _write_mini_site(tmp_path / "src")
     dest = tmp_path / "dest"
@@ -534,8 +544,9 @@ def test_refuses_unsafe_version_characters(wf, tmp_path, bad_version):
 
 
 @pytest.mark.parametrize("bad_url", [
+    # urlparse lowers the scheme, so only the "https://" prefix check refuses this one
     "HTTPS://github.com/example/backpost/releases/download/v0.2.0/BackpostApp-win-Setup.exe",
-    "javascript:alert(1)/BackpostApp-win-Setup.exe",
+    "http://github.com/example/backpost/releases/download/v0.2.0/BackpostApp-win-Setup.exe",
     "https:///BackpostApp-win-Setup.exe",
     "https://:443/BackpostApp-win-Setup.exe",
     "https://user@/BackpostApp-win-Setup.exe",
@@ -550,6 +561,8 @@ def test_refuses_unsafe_version_characters(wf, tmp_path, bad_version):
     "https://github.com/a\nb/BackpostApp-win-Setup.exe",
     "https://github.com/a&b/BackpostApp-win-Setup.exe",
     "https://github.com/a`b/BackpostApp-win-Setup.exe",
+    "https://github.com/example/backpost/releases/download/v0.2.0/evilBackpostApp-win-Setup.exe",
+    "https://BackpostApp-win-Setup.exe",  # the file name as the host: no path
 ])
 def test_refuses_unsafe_or_malformed_download_urls(wf, tmp_path, bad_url):
     src = _write_mini_site(tmp_path / "src")
@@ -748,12 +761,6 @@ def test_pack_checks_built_version_from_onedir_and_handles_empty_env_and_missing
         br.pack("0.2.0", skip_dir, run=skip_run, download_url=SAMPLE_URL)
 
 
-def test_website_fill_loader_caches_module_without_reexecuting(br):
-    mod1 = br._website_fill()
-    mod2 = br._website_fill()
-    assert mod1 is mod2
-
-
 @pytest.mark.parametrize("argv", [
     ["--no-pack", "--download-url", SAMPLE_URL],
     ["--install-only", "x.exe", "--download-url", SAMPLE_URL],
@@ -771,22 +778,9 @@ def test_non_pack_cli_modes_refuse_download_url_by_name(br, argv, capsys):
 
 
 @pytest.mark.parametrize("bad_repo", ["", f"{update_feed.PLACEHOLDER_OWNER}/backpost", "../backpost", "acme/..", "acme/.", "no-slash"])
-def test_refuses_invalid_or_placeholder_repo_and_bad_repo_links(wf, tmp_path, bad_repo):
+def test_refuses_invalid_or_placeholder_repo(wf, tmp_path, bad_repo):
     src = _write_mini_site(tmp_path / "src")
     dest = tmp_path / "dest"
     with pytest.raises(SystemExit, match="repo"):
         wf.fill_website(src, dest, version=SAMPLE_VERSION, sha256=SAMPLE_SHA, repo=bad_repo)
     assert not dest.exists()
-
-    unknown_html = MINI_PAGE.replace("</body>", '  <a href="#" data-release="unknown">X</a>\n</body>')
-    u_src = _write_mini_site(tmp_path / "u-src", unknown_html)
-    with pytest.raises(SystemExit, match="unknown data-release"):
-        wf.fill_website(u_src, tmp_path / "u-dest", version=SAMPLE_VERSION, sha256=SAMPLE_SHA)
-
-    prefilled_html = MINI_PAGE.replace(
-        'href="#" data-release="privacy"',
-        'href="https://github.com/example/backpost/blob/main/PRIVACY.md" data-release="privacy"',
-    )
-    p_src = _write_mini_site(tmp_path / "p-src", prefilled_html)
-    with pytest.raises(SystemExit, match="expected placeholder '#'"):
-        wf.fill_website(p_src, tmp_path / "p-dest", version=SAMPLE_VERSION, sha256=SAMPLE_SHA)

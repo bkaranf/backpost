@@ -180,6 +180,8 @@ text-wrap:pretty;
    it the focus ring only: the hand and the disabled look (--backpost-disabled-opacity, the arrow) are set here. It
    takes the disabled look only after 300 ms of saving (Settings.tsx SAVE_LOOK_MS) */
 [data-ui-surface="settings"] .st-switch{
+--st-track:var(--color-background-surface);
+--st-contrast:var(--color-text-primary);
 appearance:none;
 position:relative;
 flex:none;
@@ -188,7 +190,7 @@ height:24px;
 margin:0;
 border:1px solid var(--color-border-emphasized);
 border-radius:var(--radius-full);
-background:var(--color-background-surface);
+background:var(--st-track);
 cursor:pointer;
 transition:background-color var(--dur-fast) var(--ease-out),border-color var(--dur-fast) var(--ease-out);
 }
@@ -203,7 +205,16 @@ border-radius:var(--radius-full);
 background:var(--color-text-secondary);
 transition:translate var(--dur-fast) var(--ease-out),background-color var(--dur-fast) var(--ease-out);
 }
-[data-ui-surface="settings"] .st-switch:checked{background:var(--color-text-primary);border-color:var(--color-text-primary)}
+/* The on track is already white, so the same two steps run towards dark instead. */
+[data-ui-surface="settings"] .st-switch:checked{
+--st-track:var(--color-text-primary);
+--st-contrast:var(--color-background-card);
+border-color:var(--st-track);
+}
+@media (hover:hover){
+[data-ui-surface="settings"] .st-switch:enabled:hover{background-color:color-mix(in srgb,var(--st-track) 92%,var(--st-contrast))}
+}
+[data-ui-surface="settings"] .st-switch:enabled:active{background-color:color-mix(in srgb,var(--st-track) 88%,var(--st-contrast))}
 [data-ui-surface="settings"] .st-switch:checked::after{translate:20px;background:var(--color-background-card)}
 [data-ui-surface="settings"] .st-switch:disabled{cursor:default;opacity:var(--backpost-disabled-opacity)}
 
@@ -242,6 +253,7 @@ box-shadow:inset 0 0 0 1px var(--color-border-emphasized);
 [data-ui-surface="settings"] .st-seg [role="radio"]:hover:not(:disabled){background-color:var(--backpost-hover)}
 [data-ui-surface="settings"] .st-seg [role="radio"][aria-checked="true"]:hover:not(:disabled){background-color:var(--backpost-pressed)}
 }
+[data-ui-surface="settings"] .st-seg [role="radio"]:enabled:active{background-color:var(--backpost-pressed)}
 [data-ui-surface="settings"] .st-seg[aria-disabled="true"]{opacity:var(--backpost-disabled-opacity)}
 [data-ui-surface="settings"] .st-seg[aria-disabled="true"] [role="radio"]:disabled{opacity:1;cursor:default;transition:none}
 
@@ -266,12 +278,16 @@ font-size:var(--fs-row);
 line-height:var(--lh-row);
 font-weight:var(--font-weight-regular,400);
 color:var(--color-text-primary);
+/* A path longer than the box ends in an ellipsis while the field rests; a focused field scrolls to the caret */
+overflow:hidden;
+white-space:nowrap;
+text-overflow:ellipsis;
 /* The border's hover change eases in */
 transition:border-color var(--dur-fast) var(--ease-out);
 }
 /* The rest border (--backpost-field-border, tokens.css) is about 3.1:1 on the surface #262626; hover takes
    the secondary text; the focus ring is the base's */
-[data-ui-surface="settings"] .st-input::placeholder{color:var(--color-text-secondary)}
+[data-ui-surface="settings"] .st-input::placeholder{color:var(--color-text-secondary);overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 @media (hover:hover){
 [data-ui-surface="settings"] .st-input:hover:not(:disabled){border-color:var(--color-text-secondary)}
 }

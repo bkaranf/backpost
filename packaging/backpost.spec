@@ -9,6 +9,16 @@ ROOT = Path(SPECPATH).resolve().parent
 PKG = ROOT / "backpost"
 ICON = str(PKG / "static" / "app" / "icons" / "backpost.ico")
 
+# Dev-only modules left out of the build (no file under backpost/ or packaging/ imports them; tools/ and tests/
+# import them from the source tree). These four stay in the build:
+# - secrets: imported at the top of app.py, by __main__.py and config.py
+# - replica_hook: debriefwin.py, app.py and tools/replica.py use it (gated on BACKPOST_REPLICA=1)
+# - subtr_probe and detail_probe: the release step runs them inside the Portable (tools/replica_probes.py)
+# game_guard, detectors and touches: no shipped module reads them (detectors reads touches; tests read all three).
+# tools/build_release.py EXCLUDED_OWNER_MODULES and the `!backpost/...` lines of tools/public_allow.txt carry the same
+# five names; EXCLUDES below takes this list whole.
+_OWNER_ONLY = ("backpost.rank_refresh", "backpost.ssl_benchmarks", "backpost.game_guard", "backpost.detectors",
+               "backpost.touches")
 # Not core: torch, RocketSim, rlgym and the dev-only tooling (the Python sim modules are deleted).
 EXCLUDES = sorted({
     "torch", "torchvision", "torchaudio", "RocketSim", "rocketsim", "rlgym", "rlgym_sim", "tensorboard",
@@ -28,7 +38,8 @@ EXCLUDES = sorted({
     # pywebview's non-Windows GUI back ends (webview.guilib imports them only on their own platform).
     "webview.platforms.cocoa", "webview.platforms.qt", "webview.platforms.gtk", "webview.platforms.android",
     # Dev-only modules (no file under backpost/ or packaging/ imports them; tools/ and tests/ use the source tree).
-    "backpost.rank_refresh", "backpost.ssl_benchmarks",
+    "codex", "astra", "tools.astra",
+    *_OWNER_ONLY,
 })
 
 # Files the x64 Windows build never reads: the Android .jar of pywebview and pythonnet's API doc XML. Matched
@@ -48,6 +59,7 @@ def _shipped(entry) -> bool:
 # file is packaged.
 datas = []
 for folder, _dirs, files in os.walk(PKG / "static"):
+    _dirs[:] = [d for d in _dirs if d.casefold() != ".codex"]
     rel = Path(folder).relative_to(ROOT)
     datas += [(str(Path(folder) / f), str(rel)) for f in files]
 datas += [(str(PKG / "benchmarks.json"), "backpost"), (str(PKG / "rank_thresholds.json"), "backpost")]
@@ -101,34 +113,11 @@ for _stem in ("Backpost", "backpost-engine"):
     else:
         print(f"warning: {_vf} missing (build with tools/build_release.py); {_stem}.exe has no version resource")
 
-# Dev-only modules left out of the build (no file under backpost/ or packaging/ imports them; tools/ and tests/
-# import them from the source tree). These four stay in the build:
-# - secrets: imported at the top of app.py, by __main__.py and config.py
-# - replica_hook: debriefwin.py, app.py and tools/replica.py use it (gated on BACKPOST_REPLICA=1)
-# - subtr_probe and detail_probe: the release smoke runs them inside the Portable (tools/replica_probes.py,
-#   tools/replica.py)
-_OWNER_ONLY = ("backpost.rank_refresh", "backpost.ssl_benchmarks")
 # runpy targets (--module) and other modules only reached by name.
 hiddenimports = [m for m in collect_submodules("backpost")
                  if m not in _OWNER_ONLY and not m.startswith(tuple(f"{x}." for x in _OWNER_ONLY))]
 hiddenimports += ["webview.platforms.winforms", "webview.platforms.edgechromium", "pystray._win32", "clr",
                   "subtr_actor.subtr_actor"]  # the replay parser's extension, imported through importlib
-
-# Native Cython modules (tools/native_modules.py): Analysis still reads backpost/*.py for the full import graph so no
-# third-party or stdlib import is missed; then compiled modules are stripped from a.pure (never in the PYZ) and their
-# pre-built .pyd files under build/native/lib/backpost/ are added to a.binaries.
-import importlib.util as _importlib_util
-
-_nm_path = next((base / "tools" / "native_modules.py" for base in (ROOT, Path.cwd())
-                 if (base / "tools" / "native_modules.py").is_file()), None)
-if _nm_path is None:
-    raise SystemExit("spec: tools/native_modules.py not found")
-_nm_spec = _importlib_util.spec_from_file_location("native_modules_spec", _nm_path)
-_nm = _importlib_util.module_from_spec(_nm_spec)
-_nm_spec.loader.exec_module(_nm)
-_BYTECODE_BACKPOST = set(_nm.BYTECODE_MODULES)
-_COMPILED_BACKPOST = {m for m in hiddenimports
-                      if (m == "backpost" or m.startswith("backpost.")) and m not in _BYTECODE_BACKPOST}
 
 a = Analysis(
     [str(ROOT / "packaging" / "entry.py")],
@@ -136,21 +125,12 @@ a = Analysis(
     datas=datas,
     hiddenimports=hiddenimports,
     excludes=EXCLUDES,
-    # Bytecode-table backpost modules ship in the PYZ (compiled modules are stripped from a.pure below and ship as
-    # .pyd in _internal/backpost/). debriefwin patches pywebview from inspect.getsource ("pyz+py"). pystray (LGPLv3)
-    # ships only as .py files next to the exes, never in the PYZ, so a user can replace it.
+    # Every shipped backpost module ships as bytecode in the PYZ (never loose .py or .pyd). debriefwin patches
+    # pywebview from inspect.getsource ("pyz+py"). pystray (LGPLv3) ships only as .py files next to the exes, never
+    # in the PYZ, so a user can replace it.
     module_collection_mode={"backpost": "pyz", "webview": "pyz+py", "pystray": "py"},
     noarchive=False,
 )
-a.pure = [entry for entry in a.pure if entry[0] not in _COMPILED_BACKPOST]
-_native_dir = ROOT / "build" / "native"
-if PKG.is_dir():
-    try:
-        _verified_pyds = _nm.verify_compiled(ROOT, _native_dir, sorted(_COMPILED_BACKPOST))
-    except _nm.NativeBuildError as _exc:
-        raise SystemExit(str(_exc)) from _exc
-    for _pyd in _verified_pyds:
-        a.binaries.append((f"backpost/{_pyd.name}", str(_pyd), "EXTENSION"))
 a.datas = [entry for entry in a.datas if _shipped(entry)]
 a.binaries = [entry for entry in a.binaries if _shipped(entry)]
 pyz = PYZ(a.pure)

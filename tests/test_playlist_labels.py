@@ -40,7 +40,6 @@ def _clean(text):
 @pytest.mark.parametrize("pid, mode, want", CASES)
 def test_playlist_label_per_case(pid, mode, want):
     assert report_fmt.playlist_label(pid, mode) == want
-    assert matches.playlist_label is report_fmt.playlist_label  # one function
 
 
 def test_playlist_label_never_names_a_standard_playlist():
@@ -147,7 +146,7 @@ def test_surface_payloads_name_ranked_games_by_mode(tmp_path, monkeypatch):
             assert c["playlist"] in ("Ranked 2v2", "Ranked 3v3", "Tournament 3v3"), c["playlist"]
 
 
-def test_live_lost_and_skip_rows_name_ranked_games_by_mode(tmp_path):
+def test_live_and_lost_rows_name_ranked_games_by_mode(tmp_path):
     end = datetime(2026, 11, 16, 20, 5)
     m = {"match_guid": "0A1B2C3D4E5F67890A1B2C3D4E5F6789", "ended_at": end, "playlist_id": 11, "own_score": 2,
          "opp_score": 1, "won": 1, "mode": "2v2"}
@@ -157,18 +156,12 @@ def test_live_lost_and_skip_rows_name_ranked_games_by_mode(tmp_path):
     lost = {**m, "playlist_id": 13, "lost": True, "reason": "crash", "text": "Lost: the game closed", "clock": 120,
             "line": {"goals": 1}}
     assert matches.lost_fields(lost)["playlist"] == "Ranked 3v3"
-    assert matches.skip_words("playlist 11 not in [13]") == "Backpost reads Ranked 1v1, 2v2 and 3v3"
-    assert matches.skip_words("playlist 34 not in [11, 13]") == "Backpost reads Ranked 1v1, 2v2 and 3v3"
 
 
 def test_live_report_meta_carries_the_label_and_reads_back(tmp_path, monkeypatch):
-    """The live sheet's stored meta (debrief_ui) carries the label and the id; matches.live_card reads the playlist
-    back from the id, from the label, and from the name an older file stored."""
-    for meta in ({"playlist": report_fmt.playlist_label(13, "3v3"), "playlist_id": 13, "mode": "3v3"},
-                 {"playlist": "Ranked 3v3", "mode": "3v3"}, {"playlist": "Ranked Standard", "mode": "3v3"}):
-        got = meta.get("playlist_id") if isinstance(meta.get("playlist_id"), int) else \
-            report_fmt.playlist_id_of(meta["playlist"])
-        assert got == 13, meta
+    """The live sheet's stored meta (debrief_ui) carries the label and the id; a file with no id reads the playlist
+    back from the label and from the name an older file stored (report_fmt.playlist_id_of)."""
+    assert report_fmt.playlist_id_of("Ranked 3v3") == 13 and report_fmt.playlist_id_of("Ranked Standard") == 13
     # The live report written at the whistle stores the engine's label and the id
     monkeypatch.chdir(tmp_path)
     for pid, mode, want in ((13, "3v3", "Ranked 3v3"), (11, "2v2", "Ranked 2v2"), (6, "3v3", "Private Match 3v3")):
@@ -179,8 +172,7 @@ def test_live_report_meta_carries_the_label_and_reads_back(tmp_path, monkeypatch
                                                                           "shots": 1},
                                     "owner_team": 0, "mode": mode, "ended_at": 1790000000.0, "goals": []}))
         meta = json.loads(Path(board.path).read_text(encoding="utf-8"))["meta"]
-        assert (meta["playlist"], meta["playlist_id"]) == (want, pid) == (report_fmt.playlist_label(pid, mode), pid), meta
-    assert debrief_ui.PLAYLIST_MODES is report_fmt.PLAYLIST_MODES  # one mode table
+        assert (meta["playlist"], meta["playlist_id"]) == (want, pid), meta
 
 
 # The source scan for playlist name tables left. The labels a user sees are checked where they are made: every

@@ -3,36 +3,6 @@ import pytest
 
 pytestmark = pytest.mark.xdist_group("replays")  # Replay caches (200-300 MB a replay) stay on one worker
 pytestmark = [pytestmark, pytest.mark.slow]  # Slow tier
-import re
-
-import os as _os
-
-
-# Conftest points LOCALAPPDATA at the test sandbox at import, so this is the sandbox and _owner_root
-# gives the checkout (never the installed app's settings.json); _owner_data_dir reads BACKPOST_DATA_DIR first
-_REAL_LOCALAPPDATA = _os.environ.get("LOCALAPPDATA")
-
-
-def _owner_root(repo):
-    """The owner's data root, found as the app finds it: settings.json under
-    the real LOCALAPPDATA, else the checkout (frozen.real_data_root, never BACKPOST_DATA_ROOT)."""
-    import pytest
-    from backpost import frozen
-    with pytest.MonkeyPatch.context() as patch:
-        if _REAL_LOCALAPPDATA:
-            patch.setenv("LOCALAPPDATA", _REAL_LOCALAPPDATA)
-        return frozen.real_data_root(repo)
-
-
-def _owner_data_dir(repo):
-    """The owner's data_dir: BACKPOST_DATA_DIR, else config.yaml's data_dir in the owner's data root, else the
-    Config default (no owner path literal in tests)."""
-    from pathlib import Path
-    from backpost import config
-    if _os.environ.get("BACKPOST_DATA_DIR"):
-        return Path(_os.environ["BACKPOST_DATA_DIR"])
-    cfg_path = Path(_owner_root(repo)) / "config.yaml"
-    return Path(config.load(cfg_path).data_dir if cfg_path.is_file() else config.Config(player_ids=[]).data_dir)
 
 
 # Ported assertion group: card_provisional_and_summary_complete.
@@ -52,21 +22,20 @@ def test_card_provisional_and_summary_complete(support):
     # carries no CARD_TAIL line ("Provisional (live data) · full analysis when the replay arrives").
     assert card.splitlines()[0] and "Provisional" not in card, card
     assert "full analysis" not in card.lower() and "replay arrives" not in card.lower(), card
-    assert not hasattr(overlay, "CARD_TAIL"), overlay.CARD_TAIL
 
 
-# Ported assertion group: owner_snapshot_one_per_live_second.
-def test_owner_snapshot_one_per_live_second(tmp_path, support):
-    """Judged by 2: one BackpostSnap per UpdateState of live play, none in countdown or replay; omitted keys
-        read 0/false, a missing owner gives nulls; every row carries source and a sub-second received_at."""
-    import json
+def test_owner_snapshot_per_update_of_live_play(tmp_path, monkeypatch, support):
+    """One owner snapshot (sample_metrics) per UpdateState of live play, none in countdown or replay; omitted keys
+        read 0/false, a missing owner gives nulls; every stored row carries source and a sub-second received_at."""
     import sqlite3
+    from backpost import live
+    snaps = []
+    real_sample = live.LiveState.sample_metrics
+    monkeypatch.setattr(live.LiveState, "sample_metrics", lambda self, snap: (snaps.append(snap),
+                                                                                real_sample(self, snap))[1])
     support.play_scripted(tmp_path / "backpost.db", "560EB99A-FA4E-0000-4822-0A9899487819")
     con = sqlite3.connect(tmp_path / "backpost.db")
-    rows = con.execute("SELECT data, source FROM live_events WHERE event = 'BackpostSnap' ORDER BY rowid").fetchall()
-    snaps = [json.loads(d) for d, _ in rows]
     assert [s["clock"] for s in snaps] == [300 - t for t in range(3, 13)] + [300 - t for t in range(21, 24)]
-    assert {src for _, src in rows} == {"backpost"}
     fields = ("boost", "speed", "supersonic", "on_ground", "boosting", "demolished")
     assert all({"clock", "overtime", *fields} <= set(s) for s in snaps)
     assert [snaps[0][k] for k in fields] == [60, 1200, False, True, True, False]

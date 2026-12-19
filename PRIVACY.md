@@ -90,7 +90,7 @@ All of it is on your PC. The data folder is `%LOCALAPPDATA%\Backpost\data` unles
 | The database `backpost.db`: your matches, the names, platform ids and stats of **every player in those matches**, your rating history | the data folder |
 | A copy of the database before an app update changes its format. Only the nightly backup deletes these copies: it keeps the newest 2 in the backup folder and deletes older ones there | `backups\` in the data folder, or the backup folder when backup is on |
 | Match reports | `reports\` in the data folder |
-| Recordings of the Stats API stream of your ranked matches (names, ids and live stats of every player), with a copy of the replay; the newest 200 are kept | `live-streams\` in the data folder. Turn off: `live_record: false` in Settings, "Settings as text" |
+| Recordings of the Stats API stream of your ranked matches (names, ids and live stats of every player), with a copy of the replay; off unless you turn it on; the newest 200 are kept | `live-streams\` in the data folder. Turn on: `live_record: true` in Settings, "Settings as text" |
 | Logs (the engine log is one file per day, kept 30 days) | `logs\` in the data folder |
 | App state: data folder choice, Start with Windows choice, the On/Off choice `on-off.json`, window position `window.json`, tray notice mark `tray-notice-shown`, last input device `input-device.json`, first-run mark, the **Turn on** record `stats-ini.json`, lock files, crash logs | `%LOCALAPPDATA%\Backpost\` |
 
@@ -112,7 +112,7 @@ Backup is off for a new install. It is on without a click when the backup folder
 example after a reinstall). When backup is on (Settings, "Back up every night"), the app copies the database and the
 reports to the backup folder each night at 03:00 (a Windows scheduled task named `BackpostBackup`, also while
 Backpost is **Off**). While Backpost is **On**, it also copies them after you close Rocket League, and at app start
-when the newest copy is more than a day old. It keeps the newest 7 copies.
+when the newest copy is more than a day old. It keeps the newest 3 copies.
 
 The default folder is `OneDrive\BackpostBackup` in your user folder when OneDrive is present. Backpost requires an
 existing parent folder before turning backup on: on a PC without OneDrive, Settings asks you to enter an existing

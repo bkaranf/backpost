@@ -20,11 +20,13 @@ from pathlib import Path
 
 import pytest
 
-from backpost import brand
+from backpost import app_engine, brand
 
 from helpers_node_ts import _HOOKS
 
 ROOT = Path(__file__).resolve().parents[1]
+# The engine's hover sentence for live stats down, as Api.status() sends it in `why`
+NO_LIVE_WHY = app_engine.PILL_WHY_NO_LIVE_STATS
 
 # The two stored forms of a run: (start, first live match end, close)
 FORMS = {
@@ -158,7 +160,8 @@ def test_pill_states_and_unreadable_session_clock():
         "  userOff: m.tabStatus({state: 'off', off: true, pill: 'off', reason: 'user_off'}, 'Off'),"
         "  starting: m.tabStatus({state: 'watching', rl_running: null, off: false, pill: 'starting'}, 'Starting'),"
         "  stopping: m.tabStatus({state: 'stopping', off: true}, 'Stopping'),"
-        "  noLive: m.tabStatus({state: 'watching', rl_running: true, reason: 'no_live_stats', fault: true}, 'No live stats'),"
+        "  noLive: m.tabStatus({state: 'watching', rl_running: true, reason: 'no_live_stats', fault: true, why: "
+        + json.dumps(NO_LIVE_WHY) + "}, 'No live stats'),"
         "  fault: m.tabStatus({state: 'crashed', off: false, fault: true}, 'Backpost stopped'),"
         "  setupProblem: m.tabStatus({state: 'watching', rl_running: true, off: false, pill: 'on'}, 'On', true),"
         "  setupProblemClosed: m.tabStatus({state: 'watching', rl_running: false, off: false, pill: 'on', reason: 'rl_closed'}, 'On', true),"
@@ -179,7 +182,8 @@ def test_pill_states_and_unreadable_session_clock():
                               "why": "Off. You turned Backpost off. Click to turn it on."}
     assert got["starting"] == {"ok": False, "tone": "busy", "text": "Starting", "small": "", "why": ""}
     assert got["stopping"] == {"ok": False, "tone": "busy", "text": "Stopping", "small": "", "why": ""}
-    assert got["noLive"] == {"ok": False, "tone": "fault", "text": "No live stats", "small": "", "why": ""}
+    # live stats down hovers the engine's own sentence, as the status gave it
+    assert got["noLive"] == {"ok": False, "tone": "fault", "text": "No live stats", "small": "", "why": NO_LIVE_WHY}
     assert got["fault"] == {"ok": False, "tone": "fault", "text": "Backpost stopped", "small": "", "why": ""}
     want_setup = {"ok": False, "tone": "off", "text": "Setup needed", "small": "",
                   "why": "Live match stats are off. Click to open Setup."}

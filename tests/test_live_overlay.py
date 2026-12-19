@@ -64,3 +64,20 @@ def test_live_headline_is_the_result_and_only_an_abandoned_match_has_a_verdict_l
     # The sub ends with "clean sheet" when no goal was conceded (was the pattern argument's clause)
     clean = debrief.verdict({"player_id": "Epic:x", "saves": 1, "opp_score": 0}, [])
     assert clean == {"line": None, "sub": "1 save · clean sheet"}, clean
+
+
+def test_match_card_result_word_and_score_are_the_owner_team_first():
+    from types import SimpleNamespace
+    from backpost import overlay
+    state = SimpleNamespace(owner_team=1, scores={0: 4, 1: 2}, ended_early=False, abandoned=False)
+    assert [str(line) for line in overlay.match_card(state)] == ["Loss 2-4"]  # team 1 scored 2 of 6
+    state.owner_team = 0
+    assert [str(line) for line in overlay.match_card(state)] == ["Win 4-2"]
+
+
+def test_live_sub_counts_use_singular_for_one_and_plural_otherwise():
+    from backpost import debrief_ui
+    result = {"word": "Win", "own": 3, "opp": 1}
+    for goals, expected in ((1, "1 goal"), (2, "2 goals"), (0, "0 goals")):
+        assert debrief_ui.live_headline([], result, {"goals": goals})["sub"] == expected
+    assert debrief_ui.live_headline([], result, {"goals": 1, "assists": 1})["sub"] == "1 goal · 1 assist"

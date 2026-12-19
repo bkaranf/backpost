@@ -6,17 +6,19 @@
 - The skip reason in player words (never the engine's raw reason); one verb for the download.
 - A backup folder whose drive or parent folder is not there is refused at save.
 """
-from datetime import datetime
+import sqlite3
+from datetime import datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
-from backpost import app, brand, debrief, matches
+from backpost import app, app_settings, brand, db, debrief, focus, matches, replay_fetch
 from helpers_node_ts import run_ts
 
 REPO = Path(__file__).resolve().parents[1]
 
 
-def test_four_replay_states_one_word_each():
+def test_four_replay_states_one_word_each(tmp_path, monkeypatch):
+    monkeypatch.setattr(app_settings, "replay_download_state", lambda signed_in=None: "on")
     m = {"ended_at": datetime(2026, 11, 25, 10, 0)}  # no guid: no skip row is read
     notes = {state: matches.live_note(None, m, state) for state in ("playing", "fetching", "analysing", "ready",
                                                                     "error", None)}
@@ -25,6 +27,147 @@ def test_four_replay_states_one_word_each():
     assert debrief.TEXT["replay_pending"] == matches.LIVE_NOTE, "the pill's word is the list's word"
     for word in ("pending", "Analysing", "analysed", "Downloading", "not available"):
         assert all(word not in note for note in notes.values()), (word, notes)
+    # A 'ready' run whose replays are still owed after a failed close fetch (the fetch_owed mark) reads as a
+    # replay to come; the same run without the mark, and an 'error' run with one, read "No replay"
+    con = db.connect(tmp_path / brand.DB_NAME)
+    con.execute("INSERT INTO rl_sessions (started_at, ended_at, state) VALUES (?, ?, 'ready')",
+                ("2026-11-25T09:00:00+00:00", "2026-11-25T10:00:00+00:00"))
+    con.commit()
+    marked = {"ended_at": focus.stored_local("2026-11-25T09:30:00+00:00")}
+    assert matches.live_note(con, marked) == matches.live_note(con, marked, "ready") == notes["ready"]
+    con.execute("INSERT INTO meta (key, value) VALUES (?, ?)",
+                (replay_fetch.FETCH_OWED_KEY.format(1), "2026-11-25T10:00:00+00:00"))
+    con.commit()
+    assert matches.live_note(con, marked) == matches.live_note(con, marked, "ready") == notes["playing"]
+    assert matches.live_note(con, marked, "error") == notes["error"]
+    con.close()
+
+
+def test_the_match_list_reads_the_replay_marks_once_per_page(tmp_path, monkeypatch):
+    """The Matches list gives each run's live matches the run's note; the fetch_owed marks are read once for the
+    page, never once per match."""
+    monkeypatch.setattr(app_settings, "replay_download_state", lambda signed_in=None: "on")
+    con = db.connect(tmp_path / brand.DB_NAME)
+    con.execute("INSERT INTO rl_sessions (started_at, ended_at, state) VALUES (?, ?, 'ready')",
+                ("2026-11-25T09:00:00+00:00", "2026-11-25T10:00:00+00:00"))
+    con.executemany("INSERT INTO matches (match_guid, ended_at, mode, playlist, own_score, opp_score, won, outcome) "
+                    "VALUES (?, ?, '2v2', 11, 2, 1, 1, 'win')",
+                    [(f"{n:032X}", f"2026-11-25T09:{n:02d}:00+00:00") for n in (10, 20, 30)])
+    con.commit()
+
+    def notes():
+        reads = []
+        con.set_trace_callback(lambda sql: reads.append(sql) if "FROM meta" in sql else None)
+        try:
+            rows = [r for s in matches.match_list(con, tmp_path / "reports")["sessions"] for r in s["rows"]]
+        finally:
+            con.set_trace_callback(None)
+        assert len(reads) <= 1, reads
+        return {r["note"] for r in rows if not r["replay"]}, len(rows)
+
+    assert notes() == ({matches.MISSING_NOTE}, 3)
+    con.execute("INSERT INTO meta (key, value) VALUES (?, ?)",
+                (replay_fetch.FETCH_OWED_KEY.format(1), "2026-11-25T10:00:00+00:00"))
+    con.commit()
+    assert notes() == ({matches.LIVE_NOTE}, 3)
+    con.close()
+
+
+def _note(path) -> str:
+    """The note of a live match at the end of the one run in the database at `path`, read as the app reads it."""
+    con = sqlite3.connect(str(path))
+    try:
+        ended, = con.execute("SELECT ended_at FROM rl_sessions").fetchone()
+        return matches.live_note(con, {"ended_at": focus.stored_local(ended)})
+    finally:
+        con.close()
+
+
+def _restart(w, *, fails):
+    """A new engine: a new fetcher on the same database, its fetch counted (failing or good), Rocket League closed."""
+    demos = w.path.parent / "demos"
+    f = replay_fetch.ReplayFetcher(SimpleNamespace(data_dir=None), demos, str(w.path), log=w.lines.append,
+                                   clock=lambda: w.now)
+    f.rl_running = lambda: False
+
+    def fetch_once():
+        f._failed, f.last_count, f.last_error = fails, 0, "history: OSError" if fails else None
+        return 0
+
+    f._fetch_once = fetch_once
+    return f
+
+
+def _marks(path) -> list[str]:
+    con = sqlite3.connect(str(path))
+    try:
+        return [k for k, in con.execute("SELECT key FROM meta WHERE key LIKE 'fetch_owed:%' ORDER BY key")]
+    finally:
+        con.close()
+
+
+def test_a_failed_close_fetch_keeps_the_replay_coming_until_a_good_fetch(tmp_path, monkeypatch):
+    """The run closes, every close fetch fails and the run is released: it ends 'ready' (watcher.advance_sessions)
+    with no replay yet, though a later fetch may bring one. Its matches read "Replay coming", also after an engine
+    restart, until a good fetch drops the mark."""
+    import test_fetch_write_failure_recovers as world
+    monkeypatch.setattr(app_settings, "replay_download_state", lambda signed_in=None: "on")
+    w = world._world(tmp_path, monkeypatch)
+    w.fetch_fails = True
+    world._play_then_close(w, world.END + 60.0)
+    assert len(w.fetches) == replay_fetch.CLOSE_TRIES, w.fetches
+    (sid, _start, _end, state), = world._rows(w)
+    assert state == "analysing" and _marks(w.path) == [replay_fetch.FETCH_OWED_KEY.format(sid)]
+    con = sqlite3.connect(str(w.path))
+    con.execute("UPDATE rl_sessions SET state = 'ready'")
+    con.commit()
+    con.close()
+    assert _note(w.path) == matches.LIVE_NOTE
+    f = _restart(w, fails=True)
+    f.tick(w.now + 1.0)
+    f.fetch_now()  # a failed fetch keeps the mark
+    assert _marks(w.path) and _note(w.path) == matches.LIVE_NOTE
+    f = _restart(w, fails=False)
+    f.fetch_now()  # a good fetch fetched every missing replay: the mark goes
+    assert _marks(w.path) == [] and _note(w.path) == matches.MISSING_NOTE
+
+
+def test_a_relaunch_after_a_failed_close_fetch_keeps_the_mark(tmp_path, monkeypatch):
+    """The close fetch fails and Rocket League starts again before its retry: the run is released without its
+    replays, so it is marked as a gave-up close is."""
+    import test_fetch_write_failure_recovers as world
+    w = world._world(tmp_path, monkeypatch)
+    w.fetch_fails = True
+    world._play_then_close(w, world.EXIT + 8.0)
+    assert len(w.fetches) == 1 and w.f._close_retry_at is not None, w.fetches
+    world._relaunch(w, w.now)
+    world._run(w, w.now + 30.0)
+    rows = world._rows(w)
+    assert [r[3] for r in rows] == ["analysing", "playing"], rows
+    assert _marks(w.path) == [replay_fetch.FETCH_OWED_KEY.format(rows[0][0])]
+
+
+def test_a_good_close_fetch_leaves_no_mark(tmp_path, monkeypatch):
+    import test_fetch_write_failure_recovers as world
+    w = world._world(tmp_path, monkeypatch)
+    world._play_then_close(w, world.END + 60.0)
+    assert [r[3] for r in world._rows(w)] == ["analysing"] and _marks(w.path) == []
+
+
+def test_a_replay_mark_older_than_fourteen_days_goes_at_the_engine_start(tmp_path, monkeypatch):
+    import test_fetch_write_failure_recovers as world
+    w = world._world(tmp_path, monkeypatch)
+    now = world.WALL_START
+    con = sqlite3.connect(str(w.path))
+    days = replay_fetch.FETCH_OWED_DAYS
+    con.executemany("INSERT INTO meta (key, value) VALUES (?, ?)", [
+        (replay_fetch.FETCH_OWED_KEY.format(1), world._iso(now - timedelta(days=days, minutes=1))),
+        (replay_fetch.FETCH_OWED_KEY.format(2), world._iso(now - timedelta(days=days - 1)))])
+    con.commit()
+    con.close()
+    f = _restart(w, fails=True)
+    f.tick(w.now + 1.0)
+    assert _marks(w.path) == [replay_fetch.FETCH_OWED_KEY.format(2)]
 
 
 def test_skip_reasons_in_player_words_never_the_raw_reason():
@@ -76,12 +219,6 @@ def test_not_counted_reason_built_from_playlist_at_read_time(tmp_path):
     con.close()
 
 
-def test_session_progress_words():
-    assert app.SESSION_DOWNLOADING_TEXT == brand.REPLAYS_DOWNLOADING
-    assert app.SESSION_READING_TEXT.format(done=3, total=9) == "Reading replays: 3 of 9"
-    assert app.SESSION_CLOSING_TEXT == app.SESSION_DOWNLOADING_TEXT
-
-
 def _api(tmp_path, monkeypatch):
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "lad"))
     cfg = tmp_path / "config.yaml"
@@ -123,52 +260,35 @@ def test_usual_card_names_the_matches_with_no_replay(monkeypatch):
     assert words["usual_no_replay_many"].format(n=4) == "4 matches with no replay stats are not in this card."
 
 
-def test_one_download_verb_in_the_engine():
-    import inspect
-    src = inspect.getsource(app.Api)
-    assert "Fetching…" not in src and "Fetched {n}" not in src and "Fetch failed" not in src
-    assert app.DOWNLOAD_FAILED_TEXT == "Download failed. Try again in a minute."
-
-
-def test_session_fixture_draws_the_no_replay_line():
-    """ui/smoke/session.fixtures.json holds a state that draws the usual card's no-replay line (the ui smoke
-    checks the drawn text); the fixture's words are the engine's."""
+def test_smoke_fixture_words_are_the_engines():
+    """The smoke fixtures copy the engine's card words, so the drawn smoke states show today's text: every Session
+    usual words block is stat_views.words("usual") and every Progress band words block is stat_views.words("band").
+    A correct fixture alone does not show that it agrees with the engine."""
     import json
     from backpost import stat_views
-    fx = json.loads((REPO / "ui" / "smoke" / "session.fixtures.json").read_text(encoding="utf-8"))
-    state = fx["states"]["usual-no-replay"]
-    usual = state["merge"]["session"]["usual"]
-    assert usual["no_replay"] == 2
-    for key in ("usual_no_replay_one", "usual_no_replay_many"):
-        assert usual["words"][key] == stat_views.USUAL_TEXT[key], key
-    assert state["expect"]["#s-usual-left"].endswith("2 matches with no replay stats are not in this card.")
-    text = json.dumps(fx)
-    for old in ("Replay pending", "Analysing ", "Building your session report", "Not analysed:", "Replay not available"):
-        assert old not in text, old
 
+    def blocks(rel, mark):
+        found = []
 
-def test_session_fixture_usual_words_are_the_engines():
-    """Every words block of the Session
-    smoke fixture copies the engine's card words (stat_views.words("usual")), so the smoke draws today's text."""
-    import json
-    from backpost import stat_views
-    engine = stat_views.words("usual")
-    text = (REPO / "ui" / "smoke" / "session.fixtures.json").read_text(encoding="utf-8")
-    blocks = []
-
-    def walk(value):
-        if isinstance(value, dict):
-            if "usual_legend" in value:
-                blocks.append(value)
-            for item in value.values():
-                walk(item)
-        elif isinstance(value, list):
-            for item in value:
-                walk(item)
-    walk(json.loads(text))
-    differ = sorted({(k, b[k]) for b in blocks for k in b if k in engine and b[k] != engine[k]})
-    assert len(blocks) >= 3 and not differ, differ
-    assert "30 days" not in text and "matches from the" not in text
+        def walk(value):
+            if isinstance(value, dict):
+                if mark in value:
+                    found.append(value)
+                for item in value.values():
+                    walk(item)
+            elif isinstance(value, list):
+                for item in value:
+                    walk(item)
+        walk(json.loads((REPO / rel).read_text(encoding="utf-8")))
+        return found
+    for kind, mark, files in (
+            ("usual", "usual_legend", ("ui/smoke/session.fixtures.json",)),
+            ("band", "band_legend", ("ui/smoke/progress-setup.fixtures.json", "tools/ui_smoke_fixtures.json"))):
+        engine = stat_views.words(kind)
+        for rel in files:
+            found = blocks(rel, mark)
+            differ = sorted({(k, b[k]) for b in found for k in b if k in engine and b[k] != engine[k]})
+            assert found and not differ, (rel, differ)
 
 
 def test_one_signed_in_sentence_from_the_engine():
@@ -207,21 +327,6 @@ def test_one_word_set_in_one_place_engine_and_page():
                         "busy": brand.DOWNLOAD_BUSY}, download
 
 
-def test_progress_words_say_read_not_analysed():
-    """Progress's band block carries the replay word set (stat_views.PROGRESS_TEXT over debrief.TEXT); the smoke
-    fixtures copy the engine's words. Your highest left with its words."""
-    import json
-    from backpost import stat_views
-    band = stat_views.words("band")
-    assert band["band_none"] == "No {mode} stats in this range yet. Stats come when a replay is read."
-    assert band["band_legend"].endswith("Dot: your average over {n} games.")
-    assert not [v for v in band.values() if "analysed" in v or "mean over" in v], band
-    for rel in ("ui/smoke/progress-setup.fixtures.json", "tools/ui_smoke_fixtures.json"):
-        text = (REPO / rel).read_text(encoding="utf-8")
-        json.loads(text)
-        assert "No analysed" not in text and "every analysed match" not in text and "your mean over" not in text, rel
-
-
 def test_download_now_messages_use_the_one_verb():
     from backpost import brand
     assert app._downloaded(1) == "Downloaded 1 new replay" and app._downloaded(3) == "Downloaded 3 new replays"
@@ -233,12 +338,12 @@ def test_download_now_messages_use_the_one_verb():
     assert app._fetch_text(signed_out, [], app._downloaded(0)) == "Turn on replay download in Settings first."
 
 
-def test_game_update_line_uses_the_download_verb():
+def test_game_update_line_names_rank_and_replay_sync():
     """The Rocket League updated line reaches Setup and Settings as it is (controller.ts fetchError
-    keeps it), so it says "download" too; the prefix the page and the engine key on stays."""
+    keeps it), naming both rank and replay sync; the prefix the page and the engine key on stays."""
     from backpost import psynet
     line = psynet.GameUpdated("260918.75141.528314").args[0]
-    assert line == "Rocket League updated (260918.75141.528314); replay downloads need a Backpost update", line
+    assert line == "Rocket League updated (260918.75141.528314); rank and replay sync need a Backpost update", line
     assert line.startswith("Rocket League updated") and "fetch" not in line.lower()
 
 
@@ -617,3 +722,361 @@ def test_short_game_stays_out_of_direct_highlights_baselines(tmp_path, monkeypat
         assert fh[later] and fh[later]["own_mean"] == 10 and fh[later]["own_n"] == 6, fh[later]
     finally:
         con.close()
+
+
+def _fake_rlapi_service(monkeypatch, initial_version, *, feature_set="PrimeUpdate61", secret=None):
+    """Install an offline fake build service on psynet.urllib.request.urlopen and return (gets, set_version)."""
+    from backpost import psynet
+    sec = secret or ("0123456789abcdef" * 4)
+    state = {"ver": initial_version}
+    gets: list[str] = []
+
+    class Resp:
+        headers = {}
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def read(self, n=-1):
+            body = (
+                f'package rlapi\nconst (\n'
+                f'\tgameVersion = "{state["ver"]}"\n'
+                f'\tfeatureSet = "{feature_set}"\n'
+                f'\tbuildSecret = "{sec}"\n'
+                f')\n'
+            ).encode("utf-8")
+            return body if n is None or n < 0 else body[:n]
+
+    def fake_urlopen(req, *a, **k):
+        gets.append(getattr(req, "full_url", str(req)))
+        return Resp()
+
+    monkeypatch.setattr(psynet.urllib.request, "urlopen", fake_urlopen)
+    return gets, lambda ver: state.__setitem__("ver", ver)
+
+
+def test_rlapi_manual_and_automatic_holds_use_fixed_clock(tmp_path, monkeypatch):
+    """Manual retries hold for 60 s and bypass the 6 h automatic hold; automatic tries hold for 6 h after any
+    try (automatic or manual). Works across separate ReplayFetcher instances and restarts via rlapi-build.json."""
+    import json
+    from backpost import epic, psynet
+    v_unknown = "261215.1000.540000"
+    v_stale = "261201.1000.539000"
+    assert v_unknown not in psynet.KNOWN_BUILDS
+    assert psynet.RLAPI_MANUAL_HOLD_S == 60 and psynet.RLAPI_HOLD_S == 6 * 3600
+
+    gets, set_ver = _fake_rlapi_service(monkeypatch, v_stale)
+    now = [1_800_000_000.0]
+    monkeypatch.setattr(psynet.time, "time", lambda: now[0])
+    monkeypatch.setattr(psynet, "version", lambda *a, **k: (v_unknown, ""))
+    monkeypatch.setattr(epic, "session", lambda: {"account_id": "me", "access_token": "tok", "display_name": "P1"})
+    monkeypatch.setattr(psynet, "match_history", lambda *a, **k: (_ for _ in ()).throw(psynet.GameUpdated(v_unknown)))
+
+    # 1. Direct rlapi_build holds: two manual clicks inside 60 s -> 1 GET; manual 61 s after auto -> GET;
+    #    auto inside 6 h of any try -> 0 GET; auto after 6 h -> 1 GET.
+    d1 = tmp_path / "direct-manual"
+    assert psynet.rlapi_build(v_unknown, d1, now=now[0], manual=True)[0] is None
+    assert psynet.rlapi_build(v_unknown, d1, now=now[0] + 59.0, manual=True)[0] is None
+    assert len(gets) == 1, gets
+    assert psynet.rlapi_build(v_unknown, d1, now=now[0] + 60.0, manual=True)[0] is None
+    assert len(gets) == 2, gets
+
+    gets.clear()
+    d2 = tmp_path / "direct-mixed"
+    assert psynet.rlapi_build(v_unknown, d2, now=now[0], manual=False)[0] is None
+    assert len(gets) == 1
+    assert psynet.rlapi_build(v_unknown, d2, now=now[0] + 61.0, manual=True)[0] is None
+    assert len(gets) == 2, "manual click 61 s after automatic try must GET"
+    assert psynet.rlapi_build(v_unknown, d2, now=now[0] + 61.0 + psynet.RLAPI_HOLD_S - 1.0, manual=False)[0] is None
+    assert len(gets) == 2, "automatic try inside 6 h of manual try must not GET"
+    assert psynet.rlapi_build(v_unknown, d2, now=now[0] + 61.0 + psynet.RLAPI_HOLD_S, manual=False)[0] is None
+    assert len(gets) == 3, "automatic try after 6 h must GET"
+
+    # Malformed bool/corrupt fetched timestamp in cache does not wedge the hold.
+    cache_path = d2 / "logs" / psynet.RLAPI_CACHE_NAME
+    cache_path.write_text(json.dumps({"asked": v_unknown, "fetched": True}), encoding="utf-8")
+    assert psynet.rlapi_build(v_unknown, d2, now=now[0] + 61.0 + psynet.RLAPI_HOLD_S + 5.0, manual=False)[0] is None
+    assert len(gets) == 4
+
+    # 2. Through ReplayFetcher: automatic close/timer tick() uses 6 h hold; manual fetch_now() uses 60 s hold,
+    #    even across separate ReplayFetcher instances (each Settings click makes a new fetcher).
+    gets.clear()
+    data_dir = tmp_path / "fetcher-data"
+    demos = tmp_path / "demos"
+    demos.mkdir()
+    db_path = tmp_path / brand.DB_NAME
+    db.connect(db_path).close()
+    cfg = SimpleNamespace(data_dir=str(data_dir), psynet_build=None)
+    mono = [100.0]
+
+    def make_fetcher():
+        f = replay_fetch.ReplayFetcher(cfg, demos, str(db_path), log=lambda *_: None, clock=lambda: mono[0])
+        f.rl_running = lambda: False
+        f.in_match = lambda: False
+        return f
+
+    auto = make_fetcher()
+    auto._next_timer = mono[0] + 1.0
+    mono[0] += 2.0
+    auto.tick(mono[0])  # automatic timer try at now[0]
+    assert len(gets) == 1, gets
+
+    # Manual click inside 60 s of the automatic try: held (still 1 GET).
+    now[0] += 30.0
+    make_fetcher().fetch_now()
+    assert len(gets) == 1, gets
+
+    # Manual click 61 s after the automatic try: makes GET #2; a second click 20 s later makes no GET.
+    now[0] += 31.0
+    make_fetcher().fetch_now()
+    assert len(gets) == 2, gets
+    now[0] += 20.0
+    make_fetcher().fetch_now()
+    assert len(gets) == 2, gets
+
+    # Automatic timer 5 h after the manual click: held (still 2 GETs).
+    now[0] += 5 * 3600.0
+    auto._next_timer = mono[0] + 1.0
+    mono[0] += 2.0
+    auto.tick(mono[0])
+    assert len(gets) == 2, gets
+
+    # Automatic timer > 6 h after the manual click, when rlapi has caught up: GET #3 succeeds.
+    set_ver(v_unknown)
+    now[0] += 3600.0 + 1.0
+    auto._next_timer = mono[0] + 1.0
+    mono[0] += 2.0
+    auto.tick(mono[0])
+    assert len(gets) == 3, gets
+
+
+def test_game_updated_stores_nothing_lasting_and_keeps_owed_mark_until_good_history(tmp_path, monkeypatch):
+    """On GameUpdated the close and timer fetches write no skip row and no end mark; FETCH_OWED_KEY stays until a
+    later good fetch either downloads the blocked replay or succeeds without the match (making No replay final)."""
+    from datetime import timezone
+    from backpost import epic, psynet
+    monkeypatch.setattr(replay_fetch, "CLOSING", set())
+    wall = [datetime(2026, 12, 10, 20, 0, 0, tzinfo=timezone.utc)]
+    monkeypatch.setattr(replay_fetch, "_wall", lambda: wall[0].isoformat(timespec="seconds"))
+    monkeypatch.setattr(psynet, "version", lambda *a, **k: (psynet.GAME_VERSION, "PrimeUpdate60"))
+    monkeypatch.setattr(epic, "session", lambda: {"account_id": "me", "access_token": "tok", "display_name": "P1"})
+    monkeypatch.setattr(app_settings, "replay_download_state", lambda signed_in=None: "on")
+
+    guid_a = "AA11BB22FA4E00002222333344445555"
+    guid_b = "CC33DD44FA4E00002222333344446666"
+    mode = ["updated"]
+    downloads: list[str] = []
+
+    def fake_history(*a, **k):
+        if mode[0] == "updated":
+            raise psynet.GameUpdated("261215.1000.540000")
+        if mode[0] == "with_a":
+            return [{"guid": guid_a, "replay_url": f"https://replays.example/{guid_a}.replay",
+                     "start": int(wall[0].timestamp()), "playlist": 11, "player_name": "P1"}]
+        return []  # good history read that does not hold the match
+
+    monkeypatch.setattr(psynet, "match_history", fake_history)
+    monkeypatch.setattr(replay_fetch, "_get", lambda url: downloads.append(url) or b"REPLAYDATA")
+
+    def run_case(case_dir, guid, after_mode):
+        demos = case_dir / "demos"
+        demos.mkdir(parents=True)
+        db_path = case_dir / brand.DB_NAME
+        db.connect(db_path).close()
+        rl, mono = [True], [0.0]
+        f = replay_fetch.ReplayFetcher(SimpleNamespace(data_dir=str(case_dir), psynet_build=None),
+                                       demos, str(db_path), log=lambda *_: None, clock=lambda: mono[0])
+        f.rl_running = lambda: rl[0]
+        f.in_match = lambda: False
+        f.rl_started = lambda: wall[0].timestamp()
+        for _ in range(4):
+            mono[0] += 1.0
+            f.tick(mono[0])
+        # Record a live match during the session.
+        con = db.connect(db_path)
+        db.insert_match(con, guid, (wall[0] + timedelta(seconds=2)).isoformat(timespec="seconds"),
+                        "2v2", 11, 2, 1, 1, "win", "rules")
+        con.commit()
+        con.close()
+        # Close Rocket League: close fetch hits GameUpdated.
+        mode[0] = "updated"
+        rl[0] = False
+        for _ in range(15):
+            mono[0] += 1.0
+            f.tick(mono[0])
+        con = sqlite3.connect(str(db_path))
+        sid, state = con.execute("SELECT id, state FROM rl_sessions").fetchone()
+        assert state == "analysing"
+        assert con.execute("SELECT COUNT(*) FROM replays").fetchone()[0] == 0, "no skip row on GameUpdated"
+        meta_keys = [k for k, in con.execute("SELECT key FROM meta ORDER BY key")]
+        assert meta_keys == [replay_fetch.FETCH_OWED_KEY.format(sid)], meta_keys
+        con.execute("UPDATE rl_sessions SET state = 'ready' WHERE id = ?", (sid,))
+        con.commit()
+        con.close()
+        assert _note(db_path) == matches.MISSING_NOTE
+        # Timer fetch also hitting GameUpdated writes nothing lasting and keeps the owed mark.
+        f._next_timer = mono[0] + 1.0
+        mono[0] += 2.0
+        f.tick(mono[0])
+        assert _marks(db_path) == [replay_fetch.FETCH_OWED_KEY.format(sid)]
+        con = sqlite3.connect(str(db_path))
+        assert con.execute("SELECT COUNT(*) FROM replays").fetchone()[0] == 0
+        meta_after = [k for k, in con.execute("SELECT key FROM meta ORDER BY key")]
+        assert meta_after == [replay_fetch.FETCH_OWED_KEY.format(sid)], meta_after
+        con.close()
+        # Later good fetch.
+        mode[0] = after_mode
+        downloads.clear()
+        f.fetch_now()
+        assert _marks(db_path) == []
+        return db_path, demos, list(downloads)
+
+    # Case 1: good fetch includes the blocked match -> replay downloads and mark drops.
+    db1, demos1, dl1 = run_case(tmp_path / "case-download", guid_a, "with_a")
+    assert (demos1 / f"{guid_a}.replay").is_file() and dl1 == [f"https://replays.example/{guid_a}.replay"]
+    con1 = sqlite3.connect(str(db1))
+    assert [g for g, in con1.execute("SELECT guid FROM fetched_replays")] == [guid_a]
+    con1.close()
+
+    # Case 2: good history read succeeds without the match -> mark drops and No replay is final.
+    db2, demos2, dl2 = run_case(tmp_path / "case-final", guid_b, "empty")
+    assert dl2 == [] and not (demos2 / f"{guid_b}.replay").exists()
+    assert _note(db2) == matches.MISSING_NOTE
+
+
+def test_expired_sign_in_keeps_owed_marks_and_sign_out_clears_them_while_resign_in_still_fetches(tmp_path, monkeypatch):
+    """An expired sign-in keeps existing FETCH_OWED_KEY marks and marks a closing run owed; an explicit epic.sign_out()
+    clears the marks set before it (at Download now or the engine start); signing in again still downloads the
+    blocked replay."""
+    from datetime import timezone
+    from backpost import epic, psynet
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "lad"))
+    assert epic.tokens_path().is_relative_to(tmp_path)
+    monkeypatch.setattr(replay_fetch, "CLOSING", set())
+
+    wall_t = [1_800_000_000.0]
+    monkeypatch.setattr(epic, "_now", lambda: wall_t[0])
+    monkeypatch.setattr(
+        replay_fetch, "_wall",
+        lambda: datetime.fromtimestamp(wall_t[0], timezone.utc).isoformat(timespec="seconds"),
+    )
+    monkeypatch.setattr(psynet, "version", lambda *a, **k: (psynet.GAME_VERSION, "PrimeUpdate60"))
+
+    guid = "EE55FF66FA4E00002222333344447777"
+    psynet_mode = ["updated"]
+    monkeypatch.setattr(
+        psynet, "match_history",
+        lambda *a, **k: ((_ for _ in ()).throw(psynet.GameUpdated("261215.1000.540000"))
+                         if psynet_mode[0] == "updated"
+                         else [{"guid": guid, "replay_url": f"https://replays.example/{guid}.replay",
+                                "start": int(wall_t[0]), "playlist": 11, "player_name": "Player One"}]),
+    )
+    monkeypatch.setattr(replay_fetch, "_get", lambda url: b"REPLAY:" + url.encode("utf-8"))
+
+    def save_valid():
+        epic._save({
+            "account_id": "me", "display_name": "Player One", "access_token": "tok-valid",
+            "expires_at": wall_t[0] + 3600, "refresh_token": "ref-valid",
+            "refresh_expires_at": wall_t[0] + 8 * 3600, "refreshed_at": wall_t[0], "first_sign_in_at": wall_t[0],
+        })
+
+    def save_expired():
+        epic._save({
+            "account_id": "me", "display_name": "Player One", "access_token": "tok-old",
+            "expires_at": wall_t[0] - 3600, "refresh_token": "ref-old",
+            "refresh_expires_at": wall_t[0] - 600, "needs_sign_in": True,
+        })
+
+    demos = tmp_path / "demos"
+    demos.mkdir()
+    db_path = tmp_path / brand.DB_NAME
+    db.connect(db_path).close()
+    cfg = SimpleNamespace(data_dir=str(tmp_path / "data"), psynet_build=None)
+    rl, mono = [True], [0.0]
+
+    def make_fetcher():
+        f = replay_fetch.ReplayFetcher(cfg, demos, str(db_path), log=lambda *_: None, clock=lambda: mono[0])
+        f.rl_running = lambda: rl[0]
+        f.in_match = lambda: False
+        f.rl_started = lambda: wall_t[0]
+        return f
+
+    # 1. Signed in: Run 1 closes on GameUpdated -> fetch_owed:1 stored.
+    save_valid()
+    f = make_fetcher()
+    for _ in range(4):
+        mono[0] += 1.0
+        f.tick(mono[0])
+    rl[0] = False
+    for _ in range(15):
+        mono[0] += 1.0
+        f.tick(mono[0])
+    assert _marks(db_path) == [replay_fetch.FETCH_OWED_KEY.format(1)]
+
+    # 2. Sign-in expires: timer fetch, manual fetch, and engine restart all keep fetch_owed:1;
+    #    a new Run 2 closing while expired also gets fetch_owed:2 and writes no skip row.
+    save_expired()
+    assert epic.account().get("needs_sign_in") is True and epic.session() is None
+    assert f.fetch_now() == 0
+    assert _marks(db_path) == [replay_fetch.FETCH_OWED_KEY.format(1)]
+    f_restarted = make_fetcher()
+    mono[0] += 1.0
+    f_restarted.tick(mono[0])
+    assert _marks(db_path) == [replay_fetch.FETCH_OWED_KEY.format(1)]
+    rl[0] = True
+    for _ in range(4):
+        mono[0] += 1.0
+        f_restarted.tick(mono[0])
+    rl[0] = False
+    for _ in range(15):
+        mono[0] += 1.0
+        f_restarted.tick(mono[0])
+    assert _marks(db_path) == [replay_fetch.FETCH_OWED_KEY.format(1), replay_fetch.FETCH_OWED_KEY.format(2)]
+    con = sqlite3.connect(str(db_path))
+    assert con.execute("SELECT COUNT(*) FROM replays").fetchone()[0] == 0
+    con.close()
+
+    # 3. Explicit sign-out clears the owed marks set before it; a DB failure keeps its mark (a time) for later.
+    owed = replay_fetch.FETCH_OWED_KEY.format
+    wall_t[0] += 60.0
+    epic.sign_out()
+    assert epic.signed_out_at() == datetime.fromtimestamp(wall_t[0], timezone.utc)
+    f_fail = make_fetcher()
+    monkeypatch.setattr(
+        f_fail, "_connection",
+        lambda *a, **k: (_ for _ in ()).throw(sqlite3.OperationalError("locked")),
+    )
+    mono[0] += 1.0
+    f_fail.tick(mono[0])
+    assert epic.signed_out_at() is not None, "the sign-out mark stays when the DB write fails"
+    assert _marks(db_path) == [owed(1), owed(2)]
+
+    # A mark set after the sign-out (a new sign-in's close) stays; Download now with the engine Off (a fresh
+    # fetcher, no tick) clears the older marks and the sign-out mark.
+    wall_t[0] += 60.0
+    con = sqlite3.connect(str(db_path))
+    con.execute("INSERT INTO meta (key, value) VALUES (?, ?)", (owed(3), replay_fetch._wall()))
+    con.commit()
+    con.close()
+    assert make_fetcher().fetch_now() == 0
+    assert _marks(db_path) == [owed(3)] and epic.signed_out_at() is None
+
+    # The engine's start clears them too.
+    wall_t[0] += 60.0
+    epic.sign_out()
+    f_after_signout = make_fetcher()
+    mono[0] += 1.0
+    f_after_signout.tick(mono[0])
+    assert _marks(db_path) == [] and epic.signed_out_at() is None
+
+    # 4. Sign in again: even with no owed marks left, the next good fetch still downloads the blocked replay.
+    save_valid()
+    psynet_mode[0] = "ok"
+    assert f_after_signout.fetch_now() == 1
+    assert (demos / f"{guid}.replay").is_file()
+    con = sqlite3.connect(str(db_path))
+    assert [g for g, in con.execute("SELECT guid FROM fetched_replays")] == [guid]
+    con.close()

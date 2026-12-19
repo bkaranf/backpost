@@ -5,13 +5,12 @@
    window; the overlay's pill and sheet are hosts in their own window. */
 
 /* The kept product values: praise and danger (judgement, on the result word and deltas only), the two team colours
-   (identity only), the chip backing on video, and the page step under the cards.
+   (identity only), and the page step under the cards.
    One grey scheme. --backpost-page is the Neutral dark palette's step 5 (#111111; the theme's card and body are step 10,
-   #1b1b1b, its surface step 15, #262626); --ov is that step at .94, no navy. */
+   #1b1b1b, its surface step 15, #262626), no navy. */
 [data-ui-surface]{
 --pr:#3BE07A;
 --dg:#FF5A36;
---ov:rgba(17,17,17,.94);
 --backpost-page:#111111;
 --team-blue:#2f8cff;
 --team-orange:#ff7a1a;
@@ -60,14 +59,22 @@
    enters or moves; ease in: exits only. Not the Astryx names (--duration-*, --ease-standard): ours would shadow the
    theme. Stagger: the gap between the items of a list that arrive (motion.ts enterAll). --move multiplies every
    translate a surface writes in CSS (1, or 0 under reduced motion). ui/src/motion.ts reads these.
+   The tooltip delay prevents a passing pointer from opening a tip, even under reduced motion.
    Reduced motion (the Windows Animation effects switch) is no motion: every duration is
    0 ms, so no fade, slide, press-in or line move runs; the state changes still happen, at once. */
 [data-ui-surface]{
+--dur-instant:0ms;
 --dur-press:80ms;
+--dur-preview-exit:100ms;
 --dur-fast:120ms;
+--dur-fade:150ms;
 --dur-base:180ms;
 --dur-page:200ms;
 --dur-line:220ms;
+--dur-lobby-fade:250ms;
+--dur-spin:900ms;
+--dur-slide:1.4s;
+--delay-tip:400ms;
 --dur-stagger:30ms;
 --ease-out:cubic-bezier(.23,1,.32,1);
 --ease-in:cubic-bezier(.4,0,1,1);
@@ -75,7 +82,21 @@
 --backpost-press-scale:.97;
 }
 @media (prefers-reduced-motion:reduce){
-[data-ui-surface]{--dur-press:0ms;--dur-fast:0ms;--dur-base:0ms;--dur-page:0ms;--dur-line:0ms;--dur-stagger:0ms;--move:0;--backpost-press-scale:1}
+[data-ui-surface]{
+--dur-press:0ms;
+--dur-preview-exit:0ms;
+--dur-fast:0ms;
+--dur-fade:0ms;
+--dur-base:0ms;
+--dur-page:0ms;
+--dur-line:0ms;
+--dur-lobby-fade:0ms;
+--dur-spin:0ms;
+--dur-slide:0ms;
+--dur-stagger:0ms;
+--move:0;
+--backpost-press-scale:1;
+}
 }
 
 /* The state fills of every control, white on the grey (no accent):

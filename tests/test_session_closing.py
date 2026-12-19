@@ -119,7 +119,7 @@ def test_twelve_replay_close_page_state_at_each_step(run):
     run.clock[0] = CLOSED + timedelta(seconds=1)
     d = run.page(rl_up=False)
     assert d["state"] == "closing", ("Rocket League closed but the page still gets 'playing'", d["state"])
-    assert d["progress"] == {"text": app.SESSION_CLOSING_TEXT, "done": None, "total": None}, d["progress"]
+    assert d["progress"] == {"text": brand.REPLAYS_DOWNLOADING, "done": None, "total": None}, d["progress"]
     assert len(d["cards"]) == 12, "the matches stay listed"
     steps.append(("closed, row playing", d["state"]))
     # an unknown answer counts as running: the page never claims a close it did not see

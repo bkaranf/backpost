@@ -12,7 +12,7 @@
 // full name and no hover with the raw key.
 // A run's mean of a stat that only K of the N games hold says so ("Mean of 2 of 3 games") on its tile and its row;
 // the card captions of Session and Home say the same fill words while stat rows may still come (statsFillText).
-// A band cell under 100 replays carries its count ("60 replays") in the legend line beside the baseline.
+// A band cell under 500 replays carries its count ("60 replays") in the legend line beside the baseline.
 // Every number goes through ui/src/format.ts (the decimal rule of every surface: a mean of a whole-number stat
 // keeps one decimal under 10 only; a no-break space before every unit but "%").
 // Every string from data is React text.
@@ -55,7 +55,7 @@ interface Row {
 
 const isCount = (n: unknown): n is number => typeof n === 'number' && Number.isInteger(n) && n >= 0;
 
-/** "60 replays" for a band cell's replay count (the engine sends one only under 100); '' with none. */
+/** "60 replays" for a band cell's replay count (the engine sends one only under 500); '' with none. */
 export function replaysText(n: unknown): string {
   return isCount(n) && n > 0 ? `${num(n, 0)} ${n === 1 ? 'replay' : 'replays'}` : '';
 }

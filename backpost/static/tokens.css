@@ -1,28 +1,10 @@
-/* Backpost design tokens: the overlay windows' set (debrief.html, through debrief.css). The brand block between the
-   tokens markers is docs/design-system/tokens.css verbatim (the brand system page, rev 1); the compat block after it
-   keeps the older names the overlay's pages and its checks still read, each defined from a brand token (literal only
-   where the brand has no equivalent: the team colours, the line heights, the floor and the curve). Dark only: no
-   light set; no drop shadows (brand system, Don't list). Faces: no face ships for the --fd / --fb stacks (the Barlow
-   files left) and no rule reads them or their --font-display / --font-body aliases; the pages draw Figtree. The old
-   --font-ui / --font-mono aliases are gone: no rule read them. */
+/* The overlay keeps a subset of docs/design-system/tokens.css. The design catalogue needs the full set.
+   Keep the host defaults even when a React surface supplies its own values in ui/src/tokens.css. */
 /* tokens:start */
 :root{
---bg:#0B0F1A;--sf:#141A2A;--tx:#F4F6FB;--mu:#8E9AB3;--ac:#2EC5FF;--pr:#3BE07A;--dg:#FF5A36;
---sf2:#1E2435;--sf3:#282E40;--bd:#2F3648;--bds:#646D83;
---ach:#60D1FE;--acp:#28A4D6;--dgh:#FD795D;--dgp:#DA4F32;
---on:#0B0F1A;--fo:#F4F6FB;--dis:#475064;
---ov:rgba(11,15,26,.94);--scrim:rgba(11,15,26,.72);
---fd:'Barlow Condensed','Bahnschrift Condensed',Bahnschrift,'Arial Narrow',sans-serif;
---fb:Barlow,'Segoe UI',Bahnschrift,system-ui,sans-serif;
---fs-hero:72px;--fs-stat:48px;--fs-sh:40px;--fs-ov:28px;--fs-sec:24px;
---fs-18:18px;--fs-16:16px;--fs-14:14px;--fs-13:13px;--fs-12:12px;
---lh-d:1;--lh-18:1.3;--lh-16:1.5;--lh-14:1.45;--lh-13:1.4;--lh-12:1.35;
---ls-d:.01em;--ls-caps:.08em;
---s1:4px;--s2:8px;--s3:12px;--s4:16px;--s5:20px;--s6:24px;--s8:32px;--s10:40px;--s12:48px;--s16:64px;
---r-pill:12px;--r-card:8px;--r-ctl:6px;--r-chip:999px;
---bw:1px;--fw:2px;--fo-off:2px;
---t-fast:120ms;--t-in:180ms;--t-out:140ms;--t-sheet:240ms;--t-count:600ms;--t-hold:8s;
---e-out:cubic-bezier(.2,.8,.2,1);--e-in:cubic-bezier(.4,0,1,1);--e-std:cubic-bezier(.2,0,0,1);
+--mu:#8E9AB3;--ac:#2EC5FF;--pr:#3BE07A;--dg:#FF5A36;
+--fs-hero:72px;--fs-18:18px;--lh-18:1.3;
+--t-fast:120ms;
 }
 /* tokens:end */
 
@@ -30,36 +12,15 @@
 :root {
   color-scheme: dark;
   font-synthesis: none;
-  /* text */
-  --ink: var(--tx);
-  /* product: no brand equivalent. Team colours are identity only, never judgement. */
+  /* Team colours are identity only, never judgement. */
   --team-blue: #2f8cff;
   --team-orange: #ff7a1a;
-  /* you / them on the overlay (brand accent and danger) */
   --you: var(--ac);
   --them: var(--dg);
-  /* judgement inks: better / worse / on par, >= 4.5:1 on --bg, --sf and --sf2 */
-  --better: var(--pr);
-  --worse: var(--dg);
-  --par: var(--mu);
-  /* the overlay glass: the brand overlay backing */
-  --glass-3: var(--ov);
-  /* type */
-  --font-display: var(--fd);
-  --font-body: var(--fb);
   --lh-caption: 16px;
-  --t-control: var(--fs-13);
   --lh-body: 20px;
   --lh-title: 36px;
-  /* overlay (1080p): the 14 px floor of the pill and the sheet (pill.css, sheet.css) */
-  --ov-floor: 14px;
-  /* spacing */
-  --s-2: var(--s2); --s-3: var(--s3);
-  /* radii: controls 6, cards 8 (--r-card, brand), the pill 12 (--r-pill, brand), chips 999 (--r-chip, brand) */
-  --r-control: var(--r-ctl);
-  /* motion */
   --dur-fast: var(--t-fast);
-  /* The curve kept: the brand's --e-out / --e-std differ and the product's motion rules stay on this one */
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
 }
 /* compat:end */

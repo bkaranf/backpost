@@ -272,6 +272,16 @@ def _watch_marks(events):
     return [(m[1]["event"], m[1]) for m in sent]
 
 
+def test_only_the_owner_leaving_without_a_match_guid_ends_the_lobby():
+    state, guid = _ranked_events()
+    marks = _watch_marks([(1.0, "UpdateState", state),
+                          (2.0, "PlayerLeft", {"PrimaryId": state["Players"][1]["PrimaryId"]}),
+                          (3.0, "CountdownBegin", guid),
+                          (4.0, "PlayerLeft", {"PrimaryId": OWNER_PID, "MatchGuid": ""})])
+    assert [name for name, _ in marks] == ["match", "countdown", "end"]
+    assert marks[-1][1] == {"event": "end", "guid": "AB12", "why": "owner left"}
+
+
 def test_the_watch_sends_the_first_countdown_with_its_time_and_never_after_a_goal():
     state, g = _ranked_events()
     marks = _watch_marks([(1.0, "UpdateState", state), (6.0, "MatchInitialized", g), (6.0, "CountdownBegin", g),
@@ -647,6 +657,7 @@ def test_read_only_opens_take_a_path_with_uri_characters(tmp_path, folder):
 
 
 @pytest.mark.parametrize("days, text", [(0, "Today"), (1, "Yesterday"), (3, "3 days ago"), (9, "Last week"),
+                                        (13, "Last week"), (14, "2 weeks ago"),
                                         (30, "4 weeks ago"), (90, "3 months ago")])
 def test_last_met_in_words(days, text):
     """Fixed local dates, not the real clock: the gap is exactly `days` calendar days on any PC time zone."""
@@ -978,7 +989,7 @@ def test_live_client_feeds_the_watch_onto_the_overlay_queue(tmp_path):
     # Each event reaches the match state first, then the lobby watch, and a lobby
     # error never stops the event's storage
     order = []
-    client.state.feed = lambda ev, now_s: order.append(("state", ev["Event"], now_s))
+    client.state.feed = lambda ev, now_s, wall_s: order.append(("state", ev["Event"], now_s))
     client.lobby.feed = lambda event, data, now_s: order.append(("lobby", event, now_s))
     client._tick(json.dumps({"Event": "ClockUpdatedSeconds", "Data": {"TimeSeconds": 300}}), 2.5)
     assert order == [("state", "ClockUpdatedSeconds", 2.5), ("lobby", "ClockUpdatedSeconds", 2.5)], order
@@ -1166,7 +1177,6 @@ def test_host_protocol_takes_the_lobby_op():
     assert debriefwin.parse_line(json.dumps({"op": "lobby", "open": False}))["open"] is False
     assert debriefwin.parse_line(json.dumps({"op": "lobby", "open": True})) is None
     assert debriefwin.parse_line(json.dumps({"op": "lobby", "open": "yes"})) is None
-    assert debriefwin.SURFACES == ("pill", "sheet", "scrim", "lobby")
     # The close may carry a fade
     assert debriefwin.parse_line(json.dumps({"op": "lobby", "open": False, "fade_ms": 250}))["fade_ms"] == 250
     for bad in (-1, 1001, 2.5, "250", True):
@@ -1237,7 +1247,7 @@ def _style_host(monkeypatch):
     monkeypatch.setattr(debriefwin, "_set_activatable", lambda window, on: None)
     monkeypatch.setattr(debriefwin, "_hwnd", lambda window: window)
     host = object.__new__(debriefwin._Host)
-    host.windows = {"pill": 11, "sheet": 12, "scrim": 13, "lobby": 14}
+    host.windows = {"pill": 11, "sheet": 12, "lobby": 14}
     host.u32, host.gdi = _StyleU32(), SimpleNamespace(CreateRoundRectRgn=lambda *a: 1, DeleteObject=lambda r: 1)
     host.monitor, host.native_ex, host.interactive, host.focused = (0, 0, 1920, 1080), {}, True, True
     host.child_callback = lambda fn: fn
@@ -1271,7 +1281,7 @@ def test_host_lobby_window_is_like_the_pill_never_focus_never_mouse(monkeypatch)
     assert calls == [("js", "lobby", "load"), ("show", "lobby")], calls
     calls.clear()
     host.dispatch({"op": "hide"})
-    assert ("hide", "lobby") not in calls and {("hide", n) for n in ("pill", "sheet", "scrim")} <= set(calls), calls
+    assert ("hide", "lobby") not in calls and {("hide", n) for n in ("pill", "sheet")} <= set(calls), calls
     calls.clear()
     host.dispatch({"op": "lobby", "open": False})
     assert calls == [("hide", "lobby")], calls

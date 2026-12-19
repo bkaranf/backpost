@@ -197,7 +197,7 @@ transition:background-color var(--dur-fast) var(--ease-out),color var(--dur-fast
 }
 @media (hover: hover){
 [data-ui-surface="shell"] .tbar .ctl button:hover{background:var(--backpost-hover);color:var(--color-text-primary)}
-[data-ui-surface="shell"] .tbar .ctl #win-close:hover{background:var(--color-error);color:var(--color-text-primary)}
+[data-ui-surface="shell"] .tbar .ctl #win-close:hover:not(:active){background:var(--color-error);color:var(--color-text-primary)}
 }
 [data-ui-surface="shell"] .tbar .ctl button:active{background:var(--backpost-pressed);transition-duration:var(--dur-press)}
 [data-ui-surface="shell"] .tbar .ctl button:focus-visible{outline:2px solid var(--color-accent);outline-offset:-4px}
@@ -209,7 +209,7 @@ transition:background-color var(--dur-fast) var(--ease-out),color var(--dur-fast
 [data-ui-surface="shell"] .ic{display:block;flex:none}
 [data-ui-surface="shell"] .ic *{vector-effect:non-scaling-stroke}
 [data-ui-surface="shell"] :is(.ic[width="14"],.ic[width="12"]){stroke-width:1.5}
-[data-ui-surface="shell"] .spin{animation:backpost-spin 900ms linear infinite}
+[data-ui-surface="shell"] .spin{animation:backpost-spin var(--dur-spin) linear infinite}
 @keyframes backpost-spin{to{transform:rotate(360deg)}}
 
 /* ---- message bars: icon, title, body, action; the tone sits on the icon only */

@@ -9,7 +9,6 @@ from decimal import Decimal, ROUND_HALF_UP
 from backpost import stat_list
 
 
-PLAYED_AT_FORMAT = "%Y-%m-%d %H-%M-%S"
 X_RANGE = (-4096.0, 4096.0)   # heatmap bins: 12 across x
 Y_RANGE = (-5120.0, 5120.0)   # 16 along team-relative y (own goal at the bottom)
 X_BINS, Y_BINS = 12, 16

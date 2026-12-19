@@ -238,7 +238,7 @@ def test_live_report_carries_the_plain_fact_line(tmp_path, monkeypatch):
 
 def test_live_report_goals_are_known_from_a_goal_list_or_at_0_0(tmp_path, monkeypatch):
     """The live report stores the match's goals when they are known: a list that holds goals, or the empty list of a
-    0-0 match. An empty list under a scored match is null, not known: Backpost joined after the goals."""
+    0-0 match. A list shorter than the score is null, not known: Backpost joined after some or all of the goals."""
     from backpost import debrief_ui
     monkeypatch.chdir(tmp_path)
     goal = {"kind": "against", "clock": "3:10 left", "scorer": "Rival", "assister": None, "speed_kmh": 88.0}
@@ -253,6 +253,8 @@ def test_live_report_goals_are_known_from_a_goal_list_or_at_0_0(tmp_path, monkey
     assert stored("A" * 32, 1, 2, []) is None, "a late join: a scored match with no goal listed"
     assert stored("B" * 32, 0, 0, []) == [], "a match with no goal"
     assert stored("C" * 32, 0, 1, [goal]) == [goal]
+    assert stored("D" * 32, 2, 1, [goal]) is None, "a late join: fewer goals listed than the score"
+    assert debrief_ui.known_goals([goal] * 3, 2, 1) == [goal] * 3, "a whole list is returned whole"
     assert debrief_ui.known_goals(None, 0, 0) is None, "no goal list at all is not known"
 
 
@@ -441,7 +443,7 @@ def test_host_protocol_and_close_lines(monkeypatch):
     host = object.__new__(debriefwin._Host)
     calls = []
     host.visible, host.focused, host.stopped, host.broken = {"sheet"}, True, threading.Event(), frozenset()
-    host.windows = {"pill": None, "sheet": None, "scrim": None}
+    host.windows = {"pill": None, "sheet": None}
     host.island_blur, host.want_pill, host.rl_paused_now = False, False, False
     host.ops = queue.Queue()
     host._shell_island_front = lambda: None

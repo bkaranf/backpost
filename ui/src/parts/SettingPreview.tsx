@@ -959,7 +959,7 @@ function resolveBackupFacts(ctx: BackupPanelContext | undefined) {
     folder,
     defaultDir,
     defaultInOneDrive,
-    keep: info?.keep ?? 7,
+    keep: info?.keep ?? 3,
     taskTime: info?.task_time || '3:00 AM',
     taskHourShort: info?.task_hour_short || '3:00',
     catchUpHours: info?.catch_up_hours ?? 24,
@@ -967,13 +967,26 @@ function resolveBackupFacts(ctx: BackupPanelContext | undefined) {
   };
 }
 
-function BackupNightInfo({backup}: {backup?: BackupPanelContext}): ReactElement {
+export interface PreviewCut {
+  facts: number;
+  copies: number;
+}
+
+function factCutAttrs(idx: number, kept: number | null): {'data-cut'?: ''; 'data-col-end'?: ''} {
+  if (kept === null) return {};
+  if (idx >= kept) return {'data-cut': ''};
+  if (idx === kept - 1) return {'data-col-end': ''};
+  return {};
+}
+
+function BackupNightInfo({backup, cut}: {backup?: BackupPanelContext; cut?: PreviewCut | null}): ReactElement {
   const f = resolveBackupFacts(backup);
   const newest = f.copies[0] ?? null;
+  const kept = cut ? Math.floor(cut.facts / 2) : null;
   return (
     <div className="pv-info">
       <div className="pv-pi">
-        <div className="pv-pi-row">
+        <div className="pv-pi-row" {...factCutAttrs(0, kept)}>
           <span className="pv-pi-k">Last copy</span>
           <span className="pv-pi-v">
             {newest ? (
@@ -986,31 +999,31 @@ function BackupNightInfo({backup}: {backup?: BackupPanelContext}): ReactElement 
             )}
           </span>
         </div>
-        <div className="pv-pi-row">
+        <div className="pv-pi-row" {...factCutAttrs(1, kept)}>
           <span className="pv-pi-k">Runs</span>
           <span className="pv-pi-v">At {f.taskTime} each night, and after Rocket League closes</span>
         </div>
-        <div className="pv-pi-row">
+        <div className="pv-pi-row" {...factCutAttrs(2, kept)}>
           <span className="pv-pi-k">PC off at {f.taskHourShort}</span>
           <span className="pv-pi-v">The night copy runs when the PC is next on</span>
         </div>
-        <div className="pv-pi-row">
+        <div className="pv-pi-row" {...factCutAttrs(3, kept)}>
           <span className="pv-pi-k">At app start</span>
           <span className="pv-pi-v">A new copy when the newest is over {f.catchUpHours} hours old</span>
         </div>
-        <div className="pv-pi-row">
+        <div className="pv-pi-row" {...factCutAttrs(0, kept)}>
           <span className="pv-pi-k">One copy</span>
           <span className="pv-pi-v">The match database and the reports folder</span>
         </div>
-        <div className="pv-pi-row">
+        <div className="pv-pi-row" {...factCutAttrs(1, kept)}>
           <span className="pv-pi-k">Checked</span>
           <span className="pv-pi-v">A copy counts only after its database passes a check</span>
         </div>
-        <div className="pv-pi-row">
+        <div className="pv-pi-row" {...factCutAttrs(2, kept)}>
           <span className="pv-pi-k">Kept</span>
           <span className="pv-pi-v">The {f.keep} newest copies. A new copy removes the oldest.</span>
         </div>
-        <div className="pv-pi-row">
+        <div className="pv-pi-row" {...factCutAttrs(3, kept)}>
           <span className="pv-pi-k">Off</span>
           <span className="pv-pi-v">No copies and no nightly task. Earlier copies stay.</span>
         </div>
@@ -1019,8 +1032,9 @@ function BackupNightInfo({backup}: {backup?: BackupPanelContext}): ReactElement 
   );
 }
 
-function BackupFolderInfo({backup}: {backup?: BackupPanelContext}): ReactElement {
+function BackupFolderInfo({backup, cut}: {backup?: BackupPanelContext; cut?: PreviewCut | null}): ReactElement {
   const f = resolveBackupFacts(backup);
+  const keptFacts = cut ? cut.facts : null;
   const sameAsDefault =
     !backup?.folderValue?.trim() ||
     (f.defaultDir !== '' && f.folder.toLowerCase() === f.defaultDir.toLowerCase());
@@ -1039,7 +1053,7 @@ function BackupFolderInfo({backup}: {backup?: BackupPanelContext}): ReactElement
               const isNewest = idx === 0;
               const isOldest = f.copies.length > 1 && idx === f.copies.length - 1;
               return (
-                <div key={copy.name}>
+                <div key={copy.name} data-cut={cut && idx >= cut.copies ? '' : undefined}>
                   <div className={isNewest ? 'pv-tree-row is-newest' : 'pv-tree-row'}>
                     <span>{copy.name}</span>
                     <span className="pv-mu">{copy.time}</span>
@@ -1065,15 +1079,15 @@ function BackupFolderInfo({backup}: {backup?: BackupPanelContext}): ReactElement
         )}
       </div>
       <div className="pv-pi">
-        <div className="pv-pi-row">
+        <div className="pv-pi-row" {...factCutAttrs(0, keptFacts)}>
           <span className="pv-pi-k">Empty field</span>
           <span className="pv-pi-v">{emptyText}</span>
         </div>
-        <div className="pv-pi-row">
+        <div className="pv-pi-row" {...factCutAttrs(1, keptFacts)}>
           <span className="pv-pi-k">No folder</span>
           <span className="pv-pi-v">Made at the next copy. No drive or parent folder: no copy.</span>
         </div>
-        <div className="pv-pi-row">
+        <div className="pv-pi-row" {...factCutAttrs(2, keptFacts)}>
           <span className="pv-pi-k">Damaged database</span>
           <span className="pv-pi-v">Its stop screen has a button to the newest good copy</span>
         </div>
@@ -1096,6 +1110,8 @@ export interface SettingPreviewPanelProps {
   figureSize?: {w: number; h: number} | null;
   /** One-column facts panel: the normal layout, or the tight one when the normal fits on neither side. */
   fit?: 'normal' | 'tight' | null;
+  /** Whole-row cut of a tight facts panel when it does not fit its room; null when uncut. */
+  cut?: PreviewCut | null;
   backup?: BackupPanelContext;
   playSeq: number;
   panelRef?: RefObject<HTMLDivElement | null>;
@@ -1110,6 +1126,7 @@ export function SettingPreviewPanel({
   innerWidth,
   figureSize,
   fit,
+  cut,
   backup,
   playSeq,
   panelRef,
@@ -1146,10 +1163,13 @@ export function SettingPreviewPanel({
   const figSizeStyle: CSSProperties | undefined =
     isSide && figureSize ? {width: figureSize.w, height: figureSize.h} : undefined;
 
+  const isCut = !twin && Boolean(spec.info) && (fit ?? 'tight') === 'tight' && cut != null;
+  const activeCut = isCut ? cut : null;
+
   const body = spec.info === 'backup' ? (
-    <BackupNightInfo backup={backup} />
+    <BackupNightInfo backup={backup} cut={activeCut} />
   ) : spec.info === 'backup_dir' ? (
-    <BackupFolderInfo backup={backup} />
+    <BackupFolderInfo backup={backup} cut={activeCut} />
   ) : (
     <div className={isSide ? 'pv-pair is-side' : three ? 'pv-pair is-across is-three' : 'pv-pair is-across'}>
       {spec.options.map(option => {
@@ -1209,6 +1229,8 @@ export function SettingPreviewPanel({
       data-state={phase}
       data-layout={spec.info ? 'info' : isSide ? 'side' : 'across'}
       data-fit={!twin && spec.info ? (fit ?? 'tight') : undefined}
+      data-shown-rows={activeCut ? activeCut.facts : undefined}
+      data-shown-copies={activeCut && spec.info === 'backup_dir' ? activeCut.copies : undefined}
       style={positionStyle}
     >
       {twin ? (

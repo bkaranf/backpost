@@ -162,10 +162,10 @@ def fixtures(tmp_dir) -> dict:
     out["pg_none"] = dict(progress.empty("2v2", "30d"), empty=False, need=0, total_games=base["total_games"])
     no_rank = copy.deepcopy(base)
     no_rank["rank"] = {"value": None, "label": None, "readings": 0, "first": None, "delta": None, "series": [],
-                       "top": None}
+                       "season_start": None, "top": None}
     no_rank["own_band"] = None  # no reading: the engine compares with Champion, no "You" tag
     out["pg_no_rank"] = no_rank
-    # a thin band (50 to 99 replays) picked and a band with no numbers (under 50), on the 3v3 page (simulated)
+    # a thin band (50 to 499 replays) picked and a band with no numbers (under 50), on the 3v3 page (simulated)
     thin = copy.deepcopy(picked_bronze_3v3)
     for row in thin["bands"]:
         if row["key"] == "bronze":

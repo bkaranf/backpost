@@ -7,7 +7,7 @@ import sys
 import threading
 import time
 
-from backpost.logutil import warn
+from backpost.logutil import emit, warn
 
 RL_EXE = "rocketleague.exe"
 
@@ -48,6 +48,12 @@ if sys.platform == "win32":
     _u32.GetClassNameW.restype = ctypes.c_int
     _k32.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
     _k32.WaitForSingleObject.restype = wintypes.DWORD
+    _k32.GetProcessTimes.argtypes = [wintypes.HANDLE] + [ctypes.POINTER(wintypes.FILETIME)] * 4
+    _k32.GetProcessTimes.restype = wintypes.BOOL
+    _k32.GetSystemTimeAsFileTime.argtypes = [ctypes.POINTER(wintypes.FILETIME)]
+    _k32.GetSystemTimeAsFileTime.restype = None
+    _u32.FindWindowW.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR]
+    _u32.FindWindowW.restype = wintypes.HWND
     _TH32CS_SNAPPROCESS = 0x2
     _PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
     _SYNCHRONIZE = 0x00100000  # The right WaitForSingleObject needs on a process handle
@@ -66,6 +72,15 @@ _rl_handle: int | None = None  # process handle of the game seen by the last sna
 _rl_answer: bool | None = None  # answer of the last good snapshot (None: nothing stored)
 _rl_stamp: float | None = None  # _clock() reading of that snapshot
 _rl_unknown = False  # The last snapshot failed (the answer is unknown, not "closed")
+# Measure only, decides nothing: once per game start the log names the seconds from the game process's creation
+# to the first sight of its window. Set when a snapshot opens the handle of a new game, cleared when it ends.
+RL_WINDOW_CLASS = "LaunchUnrealUWindowsClient"
+_win_pid: int | None = None  # the game process of this start
+_win_base: float | None = None  # _clock() reading of that process's creation
+_win_done = True  # the line of this start is written (or cannot be)
+_win_cold = True  # no good snapshot of this process has seen the game closed yet
+_win_late = False  # this start was up before any snapshot saw the game closed: a window at the first look is no line
+_win_error: tuple[BaseException, str, str] | None = None  # a failure to log outside the lock (exc, what, key)
 
 
 def _processes() -> list[tuple[int, int, str]]:
@@ -186,7 +201,15 @@ def rl_process_running(*, strict: bool = False, fresh: bool | None = None) -> bo
     snapshot. Without one, other callers share one snapshot: NOT_SEEN_TTL_S while it did not see the game,
     SEEN_TTL_S while it did. A fresh snapshot refreshes the shared answer. A failed snapshot clears the state
     and is never stored."""
-    global _rl_handle, _rl_answer, _rl_stamp, _rl_unknown
+    up = _rl_check(strict=strict, fresh=fresh)
+    if up:
+        _note_window()
+    return up
+
+
+def _rl_check(*, strict: bool, fresh: bool | None) -> bool:
+    """The answer of rl_process_running."""
+    global _rl_handle, _rl_answer, _rl_stamp, _rl_unknown, _win_pid, _win_cold, _win_error
     if fresh is None:
         fresh = strict and not _shared_ok()
     fresh = bool(fresh) or _forced_fresh()
@@ -209,9 +232,78 @@ def rl_process_running(*, strict: bool = False, fresh: bool | None = None) -> bo
             return False
         pid = next((pid for pid, _, exe in processes if exe == RL_EXE), None)
         _rl_answer, _rl_stamp, _rl_unknown = pid is not None, _clock(), False
-        if pid is not None:
+        if pid is None:
+            _win_pid, _win_cold = None, False  # the game is closed: the next start gets its own line
+        else:
             _rl_handle = _open_process(pid) or None  # a failed open is retried at the next snapshot
+            if _rl_handle and pid != _win_pid:
+                _start_window_watch(pid, _rl_handle)
+            elif not _rl_handle and pid != _win_pid:
+                _win_error = (OSError("game process handle unavailable"), "game process age", "opener-rl-age")
         return _rl_answer
+
+
+def _start_window_watch(pid: int, handle: int) -> None:
+    """A new game start: note its creation on the _clock() scale. Under _rl_lock; a failure is kept for
+    _note_window to log outside the lock. Never raises."""
+    global _win_pid, _win_base, _win_done, _win_error, _win_late
+    _win_pid, _win_base, _win_done, _win_late = pid, None, True, _win_cold
+    try:
+        age = _process_age(handle)
+    except Exception as exc:
+        _win_error = (exc, "game process age", "opener-rl-age")
+        return
+    if age is None:
+        _win_error = (OSError("game process creation time unavailable"), "game process age", "opener-rl-age")
+        return
+    _win_base, _win_done = _clock() - age, False
+
+
+def _note_window() -> None:
+    """While the line of this game start is not written: look for the game's window once; at the first hit
+    write the seconds from the process creation. A game already up when this process first looked writes no line
+    when its window is there at the first look (that number would be its uptime). Decides nothing. Logs outside
+    _rl_lock. Never raises."""
+    global _win_done, _win_error, _win_late
+    seconds = None
+    with _rl_lock:
+        error, _win_error = _win_error, None
+        if error is None and not _win_done and _win_base is not None:
+            try:
+                found = _find_rl_window()
+            except Exception as exc:
+                error, found = (exc, "game window lookup", "opener-rl-window"), False
+            late, _win_late = _win_late, False
+            if found:
+                _win_done = True
+                if not late:
+                    seconds = max(0.0, _clock() - _win_base)
+    if error is not None:
+        warn("opener", error[0], error[1], once=error[2])
+    if seconds is not None:
+        emit(f"rocket league window after {seconds:.1f} s")
+
+
+def _find_rl_window() -> bool:
+    """A top-level window of Rocket League's class exists (FindWindowW by class only, no title read)."""
+    if sys.platform != "win32":
+        return False
+    return bool(_u32.FindWindowW(RL_WINDOW_CLASS, None))
+
+
+def _process_age(handle: int) -> float | None:
+    """Seconds since the creation of the process behind `handle` (None when it cannot be read)."""
+    if sys.platform != "win32" or not handle:
+        return None
+    created, exited, kernel, user, now = (wintypes.FILETIME() for _ in range(5))
+    if not _k32.GetProcessTimes(handle, ctypes.byref(created), ctypes.byref(exited), ctypes.byref(kernel),
+                                ctypes.byref(user)):
+        return None
+    _k32.GetSystemTimeAsFileTime(ctypes.byref(now))
+
+    def ticks(ft) -> int:
+        return (ft.dwHighDateTime << 32) | ft.dwLowDateTime
+    return max(0.0, (ticks(now) - ticks(created)) / 1e7)
 
 
 def _open_process(pid: int) -> int | None:
@@ -238,9 +330,11 @@ def _close_handle(handle: int) -> None:
 
 def _reset_rl_state() -> None:
     """Close a held handle and clear the stored answer. Tests call it; product code does not."""
-    global _rl_handle, _rl_answer, _rl_stamp, _rl_unknown
+    global _rl_handle, _rl_answer, _rl_stamp, _rl_unknown, _win_pid, _win_base, _win_done, _win_error, _win_cold, \
+        _win_late
     with _rl_lock:
         handle, _rl_handle, _rl_answer, _rl_stamp, _rl_unknown = _rl_handle, None, None, None, False
+        _win_pid, _win_base, _win_done, _win_error, _win_cold, _win_late = None, None, True, None, True, False
         if handle:
             _close_handle(handle)
 

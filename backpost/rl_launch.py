@@ -15,14 +15,11 @@ NO_LAUNCH_ENV = "BACKPOST_NO_LAUNCH"
 # Rocket League on Epic: AppName in Data\Manifests\*.item and artifactId in com.epicgames.eglv2\installations.jsonl.
 EPIC_APP_NAME = "Sugar"
 RUNNING_TTL_S = 3.0  # The cached process answer is refreshed in the background when older than this
-INSTALL_TTL_S = 60.0  # The Epic install check is reused this long
 
 _lock = threading.Lock()
 _running: bool | None = None  # The last process answer (None: not read yet)
 _running_at: float | None = None
 _refreshing = False
-_install: dict | None = None  # {"found": bool}
-_install_at: float | None = None
 _clock = time.monotonic
 
 
@@ -78,30 +75,6 @@ def sugar_installs(installs_file, who: str, once: str | None = None):
             yield data
 
 
-def _has_epic_install(manifests_dir, installs_file=None) -> bool:
-    """True when an Epic manifest or install-list entry with AppName/artifactId "Sugar" exists."""
-    return (next(sugar_manifests(manifests_dir, "rl_launch", once="rl-launch-manifest"), None) is not None
-            or next(sugar_installs(installs_file, "rl_launch", once="rl-launch-install-list"), None) is not None)
-
-
-def install(manifests_dir, installs_file=None) -> dict:
-    """{"found": an Epic install of Rocket League exists}. Cached INSTALL_TTL_S. Never raises."""
-    global _install, _install_at
-    now = _clock()
-    with _lock:
-        if _install is not None and _install_at is not None and now - _install_at < INSTALL_TTL_S:
-            return dict(_install)
-    try:
-        present = _has_epic_install(manifests_dir, installs_file)
-    except Exception as exc:
-        warn("rl_launch", exc, "Epic install check")
-        present = False
-    found = {"found": present}
-    with _lock:
-        _install, _install_at = found, now
-    return dict(found)
-
-
 def _refresh() -> None:
     global _running, _running_at, _refreshing
     try:
@@ -136,7 +109,7 @@ def rl_running() -> bool | None:
 
 def _reset() -> None:
     """Clear every cached value. Tests call it; product code does not."""
-    global _running, _running_at, _refreshing, _install, _install_at
+    global _running, _running_at, _refreshing
     with _lock:
-        _running = _running_at = _install = _install_at = None
+        _running = _running_at = None
         _refreshing = False

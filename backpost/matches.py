@@ -340,7 +340,7 @@ def live_card(reports_dir, match_guid, band=None, *, judged=False) -> dict:
 # The four replay states of a live-only match, one word set on every surface (brand.REPLAY_*)
 LIVE_NOTE = brand.REPLAY_COMING  # Rocket League is open or replays are downloading; debrief.TEXT["replay_pending"]
 ANALYSING_NOTE = brand.REPLAY_READING  # The run's close analysis is running
-MISSING_NOTE = brand.REPLAY_NONE  # The run is done (ready / error) and no replay was read
+MISSING_NOTE = brand.REPLAY_NONE  # No replay read and none can come: the run is done, or the replay folder holds none
 SKIPPED_NOTE = brand.REPLAY_SKIPPED  # A skipped replay: "Skipped: <reason>", or the word alone when it has no words
 NOT_COUNTED_WORDS = f"{brand.NAME} reads Ranked 1v1, 2v2 and 3v3"
 NOT_COUNTED_NOTE = f"Not counted: {NOT_COUNTED_WORDS}"
@@ -405,21 +405,61 @@ def _skip_reason(con, match_guid) -> str | None:
     return max(rows, key=lambda row: instant_key(row[1]))[0] if rows else None
 
 
-def run_state(con, when) -> str | None:
-    """The state of the Rocket League run (rl_sessions) that holds a live match's end, or None."""
-    if when is None:
+def _run_at(con, when) -> tuple[int, str] | None:
+    """The id and state of the Rocket League run (rl_sessions) that holds a live match's end, or None.
+    Ordered by (start, id) as focus.run_windows does, so ties and out-of-order ids match."""
+    if when is None or con is None:
         return None
     try:
-        rows = con.execute("SELECT started_at, ended_at, state FROM rl_sessions ORDER BY id").fetchall()
+        rows = con.execute("SELECT id, started_at, ended_at, state FROM rl_sessions ORDER BY id").fetchall()
     except Exception as exc:
         warn("matches", exc, "run state read")
         return None
+    runs = []
+    for sid, started_at, ended_at, state in rows:
+        start = focus.stored_local(started_at)
+        if start is not None:
+            runs.append((start, sid, focus.stored_local(ended_at), state))
+    runs.sort(key=lambda r: (r[0], r[1]))
     found = None
-    for started_at, ended_at, state in rows:
-        start, end = focus.stored_local(started_at), focus.stored_local(ended_at)
-        if start is not None and start <= when and (end is None or when <= end + focus.RUN_END_PAD):
-            found = state
+    for start, sid, end, state in runs:
+        if start <= when and (end is None or when <= end + focus.RUN_END_PAD):
+            found = (sid, state)
     return found
+
+
+def run_state(con, when) -> str | None:
+    """The state of the Rocket League run (rl_sessions) that holds a live match's end, or None."""
+    found = _run_at(con, when)
+    return found[1] if found else None
+
+
+def _owed_keys(con) -> set[str]:
+    """The FETCH_OWED_KEY marks (replay_fetch): runs whose replays are still owed after a failed close fetch. One
+    read; empty when there is none or it cannot be read."""
+    from backpost.replay_fetch import FETCH_OWED_KEY
+    if con is None:
+        return set()
+    prefix = FETCH_OWED_KEY.format("")
+    try:
+        return {str(k) for k, in con.execute("SELECT key FROM meta WHERE substr(key, 1, ?) = ?",
+                                              (len(prefix), prefix))}
+    except Exception as exc:
+        warn("matches", exc, "replay mark read")
+        return set()
+
+
+def _fetch_owed(con, when) -> bool:
+    """True when the run holding a live match's end still owes its replays: its close fetch failed and no good
+    fetch or age dropped the mark (replay_fetch.FETCH_OWED_KEY)."""
+    from backpost.replay_fetch import FETCH_OWED_KEY
+    if con is None or when is None:
+        return False
+    keys = _owed_keys(con)  # The marks first: with none (the usual case) the runs are not read again
+    if not keys:
+        return False
+    found = _run_at(con, when)
+    return found is not None and FETCH_OWED_KEY.format(found[0]) in keys
 
 
 _NO_STATE = object()
@@ -436,11 +476,114 @@ def _is_not_counted_playlist(playlist_id) -> bool:
     return False
 
 
-def live_note(con, m: dict, state=_NO_STATE) -> str:
+def _last_fetch_game_updated(con, data_dir=None) -> bool:
+    """True when the last replay download status (<data_dir>/logs/replay-fetch.json, as Settings reads it)
+    ended on psynet.GameUpdated. Read-only, never stored; False when absent or unreadable."""
+    import json
+    from backpost import psynet, replay_fetch
+    root = Path(data_dir) if data_dir else None
+    if root is None and con is not None:
+        try:
+            fname = next((r[2] for r in con.execute("PRAGMA database_list") if r[1] == "main"), "") or ""
+        except Exception as exc:
+            warn("matches", exc, "database path read", once="matches-db-path")
+            fname = ""
+        if fname:
+            root = Path(fname).parent
+    if root is None:
+        return False
+    path = root / "logs" / replay_fetch.STATUS_NAME
+    if not path.is_file():
+        return False
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except Exception as exc:
+        warn("matches", exc, "fetch status read", once="matches-fetch-status")
+        return False
+    if not isinstance(data, dict):
+        return False
+    err = data.get("error")
+    prefix = psynet.UPDATE_MESSAGE.split("{}", 1)[0]
+    return isinstance(err, str) and err.startswith(prefix)
+
+
+class LocalReplays:
+    """The pill's evidence of a saved replay (debrief_ui.read_replay_folder: the replay folder of `cfg`, without the
+    replays the engine already read or skipped) for the live note of a page. Each input is read at most once for the
+    page and only when a note asks: the folder listing, the match ends and the download state. No folder is known
+    without `cfg`."""
+
+    def __init__(self, con, cfg):
+        self._con, self._cfg = con, cfg
+        self._listing = _NO_STATE
+        self._ends: list[float] | None = None
+        self._download: str | None = None
+
+    def unsaved(self, m: dict, download_state: str | None = None) -> bool:
+        """True when replay download is not on and the replay folder holds no replay of `m`: the pill's "No replay
+        saved". False when download is on (Epic's copy can still come) or the folder is not known or cannot be
+        listed: download off alone does not show that no replay was saved."""
+        if download_state is None:
+            if self._download is None:
+                from backpost import app_settings
+                self._download = app_settings.replay_download_state()
+            download_state = self._download
+        if download_state == "on":
+            return False
+        listing = self._folder()
+        if listing is None:
+            return False
+        end = m.get("ended_at")
+        when = end.timestamp() if end is not None else None
+        return not listing.holds(m.get("match_guid"), when, self._next_end(when))
+
+    def _folder(self):
+        if self._listing is _NO_STATE:
+            self._listing = None
+            if self._cfg is not None:
+                from backpost import debrief_ui, paths
+                try:
+                    folder = paths.demos_dir(self._cfg)
+                except OSError as exc:  # The Documents folder lookup failed: no folder known
+                    warn("matches", exc, "replay folder path", once="matches-demos-dir")
+                    return None
+                # A replay the engine already read or skipped is another match's (one saved later from the match
+                # history, say): only an unread file can be this live-only match's
+                try:
+                    done = focus._done_all_paths(self._con)
+                except Exception as exc:
+                    warn("matches", exc, "read replays read", once="matches-done-replays")
+                    done = set()
+                self._listing = debrief_ui.read_replay_folder(folder, skip=done)
+        return self._listing
+
+    def _next_end(self, when) -> float | None:
+        """The end of the first recorded match after `when` (epochs): a replay written from then on is that
+        match's. None when there is none or the ends cannot be read."""
+        import bisect
+        if when is None:
+            return None
+        if self._ends is None:
+            try:
+                rows = self._con.execute("SELECT ended_at FROM matches").fetchall()
+            except Exception as exc:
+                warn("matches", exc, "match ends read", once="matches-ends")
+                rows = []
+            self._ends = sorted(t.timestamp() for t in (focus.stored_local(r[0]) for r in rows) if t is not None)
+        at = bisect.bisect_right(self._ends, when)
+        return self._ends[at] if at < len(self._ends) else None
+
+
+def live_note(con, m: dict, state=_NO_STATE, owed: bool | None = None, *,
+              download_state: str | None = None, game_updated: bool | None = None,
+              data_dir=None, replays: LocalReplays | None = None) -> str:
     """The one note of a live-only match (Home, Matches list and rail, Session card). A non-ranked playlist
     says NOT_COUNTED_NOTE at read time; else a skipped replay says why ('Skipped: Ended early (2:01)',
-    skipped_note); else by the run's state: playing and fetching -> LIVE_NOTE ("Replay coming"), analysing ->
-    ANALYSING_NOTE, ready / error / no run -> MISSING_NOTE."""
+    skipped_note); else by the run's state: playing and fetching -> LIVE_NOTE ("Replay coming"), or MISSING_NOTE
+    when `replays` (LocalReplays, the pill's evidence) shows no saved replay with replay download not on, analysing ->
+    ANALYSING_NOTE, ready whose replays are still owed after a failed close fetch (_fetch_owed, or `owed` when the
+    caller read the marks once for its page) -> LIVE_NOTE only when replay download is 'on' and the last fetch
+    did not end on GameUpdated (else MISSING_NOTE), other ready / error / no run -> MISSING_NOTE."""
     if _is_not_counted_playlist(m.get("playlist_id")):
         return NOT_COUNTED_NOTE
     reason = _skip_reason(con, m.get("match_guid"))
@@ -449,9 +592,18 @@ def live_note(con, m: dict, state=_NO_STATE) -> str:
     if state is _NO_STATE:
         state = run_state(con, m.get("ended_at"))
     if state in ("playing", "fetching"):
-        return LIVE_NOTE
+        return MISSING_NOTE if replays is not None and replays.unsaved(m, download_state) else LIVE_NOTE
     if state == "analysing":
         return ANALYSING_NOTE
+    if state == "ready" and (_fetch_owed(con, m.get("ended_at")) if owed is None else owed):
+        if download_state is None:
+            from backpost import app_settings
+            download_state = app_settings.replay_download_state()
+        if download_state != "on":
+            return MISSING_NOTE
+        if _last_fetch_game_updated(con, data_dir) if game_updated is None else game_updated:
+            return MISSING_NOTE
+        return LIVE_NOTE
     return MISSING_NOTE
 
 
@@ -573,7 +725,8 @@ def latest_live(con, cfg=None) -> dict | None:
     newest = max((w for w in starts if w is not None), default=None)
     if newest is not None and newest >= m["ended_at"]:
         return None
-    m["note"] = m["text"] if m.get("lost") else live_note(con, m)
+    m["note"] = m["text"] if m.get("lost") else live_note(con, m, data_dir=getattr(cfg, "data_dir", None),
+                                                          replays=LocalReplays(con, cfg))
     return m
 
 
@@ -588,18 +741,28 @@ def _span_of(group: list[dict]) -> tuple:
     return start, try_local(last["played_at"])
 
 
+def _live_start(m: dict):
+    """The start of a live-only match for session_bounds: its started_at by the one rule
+    (focus._live_started_local), else its ended_at; None without an ended_at."""
+    end = m.get("ended_at")
+    if end is None:
+        return None
+    return focus._live_started_local(m.get("started_at"), end) or end
+
+
 def session_bounds(games: list[dict], live: list[dict], lost: list[dict] = ()) -> tuple:
-    """(start, end) of a session as shown: the first game's start to the last match's end. A live-only row gives
-    its ended_at (the time the row shows) at both ends, so a session that opens with a game with no replay starts
-    at that game. A lost match (`lost`: listed, never counted) moves the end only, as the Session page holds no lost
-    match in its start; it is the start only of a group with nothing else. (None, None) without any. The span and
-    the Session duration both read it."""
+    """(start, end) of a session as shown: the first game's start to the last match's end. A live-only row starts
+    at its started_at when readable and before ended_at, else at its ended_at (older rows hold NULL), and ends at
+    its ended_at. A lost match (`lost`: listed, never counted) moves the end only, as the Session page holds no
+    lost match in its start; it is the start only of a group with nothing else. (None, None) without any. The span
+    and the Session duration both read it."""
     start, end = _span_of(games) if games else (None, None)
-    live_ends = [m["ended_at"] for m in live if m["ended_at"] is not None]
+    live_starts = [t for m in live if (t := _live_start(m)) is not None]
+    live_ends = [m["ended_at"] for m in live if m.get("ended_at") is not None]
     ends = [x for x in [end, *live_ends, *(m["ended_at"] for m in lost)] if x is not None]
     if not ends:
         return None, None
-    starts = [x for x in [start, *live_ends] if x is not None] or ends
+    starts = [x for x in [start, *live_starts] if x is not None] or ends
     return min(starts), max(ends)
 
 
@@ -625,7 +788,8 @@ def _placed_sessions(con, games: list[dict]) -> list[dict]:
         run = focus.run_holding(windows, when)
         if run is not None:
             return runs.setdefault(run["id"], {"games": [], "live": [], "lost": [], "session": True,
-                                               "run_state": run["state"], "tie_key": (1, f"{run['id']:012d}")})
+                                               "run_state": run["state"], "run_id": run["id"],
+                                               "tie_key": (1, f"{run['id']:012d}")})
         key = _day(when) if when is not None else ""
         return loose.setdefault(key, {"games": [], "live": [], "lost": [], "session": False,
                                       "run_state": None, "label": key or None, "tie_key": (0, key)})
@@ -830,6 +994,13 @@ def match_list(con, reports_dir, cfg=None, *, before=None, limit: int | None = N
                 warn("matches", exc, "band label")
                 own_labels[playlist] = None
         return own_labels[playlist]
+    from backpost import app_settings
+    from backpost.replay_fetch import FETCH_OWED_KEY
+    data_dir = getattr(cfg, "data_dir", None)
+    owed_keys: set[str] | None = None
+    dl_state: str | None = None
+    game_updated: bool | None = None
+    replays = LocalReplays(con, cfg)  # The replay folder listed at most once for the page
     sessions = []
     for s in page_groups:
         timed, results = [], []
@@ -858,8 +1029,24 @@ def match_list(con, reports_dir, cfg=None, *, before=None, limit: int | None = N
             if game.get("length_s") is not None:
                 row["length_s"] = int(game["length_s"])
             timed.append((when.timestamp() if when else 0.0, 0, row))
+        run_st = s.get("run_state")
+        owed = None  # A 'ready' run's mark, from the one read of the page (no read per match)
+        if s["live"] and run_st == "ready" and s.get("run_id") is not None:
+            if owed_keys is None:
+                owed_keys = _owed_keys(con)
+            owed = FETCH_OWED_KEY.format(s["run_id"]) in owed_keys
+            if owed:
+                if dl_state is None:
+                    dl_state = app_settings.replay_download_state()
+                if game_updated is None and dl_state == "on":
+                    game_updated = _last_fetch_game_updated(con, data_dir)
         for m in s["live"]:
-            row = live_fields(m, reports_dir, live_note(con, m, s.get("run_state")), own_ref(m["playlist_id"]))
+            if run_st is None:
+                note = live_note(con, m, data_dir=data_dir, replays=replays)
+            else:
+                note = live_note(con, m, run_st, owed, download_state=dl_state,
+                                 game_updated=game_updated, data_dir=data_dir, replays=replays)
+            row = live_fields(m, reports_dir, note, own_ref(m["playlist_id"]))
             if m["playlist_id"] in tracked:  # Outside cfg.playlists: listed, never counted
                 results.append(row["result"])
             timed.append((m["ended_at"].timestamp(), 1, {
@@ -1519,13 +1706,15 @@ def _match_session_info(con, game: dict, when, tracked) -> tuple[str | None, int
             b["games"].append(g)
     mlo, mhi = focus._sql_window(win_start, win_end, utc=False)
     m_args = (mlo,) if mhi is None else (mlo, mhi)
+    live_tail = (
+        f"FROM matches WHERE game_id IS NULL AND outcome != 'abandoned' AND {focus._range_sql('ended_at', mhi)} "
+        "AND REPLACE(UPPER(match_guid), '-', '') NOT IN "
+        "(SELECT REPLACE(UPPER(match_guid), '-', '') FROM games WHERE match_guid IS NOT NULL) "
+        "ORDER BY ended_at, id"
+    )
     try:
-        live_rows = con.execute(
-            "SELECT match_guid, ended_at, playlist, own_score, opp_score, won, mode FROM matches "
-            f"WHERE game_id IS NULL AND outcome != 'abandoned' AND {focus._range_sql('ended_at', mhi)} "
-            "AND REPLACE(UPPER(match_guid), '-', '') NOT IN "
-            "(SELECT REPLACE(UPPER(match_guid), '-', '') FROM games WHERE match_guid IS NOT NULL) "
-            "ORDER BY ended_at, id", m_args).fetchall()
+        live_rows = focus._select_live(
+            con, "match_guid, ended_at, playlist, own_score, opp_score, won, mode", live_tail, m_args)
     except sqlite3.OperationalError as exc:
         if stat_list.is_missing_table(exc):
             warn("focus", exc, "live-only matches read", once="focus-live-only")
@@ -1533,11 +1722,13 @@ def _match_session_info(con, game: dict, when, tracked) -> tuple[str | None, int
         else:
             raise
     live_parsed = []
-    for guid, ended, playlist, own, opp, won, mode in live_rows:
+    for guid, ended, playlist, own, opp, won, mode, began in live_rows:
         t = focus.stored_local(ended)
         if t is not None:
-            live_parsed.append({"match_guid": guid, "ended_at": t, "playlist_id": playlist,
-                                "own_score": own, "opp_score": opp, "won": won, "mode": mode})
+            live_parsed.append({"match_guid": guid, "ended_at": t,
+                                "started_at": focus._live_started_local(began, t),
+                                "playlist_id": playlist, "own_score": own, "opp_score": opp, "won": won,
+                                "mode": mode})
     live_parsed.sort(key=lambda m: m["ended_at"])
     for m in live_parsed:
         b = bucket(m["ended_at"])

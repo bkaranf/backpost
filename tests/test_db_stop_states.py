@@ -58,7 +58,7 @@ def test_run_turns_a_lock_that_outlasts_every_try_into_exit_7(tmp_path, monkeypa
     from backpost import __main__ as cli
     _engine_root(tmp_path, monkeypatch)
     calls, pauses = _failing_connect(monkeypatch, "database is locked")
-    args = SimpleNamespace(backfill=True, backfill_extras=False, supervised=True)
+    args = SimpleNamespace(backfill=True, supervised=True)
     assert cli._run(args) == 7
     assert calls == [cli.DB_OPEN_WAIT_S] * 4 == [5.0] * 4, calls
     assert pauses == [1.0, 3.0, 6.0], pauses
@@ -77,7 +77,7 @@ def test_run_does_not_wait_on_a_full_disk_or_a_file_it_cannot_open(message, kind
     from backpost import __main__ as cli
     _engine_root(tmp_path, monkeypatch)
     calls, pauses = _failing_connect(monkeypatch, message)
-    assert cli._run(SimpleNamespace(backfill=True, backfill_extras=False, supervised=True)) == 7
+    assert cli._run(SimpleNamespace(backfill=True, supervised=True)) == 7
     assert len(calls) == 1 and pauses == [], (calls, pauses)
     lines = [line for line in capsys.readouterr().out.splitlines() if line.startswith("database:")]
     assert lines == [f"database: not opened: {kind} (OperationalError: {message})"], lines
@@ -115,7 +115,7 @@ def test_run_waits_out_a_short_lock_and_starts_watch_mode(tmp_path, monkeypatch,
         monkeypatch.setattr(watcher, "run", lambda cfg, con, *a, **k: events.append(
             con.execute("SELECT COUNT(*) FROM held_table").fetchone()[0]))
         capsys.readouterr()
-        code = cli._run(SimpleNamespace(backfill=False, backfill_extras=False, supervised=True))
+        code = cli._run(SimpleNamespace(backfill=False, supervised=True))
     finally:
         holder.close()
     out = capsys.readouterr().out

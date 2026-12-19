@@ -8,8 +8,8 @@ import sqlite3
 from pathlib import Path
 
 from backpost import benchmarks as bm
-from backpost import db, leaks, report_fmt
-from backpost.metrics import METRICS_VERSION, active_seconds, compute_for, compute_extras, play_seconds
+from backpost import db, leaks, report_fmt, stats_store
+from backpost.metrics import METRICS, METRICS_VERSION, active_seconds, compute_for, play_seconds
 from backpost.constants import MIN_TOTAL_SECONDS
 from backpost.paths import demos_dir
 from backpost.replay import ParseError, load_frames, load_info, qualify
@@ -114,6 +114,8 @@ def _process(path: Path, cfg, is_known=None, con=None) -> tuple[dict | None, str
                      else _stored_game_key(con, path, me, guid))
     except OSError as exc:
         return None, "parse_error: " + str(exc), None
+    if con is not None:
+        con.commit()  # the key cache row is written now, so the replay parse below holds no write lock
     known = is_known(key) if is_known is not None else None
     if known is not None:
         return None, f"duplicate:{known}", None
@@ -191,14 +193,33 @@ def backfill_game_keys(con) -> tuple[int, int, int]:
     return keyed, unkeyed, collisions
 
 
+def _metric_equal(stored, recomputed) -> bool:
+    if stored is None or recomputed is None:
+        return stored is None and recomputed is None
+    return float(stored) == float(recomputed)
+
+
+def _replay_stats_match(con: sqlite3.Connection, game_id: int, player_id: str, values: dict) -> bool:
+    """True when stat_values (source='replay') for this game already holds the exact metric values."""
+    key = stats_store.match_key_for_game(con, game_id)
+    if not key or not isinstance(player_id, str) or not player_id:
+        return True
+    expected = {(player_id, 1, m, float(values[m])) for m in METRICS if values.get(m) is not None}
+    existing = stats_store.match_stats(con, key, source=stats_store.REPLAY_SOURCE)
+    current = {(r["player"], r["is_owner"], r["stat_key"], r["value"]) for r in existing}
+    return len(existing) == len(expected) and current == expected
+
+
 def recompute_metrics(con, benches) -> int | None:
     """Metrics-version recompute.
 
     When meta `metrics_version` differs from METRICS_VERSION: every stored game whose replay file still
-    exists gets its 15 metric columns recomputed in place (same id); games whose file is
-    missing, no longer parses or fails the metrics (any error: a once-keyed warning line with the file name) are
-    left as they are and are not tried again until the next version; the new version and the effective benchmarks
-    are stored.
+    exists gets its 15 metric columns recomputed in place (same id) and its `stat_values` (`source='replay'`)
+    rows kept in step through `stats_store.write_game_metrics`; games whose recomputed metrics already match
+    both `games` and `stat_values` are left untouched; games whose file is missing, no longer parses or fails
+    the metrics (any error: a once-keyed warning line with the file name) or the stat write (a warning line with
+    the file name) are left as they are and are not tried again until the next version; a database fault in the
+    games update or the commit is raised; the new version and the effective benchmarks are stored.
     Prints one line and returns the number of games recomputed; None when the version already matches.
     """
     row = con.execute("SELECT value FROM meta WHERE key = ?", (METRICS_VERSION_KEY,)).fetchone()
@@ -218,8 +239,12 @@ def recompute_metrics(con, benches) -> int | None:
             done_through = 0
     con.commit()
     count = 0
-    for game_id, path, player_id in con.execute("SELECT id, path, player_id FROM games WHERE id > ? ORDER BY id",
-                                                (done_through,)).fetchall():
+    metric_cols = ", ".join(METRICS)
+    rows = con.execute(
+        f"SELECT id, path, player_id, played_at, {metric_cols} FROM games WHERE id > ? ORDER BY id",
+        (done_through,),
+    ).fetchall()
+    for game_id, path, player_id, played_at, *stored_vals in rows:
         if not path or not Path(path).is_file():
             continue
         try:
@@ -228,10 +253,31 @@ def recompute_metrics(con, benches) -> int | None:
         except Exception as exc:  # an unreadable or odd replay keeps its stored metrics; the next game goes on
             warn("backfill", exc, f"metrics recompute {Path(path).name}", once="backfill-metrics")
             continue
-        db.update_game_metrics(con, game_id, values)
-        con.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
-                    (METRICS_PROGRESS_KEY, json.dumps([version, game_id])))
-        con.commit()
+        stored = dict(zip(METRICS, stored_vals))
+        games_changed = any(not _metric_equal(stored[m], values.get(m)) for m in METRICS)
+        try:
+            stats_changed = not _replay_stats_match(con, game_id, player_id, values)
+            if not games_changed and not stats_changed:
+                con.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
+                            (METRICS_PROGRESS_KEY, json.dumps([version, game_id])))
+                con.commit()
+                continue
+            if games_changed:
+                db.update_game_metrics(con, game_id, values)
+            con.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
+                        (METRICS_PROGRESS_KEY, json.dumps([version, game_id])))
+            if stats_changed:
+                game_row = {"player_id": player_id, "played_at": played_at, **values}
+                try:
+                    stats_store.write_game_metrics(con, game_id, game_row)
+                except Exception as exc:  # the game keeps its stored metrics and rows; the next game goes on
+                    con.rollback()
+                    warn("backfill", exc, f"stat values {Path(path).name}")
+                    continue
+            con.commit()
+        except BaseException:
+            con.rollback()
+            raise
         count += 1
     con.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", (METRICS_VERSION_KEY, version))
     con.execute("DELETE FROM meta WHERE key = ?", (METRICS_PROGRESS_KEY,))
@@ -253,7 +299,7 @@ def run(cfg, con, limit: int = 30, folder: Path | None = None) -> tuple[int, int
         if str(path) in known:
             already += 1
             continue
-        game, reason, frames = process_known(path, cfg, con)
+        game, reason, _ = process_known(path, cfg, con)
         if game is None:
             if reason.startswith("duplicate:"):
                 db.mark_alias(con, path, int(reason.split(":", 1)[1]))
@@ -276,36 +322,18 @@ def run(cfg, con, limit: int = 30, folder: Path | None = None) -> tuple[int, int
             con.commit()
             already += 1
             continue
-        db.upsert_game_extras(con, game_id, compute_extras(frames, game["player_id"]))
-        db.mark_replay(con, path, "game", None, game_id)
-        con.commit()
+        try:
+            try:
+                stats_store.write_game_metrics(con, game_id, game)
+            except Exception as exc:  # the game is kept; write_stats' savepoint left no stat row and no bump
+                warn("backfill", exc, f"stat values {path.name}")
+            db.mark_replay(con, path, "game", None, game_id)
+            con.commit()
+        except BaseException:
+            con.rollback()
+            raise
         games += 1
         print(game_line(game, benches), flush=True)
     leaks.recompute(con, benches)
     print(f"backfill: {games} games, {skipped} skipped, {already} already known", flush=True)
     return games, skipped, already
-
-
-def backfill_extras(con) -> int:
-    """Fill missing/stale extras once per replay; commit each success and retry failures next run."""
-    from backpost import replay
-
-    pending = con.execute(
-        "SELECT g.id, g.path, g.player_id FROM games g LEFT JOIN game_extras e ON e.game_id = g.id "
-        "WHERE e.game_id IS NULL OR e.version != ? ORDER BY g.id", (db.EXTRAS_VERSION,)).fetchall()
-    count = failed = 0
-    for game_id, path, player_id in pending:
-        try:
-            if not path or not Path(path).is_file():
-                raise FileNotFoundError(f"replay not found: {path}")
-            frames = replay.load_frames(Path(path))
-            db.upsert_game_extras(con, game_id, compute_extras(frames, player_id))
-            con.commit()
-        except Exception as exc:
-            con.rollback()
-            failed += 1
-            print(f"extras failed: {path}: {type(exc).__name__}: {exc}", flush=True)
-            continue
-        count += 1
-    print(f"backfill extras: {count} updated, {failed} failed (version {db.EXTRAS_VERSION})", flush=True)
-    return count

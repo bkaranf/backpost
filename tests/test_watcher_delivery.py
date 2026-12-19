@@ -13,6 +13,7 @@ def test_backfill_command_dedupes(tmp_path, monkeypatch, support):
     assert w.one("SELECT status, reason, game_id FROM replays WHERE path = ?", str(a2)) == (
         "game", "alias of game 1", 1)
     assert str(a2) not in w.frames_loaded
+    assert w.one("SELECT COUNT(*) FROM game_extras") == (0,)  # a backfilled game writes no game_extras row
 
 
 def test_early_report_before_media(tmp_path, monkeypatch, support):
@@ -328,7 +329,7 @@ def test_processed_replay_is_marked_game(tmp_path, monkeypatch, support):
     assert watcher._process_safely(w.cfg, w.con, a, outputs=True) is not None
     assert w.one("SELECT status FROM replays WHERE path = ?", str(a)) == ("game",)
 
-# with no value model a parsed game stores its game row, and no key moments (no situations rows).
+# with no value model a parsed game stores its game row, no key moments (no situations rows) and no game_extras row.
 def test_model_unavailable_game_unchanged(tmp_path, monkeypatch, capsys, support):
     from backpost import db, pipeline
     cfg, path = support._stub_replay_env(tmp_path, monkeypatch, against=2)
@@ -342,7 +343,7 @@ def test_model_unavailable_game_unchanged(tmp_path, monkeypatch, capsys, support
     assert "game_moments" not in tables and "situations" not in tables
     game, extras = support._game_snapshot(con, gid)
     assert (game["opp_score"], game["won"], game["playlist_id"]) == (2, 0, 13), game
-    assert [tuple(e[:3]) for e in extras] == [(30, 2100.0, 280.0)], extras
+    assert extras == [], extras
 
 
 # A game already 'parsed' resumes on the media queue: no GIF is rendered; the replay is marked 'game'.

@@ -82,7 +82,7 @@ user-select:none;
 /* working: an arc that turns inside its 16 px box (still under reduced motion; the word beside it says what happens) */
 :where([data-ui-surface]) :where(.backpost-arc){
 transform-origin:8px 8px;
-animation:backpost-arc-spin 900ms linear infinite;
+animation:backpost-arc-spin var(--dur-spin) linear infinite;
 }
 @keyframes backpost-arc-spin{to{transform:rotate(360deg)}}
 @media (prefers-reduced-motion:reduce){

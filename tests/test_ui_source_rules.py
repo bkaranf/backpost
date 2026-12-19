@@ -370,6 +370,21 @@ def _every_file(suffixes: tuple[str, ...], main: str, main_text: str):
             yield rel, (main_text if rel == main else path.read_text(encoding="utf-8"))
 
 
+def motion_literals_only_in_tokens(states: str) -> list[str]:
+    """The shared motion scale owns CSS times and Bézier curves, including inline styles and Web Animations."""
+    literal = re.compile(r"(?<![\w.-])(?:[+-]?(?:\d*\.)?\d+(?:e[+-]?\d+)?m?s(?![\w-])|cubic-bezier\s*\()"
+                         r"|\bduration\s*:\s*\d", re.I)
+    problems = []
+    for rel, text in _every_file((".css", ".ts", ".tsx"), "states.css", states):
+        if rel == "tokens.css":
+            continue
+        code = re.sub(r"/\*.*?\*/", lambda m: "\n" * m[0].count("\n"), text, flags=re.S)
+        for n, line in enumerate(code.splitlines(), 1):
+            if not line.lstrip().startswith("//") and (hit := literal.search(line)):
+                problems.append(f"{rel}:{n}: {hit[0]} outside tokens.css")
+    return problems
+
+
 # The replay and download words. The engine's set and words.ts as it runs: tests/test_replay_words.py.
 WORDS = "shell/words.ts"
 SESSION = "surfaces/Session.tsx"
@@ -568,6 +583,7 @@ RULES: list[tuple[str, str, Callable[[str], list[str]]]] = [
     ("band-track-violet", "parts/ledger.css",
      every_band_track_is_the_violet_band_and_the_usual_line_keeps_no_side_colour),
     ("busy-arc-drawn-in-one-place", "parts/Spinner.tsx", busy_arc_is_drawn_in_one_place),
+    ("motion-literals-only-in-tokens", "states.css", motion_literals_only_in_tokens),
     ("session-no-bare-working", SESSION, session_never_says_a_bare_working),
     ("usual-card-reads-no-replay-count", "surfaces/StatViews.tsx", usual_card_reads_the_no_replay_count),
     ("no-watching-or-fetch-word-on-a-stop", WORDS, no_watching_or_fetch_word_on_a_stop),

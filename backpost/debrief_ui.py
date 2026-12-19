@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import time
 from pathlib import Path
 
@@ -16,7 +17,6 @@ from backpost.report_fmt import PLAYLIST_MODES as _PLAYLIST_MODES, playlist_labe
 PILL_READY_COMPACT = (1536, 24, 360, 96)
 PILL_ANALYSING = (1536, 24, 360, 96)  # the small pill box (every state but ready; the window's start box)
 SHEET = (1176, 130, 720, 820)
-SCRIM = (0, 0, 1920, 1080)
 # The lobby, 312 stage px wide, on the right under the pill's place (top 132 = 24 + 96 + 12), its right
 # edge at the pill's right edge; its height follows the drawn card (backpost.card). It never
 # scales below 1 (its 14 px text stays 14 screen px on a 1280 x 800 screen) and grows with the screen height above
@@ -39,31 +39,61 @@ PILL_COUNT_LINE = "debrief: pill count started{again} ({why}, {left:.1f} s left)
 # The pill's first mark is the mode. The live mode comes from the player count ("other" when it is not 2/4/6);
 # a mode that is not "NvN" with N in 1-4 falls back to the playlist's mode, else none (never "0v0" or "other").
 PLAYLIST_MODES = _PLAYLIST_MODES  # the one table (report_fmt.PLAYLIST_MODES)
-UNSAVED_REPLAY_HINT = "Replay not saved — save in-game for full stats"
+UNSAVED_REPLAY_HINT = "No replay saved: live stats only"
 
 
-def has_replay_for_match(demos_dir, match_guid, ended_at=None) -> bool:
-    """True when `demos_dir` holds a `.replay` matching `match_guid` (case/hyphen-insensitive stem) or written at or
-    after `ended_at - 5.0` (when `ended_at` is a finite epoch). Returns False when `demos_dir` is absent or unreadable."""
-    if demos_dir is None:
-        return False
-    folder = Path(demos_dir)
-    try:
-        if not folder.is_dir():
+# A replay's write time may lead the match end the watcher saw by this much (the game writes it at the end)
+REPLAY_LEAD_S = 5.0
+
+
+class ReplayFolder:
+    """One listing of the replay folder: each `.replay` file's stem (hyphens out, lower case) and write time. The
+    one rule of a saved replay (holds) for the post-match pill and the live note of the Matches and Session pages."""
+
+    def __init__(self, files):
+        self._stems = frozenset(stem for stem, _ in files)
+        self._times = sorted(when for _, when in files if when is not None)
+
+    def holds(self, match_guid, ended_at=None, until=None) -> bool:
+        """True when a replay's stem is `match_guid` (case and hyphens aside), or a replay was written at or after
+        `ended_at` - REPLAY_LEAD_S (a finite epoch). With `until` (the next match's end, an epoch) a replay
+        written at or after `until` - REPLAY_LEAD_S is that match's, not this one's."""
+        import bisect
+        norm = str(match_guid).replace("-", "").lower() if isinstance(match_guid, str) and match_guid.strip() else ""
+        if norm and norm in self._stems:
+            return True
+        if not _finite(ended_at):
             return False
-    except OSError as exc:
-        warn("debrief", exc, "replay folder check", once="debrief-replay-dir")
-        return False
-    norm_guid = str(match_guid).replace("-", "").lower() if isinstance(match_guid, str) and match_guid.strip() else ""
-    has_ended = (isinstance(ended_at, (int, float)) and not isinstance(ended_at, bool)
-                 and math.isfinite(ended_at))
+        first = bisect.bisect_left(self._times, float(ended_at) - REPLAY_LEAD_S)
+        if first >= len(self._times):
+            return False
+        return not _finite(until) or self._times[first] < float(until) - REPLAY_LEAD_S
+
+
+def _finite(value) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def read_replay_folder(demos_dir, skip=frozenset()) -> ReplayFolder | None:
+    """`demos_dir` listed once (os.scandir, no recursion), leaving out the files in `skip` (paths as
+    os.path.normcase(os.path.abspath(path))). An empty listing only when the folder does not exist (nothing was saved
+    there); None when no folder is given or it cannot be listed for any other reason (a file in its place, a bad
+    name, a broken cloud-folder link): then nothing shows whether a replay was saved."""
+    if demos_dir is None:
+        return None
     try:
-        entries = list(folder.iterdir())
-    except OSError as exc:
+        with os.scandir(demos_dir) as scan:
+            entries = list(scan)
+    except (OSError, ValueError) as exc:
+        if isinstance(exc, FileNotFoundError):  # No folder: no replay was saved there
+            return ReplayFolder([])
         warn("debrief", exc, "replay folder scan", once="debrief-replay-scan")
-        return False
+        return None
+    files = []
     for entry in entries:
         if not entry.name.lower().endswith(".replay"):
+            continue
+        if skip and os.path.normcase(os.path.abspath(entry.path)) in skip:
             continue
         try:
             if not entry.is_file():
@@ -71,15 +101,20 @@ def has_replay_for_match(demos_dir, match_guid, ended_at=None) -> bool:
         except OSError as exc:
             warn("debrief", exc, f"replay check {entry.name}", once="debrief-replay-file")
             continue
-        if norm_guid and entry.stem.replace("-", "").lower() == norm_guid:
-            return True
-        if has_ended:
-            try:
-                if entry.stat().st_mtime >= float(ended_at) - 5.0:
-                    return True
-            except OSError as exc:
-                warn("debrief", exc, f"replay stat {entry.name}", once="debrief-replay-stat")
-    return False
+        try:
+            when = entry.stat().st_mtime
+        except OSError as exc:  # The stem still names its match
+            warn("debrief", exc, f"replay stat {entry.name}", once="debrief-replay-stat")
+            when = None
+        files.append((os.path.splitext(entry.name)[0].replace("-", "").lower(), when))
+    return ReplayFolder(files)
+
+
+def has_replay_for_match(demos_dir, match_guid, ended_at=None) -> bool:
+    """True when `demos_dir` holds a replay of the match (ReplayFolder.holds, no later match known). False when
+    `demos_dir` is absent or cannot be listed."""
+    listing = read_replay_folder(demos_dir)
+    return listing is not None and listing.holds(match_guid, ended_at)
 
 
 def mode_label(mode, playlist=None) -> str | None:
@@ -109,13 +144,13 @@ def pill_fact(line, *, solo=False) -> str | None:
 
 def known_goals(goals, own, opp) -> list[dict] | None:
     """A live match's goals (the Stats API's goal list, or the live report's stored one read back by
-    matches.live_fields) when they are known, else None. They are known from a list that holds goals, or from an
-    empty one at 0-0 (a match with no goal). An empty list under a scored match is not known: Backpost joined after
-    the goals. Anything but a list is not known either."""
+    matches.live_fields) when they are known, else None. They are known from a list that holds at least as many
+    goals as the score, or from an empty one at 0-0 (a match with no goal). A list shorter than the score is not
+    known: Backpost joined after some or all of the goals. Anything but a list is not known either."""
     if not isinstance(goals, list):
         return None
     listed = [dict(goal) for goal in goals if isinstance(goal, dict)]
-    return listed if listed or not (own or opp) else None
+    return listed if len(listed) >= (own or 0) + (opp or 0) else None
 
 
 # The live sheet shows the exact live counts only; the live rates (LIVE_RATES) are
@@ -258,8 +293,6 @@ def place(box, monitor):
     """Scale a 1920 x 1080 stage to monitor height and centre it horizontally; on a monitor narrower than 16:9 keep
     the box's scaled size and its scaled margin to the nearer stage edge, clamped to the monitor (from its left edge
     when wider than the monitor)."""
-    if box == SCRIM:
-        return tuple(monitor)
     left, top, width, height = monitor
     x, y, w, h = box
     base = height / 1080

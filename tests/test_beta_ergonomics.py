@@ -71,15 +71,15 @@ def test_missing_custom_backup_parent_keeps_existing_error_message(tmp_path, mon
 
 
 # ---------------------------------------------------------------- Epic sign-in poll
-def test_api_sign_in_poll_passes_the_epic_answer_through(tmp_path, monkeypatch):
+def test_epic_poll_failure_ends_the_wait_with_a_retry_message(tmp_path, monkeypatch):
     from backpost import epic
 
-    api, _ = _make_api(tmp_path, monkeypatch)
-    monkeypatch.setattr(epic, "poll_sign_in", lambda: {"status": "pending"})
-    assert api.replays_sign_in_poll() == {"status": "pending"}
+    def disconnected():
+        raise ConnectionResetError("connection closed")
 
-    monkeypatch.setattr(epic, "poll_sign_in", lambda: {"status": "done"})
-    assert api.replays_sign_in_poll() == {"status": "done"}
+    api, _ = _make_api(tmp_path, monkeypatch)
+    monkeypatch.setattr(epic, "poll_sign_in", disconnected)
+    assert api.replays_sign_in_poll() == {"status": "error", "message": "Epic sign-in failed. Try again."}
 
 
 # ---------------------------------------------------------------- open_issues & open_folder("logs")

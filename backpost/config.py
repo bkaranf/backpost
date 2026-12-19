@@ -54,7 +54,7 @@ class Config:
     playlists: set[int] = field(default_factory=lambda: set(DEFAULT_PLAYLISTS))
     benchmark_overrides: dict[str, dict[int, float]] = field(default_factory=dict)
     stats_port: int = 49124  # TAStatsAPI.ini WebPort
-    live_record: bool = True  # Record the raw Stats API stream of ranked matches (<data_dir>\live-streams)
+    live_record: bool = False  # Record the raw Stats API stream of ranked matches (<data_dir>\live-streams)
     overlay: bool = True  # in-game post-game overlay
     overlay_hotkey_toggle: str = "ctrl+shift+f8"
     overlay_hotkey_report: str = "ctrl+shift+r"
@@ -496,7 +496,7 @@ def load(path: str | os.PathLike = "config.yaml") -> Config:
             playlists=_playlists(playlists),
             benchmark_overrides=overrides,
             stats_port=_port(data.get("stats_port"), path),
-            live_record=_toast_flag(data.get("live_record"), path, "live_record", True),
+            live_record=_toast_flag(data.get("live_record"), path, "live_record", False),
             overlay=_toast_flag(data.get("overlay", True), path, "overlay"),
             overlay_hotkey_toggle=_hotkey(data.get("overlay_hotkey_toggle"), path, "overlay_hotkey_toggle",
                                           "ctrl+shift+f8"),

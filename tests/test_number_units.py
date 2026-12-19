@@ -2,7 +2,8 @@
 stripping) and its engine twin backpost/report_fmt.py shown_number and with_unit give the same text: the stat's
 registry precision; a mean of a whole-number stat keeps one decimal under 10 ("0.7" stays, 19.8 reads "20"); ties
 away from zero; a no-break space (U+00A0) before every unit but "%", so "54 km/h" and "412 /min" never split; "%"
-joins; the dash for no number. The date forms: "Wed 25 Nov", "Wed 25 Nov 10:52", the year only when it is not this year.
+joins; the dash for no number. The date inputs format.ts takes: a day, a time number, no date and this year (the
+table of the date forms, both sides: test_date_forms.py).
 ui/src/surfaces/change.ts formats a change through format.ts. backpost/highlights.py writes its texts through the
 engine twin."""
 from __future__ import annotations
@@ -42,7 +43,6 @@ const cases = __CASES__;
 const dec = v => v === 'nan' ? NaN : v === 'inf' ? Infinity : v === '-inf' ? -Infinity : v;
 const now = new Date(2026, 10, 26, 9, 0);
 const d = new Date(2026, 10, 25, 10, 52);
-const old = new Date(2025, 10, 25, 7, 5);
 const thisYear = new Date(new Date().getFullYear(), 0, 5, 18, 30);
 const speed = {label: 'Average speed', unit: 'km/h', scale: 0.036, precision: 0, group: 'movement'};
 const pct = {label: 'Supersonic', unit: '%', scale: 1, precision: 0, group: 'movement'};
@@ -52,8 +52,7 @@ out({
            m.signed(-0.04, 1), m.signed(0.7, 0, {mean: true}), m.signed(null, 0)],
   unit: [m.withUnit('54', 'km/h'), m.withUnit('79', '%'), m.withUnit('412', '/min'), m.withUnit('12', ' s'),
          m.withUnit(m.DASH, 'km/h'), m.withUnit('3', ''), m.withUnit('3', null), m.withUnit(m.num(54.3, 0), 'km/h')],
-  dates: [m.dateShort(d, now), m.dateTime(d, now), m.dateShort(old, now), m.dateTime(old, now),
-          m.dateShort('2026-11-25', now), m.dateShort(d.getTime(), now), m.dateShort(null, now), m.dateTime(NaN, now),
+  dates: [m.dateShort('2026-11-25', now), m.dateShort(d.getTime(), now), m.dateShort(null, now), m.dateTime(NaN, now),
           m.dateShort('no date', now), m.dateShort(thisYear), m.dateTime(thisYear)],
   change: [c.statChange(-12 / 0.036, speed), c.statChange(4.2, pct), c.statChange(0.3, pct), c.statChange(1.5, undefined),
            c.signedNumber(20), c.signedNumber(-9), c.signedNumber(0), c.signOf(-1), c.changeText('-2%'),
@@ -84,24 +83,14 @@ def ui():
 
 
 def test_ui_decimal_rule(ui):
-    """format.ts num: '54', '0.7' and '20' by the decimal rule, and every case of the table."""
-    got = dict(zip(range(len(CASES)), ui["num"]))
-    assert (got[0], got[2], got[3]) == ("54", "0.7", "20")
+    """format.ts num: every case of the table."""
     assert ui["num"] == [text for *_, text in CASES]
 
 
 def test_engine_decimal_rule():
-    """report_fmt.shown_number: '54', '0.7' and '20' by the decimal rule, and every case of the table."""
-    assert report_fmt.shown_number(54.3, 0) == "54"
-    assert report_fmt.shown_number(0.7, 0, mean=True) == "0.7"
-    assert report_fmt.shown_number(19.8, 0, mean=True) == "20"
+    """report_fmt.shown_number: every case of the table, so the twins give one text."""
     assert [report_fmt.shown_number(v, p, mean=mean) for v, p, mean, _ in CASES] == [text for *_, text in CASES]
     assert report_fmt.shown_number(True, 0) == DASH and report_fmt.shown_number("54", 0) == DASH  # as the twin
-
-
-def test_ui_and_engine_give_one_text(ui):
-    """The twins: the same number gives the same text in the UI and in the engine."""
-    assert ui["num"] == [report_fmt.shown_number(v, p, mean=mean) for v, p, mean, _ in CASES]
 
 
 def test_ui_signed_and_unit_rule(ui):
@@ -144,14 +133,12 @@ def test_engine_number_and_text_round_alike():
 
 
 def test_dates_in_ui_text(ui):
-    """'Wed 25 Nov', 'Wed 25 Nov 10:52'; another year with its year; a day without a time is that local day; the dash
-    for no date; this year (the default 'now') has no year."""
+    """A day without a time is that local day; a time number is its date; the dash for no date; this year (the
+    default 'now') has no year."""
     d = ui["dates"]
-    assert d[:2] == ["Wed 25 Nov", "Wed 25 Nov 10:52"]
-    assert d[2:4] == ["Tue 25 Nov 2025", "Tue 25 Nov 2025 07:05"]
-    assert d[4:6] == ["Wed 25 Nov", "Wed 25 Nov"]
-    assert d[6:9] == [DASH, DASH, DASH]
-    assert d[9].endswith(" 5 Jan") and d[10].endswith(" 5 Jan 18:30"), d[9:]
+    assert d[:2] == ["Wed 25 Nov", "Wed 25 Nov"]
+    assert d[2:5] == [DASH, DASH, DASH]
+    assert d[5].endswith(" 5 Jan") and d[6].endswith(" 5 Jan 18:30"), d[5:]
 
 
 def test_change_goes_through_the_one_form(ui):

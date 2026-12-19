@@ -71,7 +71,6 @@ backpost/logutil.py | emit | OSError, ValueError | a closed or unencodable stdou
 backpost/matches.py | mode_of | TypeError, ValueError | a bad id falls through to the team size
 backpost/matches.py | live_card | OSError, ValueError | no readable live card yet: empty card
 backpost/matches.py | lost_matches | TypeError, ValueError | an unreadable detail keeps the row and its reason
-backpost/metrics.py | compute_extras | KeyError, TypeError, ValueError | a frame without a usable position is skipped
 backpost/overlay.py | read_hotkey_state | OSError, ValueError | no register pass stored yet
 backpost/overlay.py | Overlay._read_look | OSError | an unreadable config keeps the current look
 backpost/overlay.py | Overlay._debrief_writer | OSError, subprocess.TimeoutExpired | cleanup: grace over, checked next
@@ -107,6 +106,7 @@ backpost/replay.py | remote_id_str | Exception | an odd remote id is shown as it
 backpost/replay_fetch.py | _unlock_file | OSError | cleanup: unlock
 backpost/replay_fetch.py | _match_time | TypeError, ValueError | parse fallback: not epoch seconds, try ISO text
 backpost/replay_fetch.py | _match_time | TypeError, ValueError, OverflowError, OSError | parse fallback: not a stamp
+backpost/replay_fetch.py | _older | ValueError | parse fallback: an unreadable time counts as old, so its mark is dropped
 backpost/replay_fetch.py | ReplayFetcher._say | Exception | the log line itself failed: nowhere else to report
 backpost/replay_fetch.py | ReplayFetcher._locked_fetch | OSError | no lock file (e.g. no demos folder): the in-process lock only
 backpost/replay_fetch.py | ReplayFetcher._write_status | OSError | cleanup: temp file removal

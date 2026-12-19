@@ -41,9 +41,10 @@ def test_the_build_packs_every_data_file_the_code_opens_the_rank_table_too(br):
 
 
 def test_a_full_data_set_passes_and_an_extra_or_unlisted_file_fails(br, tmp_path):
-    internal = _internal(br, tmp_path / "a", {"backpost/db.cp312-win_amd64.pyd": b"MZ"})
+    internal = _internal(br, tmp_path / "a")
     assert br._data_problems(internal) == []
     internal = _internal(br, tmp_path / "a_bad_pyd", {
+        "backpost/db.cp312-win_amd64.pyd": b"MZ",
         "backpost/stray_extra.cp312-win_amd64.pyd": b"MZ",
         "backpost/app.cp312-win_amd64.pyd": b"MZ",
         "backpost/db.cp311-win_amd64.pyd": b"MZ",
@@ -53,6 +54,7 @@ def test_a_full_data_set_passes_and_an_extra_or_unlisted_file_fails(br, tmp_path
     })
     probs = br._data_problems(internal)
     for bad in (
+        "backpost/db.cp312-win_amd64.pyd",
         "backpost/stray_extra.cp312-win_amd64.pyd",
         "backpost/app.cp312-win_amd64.pyd",
         "backpost/db.cp311-win_amd64.pyd",
@@ -91,6 +93,7 @@ def test_a_clean_app_passes_the_dev_part_check(br, tmp_path):
     ("_internal/tests/test_x.py", "built app: _internal/tests/ is a dev folder"),
     ("_internal/backpost/tools/x.py", "built app: _internal/backpost/tools/ is a dev folder"),
     ("_internal/Docs/a.txt", "built app: _internal/Docs/ is a dev folder"),
+    ("_internal/ui/.CoDeX/x.json", "built app: _internal/ui/.CoDeX/ is a dev folder"),
     ("_internal/backpost/notes.md", "built app: _internal/backpost/notes.md is a .md file (only the notices ship)"),
     ("_internal/x/THIRD_PARTY_NOTICES.md",
      "built app: _internal/x/THIRD_PARTY_NOTICES.md is a .md file (only the notices ship)"),

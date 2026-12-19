@@ -1,6 +1,6 @@
 """PRAGMA quick_check at engine start with a terminal
 `database_error` status that names the newest good backup, and atomic backups (<stamp>.part, check, rename;
-skipped when space is short; stale parts and incomplete stamps removed; only complete stamps count toward the 7).
+skipped when space is short; stale parts and incomplete stamps removed; only complete stamps count toward KEEP).
 
 Everything runs in tmp_path on databases made by db.connect: no real backup target, no sleep, no scheduler.
 Each test's docstring names the seams it reads."""
@@ -239,7 +239,7 @@ def test_run_locked_database_is_not_exit_4_and_connects(tmp_path, monkeypatch, c
         assert _busy_code(path) == 5, "the held lock does not give SQLITE_BUSY"
         _no_lock_wait(monkeypatch)
         capsys.readouterr()
-        code = cli._run(SimpleNamespace(backfill=False, backfill_extras=False, supervised=True))
+        code = cli._run(SimpleNamespace(backfill=False, supervised=True))
         out = capsys.readouterr().out
         assert code != 4 and "database:" not in out, ("a locked database ended the engine", code, out)
         assert code == 0 and events == ["connect", "watch"], (code, events)
@@ -340,7 +340,7 @@ def test_run_damaged_database_exits_4_and_names_the_backup(tmp_path, monkeypatch
     said = _damage(live)
     before = (tmp_path / backup.DB_NAME).read_bytes()
     events = _spy_engine(monkeypatch)
-    args = SimpleNamespace(backfill=backfill_run, backfill_extras=False, supervised=True)
+    args = SimpleNamespace(backfill=backfill_run, supervised=True)
 
     # no target folder at all: the second line says so
     capsys.readouterr()
@@ -399,7 +399,7 @@ def test_run_healthy_database_checks_once_then_runs(tmp_path, monkeypatch, capsy
     monkeypatch.setattr(db, "quick_check", check)
     monkeypatch.setattr(cli, "START_CHECK_DELAY_S", 0.0)
     monkeypatch.setattr(watcher, "run", watch)
-    assert cli._run(SimpleNamespace(backfill=backfill_run, backfill_extras=False, supervised=True)) == 0
+    assert cli._run(SimpleNamespace(backfill=backfill_run, supervised=True)) == 0
     expected = ["check", "connect", "backfill"] if backfill_run else ["connect", "watch", "check"]
     assert events == expected, events
     assert checked == [((tmp_path / backup.DB_NAME).resolve(), False)], checked
@@ -545,8 +545,8 @@ def test_backup_run_success_goes_through_part_and_rename(data, monkeypatch, caps
 @pytest.mark.parametrize("step", ["_copy_db", "_copy_reports"])
 def test_backup_run_copy_step_raises_leaves_nothing(data, monkeypatch, capsys, step):
     """A copy step raises (after it wrote into the .part folder): None, one warning line, no stamp and no .part
-    folder left, the 7 earlier good stamps all still there with their databases."""
-    earlier = [_stamp(data.target, NOW - timedelta(days=k), data.src) for k in range(7, 0, -1)]
+    folder left, the earlier good stamps all still there with their databases."""
+    earlier = [_stamp(data.target, NOW - timedelta(days=k), data.src) for k in range(backup.KEEP, 0, -1)]
     real = getattr(backup, step)
 
     def broken(src, dst):
@@ -570,9 +570,9 @@ def test_backup_run_copy_step_raises_leaves_nothing(data, monkeypatch, capsys, s
 
 def test_backup_run_copy_fails_its_check(data, monkeypatch, capsys):
     """Seam: run calls db.quick_check through the db module on the copied database (inside the target). When
-    that answers a text: None, one warning line, nothing left, nothing pruned (8 earlier stamps stay, although
+    that answers a text: None, one warning line, nothing left, nothing pruned (KEEP + 1 earlier stamps stay, although
     a saved backup would have pruned the oldest)."""
-    earlier = [_stamp(data.target, NOW - timedelta(days=k), data.src) for k in range(8, 0, -1)]
+    earlier = [_stamp(data.target, NOW - timedelta(days=k), data.src) for k in range(backup.KEEP + 1, 0, -1)]
     checked = []
 
     def check(path, *, immutable=False):
@@ -659,18 +659,44 @@ def test_backup_run_removes_stale_parts_only(data, capsys):
     assert not any(young.name in ln for ln in lines), lines
 
 
+def test_backup_keep_count_prunes_older_copies_and_keeps_pre_schema(data, capsys):
+    """Owner pin of the backup retention count (owner choice: 3 regular copies, 2 pre-schema copies).
+    With 5 existing complete stamps and 2 pre-schema copies, the next backup saves the new copy, prunes the
+    3 oldest regular stamps down to 3, leaves both pre-schema copies intact, and copies_info reports keep=3."""
+    assert backup.KEEP == 3
+    assert backup.KEEP_PRE_SCHEMA == 2
+    earlier = [_stamp(data.target, NOW - timedelta(days=k), data.src) for k in range(5, 0, -1)]
+    pre_schema = []
+    for label, days_ago in (("v7-v8", 12), ("v8-v9", 6)):
+        folder = data.target / f"{db.SCHEMA_BACKUP_PREFIX}{label}-{_name(NOW - timedelta(days=days_ago))}"
+        folder.mkdir(parents=True)
+        shutil.copyfile(data.src, folder / backup.DB_NAME)
+        pre_schema.append(folder)
+    capsys.readouterr()
+    got = backup.run(_cfg(data.target), str(data.src), now=NOW, prune_pre_schema=True)
+    lines = _backup_lines(capsys)
+    assert got == data.target / _name(NOW), (got, lines)
+    kept_stamps = [earlier[-2].name, earlier[-1].name, _name(NOW)]
+    assert _names(data.target) == sorted(kept_stamps + [p.name for p in pre_schema]), _names(data.target)
+    assert all(p.is_dir() and (p / backup.DB_NAME).is_file() for p in pre_schema)
+    info = backup.copies_info(_cfg(data.target), root=data.root, now=NOW + timedelta(hours=12),
+                              form=SimpleNamespace(hour12=True, month_first=True))
+    assert info["keep"] == 3
+    assert [c["name"] for c in info["copies"]] == list(reversed(kept_stamps))
+
+
 def test_backup_prune_counts_complete_stamps_only(data, tmp_path, monkeypatch, capsys):
     """Through run (so no signature of _prune is assumed; deletes go through shutil.rmtree, as
-    _session_close_part_19 in tests/helpers_session_close_runs.py already pins). Before: 7 complete stamps
-    (days -7..-1), 2 incomplete
-    ones older than 1 hour that sort among them, 1 incomplete 10 minutes old. The run adds the 8th
-    complete stamp. After: the 2 old incomplete and the oldest complete are gone, each logged before its delete;
-    7 complete stamps stay; the young incomplete one, a folder with another name, a stamp-named file and two
-    junctions with a stamp name and a .part name are never touched."""
+    test_backup_copies_an_open_wal_database_and_prunes_a_read_only_copy in tests/test_session_close_slow.py
+    already pins). Before: KEEP complete stamps
+    (days -KEEP..-1), 2 incomplete ones older than 1 hour that sort among them, 1 incomplete 10 minutes old.
+    The run adds one more complete stamp. After: the 2 old incomplete and the oldest complete are gone, each
+    logged before its delete; KEEP complete stamps stay; the young incomplete one, a folder with another name,
+    a stamp-named file and two junctions with a stamp name and a .part name are never touched."""
     import _winapi
-    complete = [_stamp(data.target, NOW - timedelta(days=k), data.src) for k in range(7, 0, -1)]
-    incomplete = [_stamp(data.target, NOW - timedelta(days=4, hours=12), None),
-                  _stamp(data.target, NOW - timedelta(days=2, hours=12), None)]
+    complete = [_stamp(data.target, NOW - timedelta(days=k), data.src) for k in range(backup.KEEP, 0, -1)]
+    incomplete = [_stamp(data.target, NOW - timedelta(days=2, hours=12), None),
+                  _stamp(data.target, NOW - timedelta(days=1, hours=12), None)]
     (incomplete[0] / "reports").mkdir()
     (incomplete[0] / "reports" / "game-1.html").write_text("<p>half</p>", encoding="utf-8")
     young = _stamp(data.target, NOW - timedelta(minutes=10), None)
@@ -723,9 +749,9 @@ def test_backup_prune_counts_complete_stamps_only(data, tmp_path, monkeypatch, c
 
 
 def test_backup_relative_folder_still_prunes(data, tmp_path, monkeypatch, capsys):
-    """A backup folder given relative to the data root. With 8 complete old stamps
+    """A backup folder given relative to the data root. With KEEP + 1 complete old stamps
     and one stale .part, run returns the new stamp as an absolute path, removes the stale .part, prunes down to
-    the 7 newest complete stamps and logs no `refused` line; newest_good with the same config returns the newest
+    the KEEP newest complete stamps and logs no `refused` line; newest_good with the same config returns the newest
     good stamp as an absolute path. It is read against the database's folder, never the working folder (the
     nightly task has none of its own); enabled, run and newest_good name the same folder."""
     elsewhere = tmp_path / "System32"
@@ -734,7 +760,7 @@ def test_backup_relative_folder_still_prunes(data, tmp_path, monkeypatch, capsys
     relative = Path("..") / "OneDrive" / "BackpostBackup"
     assert not relative.is_absolute() and (data.root / relative).resolve() == data.target.resolve()
     cfg = _cfg(relative)
-    earlier = [_stamp(data.target, NOW - timedelta(days=k), data.src) for k in range(8, 0, -1)]
+    earlier = [_stamp(data.target, NOW - timedelta(days=k), data.src) for k in range(backup.KEEP + 1, 0, -1)]
     stale = data.target / (_name(NOW - timedelta(hours=2)) + ".part")
     stale.mkdir()
     capsys.readouterr()
@@ -743,7 +769,7 @@ def test_backup_relative_folder_still_prunes(data, tmp_path, monkeypatch, capsys
     assert got is not None and Path(got).resolve() == (data.target / _name(NOW)).resolve(), (got, lines)
     assert not [ln for ln in lines if "refused" in ln or "failed" in ln], lines
     assert _names(data.target) == [p.name for p in earlier[2:]] + [_name(NOW)], (
-        "a relative backup folder was not pruned to 7", _names(data.target), lines)
+        f"a relative backup folder was not pruned to {backup.KEEP}", _names(data.target), lines)
     assert Path(got).is_absolute(), ("run did not make the target absolute", got)
     assert sum("saved " in ln for ln in lines) == 1 and not [ln for ln in lines if "warning" in ln], lines
     for gone in (stale, earlier[0], earlier[1]):  # each delete is logged with the absolute path
@@ -787,7 +813,7 @@ def _with_replays(path: Path, rows: int) -> Path:
 
 def test_backup_refuses_an_empty_database_over_copies_with_replays(data, tmp_path, capsys):
     full = _with_replays(shutil.copyfile(data.src, tmp_path / "full.db"), 3)
-    stamps = [_stamp(data.target, NOW - timedelta(days=k), full) for k in range(7, 0, -1)]
+    stamps = [_stamp(data.target, NOW - timedelta(days=k), full) for k in range(backup.KEEP, 0, -1)]
     before = {p.name: (p / backup.DB_NAME).read_bytes() for p in stamps}
     capsys.readouterr()
     assert backup.run(_cfg(data.target), str(data.src), now=NOW) is None  # data.src has no replays
@@ -814,7 +840,7 @@ def test_backup_skips_while_settings_name_a_missing_data_folder(data, tmp_path, 
     monkeypatch.setenv("LOCALAPPDATA", str(local))
     gone = tmp_path / "drive-e" / "Backpost"
     (local / brand.STATE_FOLDER / "settings.json").write_text(json.dumps({"data_root": str(gone)}), encoding="utf-8")
-    stamps = [_stamp(data.target, NOW - timedelta(days=k), data.src) for k in range(7, 0, -1)]
+    stamps = [_stamp(data.target, NOW - timedelta(days=k), data.src) for k in range(backup.KEEP, 0, -1)]
     capsys.readouterr()
     assert backup.run(_cfg(data.target), str(data.src), now=NOW) is None
     lines = _backup_lines(capsys)
@@ -826,14 +852,14 @@ def test_backup_skips_while_settings_name_a_missing_data_folder(data, tmp_path, 
 
 # --- copies dated in the future (a clock that was set ahead) -------------------------------------------------
 def test_backup_prune_keeps_future_copies_and_does_not_count_them(data, capsys):
-    real = [_stamp(data.target, NOW - timedelta(days=k), data.src) for k in range(7, 0, -1)]
+    real = [_stamp(data.target, NOW - timedelta(days=k), data.src) for k in range(backup.KEEP, 0, -1)]
     ahead = [_stamp(data.target, NOW + timedelta(days=k), data.src) for k in (30, 31, 32, 33, 34, 35, 36)]
     capsys.readouterr()
     got = backup.run(_cfg(data.target), str(data.src), now=NOW)
     lines = _backup_lines(capsys)
     assert got == data.target / _name(NOW), lines
     assert _names(data.target) == sorted([p.name for p in real[1:]] + [_name(NOW)] + [p.name for p in ahead]), (
-        "a future copy counted toward the 7, or the new copy was pruned", _names(data.target), lines)
+        "a future copy counted toward KEEP, or the new copy was pruned", _names(data.target), lines)
     assert [ln for ln in lines if ln.startswith("backup: 7 copies dated more than 1 day after now")], lines
     # A stamp up to 1 day ahead (a small clock drift) is a real copy
     assert backup._future(_name(NOW + timedelta(hours=23)), NOW) is False
@@ -932,7 +958,7 @@ def test_task_registered_then_queried(task_world):
     assert runs[0][runs[0].index("/TN") + 1] == "BackpostBackup" and "/XML" in runs[0], runs[0]
     assert str(new_exe) in fake.tasks["BackpostBackup"], fake.tasks
     assert runs[1] == ["schtasks", "/Query", "/TN", "BackpostBackup"], runs[1]
-    # A clean register says so in one line (the lead reads the outcome in the engine log)
+    # A clean register says so in one line (the outcome is read in the engine log)
     logs = [e[1] for e in fake.events if e[0] == "log"]
     assert logs == [f"task BackpostBackup registered for {new_exe}"], logs
 
@@ -996,6 +1022,7 @@ def test_replica_start_registers_the_task_only_with_the_fake(monkeypatch, tmp_pa
     monkeypatch.setattr(backup, "ensure_task", lambda exe: seen.append(exe) or started.set())
     caught = []
     monkeypatch.setattr(backup, "catch_up", lambda *a, **k: caught.append(a))  # never in the replica
+    monkeypatch.setattr(main_mod, "CATCH_UP_DELAY_S", 0.0)
     monkeypatch.setattr(playback, "active", lambda: False)
     monkeypatch.setattr(sys, "frozen", True, raising=False)
     monkeypatch.setenv("BACKPOST_REPLICA", "1")
@@ -1413,9 +1440,28 @@ def test_copies_info_lists_newest_first_without_opening_db(data, monkeypatch):
     formatted time, stat-only size, and parts; ignores incomplete and future stamps; never opens any database."""
     now = datetime(2026, 12, 9, 15, 0, 0)
     fmt12 = SimpleNamespace(hour12=True, month_first=True)
+
+    opened = []
+
+    def forbid_open(*args, **_kw):
+        opened.append(args)  # copies_info catches every error and goes on: a raise alone can go unseen
+        raise AssertionError("copies_info must never open a SQLite database")
+
+    def copies_info(folder, form):
+        # The guard holds for the product call alone and for every module: sqlite3.connect itself is replaced while
+        # copies_info runs. Coverage's own data store connects at a dynamic-context switch, after the call; a guard
+        # still in place then turned the AssertionError into a pytest INTERNALERROR and cut the coverage run short.
+        with monkeypatch.context() as guard:
+            guard.setattr(sqlite3, "connect", forbid_open)
+            guard.setattr(sqlite3.dbapi2, "connect", forbid_open)
+            guard.setattr(db, "quick_check", forbid_open)
+            info = backup.copies_info(_cfg(folder), root=data.root, now=now, form=form)
+        assert opened == [], f"copies_info opened a SQLite database: {opened}"
+        return info
+
     # Empty / missing folder: creates nothing, returns empty copies list and engine constants
     missing = data.root / "no-such-backup-dir"
-    empty_info = backup.copies_info(_cfg(missing), root=data.root, now=now, form=fmt12)
+    empty_info = copies_info(missing, fmt12)
     assert not missing.exists()
     assert empty_info["copies"] == []
     assert empty_info["keep"] == backup.KEEP
@@ -1432,8 +1478,9 @@ def test_copies_info_lists_newest_first_without_opening_db(data, monkeypatch):
         now - timedelta(days=5, hours=4),
         now - timedelta(days=6, hours=4),
         now - timedelta(days=7, hours=4),
-        now - timedelta(days=8, hours=4),        # 8th: capped out by KEEP=7
+        now - timedelta(days=8, hours=4),        # older copies capped out by KEEP
     ]
+    assert len(stamps) > backup.KEEP
     data.target.mkdir(parents=True, exist_ok=True)
     for idx, dt in enumerate(stamps):
         folder = data.target / _name(dt)
@@ -1451,12 +1498,7 @@ def test_copies_info_lists_newest_first_without_opening_db(data, monkeypatch):
     fut.mkdir()
     (fut / backup.DB_NAME).write_bytes(b"future")
 
-    def forbid_open(*_a, **_kw):
-        raise AssertionError("copies_info must never open a SQLite database")
-
-    monkeypatch.setattr(sqlite3, "connect", forbid_open)
-    monkeypatch.setattr(db, "quick_check", forbid_open)
-    info = backup.copies_info(_cfg(data.target), root=data.root, now=now, form=fmt12)
+    info = copies_info(data.target, fmt12)
     assert len(info["copies"]) == backup.KEEP
     first, second, third = info["copies"][0], info["copies"][1], info["copies"][2]
     assert first["name"] == _name(stamps[0])
@@ -1466,10 +1508,10 @@ def test_copies_info_lists_newest_first_without_opening_db(data, monkeypatch):
     assert second["time"] == "Yesterday, 12:00 PM"
     assert second["parts"] == [backup.DB_NAME]
     assert third["time"] == "Dec 6, 11:00 AM"
-    assert info["copies"][-1]["name"] == _name(stamps[6])
+    assert info["copies"][-1]["name"] == _name(stamps[backup.KEEP - 1])
     # 24-hour format check
     fmt24 = SimpleNamespace(hour12=False, month_first=False)
-    info24 = backup.copies_info(_cfg(data.target), root=data.root, now=now, form=fmt24)
+    info24 = copies_info(data.target, fmt24)
     assert info24["task_time"] == "03:00" and info24["task_hour_short"] == "03:00"
     assert info24["copies"][0]["time"] == "Today, 03:00"
     assert info24["copies"][2]["time"] == "6 Dec, 11:00"
@@ -1477,7 +1519,7 @@ def test_copies_info_lists_newest_first_without_opening_db(data, monkeypatch):
 
 def test_copies_info_survives_errors_never_logs_paths_and_walks_only_newest_reports(data, monkeypatch):
     """copies_info survives an unreadable folder, a gone drive, a cloud online-only file (lstat only, never opened),
-    never logs any user path, and walks reports/ only for the newest copy (not all 7)."""
+    never logs any user path, and walks reports/ only for the newest copy (not all KEEP)."""
     import builtins
     import os
     import stat
@@ -1509,7 +1551,7 @@ def test_copies_info_survives_errors_never_logs_paths_and_walks_only_newest_repo
         assert all("PrivateUserPath" not in line and str(secret_dir) not in line for line in logs), logs
         monkeypatch.setattr(os, "scandir", real_scandir)
 
-        # 3. 7 copies with reports/ trees + simulated OneDrive online-only file attributes on newest DB:
+        # 3. KEEP copies with reports/ trees + simulated OneDrive online-only file attributes on newest DB:
         #    never opens any file; only the newest copy's reports/ tree is scanned.
         data.target.mkdir(parents=True, exist_ok=True)
         for idx in range(backup.KEEP):

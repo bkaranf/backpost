@@ -26,6 +26,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from datetime import datetime, timezone
 from pathlib import Path
 
 from backpost import brand
@@ -905,6 +906,37 @@ class KeepAlive:
             self._thread.join(timeout)
 
 
+def _sign_out_mark_path() -> Path:
+    return tokens_path().with_name("epic.signed_out")
+
+
+def signed_out_at() -> datetime | None:
+    """When the last explicit sign_out() ran (UTC; the mark beside the tokens holds only that time), until
+    clear_sign_out_mark(); None with no mark. A mark whose time cannot be read counts as now."""
+    path = _sign_out_mark_path()
+    try:
+        if not path.is_file():  # No sign-out waits (the normal state)
+            return None
+        text = path.read_text(encoding="utf-8").strip()
+    except OSError as exc:
+        logutil.warn("epic", exc, "sign-out mark read", once="epic-sign-out-read")
+        return None
+    try:
+        when = datetime.fromisoformat(text)
+    except ValueError as exc:  # An unreadable time counts as now, so every earlier mark goes
+        logutil.warn("epic", exc, "sign-out mark time", once="epic-sign-out-time")
+        return datetime.fromtimestamp(_now(), timezone.utc)
+    return when if when.tzinfo is not None else when.replace(tzinfo=timezone.utc)
+
+
+def clear_sign_out_mark() -> None:
+    """Remove the sign-out mark once the marks it clears are gone."""
+    try:
+        _sign_out_mark_path().unlink(missing_ok=True)
+    except OSError as exc:
+        logutil.warn("epic", exc, "sign-out mark remove", once="epic-sign-out-clear")
+
+
 def sign_out() -> None:
     """Forget the tokens (and any sign-in in progress)."""
     global _load_cache
@@ -916,3 +948,9 @@ def sign_out() -> None:
             pass
         with _cache_lock:
             _load_cache = None
+        mark = _sign_out_mark_path()
+        try:  # The engine drops the replay marks set up to this time (a sign-in that only ran out keeps them)
+            mark.parent.mkdir(parents=True, exist_ok=True)
+            mark.write_text(datetime.fromtimestamp(_now(), timezone.utc).isoformat(), encoding="utf-8")
+        except OSError as exc:
+            logutil.warn("epic", exc, "sign-out mark write", once="epic-sign-out-mark")

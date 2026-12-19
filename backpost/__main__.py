@@ -74,15 +74,13 @@ def _main(argv: list[str] | None = None) -> int:
     app_parser = subcommands.add_parser("app", help=f"the {brand.NAME} window and tray, supervising watch mode")
     app_parser.add_argument("--tray", action="store_true",
                             help="start in the tray with the window hidden (Start with Windows)")
-    subcommands.add_parser("backup", help=f"copy {brand.DB_NAME} and reports to the backup folder, keep 7")
+    subcommands.add_parser("backup", help=f"copy {brand.DB_NAME} and reports to the backup folder, keep 3")
     from backpost import playback
     playback.add_arguments(subcommands.add_parser(
         "playback", help="replay a recorded ranked match into a sandboxed engine (fake Stats API, RL closed)"))
     parser.add_argument("--supervised", action="store_true",
                         help="watch mode run by the app: stdin 'stop' or EOF stops it cleanly")
     parser.add_argument("--backfill", action="store_true", help=f"parse the newest 30 replays into {brand.DB_NAME}")
-    parser.add_argument("--backfill-extras", action="store_true",
-                        help="fill missing or stale replay extras without a report")
     parser.add_argument("--mmr", nargs=2, metavar=("PLAYLIST", "VALUE"),
                         help="record your MMR: playlist 1v1/10, 2v2/11 or 3v3/13, value 0-3000 (e.g. --mmr 3v3 1234)")
     args = parser.parse_args(argv)
@@ -115,7 +113,7 @@ def _main(argv: list[str] | None = None) -> int:
         print(f"{brand.NAME} is already running ({lock_mod.LOCK_FILE} is locked)", flush=True)
         return 3
     try:
-        if not args.backfill and not args.backfill_extras:
+        if not args.backfill:
             from backpost import secrets as token_store
             token_store.migrate(Path("config.yaml"))  # A plaintext yaml token moves to the DPAPI store once
         return _run(args)
@@ -173,36 +171,46 @@ def run_backup() -> int:
         backup.set_sink(None)
 
 
-# Wait after start before running backup.catch_up so it does not compete with first page load,
+# Wait after start before registering the nightly backup task so schtasks does not run at second 0,
+# and wait until CATCH_UP_DELAY_S before running backup.catch_up so it does not compete with first page load,
 # StartCheck (5 s), live_events retention (15 s), or the startup replay fetch (30 s).
+TASK_REGISTER_DELAY_S = 10.0
 CATCH_UP_DELAY_S = 45.0
 
 
 def _register_backup_task(stop: threading.Event | None = None) -> threading.Event | None:
-    """The supervised engine (once per app start) registers the nightly backup task in the background and checks
-    that it queries (backup.ensure_task). Frozen only (the task runs the windowed Backpost.exe beside the engine, so
-    no console window opens; backpost-engine.exe when that file is missing: backup.task_exe); never
-    under playback. In the replica sandbox only against its fake schtasks (backup.SCHTASKS_HOOK), never the
-    real Task Scheduler; without the hook it stays off. The /F create replaces an existing task's settings at
-    every start. Then, in the same thread after CATCH_UP_DELAY_S (cancelled early when `stop` is set on engine
-    exit), backup.catch_up (one backup when the newest good copy is more than 24 h old or there is none); off in
-    the replica sandbox (its data is not the owner's, as the session-end backup).
+    """The supervised engine (once per app start) registers the nightly backup task in the background after
+    TASK_REGISTER_DELAY_S and checks that it queries (backup.ensure_task). Frozen only (the task runs the windowed
+    Backpost.exe beside the engine, so no console window opens; backpost-engine.exe when that file is missing:
+    backup.task_exe); never under playback. In the replica sandbox only against its fake schtasks
+    (backup.SCHTASKS_HOOK), never the real Task Scheduler; without the hook it stays off. The /F create replaces an
+    existing task's settings at every start. Then, in the same thread after the remaining wait up to
+    CATCH_UP_DELAY_S (cancelled early when `stop` is set on engine exit), backup.catch_up (one backup when the
+    newest good copy is more than 24 h old or there is none); off in the replica sandbox (its data is not the
+    owner's, as the session-end backup).
     All of it only while backup.enabled. `backup: false` (the user turned it off): backup.unregister_task (this
-    install's task only), no catch-up. No key and no earlier copy found: one line, nothing registered, nothing
-    deleted, no catch-up (a folder that cannot be read at this start never removes a working task). A config.yaml
-    that does not load leaves the task as it is."""
-    from backpost import backup, frozen, playback
+    install's task only) after TASK_REGISTER_DELAY_S, no catch-up. No key and no earlier copy found: one line,
+    nothing registered, nothing deleted, no catch-up (a folder that cannot be read at this start never removes a
+    working task). A config.yaml that does not load leaves the task as it is."""
+    from backpost import frozen, playback
     if not frozen.is_frozen() or playback.active():
         return None
     replica = os.environ.get("BACKPOST_REPLICA") == "1"
-    if replica and backup.schtasks_program() is None:
-        print(f"backup: task registration off: replica sandbox without {backup.SCHTASKS_HOOK}", flush=True)
-        return None
+    if replica:
+        from backpost import backup
+        if backup.schtasks_program() is None:
+            print(f"backup: task registration off: replica sandbox without {backup.SCHTASKS_HOOK}", flush=True)
+            return None
     engine_exe = Path(sys.executable)
     cancel = stop if stop is not None else threading.Event()
-    delay = CATCH_UP_DELAY_S
+    # Clamp task_delay to CATCH_UP_DELAY_S so tests that zero CATCH_UP_DELAY_S skip both waits.
+    task_delay = max(0.0, min(TASK_REGISTER_DELAY_S, CATCH_UP_DELAY_S))
+    catch_up_delay = max(0.0, CATCH_UP_DELAY_S - task_delay)
 
     def work() -> None:
+        if task_delay > 0 and cancel.wait(task_delay):
+            return
+        from backpost import backup
         try:
             root = frozen.data_root()
             cfg = _lazy("config").load(root / "config.yaml")
@@ -219,7 +227,7 @@ def _register_backup_task(stop: threading.Event | None = None) -> threading.Even
         if replica:
             backup._log("catch-up off: replica sandbox")
             return
-        if delay > 0 and cancel.wait(delay):
+        if catch_up_delay > 0 and cancel.wait(catch_up_delay):
             return
         backup.catch_up(cfg, root / brand.DB_NAME)
 
@@ -440,19 +448,12 @@ def _resolve_demos_dir(demos_fn, cfg) -> Path:
 
 def _run(args) -> int:
     db_mod = _lazy("db")
-    if not args.backfill and not args.backfill_extras:
+    if not args.backfill:
         from backpost.timeutil import TimestampedStdout
         from backpost import live
         if not getattr(args, "supervised", False):  # A supervised engine's lines are stamped by the app
             sys.stdout = TimestampedStdout(sys.stdout)
         print(f"{brand.NAME.lower()} version {live.coach_version()}", flush=True)  # Provenance before any config error
-    if args.backfill_extras:
-        con = db_mod.connect(brand.DB_NAME)
-        try:
-            _lazy("backfill").backfill_extras(con)
-        finally:
-            con.close()
-        return 0
     from backpost import app_settings
     restored = app_settings.restore_config("config.yaml")  # Cut damage only, from a loadable .bak
     if restored:

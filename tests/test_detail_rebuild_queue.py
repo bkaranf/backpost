@@ -1,10 +1,8 @@
-"""Tests of the replay stats: the match detail rebuild queue (slow tier). The tests on the real replays (child
-probe, stat rows, parse once) are in test_replay_stats_slow_private.py."""
+"""The match detail rebuild queue (backpost/match_store.py) with a stand-in child: a child that cannot spawn or exits
+non-zero. Its other queue tests: test_replay_stats.py; on the real replays: test_replay_stats_slow_private.py."""
 import threading
 import pytest
 from backpost import db, match_store
-
-pytestmark = pytest.mark.slow  # slow tier
 
 
 class _FakeProc_parse_once:

@@ -158,7 +158,7 @@ def test_no_band_above_gives_rows_without_marks(con, tmp_path, monkeypatch):
     _baseline(tmp_path, monkeypatch, {DIST: 1700.0}, band="ssl")
     got = stat_views.session_usual(con, _session(con))
     assert got["state"] == "ready" and got["band"] is None
-    assert all(r["band_pos"] is None and r["direction"] is None for r in got["rows"])
+    assert all(r["band_pos"] is None and r["direction"] is None and r["side"] is None for r in got["rows"])
     assert all(isinstance(r["pos"], float) for r in got["rows"])
 
 
@@ -167,10 +167,3 @@ def test_a_band_the_baseline_does_not_hold_gives_no_band(con, tmp_path, monkeypa
     _baseline(tmp_path, monkeypatch, {DIST: 1700.0}, band="champion")  # the file lacks Grand Champ
     got = stat_views.session_usual(con, _session(con))
     assert got["band"] is None and all(r["direction"] is None for r in got["rows"])
-
-
-def test_the_thin_state_says_what_the_usual_needs(con, monkeypatch):
-    _rank(monkeypatch, 18)
-    got = stat_views.session_usual(con, _session(con, n_usual=9))
-    assert (got["state"], got["rows"], got["n"], got["need"]) == ("thin", [], 9, 10)
-    assert got["words"]["usual_thin"] == "Your usual needs {need} {mode} games before this session. You have {n}."

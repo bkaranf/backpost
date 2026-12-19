@@ -252,7 +252,7 @@ def test_run_restores_a_damaged_config_and_goes_on(tmp_path, monkeypatch, capsys
     (tmp_path / "config.yaml.bak").write_bytes(good)
     events = _spy_engine(monkeypatch)
     capsys.readouterr()
-    code = cli._run(SimpleNamespace(backfill=False, backfill_extras=False, supervised=True))
+    code = cli._run(SimpleNamespace(backfill=False, supervised=True))
     lines = capsys.readouterr().out.splitlines()
     assert lines.count(RESTORE_LINE) == 1, lines
     assert code == 0 and events == ["check", "watch"], (code, events, lines)
@@ -266,7 +266,7 @@ def test_run_never_restores_a_hand_edit(tmp_path, monkeypatch, capsys):
     (tmp_path / "config.yaml").write_bytes(TYPO)
     (tmp_path / "config.yaml.bak").write_bytes(good)
     events = _spy_engine(monkeypatch)
-    assert cli._run(SimpleNamespace(backfill=False, backfill_extras=False, supervised=True)) == 2
+    assert cli._run(SimpleNamespace(backfill=False, supervised=True)) == 2
     assert RESTORE_LINE not in capsys.readouterr().out
     assert events == [] and (tmp_path / "config.yaml").read_bytes() == TYPO
     assert not (tmp_path / "config.yaml.damaged").exists()
@@ -1307,8 +1307,6 @@ def test_settings_save_and_checks(tmp_path, monkeypatch, capsys, support):
     #   app.Api (the Settings token row left; the store serves the owner's tools only): settings() carries no
     #     token key at all and Api has no set_token / clear_token (nor config_text / save_config_text: the
     #     Advanced text left; the settings file opens in the player's editor).
-    #   tools/strip_token_copies.py  main(argv): lists explicit paths; deletes only with --delete; exit 2 and
-    #     nothing deleted when any path is not a file named config.yaml*.
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "lad"))  # the store under tmp (also used below)
     from types import SimpleNamespace
     from backpost import app, dpapi, epic
@@ -1384,43 +1382,6 @@ def test_settings_save_and_checks(tmp_path, monkeypatch, capsys, support):
     assert config.load(app_cfg).backup_dir == backup
     assert app_settings.form_values(app_cfg)["backup_dir"] == backup
     assert "ballchasing_token" not in app_cfg.read_text(encoding="utf-8")
-
-    # tools/strip_token_copies.py lists explicit copies, deletes only with --delete, refuses non-config paths.
-    import importlib.util
-    spec = importlib.util.spec_from_file_location("strip_token_copies_under_test",
-                                                  repo / "tools" / "strip_token_copies.py")
-    strip = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(strip)
-
-    def strip_rc(argv):
-        try:
-            rc = strip.main(argv)
-        except SystemExit as exc:
-            rc = exc.code
-        return 0 if rc is None else rc
-
-    copies = tmp_path / "token-copies"
-    (copies / "root").mkdir(parents=True)
-    p1, p2 = copies / "config.yaml.bak", copies / "root" / "config.yaml"
-    for p in (p1, p2):
-        p.write_text(head + "ballchasing_token: tok-copy-202\n" + tail, encoding="utf-8")
-    capsys.readouterr()
-    assert strip_rc([str(p1), str(p2)]) == 0
-    out = capsys.readouterr().out
-    assert str(p1) in out and str(p2) in out and str(p1.stat().st_size) in out, out
-    assert "tok-copy-202" not in out, "the listing printed the token"
-    assert p1.is_file() and p2.is_file(), "deleted without --delete"
-    other = copies / "other.yaml"
-    other.write_text(head + "ballchasing_token: tok-copy-202\n" + tail, encoding="utf-8")
-    folder = copies / "config.yaml.d"
-    folder.mkdir()
-    for bad_arg in (other, folder):
-        assert strip_rc(["--delete", str(p1), str(bad_arg)]) == 2, bad_arg
-        assert p1.is_file() and p2.is_file() and bad_arg.exists(), ("deleted in a refused run", bad_arg)
-    assert strip_rc(["--delete", str(p1), str(p2)]) == 0
-    assert not p1.exists() and not p2.exists(), "--delete left a copy"
-    assert other.is_file() and folder.is_dir()
-    assert "tok-copy-202" not in capsys.readouterr().out
 
     # Stats API: a per-user file at rate 1 with WebPort 49124 (made-up, mixed line ends) is OK, also with a BOM.
     cfg = config.load(repo / "config.example.yaml")

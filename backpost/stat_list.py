@@ -16,11 +16,11 @@ something else (15-28 against the site's 1-8 per game), so no pair exists and no
 Every shown key has its words here (SITE_STATS: label, display unit, scale, precision, group). Its band baseline is the
 own rank band's median of the site's computed stats (BASELINE_FILE, built by tools/band_baseline.py from the band pull);
 a key or band the file does not hold shows no baseline (never invented). Neither does a cell under 50
-replays; a cell under 100 carries its replay count beside its values (band_cell, MARK_REPLAYS).
+replays; a cell under 500 carries its replay count beside its values (band_cell, MARK_REPLAYS).
 
 match_stat_list (the Match page's All stats): {ok, game_id, players: [{id, name, team, owner, kind}],
 groups: [{key, label}], stats: {key: words}, values: {player id: {key: value}} (a team row: TEAM_KEYS only),
-baseline: {key: median}, baseline_label, baseline_replays (only for a cell under 100 replays), variance: {player
+baseline: {key: median}, baseline_label, baseline_replays (only for a cell under 500 replays), variance: {player
 id: {key: {diff, text, side, rank}}} (the player rows only)}; players in the order owner, the owner's team, the
 other team, the team rows. No match row (the site's play time is the time base of the per-minute and percent
 stats, not a match length).
@@ -272,9 +272,9 @@ def is_solo(playlist_id, team_size=None) -> bool:
 # The 13 kept stats, in SSL ranking order (ssl_ranking()). A surface shows a
 # stat only when its key is here; every other key of SHOWN stays stored and listed for the engine rules (better_side,
 # ssl_ranking), never in a surface payload. First five = Progress cards/quick buttons; first ten = Session list A.
-KEPT = ("movement.percent_high_air", "movement.percent_supersonic_speed", "movement.count_powerslide",
+KEPT = ("movement.percent_supersonic_speed", "movement.percent_high_air", "movement.count_powerslide",
         "boost.count_stolen_small", "movement.percent_low_air", "boost.amount_stolen",
-        "positioning.avg_distance_to_mates", "movement.avg_powerslide_duration",
+        "movement.avg_powerslide_duration", "positioning.avg_distance_to_mates",
         "positioning.percent_neutral_third", "boost.percent_boost_0_25", "boost.percent_boost_50_75",
         "positioning.avg_distance_to_ball", "positioning.avg_distance_to_ball_no_possession")
 KEPT_SET = frozenset(KEPT)
@@ -469,7 +469,7 @@ def baseline_data(path=None) -> dict | None:
 # A cell's median rests on its replay count (`n_replays`). At 50 replays the error of a median equals a whole
 # band step (the measured noise table), so a cell under rank_benchmarks.THIN_REPLAYS (the one home of that 50) sends no
 # value; a cell under MARK_REPLAYS sends its count with its values ("60 replays" beside the band value on the surfaces).
-MARK_REPLAYS = 100
+MARK_REPLAYS = 500
 
 
 def band_replays(playlist_id, band, path=None) -> int | None:

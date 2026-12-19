@@ -30,7 +30,6 @@ type UsualRowExtra = UsualRow & {
 type SortKey = 'rank' | 'toward' | 'away';
 
 const DUR_BASE_MS = 180;
-const EASE_OUT = 'cubic-bezier(.23,1,.32,1)';
 
 // the engine's tie-break: Python compares the keys by code point (localeCompare would not)
 function byKey(a: string, b: string): number {
@@ -143,7 +142,7 @@ export function SessionUsualCard({u}: {u: SessionUsual}): ReactElement | null {
     if (dur <= 0) {
       return;
     }
-    const ease = getComputedStyle(el).getPropertyValue('--ease-out').trim() || EASE_OUT;
+    const ease = getComputedStyle(el).getPropertyValue('--ease-out').trim() || 'ease-out';
     const anim = el.animate([{opacity: 0}, {opacity: 1}], {duration: dur, easing: ease});
     return () => anim.cancel();
   }, [bandKey]);

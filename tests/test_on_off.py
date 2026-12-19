@@ -671,7 +671,9 @@ def test_no_ui_word_says_watch():
         m.replaysReading(1, 2));
       out(texts);""")
     assert len(words) > 30 and not [t for t in words if WATCH.search(t)], [t for t in words if WATCH.search(t)]
+    no_live_why = json.dumps(app_engine.PILL_WHY_NO_LIVE_STATS)
     chip = run_ts("shell/tabStatus.ts", r"""
+      const noLiveWhy = """ + no_live_why + r""";
       out({words: [m.CHIP_ON, m.CHIP_OFF],
         on: m.tabStatus({state: 'watching', rl_running: true, off: false}, 'On'),
         idle: m.tabStatus({state: 'watching', rl_running: false}, 'Off'),
@@ -680,7 +682,7 @@ def test_no_ui_word_says_watch():
         offNamedOn: m.tabStatus({state: 'off', off: false}, 'Paused'),
         closed: m.tabStatus({state: 'watching', rl_connected: false, rl_running: false}, 'Off'),
         engineClosed: m.tabStatus({state: 'watching', rl_running: false, off: false, pill: 'on', reason: 'rl_closed'}, 'On'),
-        noLive: m.tabStatus({state: 'watching', rl_running: true, reason: 'no_live_stats'}, 'No live stats'),
+        noLive: m.tabStatus({state: 'watching', rl_running: true, reason: 'no_live_stats', why: noLiveWhy}, 'No live stats'),
         crashed: m.tabStatus({state: 'crashed'}, 'Backpost stopped'),
         restarting: m.tabStatus({state: 'restarting'}, 'Restarting in 8 s'),
         starting: m.tabStatus({state: 'starting'}, 'Starting'),
@@ -701,7 +703,8 @@ def test_no_ui_word_says_watch():
                            "why": "Off. You turned Backpost off. Click to turn it on."}, chip
     assert chip["offStopping"]["text"] == "Stopping" and chip["offStopping"]["tone"] == "busy"
     assert chip["offNamedOn"]["text"] == "Paused", "the switch is `off`, never the state's name"
-    assert chip["noLive"] == {"ok": False, "tone": "fault", "text": "No live stats", "small": "", "why": ""}, chip
+    assert chip["noLive"] == {"ok": False, "tone": "fault", "text": "No live stats", "small": "",
+                              "why": app_engine.PILL_WHY_NO_LIVE_STATS}, chip
     assert chip["crashed"]["text"] == "Backpost stopped" and chip["restarting"]["text"] == "Restarting in 8 s"
     assert chip["starting"]["text"] == "Starting" and chip["starting"]["tone"] == "busy"
     # No rl_running read yet is drawn like Starting, never On; paused or stopped follow `fault`

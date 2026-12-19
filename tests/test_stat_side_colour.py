@@ -68,15 +68,6 @@ def test_session_usual_rows_carry_the_side_of_the_gap_to_the_band(con, tmp_path,
     assert {r["key"]: r["side"] for r in stat_views.session_usual(con, ids)["rows"]}[DIST] is None
 
 
-def test_session_usual_rows_without_a_band_have_no_side(con, tmp_path, monkeypatch):
-    monkeypatch.setattr(rank_benchmarks, "current_rank", lambda con, pl, player_id=None: (1300, 22, 1))  # SSL: none above
-    for i in range(12):
-        game(con, at(days=1 + i), {DIST: 1400 + 100 * (i % 2)}, n=i)
-    ids = [game(con, at(hours=1), {DIST: 1600}, n=100)]
-    got = stat_views.session_usual(con, ids)
-    assert got["band"] is None and all(r["side"] is None for r in got["rows"])
-
-
 # ---------------------------------------------------------------- the UI rule (change.ts)
 
 def test_the_ui_side_names_the_engine_side_and_works_out_none():

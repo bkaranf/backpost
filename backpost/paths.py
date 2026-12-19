@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import ctypes
+import os
 import sys
 import uuid
 from pathlib import Path
@@ -16,8 +17,22 @@ class _GUID(ctypes.Structure):
                 ("Data3", ctypes.c_uint16), ("Data4", ctypes.c_ubyte * 8)]
 
 
+def _replica_documents_dir() -> Path:
+    """Documents folder under BACKPOST_REPLICA=1: <USERPROFILE>\\Documents when USERPROFILE is absolute.
+    Never calls SHGetKnownFolderPath (which returns the owner's real redirected Documents folder)."""
+    profile = (os.environ.get("USERPROFILE") or "").strip()
+    if profile:
+        base = Path(profile)
+        if base.is_absolute():
+            return base / "Documents"
+    raise OSError("BACKPOST_REPLICA=1 requires an absolute USERPROFILE")
+
+
 def documents_dir() -> Path:
-    """Windows Documents known folder (follows OneDrive redirection); ~/Documents elsewhere."""
+    """Windows Documents known folder (follows OneDrive redirection); ~/Documents elsewhere.
+    Under BACKPOST_REPLICA=1, returns <USERPROFILE>\\Documents without calling SHGetKnownFolderPath."""
+    if os.environ.get("BACKPOST_REPLICA") == "1":
+        return _replica_documents_dir()
     if sys.platform != "win32":
         return Path.home() / "Documents"
     guid = _GUID.from_buffer_copy(uuid.UUID(FOLDERID_DOCUMENTS).bytes_le)

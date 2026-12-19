@@ -1,17 +1,14 @@
 """A mixed session's usual card names the playlist it shows and the games it leaves
 out; the card's rows put the lead stats that moved first; the gap words name no
 target; one-line foot; no "tonight" in the Session words; short names on the stat tiles
-(its name source). backpost/stat_views.py session_usual, backpost/debrief.py TEXT, ui/smoke/session.fixtures.json."""
-import json
+(its name source). backpost/stat_views.py session_usual, backpost/debrief.py TEXT."""
 import re
-from pathlib import Path
 
 import pytest
 
 from backpost import db, debrief, stat_views
 from helpers_stat_views import at, game
 
-ROOT = Path(__file__).resolve().parents[1]
 SPEED = "movement.avg_speed"                         # a lead stat (BAND_LEAD)
 BEHIND = "positioning.percent_behind_ball"           # a lead stat
 GROUND = "movement.percent_ground"                   # not a lead stat
@@ -106,19 +103,3 @@ def test_the_gap_words_name_no_target_and_no_word_says_tonight():
     # key for the report payloads that carry it
     assert words["usual_thin"] == "Your usual needs {need} {mode} games before this session. You have {n}."
     assert not re.search(r"tonight", " ".join(v for k, v in debrief.TEXT.items() if k.startswith("usual")), re.I)
-
-
-def test_session_fixtures_hold_no_tonight_and_the_mixed_state_names_the_left_out_game():
-    states = json.loads((ROOT / "ui" / "smoke" / "session.fixtures.json").read_text(encoding="utf-8"))["states"]
-    usual = states["usual"]["expect"]
-    assert usual["#s-usual-left"] == "1 3v3 game is not in this card."
-    assert "8 games of 2v2 against your usual" in usual["#s-usual .sv-legend"], usual["#s-usual .sv-legend"]
-    assert states["usual-many"]["expect"]["#s-usual-left"] == "4 3v3 games are not in this card."
-    assert states["usual-noband"]["expect"]["#s-usual-left"] is None
-    # the filling state's caption and its fill line agree (5 of 8 games hold their stat rows)
-    spec = json.loads((ROOT / "ui" / "smoke" / "session.fixtures.json").read_text(encoding="utf-8"))
-    fill = spec["ready_usual_filling"]["usual"]
-    assert (fill["games"], fill["fill"]["n"], fill["won"] + fill["lost"]) == (5, 5, 5)
-    texts = json.dumps(states, ensure_ascii=False)
-    assert "Tonight" not in texts and "to go" not in texts and "Most often above" not in texts
-    assert states["session-steps"]["expect"]["#s-steps"] == "Previous session Next session"

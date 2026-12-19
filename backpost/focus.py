@@ -11,7 +11,7 @@ from bisect import bisect_right
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from backpost import timeutil
+from backpost import db, timeutil
 from backpost.timeutil import try_local
 from backpost.logutil import warn
 
@@ -73,6 +73,22 @@ def run_games(con: sqlite3.Connection, started_at, ended_at) -> list[dict]:
     return [row for _, row in out]
 
 
+def _live_started_local(started, ended: datetime) -> datetime | None:
+    """The one rule of a live-only match's start: its started_at (stored text or a datetime, read by stored_local)
+    as aware local datetime when readable and strictly before ended, else None (missing)."""
+    began = stored_local(started)
+    return began if began is not None and began < ended else None
+
+
+def _select_live(con: sqlite3.Connection, head: str, tail: str, args=()) -> list[tuple]:
+    """`SELECT <head>, started_at <tail>` on matches. A database below this build's schema (db.schema_ready)
+    returns [] cleanly with no error and no warning. A locked or unreadable database still raises."""
+    if not db.schema_ready(con):
+        con.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchone()
+        return []
+    return con.execute(f"SELECT {head}, started_at {tail}", args).fetchall()
+
+
 def run_live_only(con: sqlite3.Connection, started_at, ended_at) -> list[dict]:
     """The run's live-ledger matches (ended_at inside the run) whose replay never became a game, oldest first, with
     the ledger's `mode` ('3v3'; the Session row's mode of a playlist with no fixed size, e.g. a tournament)."""
@@ -80,17 +96,18 @@ def run_live_only(con: sqlite3.Connection, started_at, ended_at) -> list[dict]:
     if start is None:
         return []
     lo, hi = _sql_window(start, end, utc=False)  # ended_at: naive = legacy local, new rows +00:00
-    out = []
-    rows = con.execute(
-        "SELECT match_guid, ended_at, playlist, own_score, opp_score, won, outcome, mode FROM matches "
-        f"WHERE game_id IS NULL AND outcome != 'abandoned' AND {_range_sql('ended_at', hi)} ORDER BY ended_at, id",
-        (lo,) if hi is None else (lo, hi)).fetchall()
+    args = (lo,) if hi is None else (lo, hi)
+    rows = _select_live(
+        con, "match_guid, ended_at, playlist, own_score, opp_score, won, outcome, mode",
+        f"FROM matches WHERE game_id IS NULL AND outcome != 'abandoned' AND {_range_sql('ended_at', hi)} "
+        "ORDER BY ended_at, id", args)
     rows.sort(key=lambda r: timeutil.instant_key(r[1]))  # By instant; the SQL order is the stable pre-order
-    for guid, ended, playlist, own, opp, won, outcome, mode in rows:
+    out = []
+    for guid, ended, playlist, own, opp, won, outcome, mode, began in rows:
         when = stored_local(ended)
         if when is not None and start <= when and (end is None or when <= end):
-            out.append({"match_guid": guid, "ended_at": when, "playlist_id": playlist, "own_score": own,
-                        "opp_score": opp, "won": won, "mode": mode})
+            out.append({"match_guid": guid, "ended_at": when, "started_at": _live_started_local(began, when),
+                        "playlist_id": playlist, "own_score": own, "opp_score": opp, "won": won, "mode": mode})
     return out
 
 
@@ -182,23 +199,23 @@ def live_only_matches(con: sqlite3.Connection) -> list[dict]:
     MatchGuid), abandoned ones left out, oldest first, in run_live_only's form plus mode; [] without a ledger.
     Raises on a busy or unreadable database."""
     from backpost import stat_list
+    tail = (
+        "FROM matches WHERE game_id IS NULL AND outcome != 'abandoned' AND REPLACE(UPPER(match_guid), '-', '') NOT IN "
+        "(SELECT REPLACE(UPPER(match_guid), '-', '') FROM games WHERE match_guid IS NOT NULL) ORDER BY ended_at, id"
+    )
     try:
-        found = con.execute(
-            "SELECT match_guid, ended_at, playlist, own_score, opp_score, won, mode FROM matches "
-            "WHERE game_id IS NULL AND outcome != 'abandoned' AND REPLACE(UPPER(match_guid), '-', '') NOT IN "
-            "(SELECT REPLACE(UPPER(match_guid), '-', '') FROM games WHERE match_guid IS NOT NULL) "
-            "ORDER BY ended_at, id").fetchall()
+        found = _select_live(con, "match_guid, ended_at, playlist, own_score, opp_score, won, mode", tail)
     except sqlite3.OperationalError as exc:
         if stat_list.is_missing_table(exc):
             warn("focus", exc, "live-only matches read", once="focus-live-only")
             return []
         raise
     out = []
-    for guid, ended, playlist, own, opp, won, mode in found:
+    for guid, ended, playlist, own, opp, won, mode, began in found:
         when = stored_local(ended)
         if when is not None:
-            out.append({"match_guid": guid, "ended_at": when, "playlist_id": playlist, "own_score": own,
-                        "opp_score": opp, "won": won, "mode": mode})
+            out.append({"match_guid": guid, "ended_at": when, "started_at": _live_started_local(began, when),
+                        "playlist_id": playlist, "own_score": own, "opp_score": opp, "won": won, "mode": mode})
     out.sort(key=lambda m: m["ended_at"])
     return out
 

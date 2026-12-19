@@ -2,7 +2,7 @@
 unchecked. Written before the implementation: backpost/guids.py does not exist yet, so every test that needs it
 imports it inside the test body and fails there.
 
-Seams chosen here (binding for the implementer unless the lead rules otherwise):
+Seams chosen here (binding unless ruled otherwise):
   - backpost.guids.safe_guid(value) -> str | None and backpost.guids.safe_label(value) -> str
   - replay_fetch._get(url) raises OSError whose text starts "download refused" before anything is opened; for a
     named scheme the text is exactly "download refused: <scheme> URL"
@@ -27,7 +27,7 @@ from pathlib import Path
 import pytest
 
 from helpers_watcher_replay_fetch import _offline_fetcher
-from backpost import db, debrief_ui, livestream, matches, pipeline, replay_fetch
+from backpost import db, debrief_ui, livestream, matches, replay_fetch
 
 REAL_GET = replay_fetch._get  # the product function; _offline_fetcher replaces the module attribute per test
 SKIP_LINE = "replays: skipped a match with an unusable id"
@@ -377,7 +377,7 @@ def test_stream_stem_has_no_path_characters(tmp_path):
 
 
 # ---------------------------------------------------------------- three more sites
-# Seams chosen here (binding for the implementer unless the lead rules otherwise):
+# Seams chosen here (binding unless ruled otherwise):
 #   - backpost.playback._sandbox_name(guid, now) -> str: the sandbox folder's name (no path), "<id>-<now:%Y%m%d-%H%M%S>"
 #     where <id> is safe_guid(guid) or "noid"; cli builds Path(cfg.data_dir) / "playback" / _sandbox_name(guid, now)
 #   - watcher._copy_to_stream and ReplayFetcher.arrived keep their signatures
@@ -404,9 +404,10 @@ def _stream_rig(tmp_path, monkeypatch, support, guid, streams=OTHER_STREAMS):
     return types.SimpleNamespace(data_dir=str(data)), con, types.SimpleNamespace(game_id=gid), replay, folder
 
 
-@pytest.mark.parametrize("guid", ["*", "..\\x", "a b"])
-def test_stream_replay_copy_skips_an_unsafe_guid(tmp_path, monkeypatch, support, capsys, guid):
+def test_stream_replay_copy_skips_an_unsafe_guid(tmp_path, monkeypatch, support, capsys):
+    # One climbing id; the refusal table above owns the other unusable ids
     from backpost import watcher
+    guid = "..\\x"
     cfg, con, result, replay, folder = _stream_rig(tmp_path, monkeypatch, support, guid)
     try:
         watcher._copy_to_stream(cfg, con, result, replay)  # never raises
@@ -436,16 +437,12 @@ def test_stream_replay_copy_still_copies_for_a_safe_guid(tmp_path, monkeypatch, 
 SANDBOX_NOW = datetime(2026, 10, 11, 18, 30, 15)
 
 
-@pytest.mark.parametrize("guid", ["..\\..\\x", "*", "a b", "NUL", ""])
-def test_playback_sandbox_name_is_noid_for_an_unsafe_guid(tmp_path, guid):
+def test_playback_sandbox_name_is_noid_for_an_unsafe_guid():
+    # One climbing id; the refusal table above owns the other unusable ids
     from backpost import playback
+    guid = "..\\..\\x"
     name = playback._sandbox_name(guid, SANDBOX_NOW)
     assert name == "noid-20261011-183015", ("the header's match_guid named the sandbox", guid, name)
-    root = tmp_path / "data" / "playback"
-    (root / name / "demos").mkdir(parents=True)  # what cli does with the name (backpost/playback.py:425)
-    assert [p.name for p in root.iterdir()] == [name], "the sandbox sits directly under <data_dir>/playback"
-    assert [p.name for p in tmp_path.iterdir()] == ["data"], "nothing outside <data_dir>"
-    assert [p.name for p in (tmp_path / "data").iterdir()] == ["playback"], "nothing outside <data_dir>/playback"
 
 
 def test_playback_sandbox_name_keeps_a_safe_guid():

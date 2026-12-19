@@ -314,6 +314,38 @@ def stat_cards(con, game, cfg=None, *, rows=None, references=None) -> list[dict]
     return cards
 
 
+def _usual_values(con: sqlite3.Connection, mks: list[str], this_mk: str | None) -> tuple[list[dict], dict]:
+    """(the owner's values of the last USUAL_LAST games of `mks` that have values, oldest first; the owner's values
+    of `this_mk`, {} without them). `mks` are the earlier games' match keys, oldest first; a key can repeat.
+
+    The read walks back from the newest key in batches that double from USUAL_LAST and stops once USUAL_LAST games
+    have values, so a dense history reads USUAL_LAST keys and a sparse one a few more batches; only a history with
+    fewer than USUAL_LAST games with values reads every key. A key's values do not depend on the other keys of its batch (owner_match_values reads each match
+    alone), so the games kept are the ones a read of every key keeps."""
+    from backpost import stat_views
+    by_mk: dict[str, dict | None] = {}
+    newest_first: list[dict] = []
+    end, size = len(mks), stat_views.USUAL_LAST
+    pending = [this_mk] if this_mk else []  # The current game rides in the first batch: one query fewer
+    while pending or (end > 0 and len(newest_first) < stat_views.USUAL_LAST):
+        batch = mks[max(0, end - size):end]
+        unread = [mk for mk in pending + batch if mk not in by_mk]
+        pending = []
+        if unread:
+            by_mk.update(dict.fromkeys(unread))
+            by_mk.update(stat_list.owner_match_values(con, unread))
+        for mk in reversed(batch):
+            if by_mk[mk]:
+                newest_first.append(by_mk[mk])
+                if len(newest_first) == stat_views.USUAL_LAST:
+                    break
+        end -= len(batch)
+        size *= 2
+    # Oldest first, as a read of every key gives them: the mean and the sd sum in this order, and a float sum in
+    # another order can differ in its last digit.
+    return newest_first[::-1], (by_mk.get(this_mk) or {}) if this_mk else {}
+
+
 def sheet_moved(con: sqlite3.Connection, game: dict) -> dict | None:
     """The sheet's two lists "Moved toward SSL" and "Moved away from SSL" — this game against the usual of the 20
     earlier same-playlist games, largest move first, up to SHEET_MOVED_MAX (5) rows each; the rest (rows past the
@@ -346,9 +378,7 @@ def sheet_moved(con: sqlite3.Connection, game: dict) -> dict | None:
             continue
         candidates.append((when, gid, mk))
     candidates.sort()
-    all_mks = [mk for _, _, mk in candidates] + ([this_mk] if this_mk else [])
-    by_mk = stat_list.owner_match_values(con, all_mks) if all_mks else {}
-    earlier = [by_mk[mk] for _, _, mk in candidates if by_mk.get(mk)][-stat_views.USUAL_LAST:]
+    earlier, this_vals = _usual_values(con, [mk for _, _, mk in candidates], this_mk)
     head = {"mode": mode, "n": len(earlier), "need": stat_views.USUAL_MIN,
             "toward_label": "Moved toward SSL", "away_label": "Moved away from SSL",
             "same_label": "About the same as your usual"}
@@ -356,7 +386,6 @@ def sheet_moved(con: sqlite3.Connection, game: dict) -> dict | None:
         return {**head, "state": "thin",
                 "text": f"Your usual needs {stat_views.USUAL_MIN} games of {mode}. You have {len(earlier)}.",
                 "toward": [], "away": [], "same": []}
-    this_vals = by_mk.get(this_mk) or {} if this_mk else {}
     ssl_cell = stat_list.band_cell(pid, "ssl")
     toward, away, same = [], [], []
     for key in stat_list.KEPT:

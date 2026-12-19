@@ -3,11 +3,10 @@ from __future__ import annotations
 
 import json
 import os
-import re
 from pathlib import Path
 
 from backpost import debrief_ui, overlay
-from rulings import JUDGEMENT_WORDS
+from rulings import judgement_words_in
 
 GUID = "0123456789ABCDEF0123456789ABCDEF"
 LINE = {"score": 226, "goals": 0, "assists": 0, "saves": 1, "shots": 3}
@@ -143,7 +142,5 @@ def test_overlay_unsaved_replay_reminder_only_when_download_off_or_expired(tmp_p
 
 
 def test_unsaved_replay_hint_has_no_judgement_or_advice_words():
-    """UNSAVED_REPLAY_HINT obeys the stats-only / no-judgement-words ruling."""
-    text = debrief_ui.UNSAVED_REPLAY_HINT.lower()
-    for word in JUDGEMENT_WORDS:
-        assert not re.search(rf"\b{re.escape(word)}\b", text), (word, debrief_ui.UNSAVED_REPLAY_HINT)
+    """UNSAVED_REPLAY_HINT obeys the stats-only / no-judgement-words ruling and gives no instruction to save."""
+    assert judgement_words_in(debrief_ui.UNSAVED_REPLAY_HINT, extra=("save", "in-game")) == []

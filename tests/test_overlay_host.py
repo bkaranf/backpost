@@ -172,8 +172,10 @@ def test_fresh_surface_rearms_once_between_placement_and_first_poll(monkeypatch)
     page = h.windows["pill"]
     h._reveal("pill")
     rect = debrief_ui.place(debrief_ui.PILL_ANALYSING, MONITOR)
-    assert steps(calls) == [("alpha", 0), ("show", 4), ("place", rect), ("rearm",), ("poll",), ("poll",),
-                            ("poll",), ("alpha", 255)], calls
+    poll, wait = ("poll",), ("wait", .016)
+    assert timeline(calls) == [("alpha", 0), ("show", 4), ("place", rect), ("rearm",), poll, wait, poll, wait, poll,
+                               ("wait", SETTLE), ("alpha", 255)], calls
+    assert h.stopped.waits == [.016, .016, SETTLE], "the settle goes through self.stopped.wait, once"
     rearms = [s for s in page.scripts if kind(s) == "rearm"]
     assert len(rearms) == 1, page.scripts
     assert "window.__repaint(" in rearms[0] and "__painted" not in rearms[0], rearms
@@ -181,8 +183,6 @@ def test_fresh_surface_rearms_once_between_placement_and_first_poll(monkeypatch)
     # the `_styles` call after the placement comes before the re-arm
     placed = calls.index(("place", rect))
     assert ("styles", rect) in calls[placed:calls.index(("rearm",))], calls
-    # The two poll waits, then the one settle
-    assert [c for c in calls if c[0] == "wait"] == [("wait", .016)] * 2 + [("wait", SETTLE)], calls
     assert page.locked_scripts == [], "no evaluate_js while the lock is held"
     assert "pill" in h.visible
 
@@ -194,9 +194,11 @@ def test_second_placement_rearms_and_waits_again(monkeypatch):
     page = h.windows["pill"]
     h._reveal("pill")
     assert box(100) != box(150)
-    assert steps(calls) == [("alpha", 0), ("show", 4), ("place", box(100)), ("rearm",), ("poll",), ("poll",),
-                            ("place", box(150)), ("rearm",), ("poll",), ("poll",), ("poll",),
-                            ("alpha", 255)], calls
+    poll, wait = ("poll",), ("wait", .016)
+    assert timeline(calls) == [("alpha", 0), ("show", 4), ("place", box(100)), ("rearm",), poll, wait, poll,
+                               ("place", box(150)), ("rearm",), poll, wait, poll, wait, poll,
+                               ("wait", SETTLE), ("alpha", 255)], calls
+    assert h.stopped.waits == [.016] * 3 + [SETTLE], "the settle goes through self.stopped.wait, once"
     rearms = [s for s in page.scripts if kind(s) == "rearm"]
     assert len(rearms) == 2 and rearms[0] == rearms[1], "the second re-arm is the same script"
     assert page.locked_scripts == [], "no evaluate_js while the lock is held"
@@ -256,34 +258,10 @@ def test_visible_surface_is_revealed_without_rearm_or_poll(monkeypatch):
     assert [c for c in calls if c[0] == "wait"] == [] and h.stopped.waits == [], calls
 
 
-def test_settle_constant_is_50_ms():
-    """The module constant `REVEAL_SETTLE_S` is 0.05 s."""
-    assert getattr(debriefwin, "REVEAL_SETTLE_S", None) == 0.05
-
-
-def test_one_placement_settles_once_after_the_last_poll(monkeypatch):
-    """fitted == rect. Exactly one `stopped.wait(0.05)`, after the last `__painted` poll and before
-    alpha 255."""
-    h, calls, _ = make_host(monkeypatch, frames=(2,), cards=(None,))
+def test_visible_pill_refits_without_hiding_or_waiting_for_another_paint(monkeypatch):
+    h, calls, _ = make_host(monkeypatch, visible=("pill",), frames=(NEVER,), cards=(100, 150))
     h._reveal("pill")
-    rect = debrief_ui.place(debrief_ui.PILL_ANALYSING, MONITOR)
-    poll, wait = ("poll",), ("wait", .016)
-    assert timeline(calls) == [("alpha", 0), ("show", 4), ("place", rect), ("rearm",), poll, wait, poll, wait, poll,
-                               ("wait", SETTLE), ("alpha", 255)], calls
-    assert h.stopped.waits == [.016, .016, SETTLE], "the settle goes through self.stopped.wait, once"
-    assert h.windows["pill"].locked_scripts == [] and "pill" in h.visible
-
-
-def test_two_placements_settle_once_after_the_second_wait(monkeypatch):
-    """fitted != rect. No settle after the first paint wait; exactly one after the paint wait of the
-    second placement, before alpha 255."""
-    h, calls, _ = make_host(monkeypatch, frames=(1, 2), cards=(100, 150))
-    h._reveal("pill")
-    poll, wait = ("poll",), ("wait", .016)
-    assert timeline(calls) == [("alpha", 0), ("show", 4), ("place", box(100)), ("rearm",), poll, wait, poll,
-                               ("place", box(150)), ("rearm",), poll, wait, poll, wait, poll,
-                               ("wait", SETTLE), ("alpha", 255)], calls
-    assert h.stopped.waits == [.016] * 3 + [SETTLE], "the settle goes through self.stopped.wait, once"
+    assert timeline(calls) == [("show", 4), ("place", box(100)), ("place", box(150)), ("alpha", 255)], calls
     assert "pill" in h.visible
 
 
@@ -604,7 +582,9 @@ def test_host_warms_hidden_without_focus(monkeypatch, capsys):
     monkeypatch.setattr(debriefwin, "_set_activatable", lambda window, on: calls.append(("activatable", on)))
     host = debriefwin._Host()
     host.create(SimpleNamespace(create_window=create_window))
-    assert [title for title, _ in created] == [f"Backpost debrief {n}" for n in ("pill", "sheet", "scrim", "lobby")]
+    # three windows: the pill, the sheet and the lobby
+    assert debriefwin.SURFACES == ("pill", "sheet", "lobby")
+    assert [title for title, _ in created] == [f"Backpost debrief {n}" for n in debriefwin.SURFACES]
     for title, kwargs in created:
         assert kwargs["hidden"] is True and kwargs["focus"] is False and kwargs["on_top"] is False, (title, kwargs)
     styled = []
@@ -613,7 +593,7 @@ def test_host_warms_hidden_without_focus(monkeypatch, capsys):
     host.run()
     out = capsys.readouterr().out
     assert out.count("debrief: host ready ") == 1, out
-    assert styled == ["pill", "sheet", "scrim", "lobby"] and ("activatable", True) not in calls, calls
+    assert styled == ["pill", "sheet", "lobby"] and ("activatable", True) not in calls, calls
     names = [c[0] for c in calls]
     assert "SetForegroundWindow" not in names and "SetLayeredWindowAttributes" not in names, calls
     shows = [c[1][1] for c in calls if c[0] == "ShowWindow"]
@@ -628,7 +608,7 @@ def _make_resume_rig(monkeypatch, tmp_path, grant_focus=True):
 
     monkeypatch.chdir(tmp_path)
     rl_hwnd, other_hwnd = 77, 55
-    pill_hwnd, sheet_hwnd, scrim_hwnd, lobby_hwnd = 101, 102, 103, 104
+    pill_hwnd, sheet_hwnd, lobby_hwnd = 101, 102, 104
     rl_pid, host_pid, other_pid = 4200, 9100, 4300
     active = live.FreePlaySnapshot(active=True, session_id=1, speed_kmh=0.0)
     paused = replace(active, paused=True)
@@ -752,7 +732,6 @@ def _make_resume_rig(monkeypatch, tmp_path, grant_focus=True):
     host.windows = {
         "pill": ResumePage(pill_hwnd),
         "sheet": ResumePage(sheet_hwnd),
-        "scrim": ResumePage(scrim_hwnd),
         "lobby": ResumePage(lobby_hwnd),
     }
     for event in host.loaded.values():

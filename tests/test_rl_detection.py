@@ -13,6 +13,8 @@ monkeypatch.setattr replaces it):
   _process_running(handle: int) -> bool            WaitForSingleObject(handle, 0): True while the process runs
   _close_handle(handle: int) -> None               CloseHandle
   _reset_rl_state() -> None                        closes a held handle, clears the state
+  _process_age(handle: int) -> float | None        seconds since the process's creation (GetProcessTimes)
+  _find_rl_window() -> bool                        FindWindowW on the game's window class
 
 All in memory: no sleep, no window, no real process, no replay. Only the two-threads case starts threads.
 """
@@ -24,7 +26,7 @@ import pytest
 from backpost import opener, playback
 
 SEAMS = ("SEEN_TTL_S", "_clock", "_processes", "_open_process", "_process_running", "_close_handle",
-         "_reset_rl_state")
+         "_reset_rl_state", "_process_age", "_find_rl_window")
 SYSTEM = (4, 0, "system")
 EXPLORER = (812, 4, "explorer.exe")
 GAME = (900, 4, opener.RL_EXE)
@@ -90,6 +92,8 @@ def fakes(monkeypatch):
     monkeypatch.setattr(opener, "_open_process", fakes.open_process)
     monkeypatch.setattr(opener, "_process_running", fakes.process_running)
     monkeypatch.setattr(opener, "_close_handle", fakes.close_handle)
+    monkeypatch.setattr(opener, "_process_age", lambda handle: 0.0)  # a fake handle never reaches Windows
+    monkeypatch.setattr(opener, "_find_rl_window", lambda: False)
     yield fakes
     opener._reset_rl_state()
 
@@ -462,3 +466,134 @@ def test_reset_clears_a_stored_answer(fakes, monkeypatch):
     fakes.inventory = list(RUNNING)
     assert opener.rl_process_running() is True, "reset kept the stored 'not running'"
     assert fakes.snapshots == 2, "after reset the call inside 2 s made no snapshot"
+
+
+# --- The window measure: once per game start, the seconds from the process creation to its window. Decides nothing.
+WINDOW_LINE = "rocket league window after"
+
+
+class _Window:
+    """A fake window lookup and process age, each counting its calls."""
+
+    def __init__(self, fakes):
+        self.fakes = fakes
+        self.shown_at = None  # fake clock reading from which the window exists
+        self.created_at = 0.0  # fake clock reading of the game process's creation
+        self.lookups = 0
+        self.error = None  # raised by the lookup when set
+
+    def find(self):
+        self.lookups += 1
+        if self.error is not None:
+            raise self.error
+        return self.shown_at is not None and self.fakes.now >= self.shown_at
+
+    def age(self, handle):
+        assert handle in (HANDLE, HANDLE + 1), handle
+        return self.fakes.now - self.created_at
+
+
+@pytest.fixture
+def window(fakes, monkeypatch, capsys):
+    from backpost import logutil
+    logutil.reset()
+    w = _Window(fakes)
+    monkeypatch.setattr(opener, "_find_rl_window", w.find)
+    monkeypatch.setattr(opener, "_process_age", w.age)
+    capsys.readouterr()
+    yield w
+    logutil.reset()
+
+
+def _window_lines(capsys):
+    return [line for line in capsys.readouterr().out.splitlines() if line.startswith(WINDOW_LINE)]
+
+
+def test_window_line_once_per_start_with_the_seconds_from_creation(fakes, window, capsys):
+    assert opener.rl_running() is False
+    assert window.lookups == 0, "the window lookup ran with the game closed"
+    window.created_at = fakes.now - 1.0  # the game started a second before the snapshot saw it
+    window.shown_at = fakes.now + 6.5
+    fakes.now += 5.0
+    fakes.inventory = list(RUNNING)
+    assert opener.rl_running() is True
+    for _ in range(20):
+        fakes.now += 0.5
+        assert opener.rl_running() is True, "the window lookup changed the answer"
+    lines = _window_lines(capsys)
+    assert lines == [f"{WINDOW_LINE} 7.5 s"], lines  # no user name, no path, no window title
+    assert window.lookups == 4, ("the lookup runs only until the first hit", window.lookups)
+    # The game closes: nothing runs; a second start gives a second line.
+    fakes.end(HANDLE)
+    fakes.inventory = list(CLOSED)
+    assert opener.rl_running() is False
+    for _ in range(4):
+        fakes.now += opener.NOT_SEEN_TTL_S
+        assert opener.rl_running() is False
+    assert window.lookups == 4, "the window lookup ran with the game closed"
+    fakes.handles[GAME[0]] = HANDLE + 1  # the new process gets a new handle
+    fakes.inventory = [SYSTEM, EXPLORER, GAME]
+    window.created_at = fakes.now - 0.5
+    window.shown_at = fakes.now + 2.0
+    fakes.now += opener.NOT_SEEN_TTL_S
+    assert opener.rl_running() is True
+    assert _window_lines(capsys) == [f"{WINDOW_LINE} 5.5 s"]
+    for _ in range(5):
+        fakes.now += 1.0
+        assert opener.rl_running() is True
+    assert _window_lines(capsys) == [], "one line per start, never one per poll"
+
+
+def test_window_lookup_that_fails_writes_no_line_and_raises_nothing(fakes, window, capsys):
+    window.error = OSError("lookup broke")
+    window.shown_at = fakes.now
+    fakes.inventory = list(RUNNING)
+    assert opener.rl_running() is True
+    assert opener.rl_running_strict() is True
+    out = capsys.readouterr().out
+    assert WINDOW_LINE not in out
+    assert "game window lookup" in out and "lookup broke" in out, "the failed lookup is logged"
+
+
+def test_window_age_unreadable_writes_no_line_and_looks_no_more(fakes, window, monkeypatch, capsys):
+    monkeypatch.setattr(opener, "_process_age", lambda handle: None)
+    window.shown_at = fakes.now
+    fakes.inventory = list(RUNNING)
+    for _ in range(3):
+        assert opener.rl_running() is True
+    out = capsys.readouterr().out
+    assert WINDOW_LINE not in out and "game process age" in out
+    assert window.lookups == 0
+
+
+def test_window_line_skips_a_game_already_up_with_its_window(fakes, window, capsys):
+    # The engine starts while the game runs with its window up: its age is the game's uptime, not a start.
+    window.created_at = fakes.now - 3600.0
+    window.shown_at = fakes.now - 3500.0
+    fakes.inventory = list(RUNNING)
+    for _ in range(3):
+        assert opener.rl_running() is True
+        fakes.now += 1.0
+    assert _window_lines(capsys) == []
+    assert window.lookups == 1, "the lookup ran past the first look"
+
+
+def test_window_line_for_a_game_up_before_the_engine_without_its_window(fakes, window, capsys):
+    # The game process started before the engine but its window is not there yet: the start is measured.
+    window.created_at = fakes.now - 2.0
+    window.shown_at = fakes.now + 3.0
+    fakes.inventory = list(RUNNING)
+    for _ in range(5):
+        assert opener.rl_running() is True
+        fakes.now += 1.0
+    assert _window_lines(capsys) == [f"{WINDOW_LINE} 5.0 s"]
+
+
+def test_window_handle_that_fails_to_open_is_logged(fakes, window, capsys):
+    fakes.handles.pop(GAME[0])
+    window.shown_at = fakes.now
+    fakes.inventory = list(RUNNING)
+    assert opener.rl_running() is True
+    out = capsys.readouterr().out
+    assert WINDOW_LINE not in out and "game process handle unavailable" in out
+    assert window.lookups == 0

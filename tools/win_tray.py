@@ -13,9 +13,8 @@ a counting stub (no engine, no data root, no network). Two child processes (pywe
   start; `_App.show` -> one refresh.
 
 `python tools/win_tray.py [--work DIR]` prints one JSON line per mode and ends with `tray: ok` or `tray: FAIL <why>`
-(exit 0 / 1). tools/replica_probes.py runs it as the tray probe (TRAY) of the release smoke, with --occasional (sandboxed
-per-user folders).
-Takes the desktop lock as the other real-window steps do only when the caller does (the probe runner and the lead).
+(exit 0 / 1). It is a check run by hand; no release step runs it.
+Takes the desktop lock as the other real-window steps do only when the caller does.
 Never starts Rocket League; touches no installed app (the window is this process's own)."""
 from __future__ import annotations
 

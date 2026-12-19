@@ -4,15 +4,15 @@
 // requireFreshUiBundle(import.meta.url) first:
 // - stale (a source is newer than the oldest bundle file) or missing: one line on stderr, exit 2, nothing drawn;
 // - `--build` on the command line or BACKPOST_UI_BUILD=1: build first by the one build rule (tools/ui_bundle_check.py
-//   ui_build_steps: `npm ci` when node_modules is missing or older than package-lock.json, then `npm run typecheck`,
-//   `npm run build`),
+//   ui_build_steps: `npm ci` when node_modules is missing or its installed lock differs from package-lock.json,
+//   refused when ui/node_modules is a link or BACKPOST_NO_NPM_CI=1, then `npm run typecheck`, `npm run build`),
 //   then check; `--build` is taken out of process.argv so the tool's own argument parsing never sees it;
 // - the tool renders another static folder (`--static <dir>`, BACKPOST_STATIC_DIR, BACKPOST_HL_STATIC, BACKPOST_HOME_STATIC that is
 //   not <repo>/backpost/static): no check (that folder is the caller's choice, for example an older copy).
 // Sources: every file under ui/src and ui/scripts, and ui/package.json, ui/package-lock.json, ui/tsconfig.json.
 // The build writes no manifest or hash, so modification times decide. tools/ui_bundle_check.py is the Python twin.
 import { execFileSync } from 'node:child_process';
-import { existsSync, readdirSync, statSync } from 'node:fs';
+import { existsSync, lstatSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -69,17 +69,104 @@ export function staleLine(root) {
   return null;
 }
 
+function matchFilter(values, current) {
+  if (!Array.isArray(values) || values.length === 0) return true;
+  let hasAllowed = false;
+  let matched = false;
+  for (const v of values) {
+    if (typeof v !== 'string') continue;
+    if (v.startsWith('!')) {
+      if (v.slice(1) === current) return false;
+    } else {
+      hasAllowed = true;
+      if (v === current) matched = true;
+    }
+  }
+  return !hasAllowed || matched;
+}
+
+function platformMatches(entry, osName = process.platform, cpuName = process.arch) {
+  return matchFilter(entry.os, osName) && matchFilter(entry.cpu, cpuName);
+}
+
+function deepEqual(a, b) {
+  if (a === b) return true;
+  if (a === null || b === null || typeof a !== 'object' || typeof b !== 'object') return false;
+  if (Array.isArray(a) !== Array.isArray(b)) return false;
+  if (Array.isArray(a)) {
+    if (a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) if (!deepEqual(a[i], b[i])) return false;
+    return true;
+  }
+  const ka = Object.keys(a);
+  const kb = Object.keys(b);
+  if (ka.length !== kb.length) return false;
+  for (const k of ka) {
+    if (!Object.prototype.hasOwnProperty.call(b, k) || !deepEqual(a[k], b[k])) return false;
+  }
+  return true;
+}
+
+function isPlainObject(v) {
+  return v !== null && typeof v === 'object' && !Array.isArray(v);
+}
+
+function lockMatchesInstalled(lockPath, installedPath, { osName = process.platform, cpuName = process.arch } = {}) {
+  let lock;
+  let installed;
+  try {
+    lock = JSON.parse(readFileSync(lockPath, 'utf8'));
+    installed = JSON.parse(readFileSync(installedPath, 'utf8'));
+  } catch {
+    return false;
+  }
+  if (!isPlainObject(lock) || !isPlainObject(installed)) return false;
+  const lv = lock.lockfileVersion;
+  if (lv === undefined || lv === null || lv !== installed.lockfileVersion) return false;
+  const pa = lock.packages;
+  const pb = installed.packages;
+  if (!isPlainObject(pa) || !isPlainObject(pb)) return false;
+  for (const [k, v] of Object.entries(pb)) {
+    if (!Object.prototype.hasOwnProperty.call(pa, k) || !deepEqual(pa[k], v)) return false;
+  }
+  for (const [k, v] of Object.entries(pa)) {
+    if (k === '' || Object.prototype.hasOwnProperty.call(pb, k)) continue;
+    if (isPlainObject(v) && v.optional === true && !platformMatches(v, osName, cpuName)) continue;
+    return false;
+  }
+  return true;
+}
+
+function isLink(p) {
+  try { return lstatSync(p).isSymbolicLink(); } catch { return false; }
+}
+
 function npmCiNeeded(ui) {
   const installed = join(ui, 'node_modules', '.package-lock.json');
+  const lock = join(ui, 'package-lock.json');
   if (!existsSync(installed)) return true;
-  try { return statSync(join(ui, 'package-lock.json')).mtimeMs > statSync(installed).mtimeMs; } catch { return true; }
+  try {
+    if (statSync(lock).mtimeMs <= statSync(installed).mtimeMs) return false;
+  } catch {
+    return true;
+  }
+  return !lockMatchesInstalled(lock, installed);
 }
 
 // The build rule of tools/ui_bundle_check.py ui_build_steps (the gate and the release build use it); npm's output goes to
 // stderr so a tool's stdout stays its own.
-export function buildUi(root) {
+export function buildUi(root, { env = process.env } = {}) {
   const ui = join(root, 'ui');
-  const steps = [...(npmCiNeeded(ui) ? [['ci']] : []), ['run', 'typecheck'], ['run', 'build']];
+  const needCi = npmCiNeeded(ui);
+  if (needCi) {
+    if (isLink(join(ui, 'node_modules'))) {
+      throw new Error('npm ci refused: ui/node_modules is a link and does not match package-lock.json');
+    }
+    if (env.BACKPOST_NO_NPM_CI === '1') {
+      throw new Error('npm ci refused: BACKPOST_NO_NPM_CI is set and ui/node_modules is missing or does not match package-lock.json');
+    }
+  }
+  const steps = [...(needCi ? [['ci']] : []), ['run', 'typecheck'], ['run', 'build']];
   for (const args of steps) {
     // npm is npm.cmd on Windows: a .cmd file runs only through the shell (Node 20 and later).
     execFileSync('npm', args, { cwd: ui, stdio: ['ignore', 2, 2], shell: process.platform === 'win32' });

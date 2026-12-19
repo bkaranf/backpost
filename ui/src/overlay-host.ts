@@ -1,5 +1,5 @@
 // The overlay page's host contract (it replaces backpost/static/debrief/debrief.js). Every overlay window loads
-// debrief.html, which loads this bundle; the window draws the one surface its hash names (#surface=pill|sheet|scrim).
+// debrief.html, which loads this bundle; the window draws the one surface its hash names (#surface=pill|sheet).
 // This file keeps what backpost/debriefwin.py reads and calls: window.backpost (load, op, card), window.__painted,
 // window.__repaint, window.__overflow and body[data-overflow], body[data-state] and body[data-mood]; the report and
 // the ops the host sends; the keys and clicks that close the sheet. The surfaces draw every line as React text
@@ -31,7 +31,7 @@ export function startOverlay(): void {
   let chords: A = {report: null, hide: null, pad: '', reportPad: '', device: 'keyboard'}, lastPill: A = {state: 'ready'};  // The sheet opens by the chord only
   const root = document.documentElement;
   function zoom(): void {
-    root.style.zoom = String(surface === 'scrim' ? 1 : innerWidth / (surface === 'sheet' ? 720 : 360));  // The brand boxes
+    root.style.zoom = String(innerWidth / (surface === 'sheet' ? 720 : 360));  // The brand boxes
   }
   addEventListener('resize', zoom);
   zoom();
@@ -160,7 +160,7 @@ export function startOverlay(): void {
     }
     layers(msg.state);
   }
-  // The sheet and the scrim. renderSheet hands the sheet everything it draws from; the surface owns the goal list.
+  // The sheet. renderSheet hands the sheet everything it draws from; the surface owns the goal list.
   let uiSeq = 0, uiDone = 0, uiWait: {seq: number; go(): void}[] = [];
   function uiCommitted(seq: number, state?: string): void {
     uiDone = Math.max(uiDone, seq);
@@ -178,11 +178,6 @@ export function startOverlay(): void {
     update('sheet', {payload, chords: {hide: chordKeys('hide'), report: chordKeys('report')},
       pads: {sheet: chords.pad, report: chords.reportPad}, device: chords.device, open: sheetOpen, hint, seq: uiSeq, onCommit: uiCommitted,
       onClose: () => pageClose('esc')});
-  }
-  function renderScrim(): void {
-    if (surface !== 'scrim') return;
-    uiSeq++;
-    update('scrim', {seq: uiSeq, onCommit: uiCommitted});
   }
   function load(p: unknown): void {
     if (!p || typeof p !== 'object') return;
@@ -265,5 +260,5 @@ export function startOverlay(): void {
   }
   window.backpost = {load, op, card};
   if (surface === 'pill') renderPill(lastPill);
-  else { renderSheet(); renderScrim(); layers('ready'); }
+  else { renderSheet(); layers('ready'); }
 }

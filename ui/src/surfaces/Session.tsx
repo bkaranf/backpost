@@ -75,7 +75,7 @@ interface SessionGames {
   rows?: SessionGameRow[];
 }
 
-type SessionPageExtra = SessionPage & {games?: SessionGames | null};
+type SessionPageExtra = SessionPage & {games?: SessionGames | null; unread_note?: string | null};
 
 export interface SessionProps {
   /** Undefined until the first answer; null when there is no session yet; `ok: false` with `error` when refused. */
@@ -98,6 +98,10 @@ export interface SessionProps {
   ownBand?: string | null;
   /** Picks a rank in the Compare with row. */
   onBand?(key: string | null): void;
+  /** App status reason from Api.status() (e.g. 'no_live_stats'). */
+  statusReason?: string | null;
+  /** App status sentence from Api.status(), shown while playing when statusReason is 'no_live_stats'. */
+  statusWhy?: string | null;
 }
 
 const NO_SESSION_TITLE = 'No session yet';
@@ -260,7 +264,15 @@ function Hero({d, runs, onStep}: {d: SessionPage; runs?: number[] | null; onStep
 
 // ---- the state of the run: playing now, the close pipeline, its failure
 
-function Progress({d}: {d: SessionPage}): ReactElement | null {
+function Progress({
+  d,
+  statusReason,
+  statusWhy,
+}: {
+  d: SessionPage;
+  statusReason?: string | null;
+  statusWhy?: string | null;
+}): ReactElement | null {
   const state = str(d.state);
   const busy = BUSY.includes(state);
   const progress = d.progress ?? null;
@@ -276,8 +288,15 @@ function Progress({d}: {d: SessionPage}): ReactElement | null {
   const done = total ? Math.max(0, Math.min(total, Number(progress?.done) || 0)) : 0;
   const moving = busy && !playing && !total && !stalled;
   const bar = !playing && !bad;
+  const noLiveWhy = statusReason === 'no_live_stats' ? str(statusWhy).trim() : '';
   // A busy closed run (closing, fetching, analysing) says what is built, with the count when the engine has one
-  const text = playing ? PLAYING_TEXT : stalled || !busy ? progress?.text || (bad ? ERROR_TEXT : DOWNLOADING) : total ? reading(done, total) : DOWNLOADING;
+  const text = playing
+    ? noLiveWhy || PLAYING_TEXT
+    : stalled || !busy
+      ? progress?.text || (bad ? ERROR_TEXT : DOWNLOADING)
+      : total
+        ? reading(done, total)
+        : DOWNLOADING;
   const tone = playing ? 'playing' : bad ? 'failed' : moving ? 'indeterminate' : 'working';
   return (
     <Card
@@ -585,7 +604,7 @@ function Loading(): ReactElement {
 
 export function Session(props: SessionProps): ReactElement {
   const {session, failed, onOpen} = props;
-  const d = session && session.ok ? session : null;
+  const d: SessionPageExtra | null = session && session.ok ? (session as SessionPageExtra) : null;
   const refused = session && !session.ok ? (str(session.error).trim() || LOAD_FAILED) : '';
   const error = failed ? LOAD_FAILED : refused;
   const [page, setPage] = useState<HTMLDivElement | null>(null);
@@ -636,12 +655,13 @@ export function Session(props: SessionProps): ReactElement {
       {boxes ? null : d ? (
         <>
           <Hero d={d} runs={props.runs} onStep={onStep} />
-          <Progress d={d} />
+          <Progress d={d} statusReason={props.statusReason} statusWhy={props.statusWhy} />
           {d.history_note ? (
             <p id="s-note" className="sx-note">
               {d.history_note}
             </p>
           ) : null}
+          {d.unread_note ? <p id="s-unread" className="sx-note">{d.unread_note}</p> : null}
           <Board
             key={String(d.id ?? '')}
             d={d}

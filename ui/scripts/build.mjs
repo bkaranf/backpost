@@ -9,7 +9,8 @@
 // Why IIFE: the windows load their pages from file://, where Chromium blocks module scripts (so no import()).
 // The output folder is git-ignored and never committed: the gate and tools/build_release.py build it.
 import {build} from 'vite';
-import {copyFileSync, existsSync, readFileSync, readdirSync, statSync, unlinkSync} from 'node:fs';
+import postcss from 'postcss';
+import {copyFileSync, existsSync, readFileSync, readdirSync, statSync, unlinkSync, writeFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import path from 'node:path';
 
@@ -140,6 +141,114 @@ for (const [name] of ENTRIES) {
     throw new Error(`${name}.css carries the shared stylesheets again: import them in base-entry.ts only`);
   }
 }
+// Splits a CSS selector list on top-level commas, ignoring commas inside (), [] or quotes.
+function splitSelectorList(selector) {
+  const parts = [];
+  let depth = 0;
+  let quote = '';
+  let start = 0;
+  for (let i = 0; i < selector.length; i++) {
+    const ch = selector[i];
+    if (quote) {
+      if (ch === '\\') i++;
+      else if (ch === quote) quote = '';
+    } else if (ch === '"' || ch === "'") {
+      quote = ch;
+    } else if (ch === '(' || ch === '[') {
+      depth++;
+    } else if (ch === ')' || ch === ']') {
+      depth--;
+    } else if (ch === ',' && depth === 0) {
+      parts.push(selector.slice(start, i).trim());
+      start = i + 1;
+    }
+  }
+  parts.push(selector.slice(start).trim());
+  return parts;
+}
+
+// StyleX atomic classes (.x[a-z0-9]+) in one selector branch; quoted attribute values are ignored. Non-atomic classes
+// (astryx-* built at run time by naming.js stableClassName, and x-default-marker) are never pruned here.
+function atomicClassesIn(selector) {
+  const unquoted = selector.replace(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'/g, '');
+  const classes = new Set();
+  for (const m of unquoted.matchAll(/\.([A-Za-z0-9_-]+)/g)) {
+    if (/^x[a-z0-9]+$/.test(m[1])) {
+      classes.add(m[1]);
+    }
+  }
+  return classes;
+}
+
+// Cuts @layer astryx-base in base.css down to rules whose atomic classes appear in the shipped JS bundles. Everything
+// outside @layer astryx-base (reset, astryx-theme, @font-face, our own rules) stays untouched, in its original order.
+function pruneBaseCss(baseCssPath, bundlePaths) {
+  const usedTokens = new Set();
+  for (const bundlePath of bundlePaths) {
+    let text;
+    try {
+      text = readFileSync(bundlePath, 'utf8');
+    } catch (err) {
+      throw new Error(`base.css cut: cannot read ${path.basename(bundlePath)}: ${err.message}`);
+    }
+    if (text.trim().length === 0) {
+      throw new Error(`base.css cut: ${path.basename(bundlePath)} is empty`);
+    }
+    for (const m of text.matchAll(/[A-Za-z0-9_-]+/g)) {
+      usedTokens.add(m[0]);
+    }
+  }
+  const root = postcss.parse(readFileSync(baseCssPath, 'utf8'), {from: baseCssPath});
+  const astryxLayers = root.nodes.filter(n => n.type === 'atrule' && n.name === 'layer' && n.params === 'astryx-base');
+  if (astryxLayers.length === 0) {
+    throw new Error('base.css cut: no @layer astryx-base found in base.css');
+  }
+  // Counts kept branches that name an atomic class: the :root theme blocks and class-free rules are kept whatever the
+  // bundles hold, so they cannot show that the cut found the library's classes.
+  let keptRules = 0;
+  const keepBranch = branch => {
+    if (/:root\b/.test(branch)) return true;
+    const atomic = atomicClassesIn(branch);
+    if (atomic.size === 0) return true;
+    for (const cls of atomic) {
+      if (!usedTokens.has(cls)) return false;
+    }
+    keptRules++;
+    return true;
+  };
+  const pruneContainer = container => {
+    for (const node of [...container.nodes]) {
+      if (node.type === 'atrule') {
+        if (node.name === 'property' || node.name === 'keyframes' || !node.nodes) continue;
+        pruneContainer(node);
+        if (node.nodes.length === 0) node.remove();
+      } else if (node.type === 'rule') {
+        const kept = splitSelectorList(node.selector).filter(keepBranch);
+        if (kept.length === 0) {
+          node.remove();
+        } else {
+          node.selector = kept.join(',');
+        }
+      }
+    }
+  };
+  for (const layer of astryxLayers) {
+    pruneContainer(layer);
+  }
+  if (keptRules === 0) {
+    throw new Error('base.css cut: no library rule survived; refusing to write an empty @layer astryx-base');
+  }
+  writeFileSync(baseCssPath, root.toString(), 'utf8');
+}
+
+// A failed cut prints its one line last (tools/ui_bundle_check.py reports the last output line) and exits 1.
+try {
+  pruneBaseCss(path.join(outDir, `${BASE}.css`), [path.join(outDir, 'app.js'), path.join(outDir, 'overlay.js')]);
+} catch (err) {
+  console.error(err.message);
+  process.exit(1);
+}
+
 // ui/smoke/mount.html loads base.css and app.css from backpost/static/ui/ and only needs smoke.js here, with chart.js
 // beside it: smoke.js loads the chart engine from its own folder, as app.js does.
 const smokeCss = path.join(smokeOutDir, `${SMOKE[0]}.css`);

@@ -27,7 +27,7 @@ export function pickedRank(
 export function compareNote(rows: ProgressBand[], picked: string | null, playlist: string): string {
   const row = rows.find(r => r.key === picked);
   const thin =
-    row && row.numbers && isNum(row.replays) && row.replays >= 50 && row.replays < 100
+    row && row.numbers && isNum(row.replays) && row.replays >= 50 && row.replays < 500
       ? `${row.label} ${playlist}: ${replaysText(row.replays)}`
       : '';
   const off = rows.filter(r => !r.numbers).map(r => r.label);

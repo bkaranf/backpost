@@ -38,98 +38,52 @@ def _insert_live(con, guid: str, ended: datetime, *, playlist_id: int = 13, won:
     )
 
 
-def test_runs_four_minutes_apart_are_two_matches_sessions(tmp_path):
-    """Two runs 4 min apart stay two Matches sessions with their own counts, game numbers, and labels."""
-    con = db.connect(tmp_path / "split4.db")
+def test_two_closed_runs_4_minutes_apart_are_two_sessions_on_every_surface(tmp_path):
+    """Two closed runs 4 min apart stay two sessions on Session, Matches, the match hero, lobby and focus; each run
+    numbers its own games, and a not-counted or lost row gets no number."""
+    con = db.connect(tmp_path / "two_runs.db")
     try:
-        base = datetime(2026, 12, 8, 21, 53, tzinfo=timezone.utc)
-        r1 = _insert_run(con, base, base + timedelta(minutes=30), "ready")
-        r2 = _insert_run(con, base + timedelta(minutes=34), base + timedelta(minutes=60), "ready")
-        g1 = _insert_game(con, 1, base + timedelta(minutes=8), won=1)
-        g2 = _insert_game(con, 2, base + timedelta(minutes=20), won=0)
-        g3 = _insert_game(con, 3, base + timedelta(minutes=42), won=1)
-        g4 = _insert_game(con, 4, base + timedelta(minutes=54), won=0)
+        base = datetime(2026, 12, 7, 20, 0, tzinfo=timezone.utc)
+        r1 = _insert_run(con, base, base + timedelta(minutes=25), "ready")
+        r2 = _insert_run(con, base + timedelta(minutes=29), base + timedelta(minutes=60), "ready")
+        g_first = _insert_game(con, 1, base + timedelta(minutes=8), won=1)
+        g_mid = _insert_game(con, 2, base + timedelta(minutes=18), won=0)
+        _insert_live(con, "AA" * 16, base + timedelta(minutes=34), playlist_id=13, won=1, outcome="win")
+        _insert_live(con, "BB" * 16, base + timedelta(minutes=40), playlist_id=3, won=1, outcome="win")  # not counted
+        _insert_live(con, "CC" * 16, base + timedelta(minutes=46), playlist_id=13, won=None,
+                     outcome="abandoned", end_reason="game_exited")  # lost
+        g_last = _insert_game(con, 3, base + timedelta(minutes=54), won=1)
         con.commit()
-
-        listed = matches.match_list(con, tmp_path / "reports")
-        assert listed["ok"] is True
-        assert len(listed["sessions"]) == 2, listed["sessions"]
-        s_new, s_old = listed["sessions"]
-        assert s_new["session"] is True and s_old["session"] is True
-        assert s_new["label"] != s_old["label"], (s_new["label"], s_old["label"])
-        assert s_new["count"] == 2 and s_old["count"] == 2
-        assert (s_new["wins"], s_new["losses"], s_new["abandoned"], s_new["lost"]) == (1, 1, 0, 0)
-        assert (s_old["wins"], s_old["losses"], s_old["abandoned"], s_old["lost"]) == (1, 1, 0, 0)
-        assert [row["n"] for row in s_new["rows"]] == [2, 1]
-        assert [row["n"] for row in s_old["rows"]] == [2, 1]
 
         slist = app.session_list(con)["sessions"]
         assert [s["id"] for s in slist] == [r2, r1]
-        assert [s["count"] for s in listed["sessions"]] == [s["matches"] for s in slist]
+        assert [(s["matches"], s["wins"], s["losses"]) for s in slist] == [(2, 2, 0), (2, 1, 1)]
+        d1 = app.session_detail(con, r1, tmp_path / "reports")
+        d2 = app.session_detail(con, r2, tmp_path / "reports")
+        assert d1["ok"] and (d1["matches"], d1["wins"], d1["losses"]) == (2, 1, 1)
+        assert [c["game_id"] for c in d1["cards"] if c.get("game_id")] == [g_first, g_mid]
+        assert d2["ok"] and (d2["matches"], d2["wins"], d2["losses"]) == (2, 2, 0)
+        assert [c["game_id"] for c in d2["cards"] if c.get("game_id")] == [g_last]
 
-        for gid, expected_n, sess in ((g1, 1, s_old), (g2, 2, s_old), (g3, 1, s_new), (g4, 2, s_new)):
-            detail = matches.match_detail(con, gid, tmp_path / "reports")
-            assert detail["ok"] is True
-            hero = detail["hero"]
+        listed = matches.match_list(con, tmp_path / "reports")
+        assert listed["ok"] is True and len(listed["sessions"]) == 2
+        s_new, s_old = listed["sessions"]
+        assert s_new["session"] is True and s_old["session"] is True and s_new["label"] != s_old["label"]
+        assert (s_old["count"], s_old["wins"], s_old["losses"], s_old["abandoned"], s_old["lost"]) == (2, 1, 1, 0, 0)
+        assert (s_new["count"], s_new["wins"], s_new["losses"], s_new["abandoned"], s_new["lost"]) == (2, 2, 0, 0, 1)
+        assert [r["n"] for r in s_old["rows"]] == [2, 1]
+        # newest first: g_last, the lost CC, the not-counted BB, the live win AA
+        assert [r["n"] for r in s_new["rows"]] == [2, None, None, 1]
+
+        for gid, expected_n, sess in ((g_first, 1, s_old), (g_mid, 2, s_old), (g_last, 2, s_new)):
+            hero = matches.match_detail(con, gid, tmp_path / "reports")["hero"]
             assert hero["session_label"] == sess["label"]
             assert (hero["session_game"], hero["session_games"]) == (expected_n, 2)
 
-        # focus.run_rows (used by the sheet) holds only the game's own run
-        assert [g["id"] for g in focus.run_rows(con, g2)] == [g1, g2]
-        assert [g["id"] for g in focus.run_rows(con, g4)] == [g3, g4]
-    finally:
-        con.close()
-
-
-def test_runs_five_minutes_apart_are_two_sessions_on_session_and_matches(tmp_path):
-    """Two closed runs 5 min apart are two sessions across Session, Matches, match hero, Home, lobby, and focus."""
-    con = db.connect(tmp_path / "five_min.db")
-    try:
-        base = datetime(2026, 12, 9, 19, 0, tzinfo=timezone.utc)
-        r1 = _insert_run(con, base, base + timedelta(minutes=25), "ready")
-        r2 = _insert_run(con, base + timedelta(minutes=30), base + timedelta(minutes=55), "ready")
-        g1 = _insert_game(con, 1, base + timedelta(minutes=10), won=1)
-        g2 = _insert_game(con, 2, base + timedelta(minutes=20), won=1)
-        g3 = _insert_game(con, 3, base + timedelta(minutes=40), won=0)
-        con.commit()
-
-        slist = app.session_list(con)["sessions"]
-        assert [s["id"] for s in slist] == [r2, r1]
-        assert [s["matches"] for s in slist] == [1, 2]
-        assert [(s["wins"], s["losses"]) for s in slist] == [(0, 1), (2, 0)]
-        d1 = app.session_detail(con, r1, tmp_path / "reports")
-        d2 = app.session_detail(con, r2, tmp_path / "reports")
-        assert d1["ok"] and d1["id"] == r1 and d1["matches"] == 2 and (d1["wins"], d1["losses"]) == (2, 0)
-        assert [c["game_id"] for c in d1["cards"]] == [g1, g2]
-        assert d2["ok"] and d2["id"] == r2 and d2["matches"] == 1 and (d2["wins"], d2["losses"]) == (0, 1)
-        assert [c["game_id"] for c in d2["cards"]] == [g3]
-
-        # Home's Last session card picks the newest non-empty session with matches (r2 only)
-        home_pick = next(s for s in slist if s["state"] != "empty" and s["matches"] != 0)
-        assert home_pick["id"] == r2 and home_pick["matches"] == 1
-        assert app.session_detail(con, home_pick["id"], tmp_path / "reports")["matches"] == 1
-
-        listed = matches.match_list(con, tmp_path / "reports")
-        assert listed["ok"] is True
-        assert len(listed["sessions"]) == 2
-        s_new, s_old = listed["sessions"]
-        assert s_new["label"] != s_old["label"]
-        assert [s["count"] for s in listed["sessions"]] == [1, 2]
-        assert [(s["wins"], s["losses"]) for s in listed["sessions"]] == [(0, 1), (2, 0)]
-        assert [r["n"] for r in s_new["rows"]] == [1]
-        assert [r["n"] for r in s_old["rows"]] == [2, 1]
-
-        h1 = matches.match_detail(con, g1, tmp_path / "reports")["hero"]
-        h2 = matches.match_detail(con, g2, tmp_path / "reports")["hero"]
-        h3 = matches.match_detail(con, g3, tmp_path / "reports")["hero"]
-        assert h1["session_label"] == s_old["label"] and (h1["session_game"], h1["session_games"]) == (1, 2)
-        assert h2["session_label"] == s_old["label"] and (h2["session_game"], h2["session_games"]) == (2, 2)
-        assert h3["session_label"] == s_new["label"] and (h3["session_game"], h3["session_games"]) == (1, 1)
-
-        # No open run: lobby._session_start is None; focus.run_rows scopes each game to its own run
+        # No open run: lobby._session_start is None; focus.run_rows (the sheet) holds only the game's own run
         assert lobby._session_start(con) is None
-        assert [g["id"] for g in focus.run_rows(con, g1)] == [g1, g2]
-        assert [g["id"] for g in focus.run_rows(con, g3)] == [g3]
+        assert [g["id"] for g in focus.run_rows(con, g_mid)] == [g_first, g_mid]
+        assert [g["id"] for g in focus.run_rows(con, g_last)] == [g_last]
     finally:
         con.close()
 
@@ -156,10 +110,6 @@ def test_closed_then_open_run_five_minutes_apart_are_two_sessions(tmp_path):
         d2 = app.session_detail(con, r2, tmp_path / "reports")
         assert d1["ok"] and d1["state"] == "ready" and [c["game_id"] for c in d1["cards"]] == [g1, g2]
         assert d2["ok"] and d2["state"] == "playing" and [c["game_id"] for c in d2["cards"]] == [g3]
-
-        # Home's Last session card selects the open run once it has a match
-        home_pick = next(s for s in slist if s["state"] != "empty" and s["matches"] != 0)
-        assert home_pick["id"] == r2 and home_pick["matches"] == 1
 
         listed = matches.match_list(con, tmp_path / "reports")
         assert listed["ok"] is True
@@ -228,62 +178,6 @@ def test_empty_relaunch_shows_no_empty_session_on_matches_and_matches_lone_empty
     finally:
         con.close()
         lone_con.close()
-
-
-def test_paged_read_keeps_each_session_intact_and_matches_unpaged(tmp_path):
-    """Paging with a small limit keeps each run's session intact and yields the same sessions as unpaged."""
-    con = db.connect(tmp_path / "paged.db")
-    try:
-        day1 = datetime(2026, 12, 6, 20, 0, tzinfo=timezone.utc)
-        day2 = datetime(2026, 12, 7, 20, 0, tzinfo=timezone.utc)
-        day3 = datetime(2026, 12, 8, 20, 0, tzinfo=timezone.utc)
-
-        # Day 1: single run (2 games)
-        r1 = _insert_run(con, day1, day1 + timedelta(minutes=25), "ready")
-        _insert_game(con, 1, day1 + timedelta(minutes=8), won=1)
-        _insert_game(con, 2, day1 + timedelta(minutes=18), won=0)
-
-        # Day 2: two runs 5 min apart -> 2 separate sessions (2 games each)
-        r2_a = _insert_run(con, day2, day2 + timedelta(minutes=25), "ready")
-        r2_b = _insert_run(con, day2 + timedelta(minutes=30), day2 + timedelta(minutes=55), "ready")
-        _insert_game(con, 3, day2 + timedelta(minutes=8), won=1)
-        _insert_game(con, 4, day2 + timedelta(minutes=18), won=1)
-        _insert_game(con, 5, day2 + timedelta(minutes=38), won=0)
-        _insert_game(con, 6, day2 + timedelta(minutes=48), won=1)
-
-        # Day 3: two runs 3 min apart -> 2 separate sessions (1 game, 2 games)
-        r3_a = _insert_run(con, day3, day3 + timedelta(minutes=20), "ready")
-        r3_b = _insert_run(con, day3 + timedelta(minutes=23), day3 + timedelta(minutes=45), "ready")
-        _insert_game(con, 7, day3 + timedelta(minutes=8), won=0)
-        _insert_game(con, 8, day3 + timedelta(minutes=30), won=1)
-        _insert_game(con, 9, day3 + timedelta(minutes=40), won=1)
-        con.commit()
-
-        full = matches.match_list(con, tmp_path / "reports")
-        assert len(full["sessions"]) == 5
-
-        collected = []
-        cursors = []
-        cursor = None
-        while True:
-            page = matches.match_list(con, tmp_path / "reports", before=cursor, limit=2)
-            assert page["ok"] is True
-            collected.extend(page["sessions"])
-            if not page["has_more"]:
-                assert page["next_cursor"] is None
-                break
-            assert page["next_cursor"] is not None
-            cursors.append(page["next_cursor"])
-            cursor = page["next_cursor"]
-
-        assert len(collected) == 5
-        assert cursors[0].endswith(f"|1|{r3_b:012d}"), cursors
-        assert cursors[1].endswith(f"|1|{r2_b:012d}"), cursors
-        assert cursors[2].endswith(f"|1|{r2_a:012d}"), cursors
-        assert r1 < r2_a < r2_b < r3_a < r3_b
-        assert collected == full["sessions"]
-    finally:
-        con.close()
 
 
 def test_header_counts_abandoned_lost_not_counted_and_loose_groups(tmp_path):
@@ -436,45 +330,9 @@ def test_session_windows_close_gaps_overlap_open_and_pad(tmp_path):
         con.close()
 
 
-def test_match_page_numbers_separate_runs_with_live_not_counted_and_lost(tmp_path):
-    """Two runs 4 min apart number their games separately; not-counted and lost rows stay unnumbered."""
-    con = db.connect(tmp_path / "match_page.db")
-    try:
-        base = datetime(2026, 12, 7, 20, 0, tzinfo=timezone.utc)
-        _insert_run(con, base, base + timedelta(minutes=25), "ready")
-        _insert_run(con, base + timedelta(minutes=29), base + timedelta(minutes=60), "ready")
-        g_first = _insert_game(con, 1, base + timedelta(minutes=8), won=1)
-        g_mid = _insert_game(con, 2, base + timedelta(minutes=18), won=0)
-        _insert_live(con, "AA" * 16, base + timedelta(minutes=34), playlist_id=13, won=1, outcome="win")
-        _insert_live(con, "BB" * 16, base + timedelta(minutes=40), playlist_id=3, won=1, outcome="win")  # not counted
-        _insert_live(con, "CC" * 16, base + timedelta(minutes=46), playlist_id=13, won=None,
-                     outcome="abandoned", end_reason="game_exited")  # lost
-        g_last = _insert_game(con, 3, base + timedelta(minutes=54), won=1)
-        con.commit()
-
-        listed = matches.match_list(con, tmp_path / "reports")
-        assert len(listed["sessions"]) == 2
-        s_new, s_old = listed["sessions"]
-        assert s_old["count"] == 2
-        assert (s_old["wins"], s_old["losses"], s_old["abandoned"], s_old["lost"]) == (1, 1, 0, 0)
-        assert s_new["count"] == 2
-        assert (s_new["wins"], s_new["losses"], s_new["abandoned"], s_new["lost"]) == (2, 0, 0, 1)
-        assert [s["count"] for s in listed["sessions"]] == [s["matches"] for s in app.session_list(con)["sessions"]]
-
-        by_guid = {r["match_guid"]: r for r in s_new["rows"] if r.get("match_guid")}
-        assert by_guid["BB" * 16]["n"] is None  # not-counted row gets no number
-        assert by_guid["CC" * 16]["n"] is None  # lost match gets no number
-
-        for gid, expected_n, sess in ((g_first, 1, s_old), (g_mid, 2, s_old), (g_last, 2, s_new)):
-            hero = matches.match_detail(con, gid, tmp_path / "reports")["hero"]
-            assert hero["session_label"] == sess["label"]
-            assert (hero["session_game"], hero["session_games"]) == (expected_n, sess["count"])
-    finally:
-        con.close()
-
-
 def test_paging_sizes_and_cursor_stability_when_new_run_starts_after_newest(tmp_path):
-    """Page sizes 1, 5, 50 match unpaged; cursor stays stable when a new run starts 4 min after the newest."""
+    """Page sizes 1, 2, 5, 50 match unpaged, each run's session whole on one page; the cursor stays stable when a new
+    run starts 4 min after the newest."""
     con = db.connect(tmp_path / "cursor_runs.db")
     try:
         for d in range(4):
@@ -489,7 +347,7 @@ def test_paging_sizes_and_cursor_stability_when_new_run_starts_after_newest(tmp_
         full = matches.match_list(con, tmp_path / "reports")
         assert len(full["sessions"]) == 8
 
-        for limit in (1, 5, 50):
+        for limit in (1, 2, 5, 50):
             collected, cursor = [], None
             while True:
                 page = matches.match_list(con, tmp_path / "reports", before=cursor, limit=limit)
@@ -516,5 +374,27 @@ def test_paging_sizes_and_cursor_stability_when_new_run_starts_after_newest(tmp_
             rest.extend(page["sessions"])
             cursor = page["next_cursor"]
         assert rest == full["sessions"][2:]  # zero split, skip or duplicate
+    finally:
+        con.close()
+
+
+def test_two_sessions_on_one_day_split_afternoon_and_evening_at_17(tmp_path):
+    """Two sessions on one day carry the part of the day in their labels; 17:00 is evening, 16:59 afternoon."""
+    con = db.connect(tmp_path / "parts.db")
+    try:
+        # the first match of each session starts at 16:59 and 17:00 local (the label reads the local hour); a game's
+        # played_at is its end, 300 s later, stored as UTC
+        early = datetime(2026, 12, 9, 16, 59).astimezone() + timedelta(seconds=300)
+        late = datetime(2026, 12, 9, 17, 0).astimezone() + timedelta(seconds=300)
+        _insert_run(con, early - timedelta(minutes=20), early + timedelta(seconds=30), "ready")
+        _insert_run(con, late - timedelta(seconds=15), late + timedelta(minutes=20), "ready")
+        _insert_game(con, 1, early.astimezone(timezone.utc), won=1, duration_s=300.0)
+        _insert_game(con, 2, late.astimezone(timezone.utc), won=1, duration_s=300.0)
+        con.commit()
+
+        s_late, s_early = matches.match_list(con, tmp_path / "reports")["sessions"]
+        assert s_early["label"].endswith(", afternoon") and s_late["label"].endswith(", evening"), (
+            s_early["label"], s_late["label"])
+        assert s_early["label"][:-len(", afternoon")] == s_late["label"][:-len(", evening")]  # the same day
     finally:
         con.close()

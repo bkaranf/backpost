@@ -8,7 +8,7 @@ import threading
 from types import SimpleNamespace
 
 from backpost import debriefwin, overlay
-from backpost.debrief_ui import LOBBY, PILL_ANALYSING, PILL_READY_COMPACT, SCRIM, SHEET, lobby_place, lobby_scale, place
+from backpost.debrief_ui import LOBBY, PILL_ANALYSING, PILL_READY_COMPACT, SHEET, lobby_place, lobby_scale, place
 
 
 def _make_overlay(cfg):
@@ -77,7 +77,6 @@ def _boxes_for_setting(tmp_path, setting_text, monitor):
     # The host's boxes follow only what the overlay sends: the same ops at every setting give the same boxes.
     return {
         "ops": ops,
-        "scrim": host._rect("scrim"),
         "pill": host._rect("pill"),
         "pill_card": host._card_rect("pill", (0, 0, 10, 10)),
         "sheet": host._rect("sheet"),
@@ -99,7 +98,6 @@ def test_overlay_ignores_display_scale_for_pill_sheet_and_lobby(tmp_path):
         at_auto = _boxes_for_setting(tmp_path, "display_scale: auto\n", mon)
         assert at_170 == at_100, (mon, at_170, at_100)
         assert at_auto == at_100, (mon, at_auto, at_100)
-        assert at_100["scrim"] == mon
         assert at_100["pill"] == place(PILL_READY_COMPACT, mon)
         assert at_100["sheet"] == place(SHEET, mon)
         assert at_100["lobby"] == lobby_place(LOBBY, mon)
@@ -111,7 +109,6 @@ def test_designed_size_placement_and_scale_op_rejected():
     assert debriefwin.parse_line('{"op":"scale","factor":1.0}') is None
 
     mon = (0, 0, 1920, 1080)
-    assert place(SCRIM, mon) == mon
     assert place(PILL_ANALYSING, mon) == PILL_ANALYSING
     assert place(SHEET, mon) == SHEET
     assert lobby_scale(mon) == 1.0
@@ -135,7 +132,6 @@ def test_place_keeps_sheet_and_pill_on_narrow_monitors():
         left, top, width, height = mon
         sx, sy, sw, sh = place(SHEET, mon)
         px, py, pw, ph = place(PILL_READY_COMPACT, mon)
-        assert place(SCRIM, mon) == mon
         assert left <= sx and sx + sw <= left + width
         assert top <= sy and sy + sh <= top + height
         assert left <= px and px + pw <= left + width

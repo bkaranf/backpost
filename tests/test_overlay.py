@@ -1,34 +1,10 @@
-"""Tests of the overlay items."""
+"""The overlay host, navigation lock and live report writer."""
 import json
-import os
 import queue
-import shutil
-import subprocess
 import sys
 import threading
 from pathlib import Path
 from types import SimpleNamespace
-import pytest
-
-
-# --- overlay ---
-# The overlay's five items.
-#
-# 1. A hidden surface schedules no work (tools/ui_sheet.mjs `idle`: callbacks counted over 3 s in Edge headless).
-# 2. The low-disk notice: Home's row is checked by tools/ui_smoke_home.mjs (ui/smoke/home.fixtures.json); the
-#    pill's notice line and the live report's `disk_low` / `clips_down` keys left with the clips.
-# 3. The content security policy of debrief.html and the host's navigation lock (overlay half).
-# 4. The live report is written at the final whistle only.
-# 5. Hostile text is drawn as text on the sheet and the pill.
-ROOT = Path(__file__).resolve().parents[1]
-
-
-def test_home_low_disk_row_is_in_the_fixtures_and_the_surface():
-    spec = json.loads((ROOT / "ui" / "smoke" / "home.fixtures.json").read_text(encoding="utf-8"))
-    low, fine = spec["states"]["setup-low-disk"], spec["states"]["setup-disk-ok"]
-    assert low["merge"]["status"]["disk"] == {"low": True, "free_gb": 8.9, "drive": "D:", "threshold_gb": 10}
-    assert low["expect"]["#disk-row"] == "Low disk space D: has 8 GB free."
-    assert low["tone"]["#disk-row"] == "warn" and fine["expect"]["#disk-row"] is None
 
 
 class _Event:
@@ -127,3 +103,46 @@ def test_host_run_styles_and_locks_each_window_before_it_is_ready(monkeypatch, c
     run.run()
     assert "debrief: host ready" in capsys.readouterr().out
     assert order == [("styles", "pill"), ("lock", "pill", False), "destroy"], order
+
+
+def test_host_main_keeps_new_windows_out_of_the_browser(monkeypatch, capsys):
+    """Main sets pywebview's OPEN_EXTERNAL_LINKS_IN_BROWSER off before the host
+    is made, so a new-window request never reaches the system browser."""
+    from backpost import debriefwin
+    fake = SimpleNamespace(settings={"OPEN_EXTERNAL_LINKS_IN_BROWSER": True})
+    seen = {}
+
+    class Stop(Exception):
+        pass
+
+    def host():
+        seen["at_host"] = dict(fake.settings)
+        raise Stop("stopped")
+    monkeypatch.setattr(debriefwin.ctypes.windll.shcore, "SetProcessDpiAwareness", lambda mode: 0)
+    monkeypatch.setitem(sys.modules, "webview", fake)
+    monkeypatch.setattr(debriefwin, "_block_activation_until_shown", lambda: True)
+    monkeypatch.setattr(debriefwin, "_block_transparent_activation", lambda: True)
+    monkeypatch.setattr(debriefwin, "_Host", host)
+    assert debriefwin.main([]) == debriefwin.EXIT_NO_SAFE_WINDOW
+    assert "Stop: stopped" in capsys.readouterr().err
+    assert seen["at_host"]["OPEN_EXTERNAL_LINKS_IN_BROWSER"] is False, seen
+
+
+def test_the_live_report_is_written_at_the_final_whistle_only(tmp_path, monkeypatch):
+    from backpost import debrief_ui
+    monkeypatch.chdir(tmp_path)
+    board = debrief_ui.DebriefController(clock=lambda: 100.0, sink=lambda op: None, playlists=[13],
+                                         chords={"report": "ctrl+shift+r", "hide": "ctrl+shift+f8"})
+    board.rl_running = lambda: True
+    for msg in (("stage", "x"), ("toggle",), ("chords", {}), ("report",)):
+        board.on_message(msg)
+    assert board.payload is None and not (tmp_path / "reports").exists()
+    board.on_message(("ended", {"match_guid": "0123456789ABCDEF0123456789ABCDEF", "playlist": 13,
+                                "own": 3, "opp": 4, "overtime": True,
+                                "line": {"score": 226, "goals": 0, "assists": 0, "saves": 1, "shots": 3},
+                                "owner_team": 0, "mode": "3v3", "ended_at": 1794420187.0, "goals": [],
+                                "disk_low": {"drive": "D:", "free_gb": 8}, "clips_down": {"reason": "x"}}))
+    on_disk = json.loads(Path(board.path).read_text(encoding="utf-8"))
+    for data in (board.payload, on_disk):
+        assert not {"disk_low", "clips_down", "clips", "clips_ready", "clips_total"} & set(data), sorted(data)
+        assert data["pill_lead"] == "Loss 3-4" and data["pill_fact"] == "0 goals, 0 assists, 1 save, 3 shots", data

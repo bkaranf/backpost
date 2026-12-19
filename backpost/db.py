@@ -29,8 +29,6 @@ from backpost.metrics import METRICS
 from backpost import brand, timeutil
 from backpost.logutil import warn
 
-EXTRAS_VERSION = 1
-
 GAME_COLUMNS = ("path", "player_id", "played_at", "playlist_id", "team_size", "duration_s", "won", "own_score",
                 "opp_score", "active_seconds", *METRICS, "parsed_at", "match_guid", "game_key")
 
@@ -887,6 +885,14 @@ def _step_drop_unused_tables(con: sqlite3.Connection, ctx: MigrationContext) -> 
         con.execute(f"DROP TABLE IF EXISTS {table}")
 
 
+def _step_match_start(con: sqlite3.Connection, ctx: MigrationContext) -> None:
+    """Step 16: matches gets started_at (the live match's start, the same time format as ended_at; NULL for every
+    older row and for a row written without it). No default, no index, no backfill; idempotent."""
+    have = {r[1] for r in con.execute("PRAGMA table_info(matches)")}
+    if "started_at" not in have:
+        con.execute("ALTER TABLE matches ADD COLUMN started_at TEXT")
+
+
 MIGRATIONS: tuple[MigrationStep, ...] = (
     MigrationStep(1, "baseline", _step_baseline),
     MigrationStep(2, "metric columns", _step_metric_columns),
@@ -903,6 +909,7 @@ MIGRATIONS: tuple[MigrationStep, ...] = (
     MigrationStep(13, "journal session", _step_journal_session),
     MigrationStep(14, "read indexes", _step_read_indexes),
     MigrationStep(15, "drop unused tables", _step_drop_unused_tables),
+    MigrationStep(16, "match start", _step_match_start),
 )
 SCHEMA_VERSION = MIGRATIONS[-1].version
 
@@ -919,6 +926,17 @@ def _schema_log(line: str) -> None:
 def schema_version(con: sqlite3.Connection) -> int:
     """The database's PRAGMA user_version (0 for a database made before schema versions and for a fresh file)."""
     return int(con.execute("PRAGMA user_version").fetchone()[0])
+
+
+def schema_ready(con: sqlite3.Connection) -> bool:
+    """True when `con`'s schema version (PRAGMA user_version) is at least this build's SCHEMA_VERSION (a newer
+    database keeps its existing path); False below it, and False with no exception when the version cannot be read.
+    Works on a read-only connection."""
+    try:
+        return schema_version(con) >= SCHEMA_VERSION
+    except Exception as exc:
+        warn("db", exc, "schema version read", once="db-schema-ready")
+        return False
 
 
 def _set_schema_version(con: sqlite3.Connection, version: int) -> None:
@@ -1362,14 +1380,6 @@ def compact(con: sqlite3.Connection, rl_closed) -> None:
     print("database: compacted (incremental auto_vacuum on)", flush=True)
 
 
-def insert_moment(con: sqlite3.Connection, match_guid: str, kind: str, received_at: float, clock, data_json: str
-                  ) -> None:
-    """One moments row unless (match_guid, kind, received_at) is already stored. No commit."""
-    con.execute("INSERT INTO moments (match_guid, kind, received_at, clock, data_json) SELECT ?, ?, ?, ?, ? "
-                "WHERE NOT EXISTS (SELECT 1 FROM moments WHERE match_guid = ? AND kind = ? AND received_at = ?)",
-                (match_guid, kind, received_at, clock, data_json, match_guid, kind, received_at))
-
-
 def insert_game(con: sqlite3.Connection, game: dict) -> int:
     """Insert one games row from a dict keyed by GAME_COLUMNS (parsed_at defaults to now)."""
     row = {c: game.get(c) for c in GAME_COLUMNS}
@@ -1452,20 +1462,24 @@ def known_paths(con: sqlite3.Connection) -> set[str]:
 
 def insert_match(con: sqlite3.Connection, match_guid: str, ended_at: str, mode: str, playlist, own_score,
                  opp_score, won, outcome: str, coach_version: str, player_id: str | None = None,
-                 end_reason: str | None = None, end_json: str | None = None) -> None:
+                 end_reason: str | None = None, end_json: str | None = None,
+                 started_at: str | None = None) -> None:
     """One matches ledger row unless match_guid is already stored (a replayed stream or a retried write never
     duplicates). focus_key stays NULL (the column is kept, nothing reads or writes it).
     A lost match carries end_reason (and end_json); a row without end_reason (the match's end event came)
-    replaces a stored lost row of the same match, so the normal row wins and there is never a second row.
+    replaces a stored lost row of the same match, so the normal row wins and there is never a second row; the
+    replace keeps the stored started_at when it brings none. started_at is the match's start (NULL when not given).
     A games row already stored for the match (its replay processed first) is joined at once. No commit."""
     values = (match_guid, ended_at, mode, playlist, own_score, opp_score, won, outcome, coach_version, player_id)
     if end_reason is None:
         con.execute("UPDATE matches SET (ended_at, mode, playlist, own_score, opp_score, won, outcome, coach_version, "
-                    "player_id, end_reason, end_json) = (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL) "
-                    "WHERE match_guid = ? AND end_reason IS NOT NULL", values[1:] + (match_guid,))
+                    "player_id, end_reason, end_json, started_at) = (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, "
+                    "COALESCE(?, started_at)) WHERE match_guid = ? AND end_reason IS NOT NULL",
+                    values[1:] + (started_at, match_guid))
     con.execute("INSERT OR IGNORE INTO matches (match_guid, ended_at, mode, playlist, own_score, opp_score, won, "
-                "outcome, coach_version, player_id, end_reason, end_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                values + (end_reason, end_json))
+                "outcome, coach_version, player_id, end_reason, end_json, started_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                values + (end_reason, end_json, started_at))
     con.execute("UPDATE matches SET (game_id, playlist) = (SELECT id, playlist_id FROM games WHERE match_guid = ? "
                 "ORDER BY id DESC LIMIT 1) WHERE match_guid = ? AND game_id IS NULL "
                 "AND EXISTS (SELECT 1 FROM games WHERE match_guid = ?)", (match_guid, match_guid, match_guid))
@@ -1588,17 +1602,6 @@ def ledger_counts(con: sqlite3.Connection, playlist: int) -> tuple[int, int, int
     return (min(total, BASELINE_GAMES), min(max(total - BASELINE_GAMES, 0), COACHED_GAMES), int(abandoned))
 
 
-def upsert_game_extras(con: sqlite3.Connection, game_id: int, extras: dict) -> None:
-    """Replace one game's replay extras at the current version, without committing."""
-    con.execute(
-        "INSERT INTO game_extras (game_id, touches, avg_ball_distance_uu, distance_seconds, version) "
-        "VALUES (?, ?, ?, ?, ?) ON CONFLICT(game_id) DO UPDATE SET touches = excluded.touches, "
-        "avg_ball_distance_uu = excluded.avg_ball_distance_uu, "
-        "distance_seconds = excluded.distance_seconds, version = excluded.version",
-        (game_id, extras.get("touches"), extras.get("avg_ball_distance_uu"),
-         extras.get("distance_seconds"), EXTRAS_VERSION))
-
-
 STAT_VALUES_REV_KEY = "stat_values_rev"
 
 
@@ -1637,3 +1640,198 @@ def bump_stat_values_rev(con: sqlite3.Connection) -> int:
             return 0
         raise
     return int(row[0]) if row and row[0] is not None else 0
+
+
+GAMES_COUNTER_KEY = "games_counter:{}:{}"  # meta key per (account_id, playlist)
+COUNTER_FALLS_KEY = "games_counter_falls"  # meta key holding the append-only list of counter falls
+
+
+def _counter_int(val) -> int | None:
+    if isinstance(val, int) and not isinstance(val, bool) and val >= 0:
+        return val
+    return None
+
+
+def _opt_placement_int(val) -> int | None:
+    if val is None or isinstance(val, bool):
+        return None
+    if isinstance(val, int):
+        return val
+    try:
+        return int(val)
+    except (TypeError, ValueError) as exc:
+        warn("db", exc, f"games counter placement value {val!r}", once="db-games-counter-placement-bad")
+        return None
+
+
+def _parse_games_counter(raw, key: str) -> dict | None:
+    if not isinstance(raw, str):
+        return None
+    try:
+        data = json.loads(raw)
+    except (TypeError, ValueError) as exc:
+        warn("db", exc, f"games counter row {key}", once=f"db-games-counter-bad:{key}")
+        return None
+    if not isinstance(data, dict):
+        return None
+    value = _counter_int(data.get("value"))
+    ts = data.get("ts")
+    if value is None or not isinstance(ts, str) or not ts:
+        return None
+    if "first_ts" in data:
+        first_ts = data.get("first_ts")
+        if not isinstance(first_ts, str) or not first_ts:
+            return None
+    else:
+        first_ts = ts  # Legacy rows omit first_ts; single-point span matches prior behavior
+    prev_value = data.get("prev_value")
+    prev_ts = data.get("prev_ts")
+    if prev_value is None and prev_ts is None:
+        pass
+    elif _counter_int(prev_value) is not None and isinstance(prev_ts, str) and prev_ts:
+        pass
+    else:
+        return None
+    pm = data.get("placement_matches")
+    pmp = data.get("placement_matches_played")
+    if pm is not None and (not isinstance(pm, int) or isinstance(pm, bool)):
+        return None
+    if pmp is not None and (not isinstance(pmp, int) or isinstance(pmp, bool)):
+        return None
+    return {
+        "value": value,
+        "ts": ts,
+        "first_ts": first_ts,
+        "prev_value": prev_value,
+        "prev_ts": prev_ts,
+        "placement_matches": pm,
+        "placement_matches_played": pmp,
+    }
+
+
+def _parse_counter_falls(raw) -> list[dict]:
+    if not isinstance(raw, str):
+        return []
+    try:
+        data = json.loads(raw)
+    except (TypeError, ValueError) as exc:
+        warn("db", exc, "games counter falls", once="db-counter-falls-bad")
+        return []
+    if not isinstance(data, list):
+        return []
+    out: list[dict] = []
+    for item in data:
+        if not isinstance(item, dict):
+            continue
+        acct = item.get("account_id")
+        pl = item.get("playlist")
+        before_ts = item.get("before_fall_ts")
+        fall_ts = item.get("fall_ts")
+        before = _counter_int(item.get("before"))
+        after = _counter_int(item.get("after"))
+        if (isinstance(acct, str) and acct
+                and isinstance(pl, int) and not isinstance(pl, bool)
+                and isinstance(before_ts, str) and before_ts
+                and isinstance(fall_ts, str) and fall_ts
+                and before is not None and after is not None):
+            out.append({
+                "account_id": acct,
+                "playlist": pl,
+                "before_fall_ts": before_ts,
+                "fall_ts": fall_ts,
+                "before": before,
+                "after": after,
+            })
+    return out
+
+
+def games_counter(con: sqlite3.Connection, account_id: str, playlist: int) -> dict | None:
+    """Stored PsyNet games counter for `(account_id, playlist)` from `meta`:
+    `{"value", "ts", "first_ts", "prev_value", "prev_ts", "placement_matches", "placement_matches_played"}`,
+    or None when absent or malformed (no exception). Legacy rows without `first_ts` read with `first_ts` equal to `ts`.
+    Works on a read-only connection."""
+    acct = str(account_id or "").strip()
+    if not acct or isinstance(playlist, bool):
+        return None
+    try:
+        pl = int(playlist)
+    except (TypeError, ValueError) as exc:
+        warn("db", exc, f"games counter playlist {playlist!r}", once="db-games-counter-playlist-bad")
+        return None
+    key = GAMES_COUNTER_KEY.format(acct, pl)
+    try:
+        row = con.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
+    except sqlite3.OperationalError as exc:
+        if str(exc).startswith("no such table:"):
+            warn("db", exc, "games counter read", once="db-games-counter-missing")
+            return None
+        raise
+    if row is None or row[0] is None:
+        return None
+    return _parse_games_counter(row[0], key)
+
+
+def counter_falls(con: sqlite3.Connection, account_id: str | None = None) -> list[dict]:
+    """Append-only list of recorded games-counter falls from `meta`, oldest first: each
+    `{"account_id", "playlist", "before_fall_ts", "fall_ts", "before", "after"}`. Filters to `account_id` when given;
+    all accounts when None. Empty list when absent or malformed. Works on a read-only connection."""
+    try:
+        row = con.execute("SELECT value FROM meta WHERE key = ?", (COUNTER_FALLS_KEY,)).fetchone()
+    except sqlite3.OperationalError as exc:
+        if str(exc).startswith("no such table:"):
+            warn("db", exc, "games counter falls read", once="db-counter-falls-missing")
+            return []
+        raise
+    if row is None or row[0] is None:
+        return []
+    falls = _parse_counter_falls(row[0])
+    if account_id is None:
+        return falls
+    want = str(account_id).strip()
+    return [entry for entry in falls if entry["account_id"] == want] if want else []
+
+
+def record_games_counter(con: sqlite3.Connection, account_id: str, playlist: int, value: int, read_ts: str,
+                         placement_matches: int | None = None,
+                         placement_matches_played: int | None = None) -> bool:
+    """Update the `meta` games-counter row for `(account_id, playlist)` inside the caller's transaction (no commit)
+    and append one entry to `COUNTER_FALLS_KEY` when `value` is lower than the stored value. Returns True when a fall
+    was appended, False otherwise. `playlist` and `value` are plain ints; anything else stores nothing."""
+    acct = str(account_id or "").strip()
+    ts = str(read_ts or "").strip()
+    if not acct or not ts or not all(isinstance(n, int) and not isinstance(n, bool) for n in (playlist, value)):
+        return False  # a text, float, bool or None number is no counter: never coerced
+    pl, val = playlist, value
+    if val < 0:
+        return False
+    pm = _opt_placement_int(placement_matches)
+    pmp = _opt_placement_int(placement_matches_played)
+    prev = games_counter(con, acct, pl)
+    if prev is None:
+        row_data = {"value": val, "ts": ts, "first_ts": ts, "prev_value": None, "prev_ts": None,
+                    "placement_matches": pm, "placement_matches_played": pmp}
+        fell = False
+    elif val == prev["value"]:
+        row_data = {"value": val, "ts": ts, "first_ts": prev["first_ts"],
+                    "prev_value": prev["prev_value"], "prev_ts": prev["prev_ts"],
+                    "placement_matches": pm, "placement_matches_played": pmp}
+        fell = False
+    else:
+        row_data = {"value": val, "ts": ts, "first_ts": ts, "prev_value": prev["value"], "prev_ts": prev["ts"],
+                    "placement_matches": pm, "placement_matches_played": pmp}
+        fell = val < prev["value"]
+    con.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
+                (GAMES_COUNTER_KEY.format(acct, pl), json.dumps(row_data, separators=(",", ":"))))
+    if fell:
+        falls = counter_falls(con)
+        falls.append({
+            "account_id": acct,
+            "playlist": pl,
+            "before_fall_ts": prev["ts"],
+            "fall_ts": ts,
+            "before": prev["value"],
+            "after": val,
+        })
+        con.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
+                    (COUNTER_FALLS_KEY, json.dumps(falls, separators=(",", ":"))))
+    return fell

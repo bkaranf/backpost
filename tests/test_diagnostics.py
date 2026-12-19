@@ -174,7 +174,7 @@ def test_the_manifest_lists_the_files_and_the_redaction_counts(folders):
     for name in ("engine-20261125.txt", "crash-Backpost.txt", "config.yaml", "checks.txt", "build_info.json"):
         assert re.search(rf"^  {re.escape(name)}  \d+ bytes$", manifest, flags=re.M), (name, manifest)
     assert "account ids: 3 distinct" in manifest
-    m = re.search(r"user name and user folder: (\d+) replaced", manifest)
+    m = re.search(r"user name, user folders and paths: (\d+) replaced", manifest)
     assert m and int(m.group(1)) >= 5, manifest
     assert "secrets: 0 replaced" in manifest
 
@@ -338,17 +338,25 @@ def test_redactor_stays_linear_on_long_and_unclosed_inputs(tmp_path):
     import time
 
     red = diagnostics.Redactor(USER, tmp_path / "Users" / USER, ["Mate One"])
+    alice = "Alice"
     cases = [
         ("1MB a", "a" * 1_000_000),
         ("1MB =", "=" * 1_000_000),
         ("1MB unclosed quote", 'token="' + "a" * 1_000_000),
         ("5000 unclosed BEGIN", ("-----" + "BEGIN PRIVATE KEY----- ") * 5_000),
+        ("1MB OneDrive org", "OneDrive - " + "a" * 1_000_000),
+        ("1MB unclosed spaced user", rf"C:\Users\{alice} " + "a" * 1_000_000),
     ]
     for label, sample in cases:
         t0 = time.process_time()
         out = red.text(sample)
         elapsed = time.process_time() - t0
-        assert out == sample
+        if label == "1MB OneDrive org":
+            assert out == "OneDrive - <org>"
+        elif label == "1MB unclosed spaced user":
+            assert out.startswith("<user> ")
+        else:
+            assert out == sample
         assert elapsed < 1.0, f"{label} took {elapsed:.3f}s CPU"
     assert red.secrets == 0
 
@@ -466,6 +474,319 @@ def test_copy_diagnostics_button_zip_redacts_all_four_planted_values(tmp_path, m
     assert "Player 1" in members[f"engine-{today}.txt"]
     assert "Epic:<id-1>" in members["config.yaml"]
     assert "<user>\\Documents\\Replays" in members["config.yaml"]
+
+
+def test_copy_diagnostics_does_not_call_state_changing_roster_or_modify_config(tmp_path, monkeypatch):
+    """Copying diagnostics reads display names read-only without calling Api.roster or _take_signed_in, so an
+    unpicked config.yaml stays unchanged, no watcher restart or token migration runs, and signed-in plus live
+    roster names are still redacted."""
+    import sqlite3
+    from backpost import app, db, epic, frozen, secrets as token_store
+
+    user = "FakeOwner"
+    home = tmp_path / "Users" / user
+    state, data, dest = tmp_path / "state", tmp_path / "data", tmp_path / "Downloads"
+    (state / "logs").mkdir(parents=True)
+    (data / "logs").mkdir(parents=True)
+    con = db.connect(data / brand.DB_NAME)
+    try:
+        con.execute(
+            "INSERT INTO live_scoreboard (match_key, received_at, player, player_name, team) VALUES (?, ?, ?, ?, ?)",
+            ("MK001", 1000.0, f"Epic:{EPIC2}", "SquadPartner", 0),
+        )
+        con.commit()
+    finally:
+        con.close()
+    cfg_path = data / "config.yaml"
+    cfg_path.write_text("player_ids: []\noverlay: true\n", encoding="utf-8")
+    cfg_before = cfg_path.read_bytes()
+    today = dt.date.today().strftime("%Y%m%d")
+    (data / "logs" / f"engine-{today}.txt").write_text(
+        "2026-12-09T10:00:00Z live: QuietPilot queued with SquadPartner; Epic account checked\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("USERNAME", user)
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
+    monkeypatch.setattr(frozen, "state_dir", lambda: state)
+    monkeypatch.setattr(epic, "account", lambda: {"account_id": EPIC, "display_name": "QuietPilot"})
+
+    forbidden_calls: list[str] = []
+
+    def forbid(name):
+        def _fail(*a, **k):
+            forbidden_calls.append(name)
+            raise AssertionError(f"copy_diagnostics must not call {name}")
+        return _fail
+
+    monkeypatch.setattr(app.Api, "roster", forbid("roster"))
+    monkeypatch.setattr(app.Api, "_take_signed_in", forbid("_take_signed_in"))
+    monkeypatch.setattr(app.Api, "_restart_when_free", forbid("_restart_when_free"))
+    monkeypatch.setattr(app.Api, "run_checks", forbid("run_checks"))
+    monkeypatch.setattr(token_store, "migrate", forbid("token_store.migrate"))
+
+    api = app.Api(SimpleNamespace(log_dir=data / "logs", _log=lambda line: None), data / "reports", cfg_path)
+    reply = api._copy_diagnostics(dest=dest, copy=lambda p: None)
+    assert reply["ok"] is True
+    assert forbidden_calls == []
+    assert cfg_path.read_bytes() == cfg_before
+    members = _members(reply["path"])
+    for member_name, text in members.items():
+        assert "QuietPilot" not in text, (member_name, text)
+        assert "SquadPartner" not in text, (member_name, text)
+    assert "Epic account checked" in members[f"engine-{today}.txt"]
+
+    # Blank Epic display_name must not turn the fallback phrase "Epic account" into a Player N placeholder.
+    monkeypatch.setattr(epic, "account", lambda: {"account_id": EPIC, "display_name": ""})
+    reply_blank = api._copy_diagnostics(dest=dest, copy=lambda p: None)
+    assert reply_blank["ok"] is True
+    assert forbidden_calls == []
+    assert "Epic account checked" in _members(reply_blank["path"])[f"engine-{today}.txt"]
+
+    # If the roster DB read raises, the Epic display name is still redacted and the zip still builds.
+    monkeypatch.setattr(epic, "account", lambda: {"account_id": EPIC, "display_name": "QuietPilot"})
+    monkeypatch.setattr(api, "_roster_candidates", lambda cfg: (_ for _ in ()).throw(sqlite3.OperationalError("locked")))
+    reply_locked = api._copy_diagnostics(dest=dest, copy=lambda p: None)
+    assert reply_locked["ok"] is True
+    assert forbidden_calls == []
+    assert "QuietPilot" not in _members(reply_locked["path"])[f"engine-{today}.txt"]
+
+
+def test_redactor_hides_onedrive_org_folders_across_separators_and_stays_idempotent(folders):
+    """OneDrive - <Org> folders hide the organization name across backslash, JSON-escaped, forward-slash,
+    quoted, and non-C paths (even when the org shares a word with the username), while personal OneDrive and
+    ordinary prose stay intact."""
+    smith = "Smith"
+    (folders.data / "logs" / "engine-20261125.txt").write_text(
+        f"2026-11-25T10:00:00Z sync C:\\Users\\{smith}\\OneDrive - Smith Consulting\\Documents\\My Games\n"
+        f'2026-11-25T10:00:01Z json "C:\\\\Users\\\\{USER}\\\\OneDrive - Contoso, Inc. (US)\\\\BackpostBackup"\n'
+        f"2026-11-25T10:00:02Z posix C:/Users/{USER}/OneDrive - Northwind Traders/Documents\n"
+        f'2026-11-25T10:00:03Z end "C:\\\\Users\\\\{USER}\\\\OneDrive - Alpine Labs"\n'
+        "2026-11-25T10:00:04Z drive D:\\OneDrive - Redwood Studio\\Backpost\n"
+        f"2026-11-25T10:00:05Z personal C:\\Users\\{USER}\\OneDrive\\BackpostBackup\n"
+        "2026-11-25T10:00:06Z prose OneDrive is not on this PC.\n",
+        encoding="utf-8",
+    )
+    (folders.data / "config.yaml").write_text(
+        f"player_ids: []\nbackup_dir: C:\\Users\\{USER}\\OneDrive - Contoso Corp\\BackpostBackup\n",
+        encoding="utf-8",
+    )
+    path = diagnostics.build(
+        folders.dest, NOW, state_dir=folders.state, data_dir=folders.data, user_name=smith, home=folders.home,
+        checks=f"Backup: ok: C:\\Users\\{smith}\\OneDrive - Smith Consulting\\BackpostBackup\n",
+        build_info=folders.info,
+    )
+    members = _members(path)
+    for member_name, text in members.items():
+        for org in ("Smith Consulting", "Consulting", "Contoso", "Northwind", "Alpine Labs", "Redwood Studio"):
+            assert org not in text, (member_name, org, text)
+    log = members["engine-20261125.txt"]
+    assert "sync <user>\\OneDrive - <org>\\Documents\\My Games" in log
+    assert 'json "<user>\\\\OneDrive - <org>\\\\BackpostBackup"' in log
+    assert "posix <user>/OneDrive - <org>/Documents" in log
+    assert 'end "<user>\\\\OneDrive - <org>"' in log
+    assert "drive D:\\OneDrive - <org>\\Backpost" in log
+    assert "personal <user>\\OneDrive\\BackpostBackup" in log
+    assert "prose OneDrive is not on this PC." in log
+    assert "backup_dir: <user>\\OneDrive - <org>\\BackpostBackup" in members["config.yaml"]
+    assert "Backup: ok: <user>\\OneDrive - <org>\\BackpostBackup" in members["checks.txt"]
+
+    again = diagnostics.Redactor(smith, folders.home)
+    assert again.text(log) == log and again.users == 0
+
+
+def test_redactor_hides_user_folders_with_spaces_for_active_and_other_users(tmp_path):
+    """Windows user folders with spaces lose every word of the user name for both the active profile (even when
+    USERNAME differs from the profile folder) and other user profiles across backslash, JSON, slash, and quoted forms."""
+    jane, alex, mary, sam, chris, patrik = (
+        "Jane Doe", "Alex Morgan", "Mary Jane Watson", "Sam Taylor", "Chris Lee", "Patrik",
+    )
+    home = tmp_path / "Users" / jane
+    state, data, dest = tmp_path / "state", tmp_path / "data", tmp_path / "Downloads"
+    (state / "logs").mkdir(parents=True)
+    (data / "logs").mkdir(parents=True)
+    (data / "config.yaml").write_text(
+        f"player_ids: []\ndemos_dir: C:\\Users\\{jane}\\Documents\\My Games\\Rocket League\\TAGame\\DemosEpic\n",
+        encoding="utf-8",
+    )
+    (data / "logs" / "engine-20261125.txt").write_text(
+        f"2026-11-25T10:00:00Z active C:\\Users\\{jane}\\Documents\\Replays and C:\\\\Users\\\\{jane}\\\\AppData\\\\Local\n"
+        f"2026-11-25T10:00:01Z posix C:/Users/{jane}/OneDrive - Contoso Corp/BackpostBackup\n"
+        f"2026-11-25T10:00:02Z who signed in as {jane} (jdoe)\n"
+        f"2026-11-25T10:00:03Z other C:\\Users\\{alex}\\Documents\\Replays and C:\\Users\\{mary}\\AppData\n"
+        f'2026-11-25T10:00:04Z json {{"home": "C:\\\\Users\\\\{sam}", "slash": "C:/Users/{chris}/Documents"}}\n'
+        f"2026-11-25T10:00:05Z single C:\\Users\\{patrik} saved cleanly\n",
+        encoding="utf-8",
+    )
+    path = diagnostics.build(
+        dest, NOW, state_dir=state, data_dir=data, user_name="jdoe", home=home,
+        checks=f"Folder: C:\\Users\\{alex}\\Documents\\Replays\n",
+        build_info=tmp_path / "missing-build-info.json",
+    )
+    members = _members(path)
+    leaked_words = ("Jane", "Doe", "jdoe", "Alex", "Morgan", "Mary", "Watson", "Sam", "Taylor",
+                    "Chris", "Lee", "Patrik", "Contoso")
+    for member_name, text in members.items():
+        for word in leaked_words:
+            assert not re.search(rf"(?<!\w){re.escape(word)}(?!\w)", text, flags=re.I), (member_name, word, text)
+    log = members["engine-20261125.txt"]
+    assert "active <user>\\Documents\\Replays and <user>\\\\AppData\\\\Local" in log
+    assert "posix <user>/OneDrive - <org>/BackpostBackup" in log
+    assert "who signed in as <user> (<user>)" in log
+    assert "other <user>\\Documents\\Replays and <user>\\AppData" in log
+    assert 'json {"home": "<user>", "slash": "<user>/Documents"}' in log
+    assert "single <user> saved cleanly" in log
+    assert "demos_dir: <user>\\Documents\\My Games\\Rocket League\\TAGame\\DemosEpic" in members["config.yaml"]
+
+    again = diagnostics.Redactor("jdoe", home)
+    assert again.text(log) == log and again.users == 0
+
+
+def test_redactor_hides_custom_path_roots_while_keeping_standard_user_subfolders(tmp_path, monkeypatch):
+    """Custom path roots from config.yaml, caller arguments, and Api._copy_diagnostics (data_dir, demos_dir,
+    backup_dir, missing_root, UNC roots) become <path>, while bare drives, relative words, and standard
+    C:\\Users\\<user>\\Documents paths stay readable."""
+    from backpost import app, frozen
+
+    user = "Testuser"
+    home = tmp_path / "Users" / user
+    state, data, dest = tmp_path / "state", tmp_path / "data", tmp_path / "Downloads"
+    (state / "logs").mkdir(parents=True)
+    (data / "logs").mkdir(parents=True)
+    (data / "config.yaml").write_text(
+        "player_ids: []\n"
+        "data_dir: D:\\StudioWork\\BackpostData\n"
+        "demos_dir: E:\\Archive\\My Team\\DemosEpic\n"
+        "backup_dir: F:\\WorkBackups\\BackpostBackup\n",
+        encoding="utf-8",
+    )
+    today = dt.date.today().strftime("%Y%m%d")
+    (data / "logs" / f"engine-{today}.txt").write_text(
+        "2026-12-09T10:00:00Z db D:\\StudioWork\\BackpostData\\backpost.db and d:/studiowork/backpostdata/logs\n"
+        '2026-12-09T10:00:01Z replays "E:\\\\Archive\\\\My Team\\\\DemosEpic\\\\m1.replay"\n'
+        "2026-12-09T10:00:02Z backup F:\\WorkBackups\\BackpostBackup\\2026-12-09\n"
+        "2026-12-09T10:00:03Z unc \\\\FileServer\\PrivateShare\\Backpost\\state.json\n"
+        f"2026-12-09T10:00:04Z standard C:\\Users\\{user}\\Documents\\My Games\n"
+        "2026-12-09T10:00:05Z safe drive D:\\ data ok\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("USERNAME", user)
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
+    monkeypatch.setattr(frozen, "state_dir", lambda: state)
+    monkeypatch.setattr(frozen, "missing_root", lambda: Path(r"H:\OfflineDrive\Backpost"))
+
+    api = app.Api(SimpleNamespace(log_dir=data / "logs", _log=lambda line: None), data / "reports",
+                  data / "config.yaml")
+    monkeypatch.setattr(api, "checks", lambda: {"items": [
+        {"label": "Data folder", "level": "problem", "text": r"Your data folder H:\OfflineDrive\Backpost was not found."},
+    ]})
+    reply = api._copy_diagnostics(dest=dest, copy=lambda p: None)
+    assert reply["ok"] is True
+    members = _members(reply["path"])
+    for member_name, text in members.items():
+        for secret_root in ("StudioWork", "BackpostData", "My Team", "WorkBackups", "OfflineDrive"):
+            assert secret_root not in text, (member_name, secret_root, text)
+    log = members[f"engine-{today}.txt"]
+    assert "db <path>\\backpost.db and <path>/logs" in log
+    assert 'replays "<path>\\\\m1.replay"' in log
+    assert "backup <path>\\2026-12-09" in log
+    assert "standard <user>\\Documents\\My Games" in log
+    assert "safe drive D:\\ data ok" in log
+    assert "Your data folder <path> was not found." in members["checks.txt"]
+    assert "data_dir: <path>" in members["config.yaml"]
+    assert "demos_dir: <path>" in members["config.yaml"]
+    assert "backup_dir: <path>" in members["config.yaml"]
+
+    # Explicit UNC path_roots and safe rejection of bare drive / relative roots.
+    red = diagnostics.Redactor(user, home, path_roots=[r"\\FileServer\PrivateShare\Backpost", r"D:\\", "data"])
+    out = red.text(r"unc \\FileServer\PrivateShare\Backpost\state.json drive D:\ data ok")
+    assert out == r"unc <path>\state.json drive D:\ data ok"
+    assert red.text(out) == out
+
+
+def test_player_names_reads_psynet_matches_entry_and_match_detail_payload_readonly(tmp_path):
+    """player_names and diagnostics.build extract and redact player display names stored inside
+    psynet_matches.entry JSON and match_detail.payload zlib blobs without modifying the database, while
+    corrupt rows log a warning and do not block valid rows."""
+    import sqlite3
+    from backpost import db, match_store, psynet
+
+    home = tmp_path / "Users" / USER
+    state, data, dest = tmp_path / "state", tmp_path / "data", tmp_path / "Downloads"
+    (state / "logs").mkdir(parents=True)
+    (data / "logs").mkdir(parents=True)
+    db_path = data / brand.DB_NAME
+    con = db.connect(db_path)
+    try:
+        match_obj = {
+            "MatchGUID": "AB12CD34-0000-0000-0000-000000000099",
+            "RecordStartTimestamp": 1764000000,
+            "Playlist": 11,
+            "SecondsPlayed": 300.0,
+            "WinningTeam": 0,
+            "Players": [
+                {"PlayerID": f"Epic|{EPIC}|0", "PlayerName": "CobaltDriver", "LastTeam": 0},
+                {"PlayerID": f"Epic|{EPIC2}|0", "PlayerName": "EmberWing", "LastTeam": 1},
+            ],
+        }
+        assert psynet.store_history(con, [{"guid": match_obj["MatchGUID"], "match": match_obj}], f"Epic:{EPIC}") == 1
+        con.execute(
+            "INSERT INTO psynet_matches (match_key, guid, entry, first_seen, last_seen) VALUES (?, ?, ?, ?, ?)",
+            ("CORRUPT01", "CORRUPT-01", "{not valid json", "2026-11-25T10:00:00Z", "2026-11-25T10:00:00Z"),
+        )
+        detail = {
+            "version": match_store.DETAIL_VERSION,
+            "players": [{"remote_id": f"Epic:{EPIC}", "name": "FrostStriker", "team": 0, "is_bot": False,
+                         "goals": 1, "shots": 2, "saves": 1, "assists": 0, "score": 320}],
+            "boost_players": [{"id": f"Epic:{EPIC2}", "name": "GaleKeeper", "team": 1, "series": []}],
+            "heat_players": [{"id": f"Epic:{EPIC2}", "name": "HarborAce", "team": 1, "cells": []}],
+            "marks": [{"s": 42.0, "team": 0, "name": "IndigoShot"}],
+            "goals": [[0, "JadePass", 142.0, False]],
+        }
+        match_store.write(con, 1, detail)
+        con.execute(
+            "INSERT INTO match_detail (game_id, match_key, detail_version, payload, error, written_at) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            (2, "CORRUPTDETAIL", match_store.DETAIL_VERSION, b"not-valid-zlib-or-json", None, "2026-11-25T10:00:00Z"),
+        )
+        con.commit()
+    finally:
+        con.close()
+
+    # Verify the DB stays read-only and has no names in scalar columns.
+    check_con = sqlite3.connect(db_path)
+    try:
+        assert check_con.execute("SELECT COUNT(*) FROM stat_values").fetchone()[0] == 0
+        assert check_con.execute("SELECT COUNT(*) FROM live_scoreboard").fetchone()[0] == 0
+    finally:
+        check_con.close()
+    db_before = db_path.read_bytes()
+
+    expected_names = ["CobaltDriver", "EmberWing", "FrostStriker", "GaleKeeper", "HarborAce", "IndigoShot", "JadePass"]
+    found, note = diagnostics.player_names(db_path)
+    assert note == ""
+    for pname in expected_names:
+        assert pname in found, (pname, found)
+    assert db_path.read_bytes() == db_before
+
+    (data / "config.yaml").write_text("player_ids: []\noverlay: true\n", encoding="utf-8")
+    (data / "logs" / "engine-20261125.txt").write_text(
+        "2026-11-25T10:00:00Z psynet: CobaltDriver vs EmberWing\n"
+        "2026-11-25T10:00:01Z detail: FrostStriker GaleKeeper HarborAce IndigoShot JadePass\n",
+        encoding="utf-8",
+    )
+    (state / "logs" / "crash-Backpost.txt").write_text("last match: CobaltDriver and JadePass\n", encoding="utf-8")
+    zip_path = diagnostics.build(
+        dest, NOW, state_dir=state, data_dir=data, user_name=USER, home=home,
+        checks="Match: FrostStriker vs EmberWing\n",
+        build_info=tmp_path / "missing-build-info.json",
+        db_path=db_path,
+    )
+    assert db_path.read_bytes() == db_before
+    members = _members(zip_path)
+    for member_name, text in members.items():
+        for pname in expected_names:
+            assert pname not in text, (member_name, pname, text)
+    assert "player display names: 7 distinct" in members["manifest.txt"], members["manifest.txt"]
 
 
 def test_the_clipboard_call_passes_the_path_in_the_environment_only(tmp_path):

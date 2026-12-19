@@ -4,6 +4,7 @@ Each public test groups the original checks. Checks run
 with separate temporary directories and monkeypatch contexts. Fixture bytes stay
 unchanged; expensive parsing is shared.
 """
+import atexit
 import copy
 import hashlib
 import importlib.util
@@ -16,12 +17,20 @@ import re
 import shutil
 import sqlite3
 import sys
+import tempfile
 import types
 from dataclasses import replace
 from functools import cached_property, lru_cache
 from pathlib import Path
 
 import pytest
+
+# The OneDrive variables name the owner's real OneDrive folders. They are saved for the backup.run guard and removed
+# process-wide before any product module is imported, so no test (and no child it starts) can follow them into a real
+# OneDrive folder.
+ONEDRIVE_VARS = ("OneDrive", "OneDriveConsumer", "OneDriveCommercial")
+REAL_ONEDRIVE = {key: os.environ.pop(key, None) for key in ONEDRIVE_VARS}
+
 import backpost
 
 
@@ -47,6 +56,50 @@ try:
 except ModuleNotFoundError:  # the public tree holds no owner dev path
     DEV_DATA_DIR = ""
 
+# The folders this process made in the temp folder (made_temp); remove_made_temp deletes them when the process exits.
+MADE_TEMP = []
+
+
+def made_temp(prefix, made=MADE_TEMP):
+    """A new empty folder in the temp folder, kept on `made` for removal when this process exits."""
+    folder = tempfile.mkdtemp(prefix=prefix)
+    made.append(folder)
+    return folder
+
+
+def temp_env(key, prefix, environ=None, make=made_temp):
+    """Point `key` at a new temp folder (make) when it is unset, and return its value. A set value wins and gets no
+    folder: the caller's own folder, or the folder of the run that started this process (an xdist worker or a child
+    run inherits it), which that run removes."""
+    environ = os.environ if environ is None else environ
+    if key not in environ:
+        environ[key] = make(prefix)
+    return environ[key]
+
+
+def remove_made_temp(made=MADE_TEMP):
+    """Delete each folder on `made` with everything in it. A link or junction inside goes without what it names
+    (shutil.rmtree follows none on Windows since Python 3.8). A path that cannot go, such as a file still open, stays:
+    one stderr line names its folder, and the exit status of the run does not change."""
+    while made:
+        folder = made.pop()
+        left = []
+
+        def keep(_func, path, exc):
+            if not isinstance(exc, FileNotFoundError):  # a path that is already gone needs nothing
+                left.append((path, exc))
+
+        shutil.rmtree(folder, onexc=keep)
+        if left:
+            print(f"conftest: {folder} not removed whole, {len(left)} paths left (first: {type(left[0][1]).__name__}: "
+                  f"{left[0][1]})", file=sys.stderr)
+
+
+# atexit runs its functions last in, first out. Registered here, before any test module is imported, this one runs
+# after theirs, such as the one in tests/ui_render.py that stops its render server, a child process that inherits these
+# folders in its environment. It also runs in each xdist worker and after a run that pytest stops early.
+atexit.register(remove_made_temp)
+
 
 def playback_data_dir(repo):
     """BACKPOST_DATA_DIR when set, else data_dir from config.yaml in the owner's real data root for the
@@ -64,7 +117,7 @@ def playback_data_dir(repo):
 
 def default_data_dir_env():  # unset BACKPOST_DATA_DIR -> the owner's data dir; an explicit value wins
     if not PRIVATE_TREE:  # the public tree: an empty data folder of its own, never the owner's
-        return os.environ.setdefault("BACKPOST_DATA_DIR", __import__("tempfile").mkdtemp(prefix="backpost-public-data-"))
+        return temp_env("BACKPOST_DATA_DIR", "backpost-public-data-")
     return os.environ.setdefault("BACKPOST_DATA_DIR", str(playback_data_dir(REPO)))
 default_data_dir_env()
 os.environ["BACKPOST_NO_LAUNCH"] = "1"  # no test can start Rocket League (backpost/rl_launch.py refuses under it)
@@ -75,7 +128,7 @@ os.environ["BACKPOST_NO_DETAIL_REBUILD"] = "1"  # a Match page read spawns no re
 os.environ["BACKPOST_NO_STEAM_REG"] = "1"  # no test reads the real Steam registry keys (a steam test clears it)
 os.environ["BACKPOST_TIME_FORM"] = "24 dmy"  # today's time and date form, not the host's (a form test sets its own)
 # A pre-migration database copy never lands in the owner's backup folder (db.schema_backup_dir reads this first)
-os.environ.setdefault("BACKPOST_SCHEMA_BACKUP_DIR", __import__("tempfile").mkdtemp(prefix="backpost-schema-backup-"))
+temp_env("BACKPOST_SCHEMA_BACKUP_DIR", "backpost-schema-backup-")
 GIT_WRAPPER_ENV = "BACKPOST_GIT_WRAPPER"  # set (any value) to keep the Git for Windows wrapper on PATH
 
 
@@ -105,7 +158,7 @@ real_git_first()
 # outlives its test's monkeypatch still resolves here, never in the owner's folders. Per test _isolated_localappdata
 # narrows LOCALAPPDATA further. REAL_USER_DIRS keeps the owner's values for the guards' own checks only.
 REAL_USER_DIRS = {key: os.environ.get(key) for key in ("LOCALAPPDATA", "APPDATA", "USERPROFILE")}
-USER_SANDBOX = Path(__import__("tempfile").mkdtemp(prefix="backpost-test-user-"))
+USER_SANDBOX = Path(made_temp("backpost-test-user-"))
 for _key, _sub in (("LOCALAPPDATA", "Local"), ("APPDATA", "Roaming")):
     (USER_SANDBOX / _sub).mkdir()
     os.environ[_key] = str(USER_SANDBOX / _sub)
@@ -162,7 +215,7 @@ def default_playwright_dir_env(environ=None, prefix=None):
 
 def pytest_sessionstart(session):
     """The stale-bundle guard, once per run in the controller (an xdist worker has `workerinput`). Then the run's
-    heavy slot (heavy_take), before xdist starts the workers (its own hook runs last). It sets
+    heavy checks (heavy_check), before xdist starts the workers (its own hook runs last). It sets
     BACKPOST_PLAYWRIGHT_DIR from the running interpreter's checkout when unset."""
     default_playwright_dir_env()
     if hasattr(session.config, "workerinput"):
@@ -170,40 +223,37 @@ def pytest_sessionstart(session):
     line = stale_bundle_refusal(REPO)
     if line:
         pytest.exit(line, returncode=4)
-    _HEAVY["release"] = heavy_take(session.config)
+    _HEAVY["release"] = heavy_check(session.config)
 
 
-_HEAVY = {}  # the controller's release of its heavy slot
+_HEAVY = {}  # the controller's release of its heavy run mark (BACKPOST_HEAVY_HELD)
 
 
-def heavy_take(config, root=REPO):
-    """An agent's pytest run takes one machine-wide heavy slot (tools/heavy.py pytest_guard) before its
-    workers start; a run inside the gate's hold or a `heavy.py run` slot passes. It waits while the gate runs, while
-    every slot is taken or free memory is low, and says why; at the wait limit, or above -n 2, it refuses the run.
-    Returns the release function, or None: no slot (inside a hold, --collect-only, or a tree without tools/heavy.py,
-    such as the public tree)."""
+def heavy_check(config, root=REPO):
+    """The heavy checks of an agent's pytest run (tools/heavy.py pytest_guard), before its workers start: above -n 2
+    it refuses the run at once, also inside another heavy run; else it waits while free memory is under the floor and
+    says why, and refuses the run at the wait limit. A run inside a heavy run skips the floor.
+    Returns the release function, or None: no mark (inside a heavy run, --collect-only, or a tree without
+    tools/heavy.py, such as the public tree)."""
     tool = Path(root) / "tools" / "heavy.py"
     if not tool.is_file() or config.getoption("collectonly", False):
         return None
     spec = importlib.util.spec_from_file_location("heavy_conftest", tool)
     heavy = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(heavy)
-    workers = getattr(config.option, "numprocesses", None)
+    workers = getattr(config.option, "numprocesses", None) or heavy.session_workers(config.option)
     capman = config.pluginmanager.getplugin("capturemanager")
     try:
         if capman is None:
-            return heavy.pytest_guard(workers, root)
+            return heavy.pytest_guard(workers)
         with capman.global_and_fixture_disabled():  # the wait lines show while it waits
-            return heavy.pytest_guard(workers, root)
+            return heavy.pytest_guard(workers)
     except heavy.Refused as refused:
         pytest.exit(str(refused), returncode=4)
-    except OSError as error:  # the slot folder cannot be written: the run goes on without a slot and says so
-        print(f"heavy: no slot taken ({type(error).__name__}: {error})", file=sys.stderr)
-        return None
 
 
 def pytest_unconfigure(config):
-    """The controller frees its heavy slot at the end of the run (the slot of a killed run frees itself)."""
+    """The controller clears its heavy run mark at the end of the run."""
     release = _HEAVY.pop("release", None)
     if release is not None:
         release()
@@ -258,18 +308,31 @@ def _norm(path) -> str:
 
 # The OneDrive backup folder follows %USERPROFILE% (never isolated process-wide: git and Path.home() read it).
 # Without a guard, a test calling backup.run could write test database stamps into the real OneDrive backup folder
-# (where backup.run keeps only the 7 newest, pushing out real backups). It is wrapped for the whole run; a test that
+# (where backup.run keeps only the KEEP newest, pushing out real backups). It is wrapped for the whole run; a test that
 # patches the function itself still wins, and its undo returns here. Every target inside the real OneDrive folder is
 # redirected, whatever the subfolder is called (nightly and manual backup folders both lie there, so no name check).
+# The folders the saved OneDrive variables named at process start (REAL_ONEDRIVE) are guarded the same way.
 from backpost import backup as _backup_mod
-_OWNER_ONEDRIVE = _norm(Path(REAL_USER_DIRS["USERPROFILE"] or Path.home()) / "OneDrive")
+def onedrive_guard_roots(home, saved) -> tuple:
+    """The normalised folders the backup.run guard covers: <home>\\OneDrive and each saved OneDrive variable's folder
+    (an empty or unset value adds none)."""
+    roots = [_norm(Path(home) / "OneDrive")]
+    for value in saved.values():
+        value = (value or "").strip()
+        if value and _norm(value) not in roots:
+            roots.append(_norm(value))
+    return tuple(roots)
+
+
 _real_backup_run = _backup_mod.run
 
 
 def _inside_owner_onedrive(path) -> bool:
-    """True when `path` is the owner's OneDrive folder or lies inside it."""
+    """True when `path` is one of the owner's OneDrive folders (onedrive_guard_roots of the real home and
+    REAL_ONEDRIVE) or lies inside one."""
     norm = _norm(path)
-    return norm == _OWNER_ONEDRIVE or norm.startswith(_OWNER_ONEDRIVE + os.sep)
+    roots = onedrive_guard_roots(REAL_USER_DIRS["USERPROFILE"] or Path.home(), REAL_ONEDRIVE)
+    return any(norm == root or norm.startswith(root.rstrip(os.sep) + os.sep) for root in roots)
 
 
 class _BackupCfg:
@@ -565,8 +628,6 @@ class _FakeParserWorld:
         monkeypatch.setattr(pipeline, "_debrief", debrief_write)
         monkeypatch.setattr(backfill, "compute_for", lambda f, me: {m: 1.0 for m in METRICS})
         monkeypatch.setattr(backfill, "active_seconds", lambda f: 290.0)
-        monkeypatch.setattr(pipeline, "compute_extras", lambda f, me: {})
-        monkeypatch.setattr(backfill, "compute_extras", lambda f, me: {})
         (self.root / "config.yaml").write_text(
             f'player_ids: ["{_FAKE_OWNER_1}", "{_FAKE_OWNER_2}"]\nplaylists: [11, 13]\n', encoding="utf-8")
         self.cfg = config.load(self.root / "config.yaml")
@@ -654,16 +715,9 @@ def _patched_live_detail(tmp_path, monkeypatch):
     from backpost import matches
     return con, matches.match_detail(con, game_id, tmp_path / "reports", cfg), game_id
 
-def _extras_db(tmp_path, n=6, extras=True):
+def _three_v_three_db(tmp_path, n=6):
     starts = [f"2026-10-0{1 + i // 3} 1{i % 3}-00-00" for i in range(n)]
     con, ids = _games_db(tmp_path, starts, playlist=13)
-    if extras:
-        for k, gid in enumerate(ids):
-            db.upsert_game_extras(con, gid, {"touches": 20 + k, "avg_ball_distance_uu": 2000.0 + 10 * k,
-                                             "distance_seconds": 280.0})
-    else:
-        con.execute("DROP TABLE IF EXISTS game_extras")
-    con.commit()
     con.close()
     return ids
 
@@ -833,6 +887,92 @@ def _isolated_localappdata(tmp_path_factory, monkeypatch):
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path_factory.mktemp("localappdata")))
 
 
+# The PC's real Rocket League Launch.log and the live rlapi build table stay out of every test. Process-wide, set
+# at import (each xdist worker imports this file), not per test: a session or module fixture and a fetcher thread
+# that outlives its test's monkeypatch still see the defaults. A test that patches one of them gets its own fake,
+# and its undo returns here.
+# - Launch.log: psynet.launch_log and the band tool's documents_dir (it builds the path itself) name an absent file,
+#   so version() gives GAME_VERSION and its feature set.
+# - rlapi: every urllib open of the rlapi URL (urlopen, an opener, a name taken at import) goes through
+#   OpenerDirector.open. It is refused and recorded; RLAPI_GUARD_HITS fails the test at teardown, so a refusal that a
+#   product `except` or a thread swallows still fails a test.
+from backpost import psynet as _psynet_mod
+import urllib.request as _urllib_request
+
+NO_LAUNCH_LOG = USER_SANDBOX / "NoLaunch" / "Launch.log"
+_psynet_mod.launch_log = lambda: NO_LAUNCH_LOG
+RLAPI_URLS = {_psynet_mod.RLAPI_URL}
+def _load_optional_band_psynet():
+    """Import tools.band_psynet when present; return None only when tools or tools.band_psynet is absent."""
+    try:
+        spec = importlib.util.find_spec("tools.band_psynet")
+    except ModuleNotFoundError as exc:
+        if exc.name == "tools":
+            return None
+        raise
+    if spec is None:
+        return None
+    return importlib.import_module("tools.band_psynet")
+
+
+_band_psynet_mod = _load_optional_band_psynet()
+if _band_psynet_mod is not None:
+    _band_psynet_mod.documents_dir = lambda: USER_SANDBOX / "NoDocuments"
+    RLAPI_URLS.add(_band_psynet_mod.RLAPI_URL)
+RLAPI_GUARD_HITS: list = []
+_REAL_OPENER_OPEN = _urllib_request.OpenerDirector.open
+
+
+def _rlapi_guarded_open(self, fullurl, *args, **kwargs):
+    target = str(getattr(fullurl, "full_url", fullurl)).split("#", 1)[0].split("?", 1)[0]
+    if target in RLAPI_URLS:
+        RLAPI_GUARD_HITS.append(target)
+        pytest.fail(f"real rlapi GET is blocked in tests: {target}")
+    return _REAL_OPENER_OPEN(self, fullurl, *args, **kwargs)
+
+
+_urllib_request.OpenerDirector.open = _rlapi_guarded_open
+
+
+def rlapi_guard_check():
+    """Fail when the rlapi guard refused a GET since the last check (also one a thread or an `except` hid)."""
+    hits = list(RLAPI_GUARD_HITS)
+    RLAPI_GUARD_HITS.clear()
+    if hits:
+        pytest.fail(f"real rlapi GET is blocked in tests ({len(hits)} refused, maybe in a thread): {hits[0]}")
+
+
+@pytest.fixture
+def rlapi_guard():
+    """The guard's record and its check, for a test of the guard itself."""
+    return types.SimpleNamespace(hits=RLAPI_GUARD_HITS, check=rlapi_guard_check)
+
+
+@pytest.fixture(autouse=True)
+def _isolated_psynet():
+    """A test fails at teardown when the rlapi guard refused a GET during it (or before it, from a thread that
+    outlived an earlier test or from a session or module fixture)."""
+    yield
+    rlapi_guard_check()
+
+
+# The PC's real process list stays out of every Rocket League check. Process-wide, set at import (each xdist worker
+# imports this file), not per test: a session or module fixture and a thread that outlives its test's monkeypatch
+# still see Rocket League closed (a readable, non-empty list without rocketleague.exe, so strict and rl_up_or_unknown
+# checks answer False, never "unknown"). A test that patches opener._processes (or epic._rl_running, opener.rl_running,
+# band_psynet.rl_running) gets its own fake, and its undo returns here.
+from backpost import opener as _opener_mod
+
+
+def _default_processes() -> list[tuple[int, int, str]]:
+    return list(WATCH_PROCESSES)
+
+
+_opener_mod._processes = _default_processes
+if _band_psynet_mod is not None:
+    _band_psynet_mod.rl_running = lambda: False
+
+
 def _reread_zone():
     """Make the C runtime re-read TZ (Windows: ucrtbase._tzset; elsewhere time.tzset)."""
     if sys.platform == "win32":
@@ -887,8 +1027,6 @@ def _stub_replay_env(tmp_path, monkeypatch, *, against):
     monkeypatch.setattr(pipeline.backfill, "game_line", lambda *a, **k: "")
     monkeypatch.setattr(pipeline.bm, "load", lambda cfg: {})
     monkeypatch.setattr(pipeline.leaks, "recompute", lambda *a, **k: None)
-    monkeypatch.setattr(pipeline, "compute_extras",
-                        lambda *a, **k: {"touches": 30, "avg_ball_distance_uu": 2100.0, "distance_seconds": 280.0})
     monkeypatch.setattr(replay, "load_frames", lambda p: _stub_frames(goals))
     return types.SimpleNamespace(), path
 
@@ -1140,9 +1278,12 @@ def _assert_count_gaps(rows):
 def _fresh_rl_state(monkeypatch):
     """Opener's shared Rocket-League-running state (stored answer, held handle) never crosses a
     test. The open fails in every test, so a fake pid in a faked process list (900, 4242) never
-    opens a real process; a test that needs a handle sets its own fake over this one."""
+    opens a real process; a test that needs a handle sets its own fake over this one. The window measure reads
+    no real process or window either: a fake handle never reaches GetProcessTimes, no FindWindowW runs."""
     from backpost import opener
     monkeypatch.setattr(opener, "_open_process", lambda pid: None)
+    monkeypatch.setattr(opener, "_process_age", lambda handle: 0.0)
+    monkeypatch.setattr(opener, "_find_rl_window", lambda: False)
     opener._reset_rl_state()
     yield
     opener._reset_rl_state()

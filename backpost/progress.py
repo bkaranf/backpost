@@ -31,6 +31,7 @@ from backpost.logutil import warn
 
 _CACHE: dict = {}
 _LOCK = threading.Lock()
+_UNSET = object()
 
 RANGES = ("last20", "30d", "90d", "all")
 DEFAULT_RANGE = "90d"
@@ -115,16 +116,70 @@ def compare_bands(pid: int) -> list[dict]:
     return out if any(r["numbers"] or r["replays"] is not None for r in out) else []
 
 
-def rank_top(pid: int, value, tier, now: datetime) -> dict | None:
+def _read_season_starts(con: sqlite3.Connection | None, account_id: str | None, now: datetime) -> list[dict] | None:
+    """Every ranked season start at or before `now` (season_reset.season_starts), or None on a read fault (logged)."""
+    from backpost import season_reset
+    try:
+        return season_reset.season_starts(con, account_id=account_id, now=now)
+    except Exception as exc:
+        warn("progress", exc, "season read", once="progress-season-read")
+        return None
+
+
+def _games_played(con: sqlite3.Connection | None, account_id: str | None, pid: int) -> int | None:
+    """Stored PsyNet games counter value for (account_id, pid), or None when absent or unreadable (logged)."""
+    if con is None or not account_id:
+        return None
+    from backpost import db
+    try:
+        counter = db.games_counter(con, account_id, pid)
+    except Exception as exc:
+        warn("progress", exc, "games counter read", once="progress-games-counter-read")
+        return None
+    return counter["value"] if counter is not None else None
+
+
+def rank_top(
+    pid: int,
+    value,
+    tier,
+    now: datetime,
+    *,
+    con: sqlite3.Connection | None = None,
+    account_id: str | None = None,
+    season=_UNSET,
+) -> dict | None:
     """The "Top X%" line of the Rank card: {share (percent), floor (True at or over the top tier's floor: "Top <
     share%"), text (the share's digits, rank_percentile.share_text), season}; None with no reading, a stale or empty
     table, or an MMR the table does not hold. With a stored tier the share stays inside that tier (rank_percentile
-    top_share_in_tier)."""
+    top_share_in_tier). Passes the current season (season_reset) and its start/games counter to rank_percentile."""
     from backpost import rank_percentile
     if value is None:
         return None
+    if season is _UNSET:
+        from backpost import season_reset
+        try:
+            season = season_reset.current_season(con, account_id=account_id, now=now)
+        except Exception as exc:
+            warn("progress", exc, "season read", once="progress-season-read")
+            season = None
+    cur_num = season["season"] if isinstance(season, dict) else None
+    cur_start = season["start"] if isinstance(season, dict) else None
+    games_played = None
+    if cur_num is not None:
+        tbl_season = rank_percentile.table_season()
+        if tbl_season is not None and cur_num == tbl_season + 1:
+            games_played = _games_played(con, account_id, pid)
     try:
-        got = rank_percentile.top_share_in_tier(pid, value, tier, today=now.date())
+        got = rank_percentile.top_share_in_tier(
+            pid,
+            value,
+            tier,
+            today=now,
+            current_season=cur_num,
+            season_start=cur_start,
+            games_played=games_played,
+        )
     except Exception as exc:
         warn("progress", exc, "rank share read")
         return None
@@ -385,24 +440,72 @@ def _buckets(rows: list[dict], start: datetime | None, now: datetime) -> dict:
                                       for k, (g, w) in sorted(games.items())]}
 
 
-def _rank(pid: int, readings, start: datetime | None, now: datetime, first_game: datetime | None = None) -> dict:
-    """The rank card. `since`: the first reading's local date when the readings start on a later day than the range's
-    first game (the change then covers only the time since that reading, not the whole range)."""
-    inside = [r for r in readings if (start is None or r[0] >= start) and r[0] <= now + timedelta(days=1)]
+def _rank(
+    pid: int,
+    readings,
+    start: datetime | None,
+    now: datetime,
+    first_game: datetime | None = None,
+    *,
+    con: sqlite3.Connection | None = None,
+    account_id: str | None = None,
+) -> dict:
+    """The rank card. When a ranked season start lies inside the range, `delta`, `first`, `readings` and `since`
+    count from the readings at or after that start. `season` and `season_start` name the boundary, not the rank
+    table. Fewer than two readings after the start leave `delta` and `top` None. Without a season start, `since`
+    is the first reading's local date when the readings start on a later day than the range's first game."""
+    now_aware = now.astimezone() if now.tzinfo is None else now
+    start_aware = start.astimezone() if start is not None and start.tzinfo is None else start
+    first_game_aware = first_game.astimezone() if first_game is not None and first_game.tzinfo is None else first_game
+    inside = [r for r in readings
+              if (start_aware is None or r[0] >= start_aware) and r[0] <= now_aware + timedelta(days=1)]
     newest = readings[-1] if readings else None
-    first = inside[0] if inside else None
+    starts = _read_season_starts(con, account_id, now_aware)
+    current = starts[-1] if starts else None
+    range_start = start_aware
+    if range_start is None:
+        bounds = [t for t in (first_game_aware, inside[0][0] if inside else None) if t is not None]
+        range_start = min(bounds) if bounds else None
+    season_dt = None
+    if starts and range_start is not None:
+        in_range = [s["start"] for s in starts if range_start < s["start"] <= now_aware]
+        if in_range:
+            season_dt = in_range[-1]
+    if season_dt is not None:
+        counted = [r for r in inside if r[0] >= season_dt]
+        first = counted[0] if counted else None
+        since = first[0].astimezone().date().isoformat() if first else None
+        top = (None if len(counted) < 2
+               else rank_top(pid, newest[1], newest[2], now_aware, con=con, account_id=account_id, season=current)
+               if newest else None)
+    else:
+        counted = inside
+        first = counted[0] if counted else None
+        first_day = first[0].astimezone().date() if first else None
+        since = (first_day.isoformat()
+                 if first_day is not None and first_game_aware is not None
+                 and first_day > first_game_aware.astimezone().date() else None)
+        top = (rank_top(pid, newest[1], newest[2], now_aware, con=con, account_id=account_id, season=current)
+               if newest else None)
+    # Thinning can omit the oldest reading. The shaded label starts with the first point actually drawn.
+    plotted = _thin(inside)
+    first_season = None
+    if season_dt is not None and plotted:
+        first_season = next((s["season"] for s in reversed(starts) if s["start"] <= plotted[0][0]), None)
     return {
         "value": newest[1] if newest else None,
         "label": _rank_label(pid, newest[1], newest[2]) if newest else None,
-        "readings": len(inside),
+        "readings": len(counted),
         "first": first[1] if first else None,
-        "since": first[0].date().isoformat() if first and first_game is not None and first[0].date() > first_game.date()
-        else None,
+        "since": since,
         # one reading is no change: the delta needs two readings in the range
-        "delta": inside[-1][1] - inside[0][1] if len(inside) >= 2 else None,
-        "series": [[int(when.timestamp() * 1000), value] for when, value, _ in _thin(inside)],
+        "delta": counted[-1][1] - counted[0][1] if len(counted) >= 2 else None,
+        "series": [[int(when.timestamp() * 1000), value] for when, value, _ in plotted],
+        "season_start": _when_ms(season_dt) if season_dt is not None else None,
+        "season": current["season"] if season_dt is not None else None,
+        "first_season": first_season,
         # The share of the playlist's players at or above the newest reading; it never follows a band pick
-        "top": rank_top(pid, newest[1], newest[2], now) if newest else None,
+        "top": top,
     }
 
 
@@ -576,39 +679,73 @@ def _record(every: list, rows: list, wins: int, losses: int) -> dict:
             "rolling_at": _thin([_when_ms(r["when"]) for r, _ in kept]), "rolling_n": len(kept), "window": size}
 
 
-def _stamp(con: sqlite3.Connection) -> tuple | None:
-    """(path, db size/mtime, wal size/mtime, con.total_changes) of the main DB; None in memory."""
+def _key_row(con, sql: str, args: tuple, what: str) -> tuple:
+    """The one row of one key read; () for a table an old database does not have yet (logged once)."""
+    try:
+        return tuple(con.execute(sql, args).fetchone())
+    except sqlite3.OperationalError as exc:
+        if not stat_list.is_missing_table(exc):
+            raise
+        warn("progress", exc, f"{what} key read", once=f"progress-key-{what}")
+        return ()
+
+
+def _stamp(con: sqlite3.Connection, pid: int) -> tuple | None:
+    """Cache key of one playlist's data: the main database's path and file identity (st_dev, st_ino), the
+    `stat_values` write counter (`meta.stat_values_rev`) and one row of counts per table _playlist_data reads, worked
+    out by SQLite (no row comes back to Python): `games` (rows, last id, keyed rows), `matches` (rows, last id,
+    abandoned and lost rows, rows with no game yet), and the playlist's `mmr`, `psynet_matches` and
+    `launchlog_queues` (rows, last id). `psynet_matches` also gives its newest last_seen: a second history fetch
+    rewrites a stored row in place and stamps it. None in memory, when the file cannot be stat'd or without `meta`.
+    A match in play writes none of these (live_events, the scoreboard), so it keeps the cache. An in-place
+    UPDATE that keeps every count misses the key (a game_key moved between two games by the start's key backfill)."""
+    from backpost import db
     path = next((r[2] for r in con.execute("PRAGMA database_list") if r[1] == "main"), "") or ""
     if not path:
         return None
-    parts: list = [path]
-    for p in (path, path + "-wal"):
-        if os.path.exists(p):
-            st = os.stat(p)
-            parts += [st.st_size, st.st_mtime_ns]
-        else:
-            parts += [None, None]
-    parts.append(con.total_changes)
-    return tuple(parts)
+    try:
+        st = os.stat(path)
+    except OSError as exc:
+        warn("progress", exc, "database stat", once="progress-stat")
+        return None
+    rev = db.stat_values_rev(con)
+    if rev is None:
+        return None
+    games = _key_row(con, "SELECT COUNT(*), MAX(id), (SELECT COUNT(*) FROM games WHERE game_key IS NOT NULL) "
+                     "FROM games", (), "games")
+    ledger = _key_row(con, "SELECT COUNT(*), MAX(id), (SELECT COUNT(*) FROM matches WHERE outcome = 'abandoned'), "
+                      "(SELECT COUNT(*) FROM matches WHERE game_id IS NULL) FROM matches", (), "matches")
+    mmr = _key_row(con, "SELECT COUNT(*), MAX(id) FROM mmr WHERE playlist = ?", (pid,), "rank readings")
+    history = _key_row(con, "SELECT COUNT(*), MAX(rowid), MAX(last_seen) FROM psynet_matches WHERE playlist = ?",
+                       (pid,), "match history")
+    queues = _key_row(con, "SELECT COUNT(*), MAX(id) FROM launchlog_queues WHERE playlist = ?", (pid,), "queues")
+    return (path, (st.st_dev, st.st_ino), rev, games, ledger, mmr, history, queues)
 
 
 def _playlist_data(con: sqlite3.Connection, pid: int) -> tuple:
-    """Memo: read a playlist's games, readings and stat values once and keep them until the DB changes."""
-    stamp = _stamp(con)
+    """Memo: read a playlist's games, readings and stat values once and keep them until what they show changes
+    (_stamp)."""
+    stamp = _stamp(con, pid)
     cache_key = (stamp[0], pid) if stamp else None
     if cache_key is not None:
         with _LOCK:
             hit = _CACHE.get(cache_key)
             if hit and hit[0] == stamp:
                 return hit[1]
-    from backpost import matches
+    from backpost import matches, stat_views
     owner = owner_id(con)
     abandoned = matches.abandoned_ids(con)
     hist = _history(con, pid, owner)
     every = _rows(con, pid, owner, abandoned=abandoned, history=hist)
     readings = _readings(con, pid, owner, history=hist)
     analysed = _stat_games(con, pid, owner, abandoned=abandoned)
-    by_match = stat_list.owner_match_values(con, [r["key"] for r in analysed]) if analysed else {}
+    if not analysed:
+        by_match = {}
+    elif (cache_key is not None and owner is not None and pid in matches.MMR_PLAYLISTS
+          and not stat_list.is_solo(pid)):  # the shared loader drops the stats 1v1 hides (SOLO_HIDDEN)
+        by_match = {g["key"]: g["values"] for g in stat_views.owner_games(con) if g["playlist_id"] == pid}
+    else:
+        by_match = stat_list.owner_match_values(con, [r["key"] for r in analysed])
     data = (owner, every, readings, analysed, by_match)
     if cache_key is not None:
         with _LOCK:
@@ -665,7 +802,7 @@ def progress(con: sqlite3.Connection, playlist: str, range_: str, now: datetime 
     band = picked_band(con, pid, band)
     bands = compare_bands(pid)
     now = (now or datetime.now()).astimezone()
-    _, every, readings, analysed, by_match = _playlist_data(con, pid)
+    owner, every, readings, analysed, by_match = _playlist_data(con, pid)
     rows, start = _window(every, range_, now)
     wins = sum(1 for r in rows if r["won"])
     losses = len(rows) - wins
@@ -682,7 +819,7 @@ def progress(con: sqlite3.Connection, playlist: str, range_: str, now: datetime 
         "first": rows[0]["when"].date().isoformat() if rows else None,
         "last": rows[-1]["when"].date().isoformat() if rows else None,
         "sessions": _sessions(rows),
-        "rank": _rank(pid, readings, start, now, rows[0]["when"] if rows else None),
+        "rank": _rank(pid, readings, start, now, rows[0]["when"] if rows else None, con=con, account_id=owner),
         "record": _record(every, rows, wins, losses),
         "activity": _buckets(rows, start, now),
         "moving": moved,
@@ -699,7 +836,7 @@ def empty(playlist: str, range_: str) -> dict:
             "empty": True, "need": MIN_GAMES, "total_games": 0, "games": 0, "with_replay": 0, "first": None,
             "last": None, "sessions": 0,
             "rank": {"value": None, "label": None, "readings": 0, "first": None, "since": None, "delta": None, "series": [],
-                     "top": None},
+                     "season_start": None, "season": None, "first_season": None, "top": None},
             "record": {"wins": 0, "losses": 0, "rate": None, "rolling": [], "rolling_at": [], "rolling_n": 0,
                        "window": WIN_ROLL},
             "activity": {"unit": "day", "buckets": []},

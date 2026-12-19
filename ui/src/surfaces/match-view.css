@@ -214,10 +214,8 @@ font-variant-numeric:tabular-nums;
 }
 [data-ui-surface="match-view"] .mv-meta > span{min-width:0;overflow-wrap:anywhere}
 
-/* ---- the tabs: one underlined row; the current tab changes colour, never its width. Each tab is .backpost-plain.backpost-row,
-   so states.css gives the hand, the focus ring, the hover fill and the pressed fill in
-   --dur-press with no press-in; here only the size and the words' colour. The current tab has no fill, only the line
-   under it. */
+/* The underline marks the current tab instead of a selected fill. Its transparent rest colour must not
+   mask the hover and pressed fills from states.css. */
 [data-ui-surface="match-view"] .mv-tabs{position:relative;display:flex;flex-wrap:wrap;gap:var(--spacing-1);border-bottom:1px solid var(--color-border)}
 [data-ui-surface="match-view"] button.mv-tab{
 display:inline-flex;
@@ -235,7 +233,9 @@ border-radius:var(--radius-element) var(--radius-element) 0 0;
 [data-ui-surface="match-view"] button.mv-tab[aria-current="true"]{color:var(--color-text-primary);background-color:transparent;box-shadow:none}
 @media (hover:hover){
 [data-ui-surface="match-view"] button.mv-tab:hover{color:var(--color-text-primary)}
+[data-ui-surface="match-view"] button.mv-tab[aria-current="true"]:hover{background-color:var(--backpost-hover)}
 }
+[data-ui-surface="match-view"] button.mv-tab[aria-current="true"]:active{background-color:var(--backpost-pressed)}
 /* The one tab line, as the shell's (shell.css .ind). parts/tabLine.ts puts it under the
    current tab's label text (translate, then scaleX against width: 100%, never width: 1px which stretches under
    fractional DPI) and it slides there in --dur-line; it jumps on the first draw, a keyboard pick, a resize, and font
@@ -495,6 +495,9 @@ transition:background-color var(--dur-fast) var(--ease-out),border-color var(--d
 [data-ui-surface="match-view"] button.mv-seg-b.mv-pos-pick:hover{
 background-color:color-mix(in srgb,var(--color-background-surface) 92%,var(--color-text-primary));
 }
+}
+[data-ui-surface="match-view"] button.mv-seg-b.mv-pos-pick:active{
+background-color:color-mix(in srgb,var(--color-background-surface) 88%,var(--color-text-primary));
 }
 [data-ui-surface="match-view"] button.mv-seg-b.mv-pos-pick[aria-expanded="true"]{border-color:var(--color-accent)}
 [data-ui-surface="match-view"] .mv-pos-only{

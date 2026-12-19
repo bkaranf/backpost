@@ -13,10 +13,12 @@ site-set stats only: no stat of our own making. Words come from debrief.TEXT (`w
 judgement and no advice.
 
 The games and their values are read once per stored-match change (games, stat_values, abandoned matches and
-database file identity) and kept for the process: every call after the first is a filter over that list.
+database file identity) and kept for the process: every call after the first is a filter over that list. Callers that
+miss that cache with the same stamp at the same time share one read (owner_games).
 """
 from __future__ import annotations
 
+import itertools
 import math
 import os
 import sqlite3
@@ -138,7 +140,9 @@ WORD_KEYS = {
              "band_no_band"),
 }
 
-_CACHE: dict = {}
+_CACHE: dict = {}  # database path -> (stamp, games, (turn before, turn after) its stamp read)
+_LOADS: dict = {}  # database path -> [_Load]: the reads of owner_games in flight, one per stamp
+_TURNS = itertools.count(1)
 _LOCK = threading.Lock()
 
 
@@ -174,12 +178,12 @@ def _stamp(con) -> tuple | None:
     rev = db.stat_values_rev(con)
     if rev is None:
         return None
-    g_rows = tuple(con.execute(
+    g_rows = tuple(tuple(r) for r in con.execute(
         "SELECT id, played_at, won, playlist_id, player_id, match_guid, game_key, own_score, opp_score, duration_s "
         "FROM games ORDER BY id"
     ).fetchall())
     try:
-        ab_rows = tuple(con.execute(
+        ab_rows = tuple(tuple(r) for r in con.execute(
             "SELECT id, game_id, match_guid FROM matches WHERE outcome = 'abandoned' ORDER BY id"
         ).fetchall())
     except sqlite3.OperationalError as exc:
@@ -191,19 +195,81 @@ def _stamp(con) -> tuple | None:
     return (path, file_id, g_rows, rev, ab_rows)
 
 
+class _Load:
+    """One read of owner_games in flight for one stamp. Its caller reads; the callers with the same stamp wait for
+    `done`, then take `games` (None: that read raised)."""
+    __slots__ = ("stamp", "done", "games")
+
+    def __init__(self, stamp):
+        self.stamp, self.done, self.games = stamp, threading.Event(), None
+
+
 def owner_games(con: sqlite3.Connection) -> list[dict]:
     """The owner's analysed ranked games with values, oldest first: {game_id, key, when (aware local), won,
-    playlist_id, mode ("2v2"), own, opp, values: {site key: value}}. Read once per database change."""
-    stamp = _stamp(con)
-    with _LOCK:
-        hit = _CACHE.get(stamp[0]) if stamp else None
-        if hit and hit[0] == stamp:
-            return hit[1]
-    games = _read_games(con)
-    if stamp:
+    playlist_id, mode ("2v2"), own, opp, values: {site key: value}}. Read once per database change.
+
+    pywebview answers each page call on a thread of its own, so pages that open together (Home and Session at a game
+    close) miss the cache together. The first caller with a stamp reads, on its own connection; the callers with the
+    same stamp wait for its games and share no connection. When that read raises, its waiters are released and each
+    starts again from a new stamp. A late result of an older stamp never replaces a newer one in the cache (_keep)."""
+    while True:
         with _LOCK:
-            _CACHE[stamp[0]] = (stamp, games)
-    return games
+            before = next(_TURNS)
+        stamp = _stamp(con)
+        if not stamp:
+            return _read_games(con)
+        with _LOCK:
+            after = next(_TURNS)
+        path = stamp[0]
+        with _LOCK:
+            hit = _CACHE.get(path)
+            if hit and hit[0] == stamp:
+                return hit[1]
+            loads = _LOADS.setdefault(path, [])
+            load = next((x for x in loads if x.stamp == stamp), None)
+            lead = load is None
+            if lead:
+                load = _Load(stamp)
+                loads.append(load)
+        if not lead:
+            load.done.wait()
+            if load.games is not None:
+                return load.games
+            continue  # that read raised: the database may have moved on since this stamp
+        try:
+            games = _read_games(con)
+            load.games = games
+            _keep(path, stamp, games, (before, after))
+            return games
+        finally:
+            # Always: a waiter that is never released hangs its page call
+            with _LOCK:
+                loads = _LOADS.get(path, [])
+                if load in loads:
+                    loads.remove(load)
+                if not loads:
+                    _LOADS.pop(path, None)
+            load.done.set()
+
+
+def _keep(path: str, stamp: tuple, games: list[dict], turns: tuple[int, int]) -> None:
+    """Cache `games` of `stamp`, read between `turns`. A stamp read that began after another ended sees the same
+    database or a newer one; two stamp reads that overlap give no order. So the games replace the cached ones when
+    their stamp read began after the cached one ended or holds the same stamp; are dropped when it ended before the
+    cached one began (a late result of an older stamp); and the cache is emptied when the two overlap with different
+    stamps (the next read loads again)."""
+    with _LOCK:
+        hit = _CACHE.get(path)
+        if hit is None:
+            _CACHE[path] = (stamp, games, turns)
+            return
+        held = hit[2]
+        if turns[1] < held[0]:
+            return
+        if held[1] < turns[0] or hit[0] == stamp:
+            _CACHE[path] = (stamp, games, turns)
+        else:
+            _CACHE.pop(path, None)
 
 
 def _read_games(con) -> list[dict]:

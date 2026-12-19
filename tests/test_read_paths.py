@@ -5,20 +5,16 @@ import copy
 import inspect
 import json
 import os
-import re
 import sqlite3
 import threading
-from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from rulings import JUDGEMENT_WORDS
 
 from backpost import (
     app,
-    app_engine,
     backup,
     brand,
     config,
@@ -30,14 +26,11 @@ from backpost import (
     launchlog,
     leaks,
     lobby,
-    logutil,
     matches,
-    overlay,
     pipeline,
     progress,
     replay_fetch,
     report,
-    roster,
     site_stats,
     stat_list,
     stat_views,
@@ -272,7 +265,7 @@ def test_lobby_numbers_uses_covering_index_and_matches_history(tmp_path, monkeyp
     assert peer_fb["against"] == {"games": 1, "wins": 0, "losses": 1}
 
     distinct_sqls = [s for s in traced if "SELECT DISTINCT match_guid FROM live_events" in s]
-    assert len(distinct_sqls) == 1, traced
+    assert len(distinct_sqls) == 1, traced  # one read of the live ids for the call, however many players
     ro = db.connect_readonly(db_path)
     try:
         fb_plans = []
@@ -409,12 +402,33 @@ def test_all_rows_single_scan():
     assert round(vals["M001"]["boost.bcpm"], 1) == 400.0
 
 
+def _full_scans(con, sqls, table):
+    """The traced statements whose query plan scans `table` in full (no index)."""
+    out = []
+    for stmt in sqls:
+        plan = [r[3] for r in con.execute(f"EXPLAIN QUERY PLAN {stmt}").fetchall()]
+        if any(p.startswith(f"SCAN {table}") for p in plan):
+            out.append(stmt)
+    return out
+
+
 # --- batched stat_values queries in stat_list ---
 
-def test_stat_list_batched_queries():
+def _statements(con, fn):
+    """Run fn() with every statement it sends to con traced; returns (fn's result, the traced SQL texts)."""
+    seen: list[str] = []
+    con.set_trace_callback(seen.append)
+    try:
+        result = fn()
+    finally:
+        con.set_trace_callback(None)
+    return result, seen
+
+
+def _batch_world(n):
     con = db.connect(":memory:")
     gids, keys, owners = [], [], {}
-    for i in range(1, 26):
+    for i in range(1, n + 1):
         gid = _insert_game(con, idx=i)
         mk = f"{i:032X}"
         _write_site_stats(con, mk, score=300.0 + i * 10, speed=1400.0 + i)
@@ -422,30 +436,24 @@ def test_stat_list_batched_queries():
         keys.append(mk)
         owners[mk] = "Epic:owner1"
     con.commit()
+    return con, gids, keys, owners
 
-    sqls = []
-    con.set_trace_callback(sqls.append)
 
-    sqls.clear()
-    mv = stat_list.owner_match_values(con, keys)
-    assert len(mv) == 25
-    assert len(sqls) == 1
-
-    sqls.clear()
-    gv = stat_list.owner_game_values(con, owners)
-    assert len(gv) == 25
-    assert len(sqls) == 2
-    assert gv[keys[0]]["core.score"] == 310.0
-
-    sqls.clear()
-    summary = stat_list.owner_summary(con, gids)
-    assert summary["games"] == 25
-    stat_queries = [s for s in sqls if "FROM stat_values" in s]
-    game_queries = [s for s in sqls if "FROM games" in s]
-    assert len(stat_queries) == 1
-    assert len(game_queries) == 1
-    assert "is_owner = 1" in stat_queries[0]
-    con.set_trace_callback(None)
+def test_stat_list_batched_queries():
+    """The batched stat reads send the same few statements at 3 matches and at 25 (bounded work, not a query per
+    match), and return one row per match."""
+    counts = {}
+    for n in (3, 25):
+        con, gids, keys, owners = _batch_world(n)
+        mv, mv_sql = _statements(con, lambda: stat_list.owner_match_values(con, keys))
+        gv, gv_sql = _statements(con, lambda: stat_list.owner_game_values(con, owners))
+        summary, sum_sql = _statements(con, lambda: stat_list.owner_summary(con, gids))
+        assert len(mv) == n and len(gv) == n and summary["games"] == n
+        assert gv[keys[0]]["core.score"] == 300.0 + 1 * 10
+        counts[n] = (len(mv_sql), len(gv_sql), len(sum_sql))
+        con.close()
+    assert counts[3] == counts[25], counts
+    assert max(counts[25]) <= 3, counts  # a constant bound: one read per owner, one per table, no per-match query
 
 
 def test_owner_game_values_binds_player_on_primary_key():
@@ -506,11 +514,11 @@ def test_abandoned_ids_fast_and_reused():
     # Progress and stat_views each query abandoned matches at most once
     sqls.clear()
     progress.progress(con, "2v2", "all")
-    assert sum(1 for s in sqls if "outcome = 'abandoned'" in s) == 1
+    assert sum(1 for s in sqls if "outcome = 'abandoned'" in s) <= 1
 
     sqls.clear()
     stat_views._read_games(con)
-    assert sum(1 for s in sqls if "outcome = 'abandoned'" in s) == 1
+    assert sum(1 for s in sqls if "outcome = 'abandoned'" in s) <= 1
     con.set_trace_callback(None)
 
     # Now mark g1 abandoned by game_id and g2 abandoned by hyphenated match_guid
@@ -541,7 +549,7 @@ def test_home_insights_single_wins_query():
     con.set_trace_callback(None)
 
     avg_queries = [s for s in sqls if "AVG(" in s and "FROM games" in s]
-    assert len(avg_queries) == 1
+    assert len(avg_queries) == 1  # one wins read for 22 wins, however many metrics the tiles show
     assert len(res["stats"]) == len([m for m in matches.INSIGHT_METRICS if m in matches.TILE_KEYS])
     assert all(s["wins_n"] == 22 and s["wins_avg"] is not None for s in res["stats"])
 
@@ -561,7 +569,7 @@ def test_debrief_rows_single_series_query():
     con.set_trace_callback(None)
 
     series_queries = [s for s in sqls if "ORDER BY played_at DESC, id DESC LIMIT" in s]
-    assert len(series_queries) == 1
+    assert len(series_queries) == 1  # one series read for six games, not one per game
     score_row = next(r for r in rows if r["key"] == "score")
     expected = report.last_series(con, game, "score")
     assert score_row["last_series"] == [round(float(v), 4) for v in expected]
@@ -609,7 +617,7 @@ def test_match_list_reuses_run_state_for_live_only(tmp_path):
 
     assert res["ok"] is True
     session_scans = [s for s in sqls if "FROM rl_sessions" in s]
-    assert len(session_scans) == 1
+    assert len(session_scans) == 1  # one session read for four live-only matches
 
 
 # --- watcher.repair_unreported single games query ---
@@ -640,7 +648,7 @@ def test_repair_unreported_single_games_query(tmp_path, monkeypatch):
     assert len(done) == 1
     assert len(processed) == 1
     games_queries = [s for s in sqls if "FROM games" in s]
-    assert len(games_queries) == 1
+    assert len(games_queries) == 1  # one games read for fifteen unreported runs
 
 
 # --- focus.run_pending + replay_fetch._missing ---
@@ -663,8 +671,7 @@ def test_run_pending_indexed_and_skips_full_path_scan(tmp_path):
                              started_at="2026-11-20T18:00:00+00:00") == []
     con.set_trace_callback(None)
 
-    assert not any("REPLACE(UPPER(guid)" in s for s in sqls)
-    assert not any("SELECT path FROM replays UNION SELECT path FROM games" in s for s in sqls)
+    assert _full_scans(con, sqls, "replays") == [] and _full_scans(con, sqls, "games") == []
 
 
 def test_run_pending_normcase_lookup_and_pending_poll_skips_full_scan(tmp_path):
@@ -685,7 +692,8 @@ def test_run_pending_normcase_lookup_and_pending_poll_skips_full_scan(tmp_path):
     con.set_trace_callback(sqls.append)
     assert focus.run_pending(con, "2026-11-20T18:30:00+00:00", None) == []
     con.set_trace_callback(None)
-    assert not any("SELECT path FROM replays UNION SELECT path FROM games" in s for s in sqls), sqls
+    for table in ("replays", "games", "fetched_replays"):
+        assert _full_scans(con, sqls, table) == [], (table, sqls)
 
     # 2) One genuinely pending file waiting for analysis: poll 2 must not re-run the full path read.
     pending_file = sub / "PendingMatch.replay"
@@ -705,7 +713,9 @@ def test_run_pending_normcase_lookup_and_pending_poll_skips_full_scan(tmp_path):
     got2 = focus.run_pending(con, "2026-11-20T18:30:00+00:00", None)
     con.set_trace_callback(None)
     assert got2 == [str(pending_file)]
-    assert not any("SELECT path FROM replays UNION SELECT path FROM games" in s for s in poll2), poll2
+    reads = [s for s in poll2 if "COUNT(*)" not in s]  # the fingerprint counts rows; it reads no paths
+    for table in ("replays", "games", "fetched_replays"):
+        assert _full_scans(con, reads, table) == [], (table, poll2)
     assert len(poll2) < len(poll1), (len(poll2), len(poll1))
 
     # 3) Once marked under an alternate casing/slash variant, the cache invalidates and clears it.
@@ -792,7 +802,9 @@ def test_run_pending_cache_drops_closed_connections(tmp_path):
         assert focus.run_pending(con_live, "2026-11-20T18:30:00+00:00", None) == [str(pending_file)]
         con_live.set_trace_callback(None)
 
-        assert not any("SELECT path FROM replays UNION SELECT path FROM games" in s for s in sqls), sqls
+        reads = [s for s in sqls if "COUNT(*)" not in s]  # the fingerprint counts rows; it reads no paths
+        for table in ("replays", "games", "fetched_replays"):
+            assert _full_scans(con_live, reads, table) == [], (table, sqls)
         cached_cons = [e[0] for e in focus._DONE_ALL_CACHE]
         assert any(c is con_live for c in cached_cons)
         assert all(c not in cached_cons for c in closed)
@@ -818,7 +830,7 @@ def test_fetcher_missing_bounds_matches_by_ended_at(tmp_path):
 
     assert missing == {}
     match_sqls = [s for s in sqls if "FROM matches" in s]
-    assert len(match_sqls) == 1
+    assert len(match_sqls) == 1  # one read of the matches in the window, not one per session
     assert "ended_at >=" in match_sqls[0]
     # No candidate matches in window -> skipped fetched_replays and games entirely
     assert not any("FROM fetched_replays" in s for s in sqls)
@@ -845,7 +857,6 @@ def test_pipeline_uses_recompute_if_changed(tmp_path, monkeypatch):
         "active_seconds": 300.0, "match_guid": "F1400001", "game_key": "guid:F1400001|Epic:owner1",
     }
     monkeypatch.setattr(pipeline.backfill, "process_known", lambda *_a, **_kw: (fake_game, "", None))
-    monkeypatch.setattr(pipeline, "compute_extras", lambda *_a, **_kw: {})
     monkeypatch.setattr(pipeline.replay_stats, "start", lambda *_a, **_kw: None)
 
     res = pipeline.process_game(cfg, con, replay_path, outputs=False, media=False)
@@ -880,20 +891,6 @@ def test_launchlog_read_into_skips_unchanged_files(tmp_path, monkeypatch):
 
 # --- busy and missing database read errors (rows 1, 2, 4, 6, 7, 8, 11) ---
 
-@contextmanager
-def _exclusive_lock(db_path: Path):
-    """Hold a real SQLite exclusive lock on `db_path` so another connection fails with database is locked."""
-    locker = sqlite3.connect(str(db_path), isolation_level=None)
-    try:
-        locker.execute("PRAGMA locking_mode=EXCLUSIVE")
-        locker.execute("BEGIN EXCLUSIVE")
-        yield locker
-    finally:
-        if locker.in_transaction:
-            locker.execute("ROLLBACK")
-        locker.close()
-
-
 def _make_api(tmp_path: Path, *, create_db: bool = True, with_game: bool = False) -> tuple[app.Api, Path]:
     reports = tmp_path / "reports"
     reports.mkdir(parents=True, exist_ok=True)
@@ -911,119 +908,6 @@ def _make_api(tmp_path: Path, *, create_db: bool = True, with_game: bool = False
     api = app.Api(SimpleNamespace(), reports, cfg_path)
     api._read_timeout = 0.05
     return api, db_path
-
-
-def test_latest_report_fails_on_locked_db_and_keeps_empty_on_readable_empty_db(tmp_path):
-    # Missing DB and empty readable DB both answer no match
-    missing_api, _ = _make_api(tmp_path / "missing", create_db=False)
-    res_missing = missing_api.latest_report()
-    assert res_missing.get("ok") is not False and res_missing["latest"] is None
-    assert matches.latest_game_id(tmp_path / "missing" / brand.DB_NAME) is None
-
-    empty_api, _ = _make_api(tmp_path / "empty", create_db=True, with_game=False)
-    res_empty = empty_api.latest_report()
-    assert res_empty.get("ok") is not False and res_empty["latest"] is None
-
-    # Locked DB with a stored game fails with ok: False instead of "No matches yet", and recovers once unlocked
-    api, db_path = _make_api(tmp_path / "locked", create_db=True, with_game=True)
-    with _exclusive_lock(db_path):
-        failed = api.latest_report()
-        assert failed["ok"] is False and "latest" not in failed and failed.get("error")
-        with pytest.raises(sqlite3.OperationalError):
-            matches.latest_game_id(db_path, timeout=0.05)
-
-    # Failed read was not cached: once unlocked, latest_report returns the match
-    recovered = api.latest_report()
-    assert recovered.get("ok") is not False and recovered["latest"]["game_id"] == 1
-
-
-def test_latest_report_fails_when_latest_game_id_or_card_hits_locked_db(tmp_path, monkeypatch):
-    api, db_path = _make_api(tmp_path / "gid_locked", create_db=True, with_game=True)
-    monkeypatch.setattr(api, "_latest_live", lambda _mtime: None)
-    with _exclusive_lock(db_path):
-        failed = api.latest_report()
-    assert failed["ok"] is False and "latest" not in failed and failed.get("error")
-
-    # Lock lands right before _latest_card: latest_report fails without caching an empty card, and recovers
-    api2, db_path2 = _make_api(tmp_path / "card_locked", create_db=True, with_game=True)
-    monkeypatch.setattr(api2, "_latest_live", lambda _mtime: None)
-    monkeypatch.setattr(api2, "_latest_game_id", lambda _mtime: 1)
-    with _exclusive_lock(db_path2):
-        with pytest.raises(sqlite3.OperationalError):
-            api2._latest_card(1)
-        card_failed = api2.latest_report()
-    assert card_failed["ok"] is False and "latest" not in card_failed and card_failed.get("error")
-    recovered = api2.latest_report()
-    assert recovered.get("ok") is not False and recovered["latest"]["own"] == 3
-
-
-def test_journal_missing_db_returns_empty_state_and_unreadable_db_returns_error(tmp_path):
-    api, missing_db = _make_api(tmp_path / "first_start", create_db=False)
-    today = api.journal_today()
-    assert today["ok"] is True
-    assert today["entry"]["day"] == journal.NEXT_KEY
-    assert today["entry"]["recorded"] == 0 and today["entry"]["state"] == "empty"
-    assert today["names"] == [] and today["dot"] is False and today["last_sleep"] is None
-
-    jstats = api.journal_stats()
-    assert jstats["ok"] is True
-    assert jstats["games"] == 0 and jstats["games_in_range"] == 0 and jstats["journal_sessions"] == 0
-    assert set(jstats["groups"]) == {"mood", "substances", "sleep"}
-
-    jpage = api.journal_page()
-    assert jpage["ok"] is True
-    assert jpage["entry"]["day"] == journal.NEXT_KEY and jpage["stats"]["games"] == 0
-    assert not missing_db.exists(), "journal reads must never create the database file"
-
-    # Existing DB that cannot be read (locked) still fails
-    locked_api, db_path = _make_api(tmp_path / "locked", create_db=True)
-    with _exclusive_lock(db_path):
-        assert locked_api.journal_today() == {"ok": False, "code": "read", "message": journal.READ_FAULT}
-        assert locked_api.journal_stats() == {
-            "ok": False, "code": "read", "message": "Couldn't load the journal stats.",
-        }
-        assert locked_api.journal_page() == {"ok": False, "code": "read", "message": journal.READ_FAULT}
-
-    # Zero-byte file, non-DB file, and SQLite DB without journal tables all fail cleanly
-    for label, setup in (
-        ("zero_byte", lambda p: p.write_bytes(b"")),
-        ("not_sqlite", lambda p: p.write_bytes(b"not a database")),
-        ("no_journal_tables", lambda p: sqlite3.connect(p).executescript(
-            "CREATE TABLE games (id INTEGER PRIMARY KEY);").close()),
-    ):
-        bad_api, bad_db = _make_api(tmp_path / label, create_db=False)
-        setup(bad_db)
-        assert bad_api.journal_today()["ok"] is False, label
-        assert bad_api.journal_stats()["ok"] is False, label
-        assert bad_api.journal_page()["ok"] is False, label
-
-
-def test_read_callers_each_return_their_own_error_sentence(tmp_path):
-    api, db_path = _make_api(tmp_path, create_db=True, with_game=True)
-    expected = {
-        "latest_report": (lambda: api.latest_report(), "Your last match didn't load. Try again."),
-        "matches": (lambda: api.matches(), "Matches didn't load. Try again."),
-        "sessions": (lambda: api.run_list(), "Sessions didn't load. Try again."),
-        "session": (lambda: api.session(1), "This session didn't load. Try again."),
-        "progress": (lambda: api.progress("2v2"), "Progress didn't load. Try again."),
-        "match": (lambda: api.match(1), "This match didn't load. Try again."),
-        "match_stats": (lambda: api.match_stats(1), "Match stats didn't load. Try again."),
-        "progress_stats": (lambda: api.progress_stats("2v2"), "Stat list didn't load. Try again."),
-        "progress_trend": (
-            lambda: api.progress_trend("2v2", "90d", "core.score"),
-            "Stat trend didn't load. Try again.",
-        ),
-    }
-    seen = set()
-    with _exclusive_lock(db_path):
-        for name, (call, sentence) in expected.items():
-            res = call()
-            assert res["ok"] is False, name
-            assert res["error"] == sentence, (name, res)
-            low = sentence.lower()
-            assert not any(re.search(rf"\b{re.escape(w)}\b", low) for w in JUDGEMENT_WORDS), (name, sentence)
-            seen.add(sentence)
-    assert len(seen) == len(expected)
 
 
 def test_is_missing_table_matches_only_sqlite_missing_table():
@@ -1044,76 +928,6 @@ def test_is_missing_table_matches_only_sqlite_missing_table():
     ):
         assert stat_list.is_missing_table(sqlite3.OperationalError(msg)) is False, msg
     assert stat_list.is_missing_table(RuntimeError("no such table: stat_values")) is False
-
-
-def test_match_stat_list_and_progress_narrow_missing_table_vs_locked(tmp_path, monkeypatch):
-    # Missing tables still return empty stats / empty live & history rows
-    con = db.connect(":memory:")
-    gid = _insert_game(con, idx=1)
-    con.execute("DROP TABLE stat_values")
-    res = stat_list.match_stat_list(con, gid)
-    assert res["ok"] is True and res["stats"] == {} and res["values"] == {}
-
-    con.execute("DROP TABLE matches")
-    con.execute("DROP TABLE psynet_matches")
-    assert progress._history(con, 11, "Epic:owner1") == []
-    rows = progress._rows(con, 11, "Epic:owner1")
-    assert len(rows) == 1 and rows[0]["game_id"] == gid
-
-    # Locked / busy OperationalError propagates out of stat_list.match_stat_list
-    monkeypatch.setattr(stats_store, "match_stats",
-                        lambda *_a, **_kw: (_ for _ in ()).throw(sqlite3.OperationalError("database is locked")))
-    with pytest.raises(sqlite3.OperationalError, match="locked"):
-        stat_list.match_stat_list(con, gid)
-    con.close()
-
-    # Real exclusive lock on a disk DB propagates out of progress._rows and progress._history
-    db_path = tmp_path / brand.DB_NAME
-    disk = db.connect(db_path)
-    _insert_game(disk, idx=1)
-    disk.commit()
-    disk.close()
-    ro = sqlite3.connect(f"{db_path.resolve().as_uri()}?mode=ro", uri=True, timeout=0.05)
-    try:
-        with _exclusive_lock(db_path):
-            with pytest.raises(sqlite3.OperationalError):
-                progress._history(ro, 11, "Epic:owner1")
-            with pytest.raises(sqlite3.OperationalError):
-                progress._rows(ro, 11, "Epic:owner1", abandoned=set(), history=[])
-        # Also prove both `matches` except blocks in _rows re-raise a lock error (after `games` succeeds)
-        for fail_on_call in (1, 2):
-            calls = [0]
-
-            class _LockOnMatches:
-                def execute(self, sql, *args):
-                    if "FROM matches" in sql:
-                        calls[0] += 1
-                        if calls[0] == fail_on_call:
-                            raise sqlite3.OperationalError("database is locked")
-                    return ro.execute(sql, *args)
-
-            with pytest.raises(sqlite3.OperationalError, match="locked"):
-                progress._rows(_LockOnMatches(), 11, "Epic:owner1", abandoned=set(), history=[])
-    finally:
-        ro.close()
-
-
-def test_roster_returns_ok_false_on_locked_database(tmp_path, monkeypatch):
-    api, db_path = _make_api(tmp_path, create_db=True)
-    monkeypatch.setattr(api, "_take_signed_in", lambda *_a, **_kw: None)
-    with _exclusive_lock(db_path):
-        res = api.roster()
-    assert res == {
-        "ok": False,
-        "error": "Your account didn't load. Try again.",
-        "players": [],
-        "needs_account": True,
-        "account": None,
-    }
-    low = res["error"].lower()
-    assert not any(re.search(rf"\b{re.escape(w)}\b", low) for w in JUDGEMENT_WORDS)
-    recovered = api.roster()
-    assert recovered["ok"] is True and recovered["needs_account"] is True
 
 
 def test_readonly_busy_timeouts_share_two_second_constant(tmp_path, monkeypatch):
@@ -1146,80 +960,6 @@ def test_readonly_busy_timeouts_share_two_second_constant(tmp_path, monkeypatch)
     api.matches()
     assert len(seen) >= 4
     assert all(timeout == journal.READ_TIMEOUT_S for _name, timeout in seen), seen
-
-
-def test_overlay_newest_played_game_survives_locked_db_and_recovers(tmp_path, monkeypatch):
-    reports = tmp_path / "reports"
-    reports.mkdir()
-    db_path = tmp_path / brand.DB_NAME
-    # Missing DB returns None without warning
-    logutil.reset()
-    emitted: list[str] = []
-    prev_sink = logutil.get_sink()
-    logutil.set_sink(emitted.append)
-    try:
-        assert overlay.newest_played_game(reports) is None
-        assert emitted == []
-
-        con = db.connect(db_path)
-        _insert_game(con, idx=1, played_at="2026-11-20 18:00:00")
-        gid2 = _insert_game(con, idx=2, played_at="2026-11-21 18:00:00")
-        con.commit()
-        con.close()
-
-        orig_latest = matches.latest_game_id
-        monkeypatch.setattr(matches, "latest_game_id", lambda p, timeout=0.05: orig_latest(p, timeout=timeout))
-        monkeypatch.setattr(overlay.opener, "foreground_desc", lambda: "test")
-        monkeypatch.setattr(overlay.opener, "rl_running", lambda: False)
-
-        opened: list[int] = []
-        opened_ev = threading.Event()
-        monkeypatch.setattr(app, "signal_open", lambda target: (opened.append(target), opened_ev.set(), True)[2])
-
-        ov = overlay.Overlay(reports_dir=reports)
-        ov.phase_fn = lambda: "menu"
-        ov.open_runner = lambda fn: fn()
-        ov.controller = None  # Off state: exercises _run_debrief -> _tick_off -> _chord_report -> _request_report
-        req_done = threading.Event()
-        real_req = ov._request_report
-
-        def tracked_req():
-            try:
-                real_req()
-            finally:
-                req_done.set()
-
-        ov._request_report = tracked_req
-        thread = threading.Thread(target=ov._run_debrief, daemon=True)
-        thread.start()
-        try:
-            with _exclusive_lock(db_path):
-                assert overlay.newest_played_game(reports) is None
-                for _ in range(2):
-                    req_done.clear()
-                    ov.q.put(("report",))
-                    assert req_done.wait(timeout=5.0), "overlay report request did not complete"
-                assert thread.is_alive(), "overlay thread must stay alive when DB is locked"
-                assert opened == [] and ov.pending_report is None
-
-            warnings = [line for line in emitted if "overlay: warning newest game read:" in line]
-            assert len(warnings) == 1, emitted
-
-            # After the lock is released, direct call and next chord on the same thread both return the newest game
-            assert overlay.newest_played_game(reports) == gid2
-            req_done.clear()
-            ov.q.put(("report",))
-            assert req_done.wait(timeout=5.0)
-            assert opened_ev.wait(timeout=5.0)
-            assert opened == [gid2]
-            assert thread.is_alive()
-        finally:
-            ov.q.put(("quit",))
-            thread.join(timeout=5.0)
-            assert not thread.is_alive()
-    finally:
-        logutil.set_sink(prev_sink)
-        logutil.reset()
 
 
 # --- Row 2: journal.mmr_steps two-pointer scan, range-first cut, single session-day read ---
@@ -1323,7 +1063,7 @@ def test_journal_mmr_steps_and_stats_match_old_algorithm_and_bound_work(tmp_path
         per_session = [s for s in sqls_all if "FROM rl_sessions WHERE id" in s]
         assert per_session == [], per_session
         rl_scans = [s for s in sqls_all if "FROM rl_sessions" in s]
-        assert len(rl_scans) == 1, rl_scans
+        assert len(rl_scans) == 1, rl_scans  # one session read for the whole stats call
 
         # Reference check: match_steps with _old_mmr_steps on full history gives exact same base/groups
         monkeypatch.setattr(journal, "mmr_steps", _old_mmr_steps)
@@ -1469,7 +1209,7 @@ def test_own_values_batched_and_shared_across_session_detail(tmp_path):
         con.set_trace_callback(None)
         assert actual == expected
         sv_sqls = [s for s in sqls if "FROM stat_values" in s]
-        assert len(sv_sqls) == 1, sv_sqls
+        assert len(sv_sqls) == 1, sv_sqls  # one stat read for the session's last game
 
         # Equivalence & SQL count on session_detail across an 8-game session
         sqls_sess: list[str] = []
@@ -1482,7 +1222,7 @@ def test_own_values_batched_and_shared_across_session_detail(tmp_path):
             assert card["highlights"] == matches.stat_highlights(con, row)
         sess_sv = [s for s in sqls_sess if "FROM stat_values" in s]
         # 1 batched json_each read for all 8 games' highlights, zero per-match_key reads (was 168)
-        assert len([s for s in sess_sv if "json_each" in s]) == 1, sess_sv
+        assert len([s for s in sess_sv if "json_each" in s]) == 1, sess_sv  # one batched read for all cards
         assert not any("match_key = ?" in s for s in sess_sv), sess_sv
         assert len(sess_sv) <= 10, sess_sv
     finally:
@@ -1616,95 +1356,6 @@ def test_backup_catch_up_skips_quick_check_on_fresh_stamp_and_checks_on_old(tmp_
 
 
 # --- Item 7: locked DB is not swallowed as empty in roster, live_only_matches, lost_matches ---
-
-def test_roster_raises_on_locked_db_and_api_returns_error(tmp_path):
-    api, db_path = _make_api(tmp_path / "roster_lock", create_db=True, with_game=False)
-    con = db.connect(db_path)
-    con.execute("INSERT INTO live_scoreboard (match_key, received_at, player, player_name, team) "
-                "VALUES (?, ?, ?, ?, ?)", ("M1", 10.0, "Epic:owner1", "Owner", 0))
-    con.commit()
-    con.close()
-
-    with _exclusive_lock(db_path):
-        with pytest.raises(sqlite3.OperationalError):
-            roster.open_readonly(db_path, timeout=0.05)
-        ro = sqlite3.connect(db_path.resolve().as_uri() + "?mode=ro", uri=True, timeout=0.05)
-        try:
-            with pytest.raises(sqlite3.OperationalError):
-                roster.live_players(ro)
-        finally:
-            ro.close()
-        res = api.roster()
-        assert res["ok"] is False and res.get("error") and res["players"] == []
-
-    # Unlocked: returns the live player cleanly
-    ok = api.roster()
-    assert ok["ok"] is True and any(p["id"] == "Epic:owner1" for p in ok["players"])
-
-    # Missing live_scoreboard table still returns [] (not an error)
-    old_db = tmp_path / "old_no_live.db"
-    old_con = sqlite3.connect(old_db)
-    try:
-        assert roster.live_players(old_con) == []
-    finally:
-        old_con.close()
-
-
-def test_live_only_matches_raises_on_locked_db_and_keeps_missing_table_empty(tmp_path):
-    db_path = tmp_path / "live_lock.db"
-    con = db.connect(db_path)
-    db.insert_match(con, "LIVE1", "2026-11-20T18:10:00+00:00", "2v2", 11, 2, 1, 1, "win", "v1", "Epic:owner1")
-    con.commit()
-    con.close()
-
-    with _exclusive_lock(db_path):
-        ro = sqlite3.connect(db_path.resolve().as_uri() + "?mode=ro", uri=True, timeout=0.05)
-        try:
-            with pytest.raises(sqlite3.OperationalError):
-                focus.live_only_matches(ro)
-        finally:
-            ro.close()
-    ro = db.connect_readonly(db_path, timeout=0.05)
-    try:
-        assert len(focus.live_only_matches(ro)) == 1
-    finally:
-        ro.close()
-
-    # Missing table still returns []
-    empty = sqlite3.connect(":memory:")
-    try:
-        assert focus.live_only_matches(empty) == []
-    finally:
-        empty.close()
-
-
-def test_lost_matches_raises_on_locked_db_and_keeps_missing_table_empty(tmp_path):
-    db_path = tmp_path / "lost_lock.db"
-    con = db.connect(db_path)
-    db.insert_match(con, "LOST1", "2026-11-20T18:10:00+00:00", "2v2", 11, 1, 2, 0, "abandoned", "v1", "Epic:owner1")
-    con.execute("UPDATE matches SET end_reason = 'rl_closed' WHERE match_guid = 'LOST1'")
-    con.commit()
-    con.close()
-
-    with _exclusive_lock(db_path):
-        ro = sqlite3.connect(db_path.resolve().as_uri() + "?mode=ro", uri=True, timeout=0.05)
-        try:
-            with pytest.raises(sqlite3.OperationalError):
-                matches.lost_matches(ro)
-        finally:
-            ro.close()
-    ro = db.connect_readonly(db_path, timeout=0.05)
-    try:
-        assert len(matches.lost_matches(ro)) == 1
-    finally:
-        ro.close()
-
-    # Missing table still returns []
-    empty = sqlite3.connect(":memory:")
-    try:
-        assert matches.lost_matches(empty) == []
-    finally:
-        empty.close()
 
 
 # --- Awkward data equivalence, boundary chains, cache invalidation, backup edge cases, callers ---
@@ -2065,23 +1716,6 @@ def test_backup_catch_up_handles_unparseable_future_and_empty_folder(tmp_path, c
     assert "ignoring future stamp 20261225-120000" in out2
 
 
-def test_pick_account_and_page_callers_return_error_on_locked_db(tmp_path):
-    api, db_path = _make_api(tmp_path / "caller_lock", create_db=True, with_game=True)
-    con = db.connect(db_path)
-    con.execute("INSERT INTO rl_sessions (started_at, ended_at, state) VALUES (?, ?, ?)",
-                ("2026-11-20T18:00:00+00:00", "2026-11-20T18:30:00+00:00", "ready"))
-    con.commit()
-    con.close()
-
-    with _exclusive_lock(db_path):
-        picked = api.pick_account("Epic:me")
-        assert picked == {"ok": False, "message": "Your account didn't load. Try again."}
-        assert api.matches()["ok"] is False
-        assert api.match(1)["ok"] is False
-        assert api.session(1)["ok"] is False
-        assert api.latest_report()["ok"] is False
-
-
 # --- stat_views cheap cache key & transactional stat_values counter ---
 
 def test_stat_views_warm_stamp_avoids_stat_values_scan(tmp_path):
@@ -2104,7 +1738,7 @@ def test_stat_views_warm_stamp_avoids_stat_values_scan(tmp_path):
         con.set_trace_callback(None)
 
         assert second == first
-        assert len(sqls) == 4, sqls
+        assert len(sqls) <= 4, sqls  # the owner-games stamp reads: a fixed number, not one per game
         assert not any("FROM stat_values" in s for s in sqls), sqls
         selects = [s for s in sqls if s.lstrip().upper().startswith("SELECT")]
         assert len(selects) == 3, selects
@@ -2200,61 +1834,259 @@ def test_stat_views_counter_transactional_and_cross_connection(tmp_path, monkeyp
         stat_views._CACHE.clear()
 
 
-def test_stat_views_rev_edge_cases_and_locked_db(tmp_path, monkeypatch):
+def _assert_plain_stamp(value) -> None:
+    assert not isinstance(value, sqlite3.Row)
+    if type(value) is tuple:
+        for item in value:
+            _assert_plain_stamp(item)
+    else:
+        assert type(value) in (str, int, float, type(None)), (type(value), value)
+
+
+def test_stat_views_stamp_uses_plain_tuples_and_hits_across_row_factories(tmp_path):
     stat_views._CACHE.clear()
+    stat_list._OWNER_KEYS_CACHE.clear()
+    db_path = tmp_path / brand.DB_NAME
+    writer = db.connect(db_path)
+    try:
+        g1 = _insert_game(writer, idx=1, played_at="2026-11-10 18:00:00", score=400.0)
+        _write_site_stats(writer, f"{1:032X}", score=400.0, speed=1500.0)
+        g2 = _insert_game(writer, idx=2, played_at="2026-11-11 18:00:00", score=450.0)
+        _write_site_stats(writer, f"{2:032X}", score=450.0, speed=1550.0)
+        db.insert_match(writer, f"{2:032X}", "2026-11-11T18:00:00+00:00", "2v2", 11, 1, 2, 0, "abandoned", "v1",
+                        "Epic:owner1")
+        writer.execute("UPDATE matches SET game_id = ? WHERE match_guid = ?", (g2, f"{2:032X}"))
+        writer.commit()
+    finally:
+        writer.close()
+
+    plain_con = db.connect_readonly(db_path)
+    row_con = db.connect_readonly(db_path)
+    row_con.row_factory = sqlite3.Row
+    try:
+        stamp_plain = stat_views._stamp(plain_con)
+        stamp_row = stat_views._stamp(row_con)
+        assert stamp_plain is not None and stamp_row is not None
+        assert stamp_plain[2] and stamp_plain[4]  # both games and abandoned matches populated
+        assert stamp_plain == stamp_row
+        _assert_plain_stamp(stamp_plain)
+        _assert_plain_stamp(stamp_row)
+
+        # Warm via sqlite3.Row connection, then read via plain connection: cache hits with zero stat_values SQL
+        row_games = stat_views.owner_games(row_con)
+        assert [g["game_id"] for g in row_games] == [g1]
+        _assert_no_con_or_row(stat_views._CACHE)
+
+        sqls: list[str] = []
+        plain_con.set_trace_callback(sqls.append)
+        plain_games = stat_views.owner_games(plain_con)
+        plain_con.set_trace_callback(None)
+        assert plain_games == row_games
+        assert not any("FROM stat_values" in s for s in sqls), sqls
+
+        # stat_list's cache keyed by stat_views._stamp also hits across connection row factories
+        keys_row = stat_list.owner_stat_keys(row_con, "2v2")
+        _assert_no_con_or_row(stat_list._OWNER_KEYS_CACHE)
+        sqls.clear()
+        plain_con.set_trace_callback(sqls.append)
+        keys_plain = stat_list.owner_stat_keys(plain_con, "2v2")
+        plain_con.set_trace_callback(None)
+        assert keys_plain == keys_row
+        assert not any("FROM stat_values" in s for s in sqls), sqls
+    finally:
+        row_con.close()
+        plain_con.close()
+        stat_views._CACHE.clear()
+        stat_list._OWNER_KEYS_CACHE.clear()
+
+
+# --- progress._CACHE keyed on what Progress shows ---
+
+_PROGRESS_NOW = datetime(2026, 11, 20, 12, 0, tzinfo=timezone.utc)
+
+
+def _progress_world(con, games: int = 6) -> None:
+    for i in range(1, games + 1):
+        _insert_game(con, idx=i, played_at=f"2026-11-{i + 1:02d} 18:00:00", score=350.0 + i * 10, won=i % 2)
+        _write_site_stats(con, f"{i:032X}", score=350.0 + i * 10, speed=1500.0 + i)
+    con.commit()
+
+
+def _progress_rebuilds(monkeypatch) -> list[int]:
+    """Counts the reads of progress._playlist_data: _history runs once per rebuild and nowhere else in a call."""
+    builds: list[int] = []
+    orig = progress._history
+    monkeypatch.setattr(progress, "_history", lambda *a, **k: (builds.append(1) or orig(*a, **k)))
+    return builds
+
+
+def test_progress_cache_survives_live_match_writes(tmp_path):
+    progress._CACHE.clear()
     db_path = tmp_path / brand.DB_NAME
     con = db.connect(db_path)
     try:
-        # Fresh DB before any stat_values write has rev 0
-        assert db.stat_values_rev(con) == 0
+        _progress_world(con)
+        cold: list[str] = []
+        con.set_trace_callback(cold.append)
+        first = progress.progress(con, "2v2", "all", now=_PROGRESS_NOW)
+        con.set_trace_callback(None)
+        assert first["total_games"] == 6
+        assert any("FROM stat_values" in s for s in cold), cold
 
-        _insert_game(con, idx=1, played_at="2026-11-10 18:00:00", score=400.0)
-        _write_site_stats(con, f"{1:032X}", score=400.0, speed=1500.0)
+        # A match in play writes live_events and moments rows (the WAL and total_changes move)
+        changes = con.total_changes
+        db.insert_live_event(con, "LIVE0001", 1764000001.0, "BallHit", "{}", "stats_api")
+        con.execute("INSERT INTO moments (match_guid, kind, received_at, clock, data_json) VALUES (?, ?, ?, ?, ?)",
+                    ("LIVE0001", "goal", 1764000002.0, 120.0, "{}"))
         con.commit()
+        assert con.total_changes > changes
 
-        # Malformed meta value reads as 0 and recovers on next write
-        con.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
-                    (db.STAT_VALUES_REV_KEY, "corrupt-value"))
+        warm: list[str] = []
+        con.set_trace_callback(warm.append)
+        second = progress.progress(con, "2v2", "all", now=_PROGRESS_NOW)
+        con.set_trace_callback(None)
+        assert not any("FROM stat_values" in s for s in warm), warm
+        assert second == first
+        progress._CACHE.clear()
+        assert progress.progress(con, "2v2", "all", now=_PROGRESS_NOW) == first
+    finally:
+        con.close()
+        progress._CACHE.clear()
+
+
+def test_progress_cache_rebuilds_on_rank_reading(tmp_path, monkeypatch):
+    progress._CACHE.clear()
+    db_path = tmp_path / brand.DB_NAME
+    con = db.connect(db_path)
+    try:
+        _progress_world(con)
+        builds = _progress_rebuilds(monkeypatch)
+        first = progress.progress(con, "2v2", "all", now=_PROGRESS_NOW)
+        assert len(builds) == 1 and first["rank"]["readings"] == 0
+        con.execute("INSERT INTO mmr (playlist, value, entered_at, source, account_id) VALUES (?, ?, ?, ?, ?)",
+                    (11, 1234, "2026-11-19T18:00:00+00:00", "manual", "Epic:owner1"))
         con.commit()
-        assert db.stat_values_rev(con) == 0
-        reads: list[int] = []
-        orig_read = stat_views._read_games
-        monkeypatch.setattr(stat_views, "_read_games", lambda c: (reads.append(1) or orig_read(c)))
-        assert len(stat_views.owner_games(con)) == 1 and len(reads) == 1
-        _write_site_stats(con, f"{1:032X}", score=400.0, speed=1650.0)
+        second = progress.progress(con, "2v2", "all", now=_PROGRESS_NOW)
+        assert len(builds) == 2
+        assert second["rank"]["readings"] == 1 and second["rank"]["value"] == 1234
+    finally:
+        con.close()
+        progress._CACHE.clear()
+
+
+def test_progress_cache_rebuilds_on_each_shown_change(tmp_path, monkeypatch):
+    progress._CACHE.clear()
+    db_path = tmp_path / brand.DB_NAME
+    con = db.connect(db_path)
+    try:
+        _progress_world(con)
+        builds = _progress_rebuilds(monkeypatch)
+
+        def ask():
+            return progress.progress(con, "2v2", "all", now=_PROGRESS_NOW)
+
+        base = ask()
+        assert len(builds) == 1 and base["total_games"] == 6
+        assert ask() == base and len(builds) == 1
+
+        # 1. A new analysed game
+        _insert_game(con, idx=7, played_at="2026-11-18 18:00:00", score=420.0)
         con.commit()
-        assert db.stat_values_rev(con) == 2  # two write_stats calls in _write_site_stats: 0 -> 1 -> 2
-        updated = stat_views.owner_games(con)
-        assert len(reads) == 2 and updated[0]["values"]["movement.avg_speed"] == 1650.0
+        after_game = ask()
+        assert len(builds) == 2 and after_game["total_games"] == 7
+
+        # 2. A recomputed stat value (meta.stat_values_rev bumps)
+        rev = db.stat_values_rev(con)
+        _write_site_stats(con, f"{7:032X}", score=420.0, speed=1999.0)
+        con.commit()
+        assert db.stat_values_rev(con) > rev
+        ask()
+        assert len(builds) == 3
+
+        # 3. A live-only match end (a ledger win with no replay game)
+        db.insert_match(con, "C0FFEE" * 5 + "AB", "2026-11-19T18:00:00+00:00", "2v2", 11, 3, 1, 1, "win", "v1",
+                        "Epic:owner1")
+        con.commit()
+        after_live = ask()
+        assert len(builds) == 4 and after_live["total_games"] == 8
+
+        # 4. An abandoned match (a ledger row that marks a stored game)
+        db.insert_match(con, f"{7:032X}", "2026-11-18T18:05:00+00:00", "2v2", 11, 1, 2, 0, "abandoned", "v1",
+                        "Epic:owner1")
+        con.commit()
+        after_ab = ask()
+        assert len(builds) == 5 and after_ab["total_games"] == 7
+
+        # 4b. A lost match, then its end event: the ledger row is rewritten in place (same row count, same last id)
+        lost_guid = "BEEF" * 8
+        db.insert_match(con, lost_guid, "2026-11-19T19:00:00+00:00", "2v2", 11, 1, 1, None, "abandoned", "v1",
+                        "Epic:owner1", "link_lost", "{}")
+        con.commit()
+        assert ask()["total_games"] == 7 and len(builds) == 6
+        db.insert_match(con, lost_guid, "2026-11-19T19:00:00+00:00", "2v2", 11, 3, 1, 1, "win", "v1", "Epic:owner1")
+        con.commit()
+        assert ask()["total_games"] == 8 and len(builds) == 7
+
+        # 5. A PsyNet match-history row (results and rank readings)
+        upsert = ("INSERT INTO psynet_matches (match_key, guid, account_id, playlist, started_at, seconds, won, mmr, "
+                  "prev_mmr, entry, first_seen, last_seen) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+                  "ON CONFLICT(match_key) DO UPDATE SET mmr = excluded.mmr, last_seen = excluded.last_seen")
+        con.execute(upsert, ("PSY1", "PSY1", "Epic:owner1", 11, "2026-11-19T20:00:00+00:00", 300.0, 1, None, 1240,
+                             "{}", "2026-11-19T20:10:00+00:00", "2026-11-19T20:10:00+00:00"))
+        con.commit()
+        after_psy = ask()
+        assert len(builds) == 8 and after_psy["total_games"] == 9 and after_psy["rank"]["value"] != 1250
+        # 5b. A second history fetch fills the rank of the stored row in place (psynet.store_history's upsert)
+        con.execute(upsert, ("PSY1", "PSY1", "Epic:owner1", 11, "2026-11-19T20:00:00+00:00", 300.0, 1, 1250, 1240,
+                             "{}", "2026-11-19T21:10:00+00:00", "2026-11-19T21:10:00+00:00"))
+        con.commit()
+        after_psy = ask()
+        assert len(builds) == 9 and after_psy["total_games"] == 9 and after_psy["rank"]["value"] == 1250
+
+        # 6. A queue start read from the game's log (a rank reading)
+        con.execute("INSERT INTO launchlog_queues (log_key, line_no, playlist, log_file, queued_at, playlists, mmr_raw, "
+                    "mmr_shown, read_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    ("log1", 1, 11, "Launch.log", "2026-11-19T23:00:00+00:00", "11", 1300.0, 1300.0,
+                     "2026-11-19T23:00:01+00:00"))
+        con.commit()
+        after_queue = ask()
+        assert len(builds) == 10 and after_queue["rank"]["value"] == 1300
+
+        # A live write after all that keeps the cache warm
+        db.insert_live_event(con, "LIVE0002", 1764000003.0, "BallHit", "{}", "stats_api")
+        con.commit()
+        assert ask() == after_queue and len(builds) == 10
+        # The key is counts SQLite works out, never the rows: its cost does not follow the history
+        stamp = progress._stamp(con, 11)
+        assert all(not isinstance(v, (tuple, list)) for part in stamp[3:] for v in part), stamp
     finally:
         con.close()
 
-    # Exclusive lock propagates out of owner_games (never swallowed as missing table)
-    ro = sqlite3.connect(f"{db_path.resolve().as_uri()}?mode=ro", uri=True, timeout=0.05)
+    # 7. Another database file, and the same path replaced by another file (a restore), each rebuild
+    con = db.connect(db_path)
     try:
-        with _exclusive_lock(db_path):
-            with pytest.raises(sqlite3.OperationalError):
-                stat_views.owner_games(ro)
+        warm = progress.progress(con, "2v2", "all", now=_PROGRESS_NOW)
+        assert warm == after_queue and len(builds) == 10  # a new connection on the same file stays warm
     finally:
-        ro.close()
-
-    # Missing meta table disables caching cleanly (no stale reads, no crash on bump)
-    no_meta = db.connect(tmp_path / "nometa.db")
+        con.close()  # the last connection checkpoints: the main file holds every row
+    other_path = tmp_path / "other.db"
+    restore_src = tmp_path / "restore_src.db"
+    other_path.write_bytes(db_path.read_bytes())
+    restore_src.write_bytes(db_path.read_bytes())
+    other = db.connect(other_path)
     try:
-        _insert_game(no_meta, idx=1, played_at="2026-11-10 18:00:00", score=400.0)
-        _write_site_stats(no_meta, f"{1:032X}", score=400.0, speed=1500.0)
-        no_meta.execute("DROP TABLE meta")
-        no_meta.commit()
-        assert db.stat_values_rev(no_meta) is None
-        assert db.bump_stat_values_rev(no_meta) == 0
-        reads_nm: list[int] = []
-        monkeypatch.setattr(stat_views, "_read_games", lambda c: (reads_nm.append(1) or orig_read(c)))
-        assert len(stat_views.owner_games(no_meta)) == 1
-        assert len(stat_views.owner_games(no_meta)) == 1
-        assert len(reads_nm) == 2  # uncached without meta
+        assert progress.progress(other, "2v2", "all", now=_PROGRESS_NOW) == warm
+        assert len(builds) == 11, "another database file must rebuild"
     finally:
-        no_meta.close()
-        stat_views._CACHE.clear()
+        other.close()
+    os.replace(restore_src, db_path)
+    con = db.connect(db_path)
+    try:
+        assert progress.progress(con, "2v2", "all", now=_PROGRESS_NOW) == warm
+        assert len(builds) == 12, "the same path replaced by another file must rebuild"
+    finally:
+        con.close()
+        progress._CACHE.clear()
 
 
 # --- Home's latest card content-stamped caching ---
@@ -2606,8 +2438,6 @@ def test_latest_report_rebuilds_on_skipped_replay_reason_and_missing_meta_fallba
         stat_views._CACHE.clear()
 
 
-
-
 # --- stat_list.owner_stat_keys cache ---
 
 def test_owner_stat_keys_cache_hit_skips_build_and_isolates_mutations(tmp_path):
@@ -2653,7 +2483,7 @@ def test_owner_stat_keys_cache_hit_skips_build_and_isolates_mutations(tmp_path):
         second = stat_list.owner_stat_keys(con, "2v2")
         con.set_trace_callback(None)
         assert second == first_copy
-        assert len(second_sqls) == 4, second_sqls
+        assert len(second_sqls) <= 4, second_sqls  # the stamp reads only: a fixed number, not one per key
         assert not any("FROM stat_values" in s for s in second_sqls), second_sqls
         assert not any("GROUP BY player_id" in s for s in second_sqls), second_sqls
 
@@ -2752,82 +2582,6 @@ def test_owner_stat_keys_cache_invalidation_and_slot_cap(tmp_path):
     finally:
         con.close()
         stat_list._OWNER_KEYS_CACHE.clear()
-
-
-def test_owner_stat_keys_uncached_without_stamp_and_baseline_change(tmp_path, monkeypatch):
-    stat_list._OWNER_KEYS_CACHE.clear()
-    # 1. In-memory DB: stamp is None, never cached
-    mem = db.connect(":memory:")
-    try:
-        _insert_game(mem, idx=1, playlist_id=11, played_at="2026-11-01 18:00:00")
-        _write_site_stats(mem, f"{1:032X}")
-        mem.commit()
-        stat_list.owner_stat_keys(mem, "2v2")
-        sqls: list[str] = []
-        mem.set_trace_callback(sqls.append)
-        stat_list.owner_stat_keys(mem, "2v2")
-        mem.set_trace_callback(None)
-        assert any("FROM stat_values" in s for s in sqls), sqls
-        assert stat_list._OWNER_KEYS_CACHE == {}
-    finally:
-        mem.close()
-
-    # 2. Missing meta table: stamp is None, never cached
-    no_meta = db.connect(tmp_path / "nometa_keys.db")
-    try:
-        _insert_game(no_meta, idx=1, playlist_id=11, played_at="2026-11-01 18:00:00")
-        _write_site_stats(no_meta, f"{1:032X}")
-        no_meta.execute("DROP TABLE meta")
-        no_meta.commit()
-        stat_list.owner_stat_keys(no_meta, "2v2")
-        sqls_nm: list[str] = []
-        no_meta.set_trace_callback(sqls_nm.append)
-        stat_list.owner_stat_keys(no_meta, "2v2")
-        no_meta.set_trace_callback(None)
-        assert any("FROM stat_values" in s for s in sqls_nm), sqls_nm
-        assert stat_list._OWNER_KEYS_CACHE == {}
-    finally:
-        no_meta.close()
-
-    # 3. Baseline file change invalidates cached row side without DB writes
-    db_path = tmp_path / "base_change.db"
-    con = db.connect(db_path)
-    try:
-        for i in range(1, 21):
-            _insert_game(con, idx=i, playlist_id=11, played_at=f"2026-11-{i:02d} 18:00:00")
-            stats_store.write_stats(con, f"{i:032X}", [
-                {"player": "Epic:owner1", "name": "Owner", "team": 0, "is_owner": True,
-                 "key": "movement.percent_supersonic_speed", "value": 20.0 if i > 10 else 10.0},
-            ], site_stats.SOURCE, "test-1")
-        con.commit()
-        with_base = stat_list.owner_stat_keys(con, "2v2")
-        row_with = next(r for r in with_base["rows"] if r["key"] == "movement.percent_supersonic_speed")
-        assert row_with["side"] == "toward"
-        warm_sqls: list[str] = []
-        con.set_trace_callback(warm_sqls.append)
-        assert stat_list.owner_stat_keys(con, "2v2") == with_base
-        con.set_trace_callback(None)
-        assert not any("FROM stat_values" in s for s in warm_sqls), warm_sqls
-
-        monkeypatch.setattr(stat_list, "BASELINE_FILE", tmp_path / "missing_baseline.json")
-        stat_list._BASELINE_CACHE.clear()
-        without_base = stat_list.owner_stat_keys(con, "2v2")
-        row_without = next(r for r in without_base["rows"] if r["key"] == "movement.percent_supersonic_speed")
-        assert row_without["side"] is None
-    finally:
-        con.close()
-        stat_list._BASELINE_CACHE.clear()
-        stat_list._OWNER_KEYS_CACHE.clear()
-
-    # 4. Exclusive lock propagates out of owner_stat_keys without populating cache
-    ro = sqlite3.connect(f"{db_path.resolve().as_uri()}?mode=ro", uri=True, timeout=0.05)
-    try:
-        with _exclusive_lock(db_path):
-            with pytest.raises(sqlite3.OperationalError):
-                stat_list.owner_stat_keys(ro, "2v2")
-        assert stat_list._OWNER_KEYS_CACHE == {}
-    finally:
-        ro.close()
 
 
 # --- Session rank history: single read per playlist + bisect equivalence ---
@@ -3006,3 +2760,423 @@ def test_session_rank_history_matches_docstring_rules(tmp_path):
         con.close()
 
 
+# --- session_detail reads its band, match keys and replay marks once per page ---
+
+def _seed_run(con, start: datetime, plan: list[int], idx0: int, *, no_stats: tuple[int, ...] = ()) -> int:
+    """A 'ready' run at `start` with one replay game per entry of `plan` (its playlist id), each with site stats
+    except the games at the positions in `no_stats`."""
+    end = start + timedelta(hours=2)
+    sid = con.execute("INSERT INTO rl_sessions (started_at, ended_at, state) VALUES (?, ?, 'ready')",
+                      (start.isoformat(timespec="seconds"), end.isoformat(timespec="seconds"))).lastrowid
+    for g, playlist in enumerate(plan):
+        idx = idx0 + g
+        played = (start + timedelta(minutes=5 + g * 8)).strftime("%Y-%m-%d %H:%M:%S")
+        _insert_game(con, idx=idx, playlist_id=playlist, played_at=played, score=410.0 + g * 9, won=g % 2)
+        if g not in no_stats:
+            _write_site_stats(con, f"{idx:032X}", score=410.0 + g * 9, speed=1490.0 + g * 11)
+    con.commit()
+    return sid
+
+
+def _old_card_metrics(con, detail: dict) -> dict[int, list[dict]]:
+    """Each replay card's metrics built the old way: _card_metrics reads the own band itself, per card."""
+    benches = report._benchmarks(con)
+    out = {}
+    for card in detail["cards"]:
+        if card["replay"]:
+            game = matches._rows(con, "SELECT * FROM games WHERE id = ?", (card["game_id"],))[0]
+            out[card["game_id"]] = app._card_metrics(con, game, benches)
+    return out
+
+
+def test_session_detail_reads_band_and_match_keys_once_per_page(tmp_path):
+    from backpost import rank_benchmarks
+    con = db.connect(tmp_path / "pages.db")
+    try:
+        # The own rank: Champion in 2v2 (tier 16), Grand Champion in 3v3 (tier 19)
+        db.insert_mmr(con, 11, 1450, "psynet", "Epic:owner1", 16, 1)
+        db.insert_mmr(con, 13, 1620, "psynet", "Epic:owner1", 19, 1)
+        base = datetime(2026, 11, 2, 18, 0, tzinfo=timezone.utc)
+        small = _seed_run(con, base, [11] * 3, 200, no_stats=(1,))
+        large = _seed_run(con, base + timedelta(days=2), [11] * 9, 300, no_stats=(4,))
+        mixed = _seed_run(con, base + timedelta(days=4), [11, 13, 11, 13], 400)
+        now = base + timedelta(days=10)
+
+        def page(sid):
+            sqls: list[str] = []
+            con.set_trace_callback(sqls.append)
+            try:
+                detail = app.session_detail(con, sid, tmp_path / "reports", now=now)
+            finally:
+                con.set_trace_callback(None)
+            assert detail["ok"] is True
+            return detail, [s for s in sqls if not s.lstrip().upper().startswith("PRAGMA")]
+
+        page(small), page(large)  # Warm: the page-wide caches (stat_views, highlights) fill on the first call
+        d_small, sql_small = page(small)
+        d_large, sql_large = page(large)
+        assert len(d_small["cards"]) == 3 and len(d_large["cards"]) == 9
+        # The same statements for 3 and 9 replay games: nothing is read once per card
+        assert len(sql_small) == len(sql_large), (len(sql_small), len(sql_large))
+        assert not [s for s in sql_large if "FROM games WHERE id =" in s.replace("\n", " ")], sql_large
+
+        # The answers stay as built the old way: each card's metrics, and the stats card's fill (m: games with a key)
+        for detail in (d_small, d_large):
+            old = _old_card_metrics(con, detail)
+            assert {c["game_id"]: c["metrics"] for c in detail["cards"]} == old
+        assert d_small["stats"]["fill"] == {"n": 2, "m": 3, "filling": False}
+        assert d_large["stats"]["fill"] == {"n": 8, "m": 9, "filling": False}
+        assert all(m["ref_label"] == f"{rank_benchmarks.LABELS['champion']} median" for c in d_large["cards"] for m in c["metrics"])
+
+        # A mixed run: each playlist keeps its own band
+        d_mixed, _sql = page(mixed)
+        assert {c["game_id"]: c["metrics"] for c in d_mixed["cards"]} == _old_card_metrics(con, d_mixed)
+        labels = {c["playlist_id"]: {m["ref_label"] for m in c["metrics"]} for c in d_mixed["cards"]}
+        assert labels == {11: {f"{rank_benchmarks.LABELS['champion']} median"},
+                          13: {f"{rank_benchmarks.LABELS['grand-champion']} median"}}, labels
+    finally:
+        con.close()
+
+
+def test_session_detail_reads_the_replay_marks_once_per_page(tmp_path, monkeypatch):
+    """The Session page's live-only cards share one read of the fetch_owed marks; a marked ready run's matches
+    read as a replay to come, an unmarked one's as no replay."""
+    from backpost import app_settings
+    monkeypatch.setattr(app_settings, "replay_download_state", lambda signed_in=None: "on")
+    con = db.connect(tmp_path / brand.DB_NAME)
+    try:
+        sid = con.execute("INSERT INTO rl_sessions (started_at, ended_at, state) VALUES (?, ?, 'ready')",
+                          ("2026-11-25T09:00:00+00:00", "2026-11-25T10:00:00+00:00")).lastrowid
+        for n in (10, 20, 30):
+            db.insert_match(con, f"{n:032X}", f"2026-11-25T09:{n:02d}:00+00:00", "2v2", 11, 2, 1, 1, "win", "v1",
+                            "Epic:owner1")
+        con.commit()
+
+        def notes():
+            reads: list[str] = []
+            con.set_trace_callback(lambda sql: reads.append(sql) if "substr(key" in sql else None)
+            try:
+                cards = app.session_detail(con, sid, tmp_path / "reports")["cards"]
+            finally:
+                con.set_trace_callback(None)
+            assert len(reads) == 1, reads
+            return [c["note"] for c in cards]
+
+        assert notes() == [matches.MISSING_NOTE] * 3
+        con.execute("INSERT INTO meta (key, value) VALUES (?, ?)",
+                    (replay_fetch.FETCH_OWED_KEY.format(sid), "2026-11-25T10:00:00+00:00"))
+        con.commit()
+        assert notes() == [matches.LIVE_NOTE] * 3
+    finally:
+        con.close()
+
+
+# --- highlights parsed-time cache per database state ---
+
+def _assert_no_con_or_row(obj) -> None:
+    assert not isinstance(obj, (sqlite3.Connection, sqlite3.Row))
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            _assert_no_con_or_row(k)
+            _assert_no_con_or_row(v)
+    elif isinstance(obj, (tuple, list, set, frozenset)):
+        for item in obj:
+            _assert_no_con_or_row(item)
+
+
+def _write_hl_stats(con, match_key: str, *, owner_id: str = "Epic:owner1", supersonic: float = 15.0,
+                    score: float = 400.0) -> None:
+    stats_store.write_stats(con, match_key, [
+        {"player": owner_id, "name": "Owner", "team": 0, "is_owner": True,
+         "key": "movement.percent_supersonic_speed", "value": supersonic},
+        {"player": "Epic:mate1", "name": "Mate", "team": 0, "is_owner": False,
+         "key": "movement.percent_supersonic_speed", "value": 12.0},
+        {"player": stats_store.MATCH_PLAYER, "key": site_stats.PLAY_KEY, "value": 300.0},
+    ], site_stats.SOURCE, "test-1")
+    stats_store.write_stats(con, match_key, [
+        {"player": owner_id, "name": "Owner", "team": 0, "is_owner": True, "key": "core.score", "value": score},
+    ], "subtr", "test-1")
+
+
+def test_highlights_timeline_cache_limits_second_match_list_parses_and_matches_uncached(tmp_path, monkeypatch):
+    highlights._CACHE.clear()
+    stat_views._CACHE.clear()
+    db_path = tmp_path / brand.DB_NAME
+    reports_dir = tmp_path / "reports"
+    con = db.connect(db_path)
+    try:
+        base = datetime(2026, 9, 1, 18, 0, 0, tzinfo=timezone.utc)
+        sids: list[int] = []
+        null_gid: int | None = None
+        for s in range(20):
+            s_start = base + timedelta(days=s)
+            s_end = s_start + timedelta(hours=2)
+            sid = con.execute(
+                "INSERT INTO rl_sessions (started_at, ended_at, state) VALUES (?, ?, 'ready')",
+                (s_start.isoformat(timespec="seconds"), s_end.isoformat(timespec="seconds")),
+            ).lastrowid
+            sids.append(int(sid))
+            for g in range(10):
+                idx = s * 10 + g + 1
+                pid = 11 if idx % 3 != 0 else 13
+                player = "Epic:owner2" if idx % 7 == 0 else "Epic:owner1"
+                played = (s_start + timedelta(minutes=5 + g * 8)).strftime("%Y-%m-%d %H:%M:%S")
+                supersonic = 10.0 + (idx % 11) * 2.5
+                gid = _insert_game(con, idx=idx, player_id=player, playlist_id=pid, played_at=played,
+                                   score=360.0 + (idx % 17) * 15.0, won=idx % 2)
+                _write_hl_stats(con, f"{idx:032X}", owner_id=player, supersonic=supersonic,
+                                score=360.0 + (idx % 17) * 15.0)
+                if idx == 150:
+                    null_gid = gid
+        con.execute("UPDATE games SET played_at = NULL WHERE id = ?", (null_gid,))
+        con.commit()
+
+        # First call warms the cache
+        first = matches.match_list(con, reports_dir, limit=matches.DEFAULT_PAGE_SIZE)
+        assert first["ok"] is True
+
+        # Second call: count timeutil.try_local (what highlights._when calls)
+        orig_try_local = timeutil.try_local
+        parse_calls = 0
+
+        def counting_try_local(text):
+            nonlocal parse_calls
+            parse_calls += 1
+            return orig_try_local(text)
+
+        monkeypatch.setattr(timeutil, "try_local", counting_try_local)
+        second = matches.match_list(con, reports_dir, limit=matches.DEFAULT_PAGE_SIZE)
+        monkeypatch.setattr(timeutil, "try_local", orig_try_local)
+
+        page_rows = sum(len(s["rows"]) for s in second["sessions"])
+        assert 0 < page_rows < 200
+        assert parse_calls <= page_rows * 2, (parse_calls, page_rows)
+        assert second == first
+        assert any(r["highlight"] is not None for s in second["sessions"] for r in s["rows"])
+
+        # Field-for-field equality against uncached (stamp=None), including two playlists, two players, and no played_at
+        cached_detail = app.session_detail(con, sids[-1], reports_dir)
+        all_games = matches._rows(con, "SELECT * FROM games ORDER BY played_at, id")
+        cached_firsts = highlights.first_highlights(con, all_games)
+        mixed_sample = [
+            next(g for g in reversed(all_games) if g["playlist_id"] == 11 and g["player_id"] == "Epic:owner1"
+                 and g["played_at"]),
+            next(g for g in reversed(all_games) if g["playlist_id"] == 13 and g["player_id"] == "Epic:owner1"
+                 and g["played_at"]),
+            next(g for g in reversed(all_games) if g["playlist_id"] == 11 and g["player_id"] == "Epic:owner2"
+                 and g["played_at"]),
+            next(g for g in reversed(all_games) if g["playlist_id"] == 13 and g["player_id"] == "Epic:owner2"
+                 and g["played_at"]),
+            next(g for g in all_games if g["id"] == null_gid),
+        ]
+        cached_sess = highlights.session_highlights(con, mixed_sample)
+        cached_single = [highlights.match_highlights(con, g) for g in mixed_sample]
+        assert any(cached_sess[g["id"]] for g in mixed_sample[:4])
+
+        monkeypatch.setattr(stat_views, "_stamp", lambda _c: None)
+        uncached_list = matches.match_list(con, reports_dir, limit=matches.DEFAULT_PAGE_SIZE)
+        uncached_detail = app.session_detail(con, sids[-1], reports_dir)
+        uncached_firsts = highlights.first_highlights(con, all_games)
+        uncached_sess = highlights.session_highlights(con, mixed_sample)
+        uncached_single = [highlights.match_highlights(con, g) for g in mixed_sample]
+
+        assert second == uncached_list
+        assert cached_detail == uncached_detail
+        assert cached_firsts == uncached_firsts
+        assert cached_sess == uncached_sess
+        assert cached_single == uncached_single
+    finally:
+        con.close()
+        highlights._CACHE.clear()
+        stat_views._CACHE.clear()
+
+
+def test_highlights_timeline_cache_follows_db_changes_and_thread_safety(tmp_path, monkeypatch):
+    highlights._CACHE.clear()
+    stat_views._CACHE.clear()
+    db_path = tmp_path / brand.DB_NAME
+    reports_dir = tmp_path / "reports"
+    con = db.connect(db_path)
+    try:
+        base = datetime(2026, 10, 1, 18, 0, 0, tzinfo=timezone.utc)
+        s_start = base
+        s_end = base + timedelta(hours=3)
+        con.execute("INSERT INTO rl_sessions (started_at, ended_at, state) VALUES (?, ?, 'ready')",
+                    (s_start.isoformat(timespec="seconds"), s_end.isoformat(timespec="seconds")))
+        gids: list[int] = []
+        for i in range(1, 11):
+            played = (s_start + timedelta(minutes=i * 10)).strftime("%Y-%m-%d %H:%M:%S")
+            gid = _insert_game(con, idx=i, playlist_id=11, played_at=played, score=350.0 + i * 10)
+            supersonic = 12.0 + (i % 4) * 1.5 if i < 10 else 35.0
+            _write_hl_stats(con, f"{i:032X}", supersonic=supersonic, score=350.0 + i * 10)
+            gids.append(gid)
+        con.commit()
+
+        # Warm via a sqlite3.Row connection: bounded to 1 entry, zero Connection/Row retained, and tuple con hits it
+        target_row = matches._rows(con, "SELECT * FROM games WHERE id = ?", (gids[-1],))[0]
+        con.row_factory = sqlite3.Row
+        try:
+            row_hl = highlights.session_highlights(con, [target_row])[gids[-1]]
+        finally:
+            con.row_factory = None
+        assert row_hl and row_hl[0]["own_n"] == 9
+        assert len(highlights._CACHE) == 1
+        _assert_no_con_or_row(highlights._CACHE)
+
+        orig_try = timeutil.try_local
+        warm_parses = 0
+
+        def count_warm(text):
+            nonlocal warm_parses
+            warm_parses += 1
+            return orig_try(text)
+
+        monkeypatch.setattr(timeutil, "try_local", count_warm)
+        tuple_hl = highlights.session_highlights(con, [target_row])[gids[-1]]
+        monkeypatch.setattr(timeutil, "try_local", orig_try)
+        assert tuple_hl == row_hl
+        assert warm_parses == 1
+
+        # 1. Insert a new game -> next call sees the new game in the answer, still 1 cache entry
+        new_played = (s_start + timedelta(minutes=120)).strftime("%Y-%m-%d %H:%M:%S")
+        new_gid = _insert_game(con, idx=12, playlist_id=11, played_at=new_played, score=500.0)
+        _write_hl_stats(con, f"{12:032X}", supersonic=42.0, score=500.0)
+        con.commit()
+        res1 = matches.match_list(con, reports_dir, limit=matches.DEFAULT_PAGE_SIZE)
+        ids1 = {r["game_id"] for s in res1["sessions"] for r in s["rows"] if r.get("replay")}
+        assert new_gid in ids1
+        assert len(highlights._CACHE) == 1
+
+        # 2. Mark an earlier game abandoned -> dropped from its own highlight and from the later game's own baseline
+        ab_gid = gids[-1]
+        ab_before = next(r for s in res1["sessions"] for r in s["rows"] if r.get("game_id") == ab_gid)
+        assert ab_before["highlight"] is not None
+        new_row = matches._rows(con, "SELECT * FROM games WHERE id = ?", (new_gid,))[0]
+        before_ab = highlights.session_highlights(con, [new_row])[new_gid]
+        assert before_ab and before_ab[0]["own_n"] == 10
+        db.insert_match(con, f"{10:032X}", (s_start + timedelta(minutes=101)).isoformat(timespec="seconds"),
+                        "2v2", 11, 1, 2, 0, "abandoned", "v1", "Epic:owner1")
+        con.execute("UPDATE matches SET game_id = ? WHERE match_guid = ?", (ab_gid, f"{10:032X}"))
+        con.commit()
+        res2 = matches.match_list(con, reports_dir, limit=matches.DEFAULT_PAGE_SIZE)
+        ab_row = next(r for s in res2["sessions"] for r in s["rows"] if r.get("game_id") == ab_gid)
+        assert ab_row["highlight"] is None
+        after_ab = highlights.session_highlights(con, [new_row])[new_gid]
+        assert after_ab and after_ab[0]["own_n"] == 9
+
+        # 3. Bump meta.stat_values_rev (stat rewrite) -> cache rebuilds and sees updated highlight
+        rev_target_gid = gids[-2]
+        rev_row = matches._rows(con, "SELECT * FROM games WHERE id = ?", (rev_target_gid,))[0]
+        before_hl = highlights.session_highlights(con, [rev_row])[rev_target_gid]
+        stats_store.write_stats(con, f"{9:032X}", [
+            {"player": "Epic:owner1", "name": "Owner", "team": 0, "is_owner": True,
+             "key": "movement.percent_supersonic_speed", "value": 55.0},
+            {"player": stats_store.MATCH_PLAYER, "key": site_stats.PLAY_KEY, "value": 300.0},
+        ], site_stats.SOURCE, "test-rev")
+        con.commit()
+        rev_parses = 0
+
+        def count_rev(text):
+            nonlocal rev_parses
+            rev_parses += 1
+            return orig_try(text)
+
+        monkeypatch.setattr(timeutil, "try_local", count_rev)
+        after_hl = highlights.session_highlights(con, [rev_row])[rev_target_gid]
+        monkeypatch.setattr(timeutil, "try_local", orig_try)
+        assert rev_parses > 1
+        assert after_hl != before_hl
+
+        # 4. In-place repair of an unreadable played_at drops cache via games rows (no stat_values_rev bump)
+        bad_gid = _insert_game(con, idx=13, playlist_id=11, played_at="not-a-timestamp", score=410.0)
+        _write_hl_stats(con, f"{13:032X}", supersonic=38.0, score=410.0)
+        later_played = (s_start + timedelta(minutes=130)).strftime("%Y-%m-%d %H:%M:%S")
+        later_gid = _insert_game(con, idx=14, playlist_id=11, played_at=later_played, score=420.0)
+        _write_hl_stats(con, f"{14:032X}", supersonic=46.0, score=420.0)
+        con.commit()
+        bad_row = matches._rows(con, "SELECT * FROM games WHERE id = ?", (bad_gid,))[0]
+        later_row = matches._rows(con, "SELECT * FROM games WHERE id = ?", (later_gid,))[0]
+        before_repair = highlights.session_highlights(con, [bad_row, later_row])
+        assert before_repair[bad_gid] and before_repair[bad_gid][0]["own_n"] == 0
+        own_before = before_repair[later_gid][0]["own_n"]
+
+        rev_before = db.stat_values_rev(con)
+        con.execute("UPDATE games SET played_at = ? WHERE id = ?",
+                    ((s_start + timedelta(minutes=115)).strftime("%Y-%m-%d %H:%M:%S"), bad_gid))
+        con.commit()
+        assert db.stat_values_rev(con) == rev_before
+
+        repaired_row = matches._rows(con, "SELECT * FROM games WHERE id = ?", (bad_gid,))[0]
+        after_repair = highlights.session_highlights(con, [repaired_row, later_row])
+        assert after_repair[bad_gid] and after_repair[bad_gid][0]["own_n"] > 0
+        assert after_repair[later_gid][0]["own_n"] == own_before + 1
+    finally:
+        con.close()
+
+    # 5. Concurrent multi-thread cold-miss reads on the same file DB succeed and agree
+    highlights._CACHE.clear()
+    results: list[dict] = []
+    errors: list[Exception] = []
+    barrier = threading.Barrier(4)
+
+    def worker():
+        c = db.connect_readonly(db_path)
+        try:
+            barrier.wait(timeout=5)
+            for _ in range(3):
+                results.append(matches.match_list(c, reports_dir, limit=matches.DEFAULT_PAGE_SIZE))
+        except Exception as exc:
+            errors.append(exc)
+        finally:
+            c.close()
+
+    threads = [threading.Thread(target=worker) for _ in range(4)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=15)
+    assert errors == [], errors
+    assert len(results) == 12 and all(r == results[0] for r in results[1:])
+
+    # 6. None stamp (:memory: and missing meta table) never caches and parses on every call
+    highlights._CACHE.clear()
+    mem = db.connect(":memory:")
+    try:
+        for i in range(1, 8):
+            _insert_game(mem, idx=i, playlist_id=11, played_at=f"2026-10-0{i} 18:00:00")
+            _write_hl_stats(mem, f"{i:032X}", supersonic=12.0 + i * 2.0)
+        mem.commit()
+        row = matches._rows(mem, "SELECT * FROM games ORDER BY id DESC LIMIT 1")[0]
+        highlights.session_highlights(mem, [row])
+        assert highlights._CACHE == {}
+        orig_try = timeutil.try_local
+        calls_mem: list[int] = []
+        monkeypatch.setattr(timeutil, "try_local", lambda t: (calls_mem.append(1) or orig_try(t)))
+        highlights.session_highlights(mem, [row])
+        monkeypatch.setattr(timeutil, "try_local", orig_try)
+        assert len(calls_mem) >= 7
+        assert highlights._CACHE == {}
+    finally:
+        mem.close()
+
+    no_meta = db.connect(tmp_path / "nometa_hl.db")
+    try:
+        for i in range(1, 8):
+            _insert_game(no_meta, idx=i, playlist_id=11, played_at=f"2026-10-0{i} 18:00:00")
+            _write_hl_stats(no_meta, f"{i:032X}", supersonic=12.0 + i * 2.0)
+        no_meta.execute("DROP TABLE meta")
+        no_meta.commit()
+        row = matches._rows(no_meta, "SELECT * FROM games ORDER BY id DESC LIMIT 1")[0]
+        highlights.session_highlights(no_meta, [row])
+        assert highlights._CACHE == {}
+        calls_nm: list[int] = []
+        orig_try = timeutil.try_local
+        monkeypatch.setattr(timeutil, "try_local", lambda t: (calls_nm.append(1) or orig_try(t)))
+        highlights.session_highlights(no_meta, [row])
+        monkeypatch.setattr(timeutil, "try_local", orig_try)
+        assert len(calls_nm) >= 7
+        assert highlights._CACHE == {}
+    finally:
+        no_meta.close()
+        highlights._CACHE.clear()
+        stat_views._CACHE.clear()

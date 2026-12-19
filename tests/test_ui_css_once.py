@@ -49,6 +49,55 @@ def test_the_built_sheets_carry_the_shared_rules_once():
         assert not again, f"{name} carries the shared stylesheets again: {again}"
 
 
+def _atomic_classes_with_rules(css: str) -> set[str]:
+    """Every StyleX atomic class (.x[a-z0-9]+) that appears in a rule selector of `css` (outside declarations)."""
+    text = re.sub(r"/\*.*?\*/", "", css, flags=re.S)
+    text = re.sub(r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'', "", text)
+    classes: set[str] = set()
+    buf: list[str] = []
+    # Track whether each open '{' is a rule declaration block (True) or an at-rule container (False).
+    in_decl: list[bool] = []
+    for ch in text:
+        if ch == "{":
+            header = "".join(buf).strip()
+            buf.clear()
+            inside_decl = bool(in_decl and in_decl[-1])
+            if inside_decl or header.startswith("@"):
+                in_decl.append(False)
+            else:
+                classes.update(re.findall(r"\.(x[a-z0-9]+)(?![A-Za-z0-9_-])", header))
+                in_decl.append(True)
+        elif ch == "}":
+            buf.clear()
+            if in_decl:
+                in_decl.pop()
+        elif ch == ";":
+            buf.clear()
+        else:
+            if not (in_decl and in_decl[-1]):
+                buf.append(ch)
+    return classes
+
+
+def test_base_css_ships_only_the_library_rules_the_bundles_name():
+    """base.css stays under 125 KB and keeps a rule for every Astryx atomic class named in app.js or overlay.js."""
+    base_path = UI / "base.css"
+    astryx_path = ROOT / "ui" / "node_modules" / "@astryxdesign" / "core" / "dist" / "astryx.css"
+    assert base_path.is_file(), "base.css is not built (ui: npm run build)"
+    assert astryx_path.is_file(), "astryx.css is missing from ui/node_modules"
+    size = base_path.stat().st_size
+    assert size < 125_000, f"base.css is {size} bytes, want < 125000"
+    tokens: set[str] = set()
+    for name in ("app.js", "overlay.js"):
+        tokens.update(re.findall(r"[A-Za-z0-9_-]+", (UI / name).read_text(encoding="utf-8")))
+    library = _atomic_classes_with_rules(astryx_path.read_text(encoding="utf-8"))
+    named = library & tokens
+    assert named, "no Astryx atomic classes found in app.js / overlay.js"
+    present = _atomic_classes_with_rules(base_path.read_text(encoding="utf-8"))
+    missing = sorted(named - present)
+    assert not missing, f"base.css dropped {len(missing)} named Astryx classes: {missing[:10]}"
+
+
 # --- every list that checks the built bundle holds each file a page loads ---
 def _page_loads(page: Path) -> set[str]:
     """The built ui files (backpost/static/ui) a page loads: each src= or href= outside a comment that resolves there."""

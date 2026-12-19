@@ -356,8 +356,8 @@ PILL_TITLE = f"{brand.NAME} debrief pill"  # the pill window's title (backpost/d
 
 def host_pill_shown(pid: int, u32=None) -> bool | None:
     """True once the debrief host `pid` shows its pill window: visible at full alpha (debriefwin._reveal shows
-    the window at alpha 0, waits for the page's painted frame, then sets 255). False: no such window yet, hidden,
-    or still at alpha 0. None: the alpha cannot be read."""
+    the window at alpha 0, waits for the page's painted frame, then reaches 255). False: no such window yet, hidden,
+    or still arriving. None: the alpha cannot be read."""
     u32 = u32 or _u32
     hwnd = host_window(pid, PILL_TITLE, u32)
     if not hwnd or not u32.IsWindowVisible(hwnd):
@@ -402,7 +402,7 @@ def rl_main_front(u32=None) -> bool:
 
 
 def app_in_front(pid: int | None = None) -> bool:
-    """The foreground window belongs to the Backpost app: image Backpost.exe (installed, replica), or, from
+    """The foreground window belongs to the Backpost app: image Backpost.exe (installed, test sandbox), or, from
     source, the engine's parent python process (the app started the engine). `pid`: the foreground pid
     (opener.foreground_pid when None). An error counts as not in front."""
     try:
@@ -456,8 +456,8 @@ def rl_monitor_rect() -> tuple[int, int, int, int]:
 
 def is_shell_island(desc: str) -> bool:
     """`desc` ("<image> <class>", opener.window_desc) names a Windows shell island
-    (SHELL_ISLANDS). Under playback (BACKPOST_PLAYBACK=1) or the replica sandbox (BACKPOST_REPLICA=1, launch.cmd) only,
-    python.exe with an island class counts too: the replica's S4S window (never in production)."""
+    (SHELL_ISLANDS). Under playback (BACKPOST_PLAYBACK=1) or the test sandbox (BACKPOST_REPLICA=1, launch.cmd) only,
+    python.exe with an island class counts too: the test sandbox's S4S window (never in production)."""
     image, _, klass = str(desc).partition(" ")
     images, classes = SHELL_ISLANDS
     if klass.strip() not in classes:
@@ -1431,7 +1431,7 @@ class Overlay:
         self._tick_off()
 
     def _tick_off(self) -> None:
-        """Flag 2: the overlay is off (a debrief fallback): drain the queue so Ctrl+Shift+R requests
+        """The overlay is off (a debrief fallback): drain the queue so Ctrl+Shift+R requests
         still reach the app; `quit` stops the loop; everything else is dropped."""
         phase = self._phase()
         while True:
@@ -1466,7 +1466,7 @@ class Overlay:
                 # The report chord's round trip closes the open sheet when it returns to Rocket League, so
                 # the sheet (hidden while the app held the front) does not come back over the game. Not at the first
                 # press: the app takes the front then, and a resume sent at that close lands outside Rocket League
-                # (a replica run: RL stayed paused); the resume owed since the foreground hide goes out once
+                # (a test sandbox run: RL stayed paused); the resume owed since the foreground hide goes out once
                 # Rocket League is in front. Never an open (the controller's open branch).
                 if getattr(self.controller, "state", None) == "sheet":
                     self.controller.on_message(("report",))

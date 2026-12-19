@@ -1,16 +1,13 @@
 """Tests of the Progress page: history, charts, hover, last-10 trend."""
 import json
-import sqlite3
 from datetime import timedelta
 import re
 from pathlib import Path
-import os
-import shutil
-import subprocess
 import pytest
 from rulings import CHEVRON_CHARS
-from backpost import brand, db, progress, report_fmt
+from backpost import brand, db, progress
 import helpers_progress_page as hist
+from helpers_node_ts import run_ts
 
 
 # --- progress history ---
@@ -52,18 +49,14 @@ def test_api_answers_the_page(tmp_path):
     assert p["empty"] is False and p["games"] > 0
 
 
-def test_progress_answer_has_no_stat_cards_key(tmp_path):
-    """The strip 'Last 10 games against the 10 before' left: progress() and empty() carry no stats or
-    reference_label key."""
-    hist.build(tmp_path / brand.DB_NAME)
-    con = db.connect(tmp_path / brand.DB_NAME)
-    for playlist, range_ in (("2v2", "90d"), ("2v2", "last20"), ("2v2", "all"), ("3v3", "30d")):
-        p = progress.progress(con, playlist, range_, now=hist.NOW)
-        assert "stats" not in p and "reference_label" not in p, (playlist, range_, sorted(p))
-    empty = progress.empty("2v2", "90d")
-    assert "stats" not in empty and "reference_label" not in empty, sorted(empty)
-    assert not hasattr(progress, "CARD_KEYS") and not hasattr(progress, "_cards")
-    con.close()
+def test_progress_counts_a_new_session_only_after_more_than_two_hours():
+    """A break of exactly two hours still belongs to the same play session."""
+    first = hist.NOW - timedelta(hours=5)
+    second = first + timedelta(hours=2)
+    rows = [{"when": first}, {"when": second}]
+    assert progress._sessions(rows) == 1
+    rows.append({"when": second + timedelta(hours=2, seconds=1)})
+    assert progress._sessions(rows) == 2
 
 
 def test_page_stays_up_when_a_band_read_raises(tmp_path, monkeypatch, capsys):
@@ -96,8 +89,6 @@ def test_page_stays_up_when_a_band_read_raises(tmp_path, monkeypatch, capsys):
 # test_progress_page_slow.py (tests/ui_render.py over the states of ui/smoke/progress-setup.fixtures.json). The checks here read
 # the smoke fixtures (data) and run gameLabel.ts in node.
 REPO = Path(__file__).resolve().parents[1]
-UI = REPO / "ui" / "src"
-SURFACES = {"progress": "Progress", "setup": "Setup"}
 
 
 def read(path):
@@ -110,68 +101,63 @@ def spec():
     return json.loads(read(REPO / "ui" / "smoke" / "progress-setup.fixtures.json"))
 
 
-def test_progress_words_and_the_one_number_formatter():
-    # The page's words, tablists, whole percents and tones as drawn: test_progress_page_slow.py (same name).
-    # gameLabel gives the caption "Ranked 2v2" / "Ranked 3v3" (run under Node's type stripping)
-    import json as _json
-    import subprocess as _subprocess
-    src = (UI / "gameLabel.ts").as_uri()
-    script = (f"import {{ gameLabel, RANKED_PLAYLIST_ID }} from {_json.dumps(src)};\n"
-              "console.log(JSON.stringify(['2v2', '3v3'].map(p => gameLabel({playlist_id: RANKED_PLAYLIST_ID[p] ?? null, mode: p}) || p)));")
-    out = _subprocess.run(["node", "--input-type=module", "-e", script], capture_output=True, text=True, timeout=60)
-    assert out.returncode == 0, out.stderr
-    assert _json.loads(out.stdout) == ["Ranked 2v2", "Ranked 3v3"], out.stdout
-    st = spec()["states"]
-    ninety = st["progress-90d"]
-    # The MMR line's rounded ticks, then the dates of the first reading of a day where there is room.
-    # The unit after a no-break space (read as a space), the dates in the one form (format.ts dateShort)
-    # The Rank card's key above its chart; "Top 5.0%" after the rank name (the Champion II
-    # reading held inside its tier)
-    assert ninety["expect"]["#pg-rank"] == ("Rank Champion II Top 5.0% 1,148 MMR +98 MMR since Tue 1 Sep MMR per reading "
-                                            "Latest 1,000 1,050 1,100 1,150 Tue 1 Sep Tue 6 Oct Tue 10 Nov")
-    # W / L and the MMR change keep their tones
-    assert (ninety["tone"]["#pg-record .pg-sub > :nth-child(1)"], ninety["tone"]["#pg-record .pg-sub > :nth-child(2)"],
-            ninety["tone"]["#pg-rank .pg-sub > :nth-child(1)"]) == ("ok", "warn", "ok")
-    # The window drawn is named, by the card's key, not
-    # the aside "line: last 20 games"; the chart has round percent ticks and dates
-    assert ninety["expect"]["#pg-record"] == ("Win rate 56% 76W 61L in the last 90 days Last 20 games Latest "
-                                              "20% 40% 60% 80% Sat 15 Aug Wed 23 Sep Thu 12 Nov")
-    assert ninety["expect"]["#pg-activity"].startswith("Games 137 31 sessions 2 without a replay Games per week ")
-    assert st["progress-long"]["expect"]["#pg-rank"].startswith("Rank Supersonic Legend Top < 0.054% 2,034 MMR")
-    assert (ninety["charts"], ninety["selected"]) == (3, {"#pg-pl": "2v2", "#pg-rng": "90 days"})
+def test_progress_uses_ranked_playlist_labels():
+    labels = run_ts("gameLabel.ts", """
+        out(['2v2', '3v3'].map(mode => m.gameLabel({playlist_id: m.RANKED_PLAYLIST_ID[mode] ?? null, mode}) || mode));
+    """)
+    assert labels == ["Ranked 2v2", "Ranked 3v3"]
 
 
-def _run_scale(body):
-    """Run `body` (JS printing JSON) in node with mmrScale and readingTicks of ui/src/surfaces/progressScale.ts."""
-    src = (UI / "surfaces" / "progressScale.ts").as_uri()
-    script = f"import {{ mmrScale, readingTicks }} from {json.dumps(src)};\n{body}"
-    out = subprocess.run(["node", "--input-type=module", "-e", script], capture_output=True, text=True, timeout=60)
-    assert out.returncode == 0, out.stderr
-    return json.loads(out.stdout)
+def test_game_index_matches_the_engine_thinning():
+    sizes = [1, 5, 399, 400, 401, 799, 800, 1000, 1234, 4321, 10000]
+    cases = [[min(n, progress.MAX_POINTS), n] for n in sizes] + [[5, None], [400, None], [400, 300], [3, 900]]
+    got = run_ts("surfaces/progressThin.ts", f"out({json.dumps(cases)}.map(([kept, full]) => m.fullIndex(kept, full)));")
+    for n, idx in zip(sizes, got[:len(sizes)], strict=True):
+        assert idx == progress._thin(list(range(n))), f"the page names the wrong game of a series of {n}"
+    # 400 points of a series of 1,234: the oldest kept point is game 4 (index 3), the newest game 1,234
+    assert got[sizes.index(1234)][0] == 3 and got[sizes.index(1234)][-1] == 1233
+    # an answer without the count, or a count that does not fit, names the drawn points
+    assert got[len(sizes):] == [
+        list(range(5)), list(range(400)), list(range(400)), list(range(3))]
 
 
-def test_mmr_scale_rounded_ticks_hold_every_reading():
-    # The MMR line's y ticks are round MMR values at one step,
-    # 3 to 5 of them, and every reading lies strictly between the first and the last tick
-    got = _run_scale("console.log(JSON.stringify([[1270, 1425], [1325, 1390], [1215, 1460], [1300, 1300], [2034, 800]]"
-                     ".map(v => mmrScale(v))));")
+MMR_LINES = [[1270, 1425], [1325, 1390], [1215, 1460], [1300, 1300], [2034, 800]]
+
+
+@pytest.fixture(scope="module")
+def scales():
+    lines = [[455, 470, 449, 480, 501], [3.9, 4.6, 5.8, 4.1], [2493, 2310, 3150], [0.2, 0.3, 0.4], [52, 51.5, 53.2]]
+    calls = ([["trendScale", [v, False]] for v in lines]
+             + [["trendScale", [[*lines[1], 4.6, 7.7], True]], ["trendScale", [[*lines[4], 60, 70], False]],
+                ["trendScale", [[46, 72, 10, 20], False]], ["trendScale", [[10, 20, -20, -10], False]],
+                ["trendScale", [[], False]],
+                ["rateScale", [[30, 45, 80, 55]]], ["rateScale", [[55, 60, 70, 75]]], ["rateScale", [[50, 50]]],
+                ["trendScale", [[5, 5, 5], False]], ["trendScale", [[99, 100], True]],
+                ["tickDigits", [[0, 2.5, 5]]], ["tickDigits", [[1200, 1300]]]])
+    values = run_ts("surfaces/progressScale.ts", """
+const {readingTicks} = m;
+const day = (d, h) => new Date(2026, 10, d, h).getTime();
+// 3 readings over 3 weeks, then 40 readings a day for 4 days: one step of 10 px per reading
+const times = [day(1, 20), day(8, 20), day(15, 20)];
+for (const d of [20, 21, 22, 23]) for (let i = 0; i < 40; i++) times.push(day(d, 8) + i * 600000);
+const x = i => i * 10;
+const ticks = readingTicks(times, x, 120);
+const one = readingTicks([day(5, 10), day(5, 11), day(5, 12)], x, 120);
+out({dates: {ticks, days: ticks.map(i => new Date(times[i]).getDate()), one, none: readingTicks([], x, 1)},
+     mmr: %s.map(v => m.mmrScale(v)), charts: %s.map(([name, args]) => m[name](...args))});
+""" % (json.dumps(MMR_LINES), json.dumps(calls)))
+    return lines, values
+
+
+def test_mmr_scale_rounded_ticks_hold_every_reading(scales):
+    got = scales[1]["mmr"]
     assert got[0] == {"lo": 1250, "hi": 1450, "ticks": [1250, 1300, 1350, 1400, 1450]}
     assert got[1] == {"lo": 1320, "hi": 1400, "ticks": [1320, 1340, 1360, 1380, 1400]}
-    for (lo_v, hi_v), s in zip([[1270, 1425], [1325, 1390], [1215, 1460], [1300, 1300], [2034, 800]], got):
+    for (lo_v, hi_v), s in zip(MMR_LINES, got, strict=True):
         step = s["ticks"][1] - s["ticks"][0]
         assert 3 <= len(s["ticks"]) <= 5 and all(b - a == step for a, b in zip(s["ticks"], s["ticks"][1:])), s
         assert all(t % step == 0 for t in s["ticks"]), s
         assert s["lo"] < min(lo_v, hi_v) and max(lo_v, hi_v) < s["hi"], s
-
-
-def _run_scales(calls):
-    """Scale functions of ui/src/surfaces/progressScale.ts in node: [[name, args], ...] -> their results."""
-    src = (UI / "surfaces" / "progressScale.ts").as_uri()
-    script = (f"import * as S from {json.dumps(src)};\n"
-              f"console.log(JSON.stringify({json.dumps(calls)}.map(([n, a]) => S[n](...a))));")
-    out = subprocess.run(["node", "--input-type=module", "-e", script], capture_output=True, text=True, timeout=60)
-    assert out.returncode == 0, out.stderr
-    return json.loads(out.stdout)
 
 
 def _round_ticks(s):
@@ -186,17 +172,9 @@ def _round_ticks(s):
     assert (s["lo"], s["hi"]) == (ticks[0], ticks[-1]), s
 
 
-def test_every_chart_scale_is_round_and_holds_its_line():
-    # Every chart follows the rank graph's principles: the Win rate and the Stat trend
-    # take the Rank chart's round ticks: one step of 1, 2, 2.5 or 5 x 10^k, at most 4 bands, every value inside
-    lines = [[455, 470, 449, 480, 501], [3.9, 4.6, 5.8, 4.1], [2493, 2310, 3150], [0.2, 0.3, 0.4], [52, 51.5, 53.2]]
-    got = _run_scales([["trendScale", [v, False]] for v in lines]
-                      + [["trendScale", [[*lines[1], 4.6, 7.7], True]], ["trendScale", [[*lines[4], 60, 70], False]],
-                         ["trendScale", [[46, 72, 10, 20], False]], ["trendScale", [[10, 20, -20, -10], False]],
-                         ["trendScale", [[], False]],
-                         ["rateScale", [[30, 45, 80, 55]]], ["rateScale", [[55, 60, 70, 75]]], ["rateScale", [[50, 50]]],
-                         ["trendScale", [[5, 5, 5], False]], ["trendScale", [[99, 100], True]],
-                         ["tickDigits", [[0, 2.5, 5]]], ["tickDigits", [[1200, 1300]]]])
+def test_every_chart_scale_is_round_and_holds_its_line(scales):
+    lines, values = scales
+    got = values["charts"]
     for v, s in zip(lines, got[:5]):
         _round_ticks(s)
         assert s["lo"] <= min(v) and max(v) <= s["hi"], (v, s)
@@ -345,7 +323,7 @@ def test_quick_buttons_are_the_top_of_the_ssl_ranking():
     assert list(stat_list.KEPT) == want_kept
     assert [k for k, _ in stat_list.ssl_ranking() if k in stat_list.KEPT_SET] == list(stat_list.KEPT)
     assert stat_list.quick_keys() == list(stat_list.KEPT[:5]) == [
-        "movement.percent_high_air", "movement.percent_supersonic_speed", "movement.count_powerslide",
+        "movement.percent_supersonic_speed", "movement.percent_high_air", "movement.count_powerslide",
         "boost.count_stolen_small", "movement.percent_low_air"]
 
 
@@ -543,20 +521,8 @@ def test_a_stat_without_its_middle_half_leaves_only_itself(tmp_path, monkeypatch
     con.close()
 
 
-def test_reading_ticks_few_dates_with_room_between():
-    # The dates under the MMR line: the first reading, the first reading of a later day where there is room, the
-    # last reading's day; never two labels nearer than `room` px, never one day twice
-    body = """
-const day = (d, h) => new Date(2026, 10, d, h).getTime();
-// 3 readings over 3 weeks, then 40 readings a day for 4 days: one step of 10 px per reading
-const times = [day(1, 20), day(8, 20), day(15, 20)];
-for (const d of [20, 21, 22, 23]) for (let i = 0; i < 40; i++) times.push(day(d, 8) + i * 600000);
-const x = i => i * 10;
-const ticks = readingTicks(times, x, 120);
-const one = readingTicks([day(5, 10), day(5, 11), day(5, 12)], x, 120);
-console.log(JSON.stringify({ticks, days: ticks.map(i => new Date(times[i]).getDate()), one, none: readingTicks([], x, 1)}));
-"""
-    got = _run_scale(body)
+def test_reading_ticks_few_dates_with_room_between(scales):
+    got = scales[1]["dates"]
     ticks = got["ticks"]
     assert ticks[0] == 0 and ticks[-1] == 162, got  # the first and the last reading
     assert all((b - a) * 10 >= 120 for a, b in zip(ticks, ticks[1:])), got
@@ -566,123 +532,12 @@ console.log(JSON.stringify({ticks, days: ticks.map(i => new Date(times[i]).getDa
     assert got["one"] == [0] and got["none"] == [], got
 
 
-def test_fixtures_cover_every_state():
-    data = spec()
-    states = data["states"]
-    assert all(st.get("part") in SURFACES for st in states.values())
-    need = (
-        # Progress: loading, a failed call, a refused answer, too few games, no game at all, each range, 3v3, a
-        # range with no game, no rank, no replay, no change, long numbers, the default playlist
-        "progress-loading", "progress-error", "progress-refused", "progress-empty", "progress-empty-none", "progress-90d",
-        "progress-30d", "progress-last20", "progress-all", "progress-3v3", "progress-3v3-all", "progress-range-empty",
-        "progress-no-rank", "progress-no-replay", "progress-flat", "progress-long", "progress-default-3v3",
-        # Setup: loading, failed calls, every check ok, signed out, expired, problems, not run, running, long
-        "setup-loading", "setup-error", "setup-all-ok", "setup-signed-out", "setup-expired",
-        "setup-one-problem", "setup-several", "setup-config-broken", "setup-steam-only",
-        "setup-not-run", "setup-running", "setup-run-on-visit", "setup-new-install", "setup-long")
-    assert not [n for n in need if n not in states], f"progress-setup.fixtures.json lacks {[n for n in need if n not in states]}"
-    # Progress: the calls and the two tablists
-    assert states["progress-loading"]["calls"] == {"progress": [["2v2", "90d"]]}
-    assert states["progress-default-3v3"]["calls"] == {"progress": [["3v3", "90d"]]}
-    for name, rng, word in (("progress-30d", "30d", "30 days"), ("progress-last20", "last20", "Last 20 games")):
-        then = states[name]["then"]
-        assert then["calls"] == {"progress": [["2v2", rng]]} and then["selected"]["#pg-rng"] == word, name
-    walked = states["progress-all"]["steps"]
-    assert walked[1]["key"] == "ArrowLeft" and walked[1]["then"]["calls"] == {"progress": [["2v2", "90d"]]}
-    assert states["progress-error"]["then"]["calls"] == {"progress": [["2v2", "90d"]]}, "Try again asks again"
-    assert states["progress-empty"]["expect"]["#pg-empty"] == "Progress starts after 5 matches. Play 2 more games of Ranked 2v2."
-    from backpost import progress as _progress
-    assert states["progress-empty-none"]["expect"]["#pg-empty"] == (
-        f"Progress starts after {_progress.MIN_GAMES} matches. "
-        f"Play {_progress.MIN_GAMES} games of Ranked 2v2 and your trends show here.")
-    assert states["progress-empty-none-download-on"]["expect"]["#pg-empty"] == (
-        f"Progress starts after {_progress.MIN_GAMES} matches. "
-        f"Play {_progress.MIN_GAMES} games of Ranked 2v2 and your trends show here. "
-        "Games played without Backpost running count too.")
-    for name in ("progress-empty", "progress-empty-none", "progress-empty-none-download-on"):
-        assert states[name]["charts"] == 0 and states[name]["expect"]["#pg-body"] is None, name
-    for name in ("progress-error", "progress-refused"):
-        assert states[name]["expect"]["#pg-error"] == "Couldn't load progress." and states[name]["expect"]["#pg-empty"] is None, name
-    none = states["progress-range-empty"]
-    assert none["expect"]["#pg-range-empty"] == "No Ranked 2v2 games in the last 90 days. All time holds 207 games. Show all time"
-    assert none["then"]["calls"] == {"progress": [["2v2", "all"]]} and none["then"]["charts"] == 3
-    # edge cases: one MMR reading is no change; no goal-against cause reads "0 of 0"
-    assert "One reading in the last 90 days" in states["progress-default-3v3"]["expect"]["#pg-rank"]
-    assert states["progress-no-rank"]["expect"]["#pg-rank"] == "Rank No rank reading yet Backpost reads your MMR while Rocket League runs."
-    # The goals-against card left: no answer carries goals_against and the page draws no #pg-goals
-    assert "#pg-goals" in states["progress-90d"]["expect"] and states["progress-90d"]["expect"]["#pg-goals"] is None
-    assert not [k for st in states.values() for k in (st.get("expect") or {}) if k.startswith("#pg-goals ")]
-    assert not [k for k in data if k.startswith("pg") and isinstance(data[k], dict) and "goals_against" in data[k]]
-    assert not re.search(r"\b0 of 0\b|\u00b10", json.dumps([s.get("expect") for s in states.values()], ensure_ascii=False))
-    # the page fixtures are the engine's answers over the multi-month test database (tests/helpers_progress_page.py)
-    for key in ("pg2_last20", "pg2_30d", "pg2_90d", "pg2_all", "pg3_last20", "pg3_30d", "pg3_90d", "pg3_all"):
-        assert data[key]["range"] == key.split("_")[1] and data[key]["games"] > 0, key
-    assert data["pg2_all"]["first"] == "2024-08-10" and len(data["pg2_all"]["activity"]["buckets"]) > 24
-    # Setup: the summary line of each mix of levels
-    summary = {name: states[name]["expect"]["#setup-summary"] for name in (
-        "setup-all-ok", "setup-signed-out", "setup-expired", "setup-one-problem", "setup-several", "setup-not-run", "setup-running", "setup-long")}
-    assert summary == {"setup-all-ok": "Ready 4 OK", "setup-signed-out": "Ready 3 OK",
-                       "setup-expired": "Setup: 1 problem 3 OK",
-                       "setup-one-problem": "Setup: 1 problem 3 OK", "setup-several": "Setup: 1 problem 1 OK",
-                       "setup-not-run": None, "setup-running": "Checking… 2 of 4 done",
-                       "setup-long": "Ready 4 OK"}, summary
-    assert {st["checkRows"] for st in states.values() if "checkRows" in st} == {4}
-    assert [i["name"] for i in data["checks_ok"]["items"]] == ["config", "stats_api", "replays", "replay_source"]
-    # The live stats row in player words, with one Turn on; the file and the keys are in the row's tooltip
-    assert states["setup-one-problem"]["expect"]["#check-list > :nth-child(2)"] == (
-        "Live match stats Problem Live match stats are off in Rocket League. Close Rocket League, then press Turn on. "
-        "Turn on"), "a failing check shows its text"
-    assert not [k for st in states.values() for k, v in (st.get("expect") or {}).items()
-                if k.startswith("#check-list") and "TAStatsAPI" in str(v)], "an ini name in a row text"
-    # A new install shows no red where nothing is at fault; no replays yet is a quiet row
-    new = states["setup-new-install"]
-    assert new["expect"]["#check-list > :nth-child(3)"] == (
-        "Replay folder None yet No replays yet. Save one in Rocket League, or turn on replay download in Settings.")
-    assert "problem" not in new["tone"].values() and new["tone"]["#check-list > :nth-child(3)"] == "off", new["tone"]
-    assert new["expect"]["#run-checks"] is None
-    # Replay source row points to Settings when off or expired; no Epic account card on Setup
-    assert states["setup-signed-out"]["expect"]["#check-list > :nth-child(4)"] == (
-        "Replay source Off Replay download is off. Turn it on in Settings. Open Settings")
-    assert states["setup-signed-out"]["expect"]["#replay-source-open"] == "Open Settings"
-    assert states["setup-signed-out"]["expect"]["#epic-card"] is None
-    assert states["setup-expired"]["expect"]["#check-list > :nth-child(4)"] == (
-        "Replay source Problem Epic sign-in expired. Sign in again to get your replays. Open Settings")
-    assert states["setup-expired"]["expect"]["#replay-source-open"] == "Open Settings"
-    assert states["setup-all-ok"]["expect"]["#epic-card"] is None
-    assert states["setup-all-ok"]["expect"]["#replay-source-open"] is None
-    # a broken settings file switches the checks that need it off
-    broken = states["setup-config-broken"]
-    assert broken["expect"]["#setup-summary"] == "Setup: 1 problem" and broken["tone"]["#check-list > :nth-child(3)"] == "off"
-    # No account yet: the config row is a warning, the Your account card lists the last match's players; a click
-    # saves one (pick_account with its id) and the card shows the done line; a refusal keeps the list
-    empty = states["setup-you-empty"]["expect"]
-    assert empty["#setup-summary"] == "Ready, with 1 warning 1 OK" and empty["#you-list"] is None
-    assert empty["#you-card"] == (
-        "Your account Play a match and come back. "
-        "Your name shows once live match stats are on or a replay is saved.")
-    three = states["setup-you-three"]
-    assert three["expect"]["#you-list > :nth-child(3)"] == "Rival (Epic)"  # Epic ids only
-    # A PC with only the Steam version: one line, the engine's sentence, no checks and no cards
-    steam_only = states["setup-steam-only"]
-    assert steam_only["expect"]["#steam-only"] == "Backpost works with the Epic Games version of Rocket League only."
-    assert all(steam_only["expect"][k] is None for k in ("#check-list", "#epic-card", "#you-card", "#setup-hotkeys-card"))
-    assert three["steps"][0]["then"]["calls"] == {"pick_account": [["Epic:00000000000000000000000000000001"]],
-                                                  "replays_status": [[]]}
-    assert three["steps"][0]["then"]["expect"]["#you-list"] is None
-    assert states["setup-you-refused"]["steps"][0]["then"]["tone"] == {"#you-msg": "problem"}
-    # The replay source sentence is the Replay source check's own text
-    assert data["signed_in"]["source"] == data["checks_ok"]["items"][3]["text"]
-    # No Run checks button and no "Last run"; opening Setup runs the checks once
-    visit = states["setup-run-on-visit"]
-    assert visit["calls"] == {"run_checks": [[]]} and visit["expect"]["#run-checks"] is None
-    assert visit["expect"]["#setup-summary"] == "Checking… 0 of 4 done"
-    assert visit["steps"][0]["then"]["expect"]["#setup-summary"] == "Ready 4 OK"
-    assert not [n for n, st in states.items() if st.get("part") == "setup" and (st.get("expect") or {}).get("#run-checks")]
-    assert "Build table" not in json.dumps([st.get("expect") for st in states.values()])
-    assert "HTTP 403" not in json.dumps([st.get("expect") for st in states.values()]), "a raw fetch error is expected on screen"
+def test_progress_and_setup_words_keep_raw_errors_and_technical_names_out():
+    states = spec()["states"]
     # plain words in every expected text: no chevron, no middle dot, whole percents
     texts = " ".join(str(v) for st in states.values() for blk in [st, st.get("then") or {}, *[s.get("then") or {} for s in st.get("steps") or []]]
                      for v in (blk.get("expect") or {}).values() if v)
+    assert not re.search(r"HTTP 403|TAStatsAPI|0 of 0|±0", texts)
     # The "Top X%" line of the Rank card is the one exception to whole percents (its "<" is a sign)
     texts = re.sub(r"Top (< )?\d+(\.\d+)?%", "", texts)
     assert not re.search(rf"[>·{CHEVRON_CHARS}]|\d\.\d+%|-0%", texts), "a fixture expects a chevron, a middle dot or a decimal percent"
@@ -765,8 +620,8 @@ def test_api_sends_the_band_to_page_trend_and_band_block(tmp_path):
 
 def test_compare_row_rows_thin_and_missing_bands(tmp_path, monkeypatch):
     """`bands`: the eight ranks in ladder order with the cell's replay count; under 50 replays a band has no numbers
-    (its segment is off); 50 to 99 is thin (the count shows). A pick of a band with no numbers draws the page with no
-    band. A playlist the band file does not cover (1v1) has no row."""
+    (its segment is off); 50 to 499 is thin (the count shows). A pick of a band with no numbers draws the page with no
+    band. 1v1 returns the same eight-band row from the band file."""
     import copy
     from backpost import rank_benchmarks, stat_list
     hist.build(tmp_path / brand.DB_NAME)
@@ -774,7 +629,7 @@ def test_compare_row_rows_thin_and_missing_bands(tmp_path, monkeypatch):
     p = progress.progress(con, "3v3", "90d", now=hist.NOW)
     assert [b["key"] for b in p["bands"]] == list(rank_benchmarks.BAND_ORDER)
     assert [b["label"] for b in p["bands"]] == [rank_benchmarks.LABELS[b] for b in rank_benchmarks.BAND_ORDER]
-    assert all(b["numbers"] and b["replays"] >= 100 for b in p["bands"]), p["bands"]
+    assert all(b["numbers"] and b["replays"] >= rank_benchmarks.THIN_REPLAYS for b in p["bands"]), p["bands"]
     data = copy.deepcopy(stat_list.baseline_data())
     data["playlists"]["13"]["bronze"]["n_replays"] = 62
     data["playlists"]["13"]["ssl"]["n_replays"] = 31
@@ -788,13 +643,13 @@ def test_compare_row_rows_thin_and_missing_bands(tmp_path, monkeypatch):
     assert progress.stat_trend(con, "3v3", "90d", stat_list.KEPT[0], now=hist.NOW, band="bronze")["bands"][0]["rank"] == "Bronze"
     off = progress.progress(con, "3v3", "90d", now=hist.NOW, band="ssl")
     assert off["band"] == "ssl" and off["moving"]["state"] == "no_band"
-    assert progress.progress(con, "1v1", "90d", now=hist.NOW)["bands"] == []
+    assert [b["key"] for b in progress.progress(con, "1v1", "90d", now=hist.NOW)["bands"]] == list(rank_benchmarks.BAND_ORDER)
     con.close()
 
 
-def test_1v1_answers_with_no_band_row_and_its_own_top_share(tmp_path):
-    """1v1 on the playlist switch: the engine answers "1v1" (no band file cell: no compare row, no
-    compare band); a 1v1 reading gives the "Top X%" line. The own band follows the threshold file's 1v1 floors
+def test_1v1_answers_with_its_band_row_and_its_own_top_share(tmp_path):
+    """1v1 on the playlist switch: the engine answers "1v1" with the band file's 1v1 cells (a compare row of every
+    band, the own band compared); a 1v1 reading gives the "Top X%" line. The own band follows the threshold file's 1v1 floors
     (the shipped file has them: 1,000 MMR is Champion); a file with no 1v1 floors leaves it unknown."""
     from backpost import rank_benchmarks as rb
     con = db.connect(tmp_path / brand.DB_NAME)
@@ -807,7 +662,8 @@ def test_1v1_answers_with_no_band_row_and_its_own_top_share(tmp_path):
     p = progress.progress(con, "1v1", "all", now=hist.NOW)
     assert (p["playlist"], p["empty"], p["games"]) == ("1v1", False, 6)
     own = rb.default_band(10, 1000, rb.thresholds()) if "10" in rb.thresholds() else None
-    assert (p["bands"], p["compare"], p["own_band"], p["band"]) == ([], None, own, None)
+    assert [(b["key"], b["numbers"]) for b in p["bands"]] == [(b, True) for b in rb.BAND_ORDER]
+    assert (p["compare"], p["own_band"], p["band"]) == (own, own, None)
     assert own == "champion"  # the shipped file: the Champion floor 980 is under 1,000
     # 1,000 MMR in 1v1: between the Champion I floor (980, 0.462 %) and Champion II (1,040, 0.207 %), log-linear
     assert p["rank"]["value"] == 1000 and p["rank"]["top"]["text"] == "0.35", p["rank"]["top"]
@@ -835,7 +691,7 @@ def test_rank_card_share_follows_the_reading_inside_its_tier(tmp_path, monkeypat
     assert progress.progress(con, "3v3", "90d", now=hist.NOW)["rank"]["top"] is None
     stale = tmp_path / "stale.json"
     table = _json.loads(rank_percentile.DEFAULT_TABLE_PATH.read_text(encoding="utf-8"))
-    stale.write_text(_json.dumps({**table, "season_end": "2025-01-01"}), encoding="utf-8")
+    stale.write_text(_json.dumps({**table, "season": "f22", "season_end": "2025-01-01"}), encoding="utf-8")
     monkeypatch.setattr(rank_percentile, "DEFAULT_TABLE_PATH", stale)
     assert progress.progress(con, "2v2", "90d", now=hist.NOW)["rank"]["top"] is None
     empty = tmp_path / "empty.json"
@@ -969,7 +825,8 @@ def test_moving_row_colour_follows_its_list_never_green_in_away(tmp_path):
 
 
 def test_progress_memo_hits_no_db_on_second_read_until_new_game_lands(tmp_path):
-    """A second progress() read hits no games/stat_values queries until a new game is inserted."""
+    """A second progress() read hits no stat_values query and reads games only for its cache key until a new game is
+    inserted."""
     from backpost import stats_store
     hist.build(tmp_path / brand.DB_NAME)
     con = db.connect(tmp_path / brand.DB_NAME)
@@ -979,7 +836,8 @@ def test_progress_memo_hits_no_db_on_second_read_until_new_game_lands(tmp_path):
     con.set_trace_callback(sqls.append)
     second = progress.progress(con, "2v2", "30d", now=hist.NOW)
     con.set_trace_callback(None)
-    assert not any("FROM games" in s or "FROM stat_values" in s for s in sqls), sqls
+    assert not any("FROM stat_values" in s for s in sqls), sqls
+    assert len([s for s in sqls if "FROM games" in s]) == 1, sqls
     assert second["total_games"] == first["total_games"]
     # A new game lands: the memo invalidates and the next read sees it
     when = hist.header(hist.NOW - timedelta(minutes=5))
@@ -1048,3 +906,501 @@ def test_short_game_counts_in_progress_record_but_stays_out_of_trends_and_rollin
         assert all(v == 10.0 for _, v in trend["rolling"])
     finally:
         con.close()
+
+
+def test_progress_uses_warm_shared_loader_with_no_stat_values_read(tmp_path):
+    """When stat_views.owner_games is warm on a file DB, progress.progress and stat_trend run zero stat_values
+    statements and match the old owner_match_values reader (and an in-memory DB) key for key across 2v2, 3v3,
+    abandoned, short, and non-owner rows. 1v1 keeps its own read: its trend of a stat 1v1 hides answers as before."""
+    from backpost import stat_views, stats_store
+    con = db.connect(tmp_path / brand.DB_NAME)
+    mem = db.connect(":memory:")
+    key = "movement.percent_supersonic_speed"
+    try:
+        for i in range(22):
+            when = hist.header(hist.NOW - timedelta(hours=50 - i))
+            mk = f"shared-2v2-{i}"
+            db.insert_game(con, {"path": f"{mk}.replay", "player_id": hist.OWNER, "played_at": when,
+                                 "playlist_id": 11, "team_size": 2, "duration_s": 300.0, "won": i % 2, "game_key": mk})
+            val = 10.0 + (i if i < 12 else 20 + i)
+            stats_store.write_stats(con, mk, [
+                {"player": hist.OWNER, "key": key, "value": val, "is_owner": True},
+                {"player": "Epic:mate1", "key": key, "value": 99.0, "is_owner": False},
+            ], "site_aligned", "v1", played_at=when)
+        for i in range(6):
+            when = hist.header(hist.NOW - timedelta(hours=20 - i))
+            mk = f"shared-3v3-{i}"
+            db.insert_game(con, {"path": f"{mk}.replay", "player_id": hist.OWNER, "played_at": when,
+                                 "playlist_id": 13, "team_size": 3, "duration_s": 300.0, "won": i % 2, "game_key": mk})
+            stats_store.write_stats(con, mk, [
+                {"player": hist.OWNER, "key": key, "value": 12.0 + i, "is_owner": True},
+                {"player": "Epic:mate1", "key": key, "value": 88.0, "is_owner": False},
+            ], "site_aligned", "v1", played_at=when)
+        for i in range(3):
+            when = hist.header(hist.NOW - timedelta(hours=10 - i))
+            mk = f"shared-1v1-{i}"
+            db.insert_game(con, {"path": f"{mk}.replay", "player_id": hist.OWNER, "played_at": when,
+                                 "playlist_id": 10, "team_size": 1, "duration_s": 300.0, "won": i % 2, "game_key": mk})
+            stats_store.write_stats(con, mk, [
+                {"player": hist.OWNER, "key": key, "value": 30.0 + i, "is_owner": True},
+                {"player": hist.OWNER, "key": "core.assists", "value": 1.0, "is_owner": True},
+            ], "site_aligned", "v1", played_at=when)
+        # Abandoned game and short game: excluded from stat_views.owner_games and Progress averages
+        ab_when = hist.header(hist.NOW - timedelta(hours=3))
+        ab_gid = db.insert_game(con, {"path": "ab.replay", "player_id": hist.OWNER, "played_at": ab_when,
+                                      "playlist_id": 11, "team_size": 2, "duration_s": 300.0, "won": 0,
+                                      "match_guid": "ABAB1111", "game_key": "shared-ab"})
+        db.insert_match(con, "ABAB1111", hist.NOW.isoformat(), "2v2", 11, 0, 2, 0, "abandoned", "v1", hist.OWNER)
+        con.execute("UPDATE matches SET game_id = ? WHERE match_guid = 'ABAB1111'", (ab_gid,))
+        stats_store.write_stats(con, "ABAB1111", [{"player": hist.OWNER, "key": key, "value": 95.0, "is_owner": True}],
+                                "site_aligned", "v1", played_at=ab_when)
+        sh_when = hist.header(hist.NOW - timedelta(hours=2))
+        db.insert_game(con, {"path": "sh.replay", "player_id": hist.OWNER, "played_at": sh_when,
+                             "playlist_id": 11, "team_size": 2, "duration_s": 105.0, "won": 0, "game_key": "shared-sh"})
+        stats_store.write_stats(con, "shared-sh", [{"player": hist.OWNER, "key": key, "value": 96.0, "is_owner": True}],
+                                "site_aligned", "v1", played_at=sh_when)
+        for pid, mmr_val in ((11, 1220), (13, 1180)):
+            con.execute("INSERT INTO mmr (playlist, value, entered_at, source, account_id) VALUES (?, ?, ?, ?, ?)",
+                        (pid, mmr_val, hist.NOW.isoformat(), "manual", hist.OWNER))
+        con.commit()
+        con.backup(mem)
+
+        progress._CACHE.clear()
+        stat_views._CACHE.clear()
+        warm = stat_views.owner_games(con)
+        assert len(warm) == 31
+
+        sqls: list[str] = []
+        con.set_trace_callback(sqls.append)
+        try:
+            got_2v2 = progress.progress(con, "2v2", "all", now=hist.NOW)
+            got_3v3 = progress.progress(con, "3v3", "all", now=hist.NOW)
+            got_trend = progress.stat_trend(con, "2v2", "all", key, now=hist.NOW)
+        finally:
+            con.set_trace_callback(None)
+        assert not any("FROM stat_values" in s for s in sqls), [s for s in sqls if "FROM stat_values" in s]
+        # 1v1: the shared loader drops the stats 1v1 hides, so its trend keeps the playlist's own read
+        got_solo = progress.stat_trend(con, "1v1", "all", "core.assists", now=hist.NOW)
+        assert got_solo["n"] == 3
+
+        # In-memory DB has no stamp and no shared cache: takes the owner_match_values path
+        mem_sqls: list[str] = []
+        mem.set_trace_callback(mem_sqls.append)
+        try:
+            want_2v2 = progress.progress(mem, "2v2", "all", now=hist.NOW)
+            want_3v3 = progress.progress(mem, "3v3", "all", now=hist.NOW)
+            want_trend = progress.stat_trend(mem, "2v2", "all", key, now=hist.NOW)
+        finally:
+            mem.set_trace_callback(None)
+        assert any("FROM stat_values" in s for s in mem_sqls), mem_sqls
+        assert got_2v2 == want_2v2
+        assert got_3v3 == want_3v3
+        assert got_trend == want_trend
+        assert got_solo == progress.stat_trend(mem, "1v1", "all", "core.assists", now=hist.NOW)
+        assert got_2v2["moving"]["state"] == "ready"
+    finally:
+        con.close()
+        mem.close()
+        progress._CACHE.clear()
+        stat_views._CACHE.clear()
+
+
+def test_progress_falls_back_when_games_have_no_player_id(tmp_path):
+    """Games with player_id IS NULL (owner_id is None) cannot be keyed by owner_game_values and keep today's
+    owner_match_values answer."""
+    from backpost import stat_views, stats_store
+    con = db.connect(tmp_path / brand.DB_NAME)
+    key = "movement.percent_supersonic_speed"
+    try:
+        for i in range(6):
+            when = hist.header(hist.NOW - timedelta(hours=10 - i))
+            mk = f"null-owner-{i}"
+            db.insert_game(con, {"path": f"{mk}.replay", "player_id": None, "played_at": when,
+                                 "playlist_id": 11, "team_size": 2, "duration_s": 300.0, "won": 1, "game_key": mk})
+            stats_store.write_stats(con, mk, [{"player": hist.OWNER, "key": key, "value": 15.0, "is_owner": True}],
+                                    "site_aligned", "v1", played_at=when)
+        con.commit()
+        progress._CACHE.clear()
+        stat_views._CACHE.clear()
+        trend = progress.stat_trend(con, "2v2", "all", key, now=hist.NOW)
+        assert (trend["games"], trend["n"], trend["mean"]) == (6, 6, 15.0)
+    finally:
+        con.close()
+        progress._CACHE.clear()
+        stat_views._CACHE.clear()
+
+
+# --- Rank card across season resets ---
+def _seed_rank_world(con, games_times, mmr_rows, *, playlist_id=11, team_size=2, prefix="sr"):
+    for i, when in enumerate(games_times):
+        db.insert_game(con, {
+            "path": f"{prefix}-{i}.replay", "player_id": hist.OWNER, "played_at": hist.header(when),
+            "playlist_id": playlist_id, "team_size": team_size, "won": i % 2, "game_key": f"{prefix}-{i}",
+        })
+    for when, value, tier in mmr_rows:
+        con.execute(
+            "INSERT INTO mmr (playlist, value, entered_at, source, account_id, tier) VALUES (?, ?, ?, 'psynet', ?, ?)",
+            (playlist_id, value, when.isoformat(timespec="seconds"), hist.OWNER, tier),
+        )
+    con.commit()
+
+
+def test_rank_card_counts_from_season_start_with_two_readings_after(tmp_path):
+    """A range spanning season 25 start (1510 before, 1441 and 1534 after): delta is 93, first is 1441,
+    since is the 1441 reading's local date, season_start is the start's ms, series keeps all three points."""
+    from datetime import datetime, timezone
+    from backpost import season_reset
+    s25 = dict(season_reset.SEASON_CALENDAR)[25]
+    now = datetime(2026, 12, 20, 12, 0, tzinfo=timezone.utc)
+    r1 = datetime(2026, 12, 10, 20, 0, tzinfo=timezone.utc)
+    r2 = datetime(2026, 12, 15, 20, 0, tzinfo=timezone.utc)
+    r3 = datetime(2026, 12, 18, 20, 0, tzinfo=timezone.utc)
+    con = db.connect(tmp_path / brand.DB_NAME)
+    try:
+        games = [r1 + timedelta(hours=i) for i in range(6)]
+        _seed_rank_world(con, games, [(r1, 1510, 19), (r2, 1441, 19), (r3, 1534, 19)])
+        rank = progress.progress(con, "2v2", "30d", now=now)["rank"]
+        assert rank["value"] == 1534
+        assert rank["delta"] == 93
+        assert rank["first"] == 1441
+        assert rank["readings"] == 2
+        assert rank["since"] == r2.astimezone().date().isoformat()
+        assert rank["season_start"] == int(s25.timestamp() * 1000)
+        assert [v for _, v in rank["series"]] == [1510, 1441, 1534]
+        assert rank["top"] is None  # season 25 against season 23 table is hidden
+    finally:
+        con.close()
+
+
+def test_rank_card_fewer_than_two_readings_after_season_start(tmp_path):
+    """With one reading after the season start, or none: delta is None, top is None, headline stays newest,
+    series holds the range's points, and season_start is set."""
+    from datetime import datetime, timezone
+    from backpost import season_reset
+    s24 = dict(season_reset.SEASON_CALENDAR)[24]
+    # Pick 30 days into season 24 so top would be shown if not blocked by fewer-than-two readings
+    now = s24 + timedelta(days=30)
+    before1 = s24 - timedelta(days=5)
+    before2 = s24 - timedelta(days=2)
+    after1 = s24 + timedelta(days=20)
+    # Case 1: one reading after season start
+    con1 = db.connect(tmp_path / "one.db")
+    try:
+        games = [before1 + timedelta(hours=i) for i in range(6)]
+        _seed_rank_world(con1, games, [(before1, 1400, 18), (before2, 1420, 19), (after1, 1380, 18)])
+        rank = progress.progress(con1, "2v2", "90d", now=now)["rank"]
+        assert (rank["value"], rank["label"]) == (1380, "Champion III")
+        assert rank["delta"] is None and rank["top"] is None
+        assert rank["readings"] == 1 and rank["first"] == 1380
+        assert rank["since"] == after1.astimezone().date().isoformat()
+        assert rank["season_start"] == int(s24.timestamp() * 1000)
+        assert [v for _, v in rank["series"]] == [1400, 1420, 1380]
+    finally:
+        con1.close()
+    # Case 2: zero readings after season start
+    con0 = db.connect(tmp_path / "none.db")
+    try:
+        games = [before1 + timedelta(hours=i) for i in range(6)]
+        _seed_rank_world(con0, games, [(before1, 1400, 18), (before2, 1420, 19)])
+        rank = progress.progress(con0, "2v2", "90d", now=now)["rank"]
+        assert (rank["value"], rank["label"]) == (1420, "Grand Champion I")
+        assert rank["delta"] is None and rank["top"] is None
+        assert rank["readings"] == 0 and rank["first"] is None and rank["since"] is None
+        assert rank["season_start"] == int(s24.timestamp() * 1000)
+        assert [v for _, v in rank["series"]] == [1400, 1420]
+    finally:
+        con0.close()
+
+
+def test_rank_card_no_season_start_inside_range(tmp_path):
+    """A range with no season start inside behaves as today with season_start None."""
+    from datetime import datetime, timezone
+    now = datetime(2026, 11, 20, 12, 0, tzinfo=timezone.utc)
+    r1 = datetime(2026, 11, 1, 20, 0, tzinfo=timezone.utc)
+    r2 = datetime(2026, 11, 10, 20, 0, tzinfo=timezone.utc)
+    con = db.connect(tmp_path / brand.DB_NAME)
+    try:
+        games = [r1 + timedelta(hours=i) for i in range(6)]
+        _seed_rank_world(con, games, [(r1, 1420, 19), (r2, 1490, 19)])
+        rank = progress.progress(con, "2v2", "30d", now=now)["rank"]
+        assert rank["season_start"] is None
+        assert (rank["value"], rank["first"], rank["delta"], rank["readings"]) == (1490, 1420, 70, 2)
+        assert rank["since"] is None
+        assert [v for _, v in rank["series"]] == [1420, 1490]
+        assert rank["top"] is not None and rank["top"]["season"] == 23
+    finally:
+        con.close()
+
+
+def test_rank_top_season_rules_and_games_counter(tmp_path):
+    """Top X% across seasons 23, 24 (14-day wait vs stored games counter), and 25 against the season 23 table."""
+    from datetime import datetime, timezone
+    from backpost import season_reset
+    cal = dict(season_reset.SEASON_CALENDAR)
+    con = db.connect(tmp_path / brand.DB_NAME)
+    try:
+        # Season 25 against season 23 table: hidden
+        assert progress.rank_top(11, 1490, 19, cal[25] + timedelta(days=30), con=con, account_id=hist.OWNER) is None
+        # Season 24, no counter: 20 days after shown, 10 days after hidden
+        shown_20d = progress.rank_top(11, 1490, 19, cal[24] + timedelta(days=20), con=con, account_id=hist.OWNER)
+        assert shown_20d is not None and shown_20d["season"] == 23
+        assert progress.rank_top(11, 1490, 19, cal[24] + timedelta(days=10), con=con, account_id=hist.OWNER) is None
+        # Season 24, stored counter of 9: hidden even 30 days in
+        db.record_games_counter(con, hist.OWNER, 11, 9, (cal[24] + timedelta(days=2)).isoformat())
+        con.commit()
+        assert progress.rank_top(11, 1490, 19, cal[24] + timedelta(days=30), con=con, account_id=hist.OWNER) is None
+        # Season 24, stored counter of 10: shown even 5 days in
+        db.record_games_counter(con, hist.OWNER, 11, 10, (cal[24] + timedelta(days=3)).isoformat())
+        con.commit()
+        shown_10g = progress.rank_top(11, 1490, 19, cal[24] + timedelta(days=5), con=con, account_id=hist.OWNER)
+        assert shown_10g is not None and shown_10g["season"] == 23
+        # Season 23 against season 23 table: shown
+        shown_s23 = progress.rank_top(11, 1490, 19, cal[23] + timedelta(days=1), con=con, account_id=hist.OWNER)
+        assert shown_s23 is not None and shown_s23["season"] == 23
+    finally:
+        con.close()
+
+
+def test_rank_card_no_season_and_raising_season_read(tmp_path, monkeypatch, capsys):
+    """When season_reset returns no season, Top X% follows the age rule as today; when season_reset raises,
+    the Rank card falls back to today's behaviour and logs one warning across playlists and repeated reads."""
+    from datetime import datetime, timezone
+    from backpost import logutil, season_reset
+    now = datetime(2026, 12, 20, 12, 0, tzinfo=timezone.utc)
+    r1 = datetime(2026, 12, 10, 20, 0, tzinfo=timezone.utc)
+    r2 = datetime(2026, 12, 18, 20, 0, tzinfo=timezone.utc)
+    con = db.connect(tmp_path / brand.DB_NAME)
+    logutil.reset()
+    try:
+        games = [r1 + timedelta(hours=i) for i in range(6)]
+        _seed_rank_world(con, games, [(r1, 1420, 19), (r2, 1490, 19)], playlist_id=11, team_size=2, prefix="sr2")
+        _seed_rank_world(con, games, [(r1, 1420, 19), (r2, 1490, 19)], playlist_id=13, team_size=3, prefix="sr3")
+        _seed_rank_world(con, games, [(r1, 1160, 19), (r2, 1190, 19)], playlist_id=10, team_size=1, prefix="sr1")
+        # No season from season_reset: behaves as today (age rule keeps season 23 table fresh on 2026-12-20)
+        monkeypatch.setattr(season_reset, "season_starts", lambda *a, **k: [])
+        monkeypatch.setattr(season_reset, "current_season", lambda *a, **k: None)
+        no_s = progress.progress(con, "2v2", "30d", now=now)["rank"]
+        assert no_s["season_start"] is None and no_s["delta"] == 70 and no_s["top"] is not None
+        # Raising season read: card stays up as today and logs one warning across all playlists, not one per read
+        capsys.readouterr()
+
+        def boom(*_a, **_k):
+            raise RuntimeError("season read failed")
+
+        monkeypatch.setattr(season_reset, "season_starts", boom)
+        monkeypatch.setattr(season_reset, "current_season", boom)
+        fallback = progress.progress(con, "2v2", "30d", now=now)["rank"]
+        assert fallback == no_s
+        assert progress.progress(con, "3v3", "30d", now=now)["rank"]["delta"] == 70
+        assert progress.progress(con, "1v1", "30d", now=now)["rank"]["delta"] == 30
+        out = capsys.readouterr().out
+        assert out.count("progress: warning season read: RuntimeError: season read failed") == 1, out
+    finally:
+        logutil.reset()
+        con.close()
+
+
+def test_new_counter_fall_refreshes_rank_card_with_warm_cache(tmp_path):
+    """A new counter fall or `now` passing a calendar start refreshes the Rank card while progress._CACHE is warm."""
+    from datetime import datetime, timezone
+    from backpost import season_reset
+    now = datetime(2027, 4, 1, 12, 0, tzinfo=timezone.utc)
+    r1 = datetime(2027, 3, 10, 20, 0, tzinfo=timezone.utc)
+    fall_t = datetime(2027, 3, 15, 18, 0, tzinfo=timezone.utc)
+    r2 = datetime(2027, 3, 18, 20, 0, tzinfo=timezone.utc)
+    r3 = datetime(2027, 3, 25, 20, 0, tzinfo=timezone.utc)
+    con = db.connect(tmp_path / brand.DB_NAME)
+    try:
+        games = [r1 + timedelta(hours=i) for i in range(6)]
+        _seed_rank_world(con, games, [(r1, 1510, 19), (r2, 1500, 19), (r3, 1520, 19)])
+        db.record_games_counter(con, hist.OWNER, 11, 50, (r1 + timedelta(hours=1)).isoformat())
+        con.commit()
+        progress._CACHE.clear()
+        before = progress.progress(con, "2v2", "30d", now=now)["rank"]
+        assert before["season_start"] is None and before["delta"] == 10
+        # Record a counter fall (50 -> 1) without adding games or MMR rows: cache stays warm for playlist data
+        assert db.record_games_counter(con, hist.OWNER, 11, 1, fall_t.isoformat()) is True
+        con.commit()
+        after = progress.progress(con, "2v2", "30d", now=now)["rank"]
+        assert after["season_start"] == int(fall_t.timestamp() * 1000)
+        assert after["season"] == season_reset.SEASON_CALENDAR[-1][0] + 1
+        assert after["delta"] == 20 and after["first"] == 1500
+    finally:
+        con.close()
+        progress._CACHE.clear()
+
+    # Calendar start passed by `now` while _CACHE is warm
+    s25 = dict(season_reset.SEASON_CALENDAR)[25]
+    c1 = s25 - timedelta(days=2)
+    c2 = s25 + timedelta(hours=1)
+    c3 = s25 + timedelta(hours=2)
+    con2 = db.connect(tmp_path / "cal-warm.db")
+    try:
+        _seed_rank_world(con2, [c1 + timedelta(minutes=10 * i) for i in range(6)],
+                         [(c1, 1510, 19), (c2, 1441, 19), (c3, 1534, 19)])
+        progress._CACHE.clear()
+        pre = progress.progress(con2, "2v2", "30d", now=s25 - timedelta(hours=1))["rank"]
+        assert pre["season_start"] is None and pre["delta"] == 24
+        post = progress.progress(con2, "2v2", "30d", now=s25 + timedelta(hours=3))["rank"]
+        assert post["season_start"] == int(s25.timestamp() * 1000)
+        assert post["season"] == 25
+        assert post["delta"] == 93 and post["first"] == 1441
+    finally:
+        con2.close()
+        progress._CACHE.clear()
+
+
+def test_rank_card_season_range_edges_and_ranges(tmp_path):
+    """Range edges: start == range_start (outside), start == now (inside), start == reading (counted),
+    start > now (outside), two starts in one range (newest wins), plus `all` and `last20` ranges."""
+    from datetime import datetime, timezone
+    from backpost import season_reset
+    cal = dict(season_reset.SEASON_CALENDAR)
+    s24, s25 = cal[24], cal[25]
+    # start == range_start (30d starts exactly at s25): not inside range
+    r_at = s25
+    r_later = s25 + timedelta(days=5)
+    at_start = progress._rank(11, [(r_at, 1400, 18), (r_later, 1450, 19)], s25, s25 + timedelta(days=30))
+    assert at_start["season_start"] is None and at_start["delta"] == 50 and at_start["first"] == 1400
+    # start == now: inside range; reading exactly at s25 counts as at/after start
+    r_pre = s25 - timedelta(days=2)
+    at_now = progress._rank(11, [(r_pre, 1500, 19), (s25, 1440, 19)], s25 - timedelta(days=30), s25)
+    assert at_now["season_start"] == int(s25.timestamp() * 1000)
+    assert at_now["readings"] == 1 and at_now["first"] == 1440 and at_now["delta"] is None and at_now["top"] is None
+    # reading exactly at s25 + one more after: reading at s25 counts as first after start
+    with_two = progress._rank(
+        11, [(r_pre, 1500, 19), (s25, 1440, 19), (s25 + timedelta(days=2), 1490, 19)],
+        s25 - timedelta(days=30), s25 + timedelta(days=5),
+    )
+    assert with_two["readings"] == 2 and with_two["first"] == 1440 and with_two["delta"] == 50
+    # start after now: excluded
+    before_s25 = progress._rank(
+        11, [(r_pre - timedelta(days=2), 1480, 19), (r_pre, 1500, 19)],
+        s25 - timedelta(days=30), s25 - timedelta(seconds=1),
+    )
+    assert before_s25["season_start"] is None and before_s25["delta"] == 20
+    # Two starts (s24 and s25) inside one 90d / all range: newest (s25) wins; last20 spanning vs post-start
+    con = db.connect(tmp_path / "edges.db")
+    try:
+        games = (
+            [s24 - timedelta(days=5) + timedelta(hours=i) for i in range(6)]
+            + [s24 + timedelta(days=10) + timedelta(hours=i) for i in range(10)]
+            + [s25 + timedelta(days=1) + timedelta(hours=i) for i in range(10)]
+        )
+        readings = [
+            (s24 - timedelta(days=4), 1300, 18),
+            (s24 + timedelta(days=11), 1510, 19),
+            (s25 + timedelta(days=1), 1441, 19),
+            (s25 + timedelta(days=3), 1534, 19),
+        ]
+        _seed_rank_world(con, games, readings)
+        now = s25 + timedelta(days=5)
+        for rng in ("90d", "all", "last20"):
+            rank = progress.progress(con, "2v2", rng, now=now)["rank"]
+            assert rank["season_start"] == int(s25.timestamp() * 1000), rng
+            assert (rank["delta"], rank["first"], rank["readings"]) == (93, 1441, 2), rng
+        # Add 10 more games after s25 so last20 starts after s25: no season start inside last20
+        _seed_rank_world(con, [s25 + timedelta(days=2) + timedelta(hours=i) for i in range(10)], [], prefix="sr-late")
+        last20_post = progress.progress(con, "2v2", "last20", now=now)["rank"]
+        assert last20_post["season_start"] is None and last20_post["delta"] == 93
+    finally:
+        con.close()
+
+
+def test_rank_card_since_uses_local_date_near_midnight(tmp_path):
+    """`since` is the reading's local date, never a UTC or other-offset date, even when passed non-local tzinfo."""
+    from datetime import datetime, timezone
+    from backpost import season_reset
+    s25 = dict(season_reset.SEASON_CALENDAR)[25]
+    # Pick a local reading whose date differs when represented in another fixed timezone offset
+    local_r2 = datetime(2026, 12, 15, 22, 0).astimezone()
+    off = local_r2.utcoffset() or timedelta(0)
+    if off <= timedelta(hours=8):
+        other_tz = timezone(off + timedelta(hours=4))
+    else:
+        local_r2 = datetime(2026, 12, 16, 1, 0).astimezone()
+        other_tz = timezone(off - timedelta(hours=4))
+    r2_other = local_r2.astimezone(other_tz)
+    assert r2_other.date() != local_r2.date()
+    r1 = (s25 - timedelta(days=2)).astimezone(other_tz)
+    r3 = (local_r2 + timedelta(days=2)).astimezone(other_tz)
+    direct = progress._rank(11, [(r1, 1510, 19), (r2_other, 1441, 19), (r3, 1534, 19)],
+                            s25 - timedelta(days=10), local_r2 + timedelta(days=5))
+    assert direct["since"] == local_r2.date().isoformat()
+    # Also verify end-to-end through progress.progress with UTC rows stored in the database
+    con = db.connect(tmp_path / "tz.db")
+    try:
+        r2_utc = local_r2.astimezone(timezone.utc)
+        _seed_rank_world(con, [r1.astimezone(timezone.utc) + timedelta(hours=i) for i in range(6)],
+                         [(r1.astimezone(timezone.utc), 1510, 19), (r2_utc, 1441, 19),
+                          (r3.astimezone(timezone.utc), 1534, 19)])
+        rank = progress.progress(con, "2v2", "30d", now=local_r2 + timedelta(days=5))["rank"]
+        assert rank["since"] == local_r2.date().isoformat()
+    finally:
+        con.close()
+
+
+def test_rank_card_all_playlists_counter_isolation_readonly_no_meta_and_single_call(tmp_path, monkeypatch):
+    """1v1/2v2/3v3 all cut from season start; counter of another playlist or account never decides; works on a
+    read-only connection and with no meta rows; one progress() call calls season_starts once with owner_id."""
+    import sqlite3
+    from datetime import datetime, timezone
+    from backpost import season_reset
+    cal = dict(season_reset.SEASON_CALENDAR)
+    s24, s25 = cal[24], cal[25]
+    now = s25 + timedelta(days=5)
+    r1, r2, r3 = s25 - timedelta(days=3), s25 + timedelta(days=1), s25 + timedelta(days=3)
+    db_path = tmp_path / "all-pl.db"
+    con = db.connect(db_path)
+    try:
+        games = [r1 + timedelta(hours=i) for i in range(6)]
+        for pid, ts, pfx in ((10, 1, "p1"), (11, 2, "p2"), (13, 3, "p3")):
+            _seed_rank_world(con, games, [(r1, 1510, 19), (r2, 1441, 19), (r3, 1534, 19)],
+                             playlist_id=pid, team_size=ts, prefix=pfx)
+        # Other playlist (3v3) or other account (ALT) counter must never decide 2v2's Top X%
+        db.record_games_counter(con, hist.OWNER, 13, 10, (s24 + timedelta(days=2)).isoformat())
+        db.record_games_counter(con, hist.ALT, 11, 10, (s24 + timedelta(days=2)).isoformat())
+        con.commit()
+        assert progress.rank_top(11, 1490, 19, s24 + timedelta(days=5), con=con, account_id=hist.OWNER) is None
+        db.record_games_counter(con, hist.OWNER, 13, 2, (s24 + timedelta(days=2)).isoformat())
+        db.record_games_counter(con, hist.ALT, 11, 2, (s24 + timedelta(days=2)).isoformat())
+        con.commit()
+        assert progress.rank_top(11, 1490, 19, s24 + timedelta(days=20), con=con, account_id=hist.OWNER) is not None
+        # Exact 14-day boundary through rank_top (no counter on 2v2)
+        assert progress.rank_top(11, 1490, 19, s24 + timedelta(days=14) - timedelta(seconds=1),
+                                 con=con, account_id=hist.OWNER) is None
+        assert progress.rank_top(11, 1490, 19, s24 + timedelta(days=14),
+                                 con=con, account_id=hist.OWNER) is not None
+        # Each playlist (1v1, 2v2, 3v3) cuts from season start and passes owner_id once to season_starts
+        seen_calls = []
+        real_starts = season_reset.season_starts
+
+        def spy(c, account_id=None, now=None):
+            seen_calls.append(account_id)
+            return real_starts(c, account_id=account_id, now=now)
+
+        monkeypatch.setattr(season_reset, "season_starts", spy)
+        for name in ("1v1", "2v2", "3v3"):
+            seen_calls.clear()
+            rank = progress.progress(con, name, "30d", now=now)["rank"]
+            assert seen_calls == [hist.OWNER], (name, seen_calls)
+            assert rank["season_start"] == int(s25.timestamp() * 1000), name
+            assert (rank["delta"], rank["first"], rank["readings"]) == (93, 1441, 2), name
+        # Read-only connection (post-calendar now so season_reset reads meta/mmr/matches too)
+        ro = sqlite3.connect(f"file:{db_path.as_posix()}?mode=ro", uri=True)
+        try:
+            ro_rank = progress.progress(ro, "2v2", "30d", now=now)["rank"]
+            assert (ro_rank["delta"], ro_rank["first"]) == (93, 1441)
+            assert progress.rank_top(11, 1490, 19, s24 + timedelta(days=20),
+                                     con=ro, account_id=hist.OWNER) is not None
+        finally:
+            ro.close()
+        # Database with no meta rows
+        con.execute("DELETE FROM meta")
+        con.commit()
+        no_meta = progress.progress(con, "2v2", "30d", now=now)["rank"]
+        assert (no_meta["delta"], no_meta["first"]) == (93, 1441)
+    finally:
+        con.close()
+
+

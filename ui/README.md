@@ -42,7 +42,7 @@ Adding a surface does three things:
 - `src/app-entry.tsx`: the app bundle entry; registers surfaces. `src/smoke-entry.tsx`: the check-only entry
   (`ui/dist/smoke.js`, never shipped) that adds `src/Probe.tsx` (`__probe`).
 - `src/mount.ts`: the registry. `src/bridge.ts`: the typed `window.pywebview.api` and the `call` helper.
-- `src/tokens.css`: the kept tokens (`--pr`, `--dg`, `--ov`, `--team-blue`, `--team-orange`) on surfaces.
+- `src/tokens.css`: the kept tokens (`--pr`, `--dg`, `--backpost-page`, `--team-blue`, `--team-orange`) on surfaces.
 - `smoke/mount.html`: the page `tools/ui_mount.mjs` opens.
 
 ## Notes

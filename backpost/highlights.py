@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import math
 import sqlite3
+import threading
 from collections import OrderedDict
 from dataclasses import dataclass
 from itertools import islice
@@ -173,6 +174,40 @@ def pick_highlights(candidates: list[Candidate], limit: int) -> list[Candidate]:
 
 # ---------------------------------------------------------------- loading
 
+_CACHE: dict = {}
+_LOCK = threading.Lock()
+
+
+def _timeline(con: sqlite3.Connection) -> dict[tuple, tuple[tuple[float, int, str | None], ...]] | None:
+    """Parsed (when, row_id, match_key) tuples per (playlist_id, player_id), newest first, kept per database
+    file under stat_views._stamp(con). None when _stamp returns None (in-memory DB, missing meta): caller
+    parses without caching."""
+    from backpost import stat_views
+    stamp = stat_views._stamp(con)
+    if stamp is None:
+        return None
+    g_rows = stamp[2]
+    key = stamp[0]
+    with _LOCK:
+        hit = _CACHE.get(key)
+        if hit is not None and hit[0] == stamp:
+            return hit[1]
+    groups: dict[tuple, list[tuple[float, int, str | None]]] = {}
+    for row in g_rows:
+        row_id, played, _won, pid, player, guid, game_key = row[:7]
+        when = _when(played)
+        if when is None:
+            continue
+        mk = stats_store.match_key(guid) or stats_store.match_key(game_key)
+        groups.setdefault((pid, player), []).append((when, int(row_id), mk))
+    for rows in groups.values():
+        rows.sort(reverse=True)
+    frozen = {k: tuple(v) for k, v in groups.items()}
+    with _LOCK:
+        _CACHE[key] = (stamp, frozen)
+    return frozen
+
+
 def _num(value) -> float | None:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None  # a missing or non-number stat is no value
@@ -205,19 +240,25 @@ def _earlier_keys(con: sqlite3.Connection, game: dict, *, abandoned=None) -> lis
     from backpost.matches import average_out
     excluded = average_out(con, abandoned)
     gid = int(game.get("id") or 0)
-    before = []
-    for row_id, played, guid, game_key in con.execute(
-            "SELECT id, played_at, match_guid, game_key FROM games WHERE playlist_id IS ? AND player_id IS ? "
-            "AND id != ?", (game.get("playlist_id"), game.get("player_id"), gid)):
-        when = _when(played)
-        if when is None or row_id in excluded or (when, row_id) >= (at, gid):
-            continue
-        # the key of stats_store.match_key_for_game, from the row already read
-        before.append((when, row_id, stats_store.match_key(guid) or stats_store.match_key(game_key)))
-    before.sort(reverse=True)
+    timeline = _timeline(con)
+    if timeline is not None:
+        before = timeline.get((game.get("playlist_id"), game.get("player_id")), ())
+    else:
+        before = []
+        for row_id, played, guid, game_key in con.execute(
+                "SELECT id, played_at, match_guid, game_key FROM games WHERE playlist_id IS ? AND player_id IS ? "
+                "AND id != ?", (game.get("playlist_id"), game.get("player_id"), gid)):
+            when = _when(played)
+            if when is None or row_id in excluded or (when, row_id) >= (at, gid):
+                continue
+            # the key of stats_store.match_key_for_game, from the row already read
+            before.append((when, row_id, stats_store.match_key(guid) or stats_store.match_key(game_key)))
+        before.sort(reverse=True)
     out: list[str] = []
     seen: set[str] = set()
-    for _, _, mk in before:
+    for when, row_id, mk in before:
+        if row_id == gid or row_id in excluded or (when, row_id) >= (at, gid):
+            continue
         if mk and mk not in seen:
             seen.add(mk)
             out.append(mk)
@@ -293,16 +334,20 @@ def session_highlights(con: sqlite3.Connection, games: list[dict], *,
     earlier_by_gid: dict[int, list[str]] = {}
     own_mk_by_gid: dict[int, str | None] = {}
     batch_keys: list[str] = []
+    timeline = _timeline(con)
     for (pid, player), group in groups.items():
-        all_rows = []
-        for row_id, played, guid, game_key in con.execute(
-                "SELECT id, played_at, match_guid, game_key FROM games "
-                "WHERE playlist_id IS ? AND player_id IS ?", (pid, player)):
-            when = _when(played)
-            if when is None or row_id in left_out:
-                continue
-            all_rows.append((when, row_id, stats_store.match_key(guid) or stats_store.match_key(game_key)))
-        all_rows.sort(reverse=True)
+        if timeline is not None:
+            all_rows = timeline.get((pid, player), ())
+        else:
+            all_rows = []
+            for row_id, played, guid, game_key in con.execute(
+                    "SELECT id, played_at, match_guid, game_key FROM games "
+                    "WHERE playlist_id IS ? AND player_id IS ?", (pid, player)):
+                when = _when(played)
+                if when is None or row_id in left_out:
+                    continue
+                all_rows.append((when, row_id, stats_store.match_key(guid) or stats_store.match_key(game_key)))
+            all_rows.sort(reverse=True)
         for game in group:
             gid = int(game["id"])
             mk = stats_store.match_key(game.get("match_guid")) or stats_store.match_key(game.get("game_key"))
@@ -316,7 +361,7 @@ def session_highlights(con: sqlite3.Connection, games: list[dict], *,
             ear: list[str] = []
             seen: set[str] = set()
             for when, row_id, rmk in all_rows:
-                if row_id == gid or (when, row_id) >= (at, gid):
+                if row_id == gid or row_id in left_out or (when, row_id) >= (at, gid):
                     continue
                 if rmk and rmk not in seen:
                     seen.add(rmk)

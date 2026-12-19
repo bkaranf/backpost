@@ -5,7 +5,6 @@
   "label": "On",
   "rl_connected": false,
   "last_line": "21:23:47 report ready",
-  "rl_install": true,
   "steam_only": false
  },
  "latest_report": {
@@ -611,12 +610,12 @@
    "source": "Built-in replay fetch (signed in to Epic)",
    "source_level": "ok",
    "fetching": false,
-   "fetch_message": "Rocket League updated (260918.75141.528314); replay downloads need a Backpost update",
+   "fetch_message": "Rocket League updated (260918.75141.528314); rank and replay sync need a Backpost update",
    "last_fetch": {
     "time": "18:42",
     "count": 0,
     "failed": 0,
-    "error": "Rocket League updated (260918.75141.528314); replay downloads need a Backpost update"
+    "error": "Rocket League updated (260918.75141.528314); rank and replay sync need a Backpost update"
    }
   },
   "replays_status_failed": {

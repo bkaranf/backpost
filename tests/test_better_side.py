@@ -55,12 +55,13 @@ def _stats(con, gid, values, play=300.0):
 
 def test_fixed_core_better_side_on_missing_and_sparse_playlists(tmp_path):
     """Fixed-core keys are 'higher' whenever the playlist is in the medians file (even without a row
-    for the key); a playlist absent from the file (such as 1v1, playlist 10) gives None for every key."""
+    for the key); a playlist absent from the file (such as Casual Duel, playlist 1) gives None for every key."""
     for key in FIXED_CORE:
         assert stat_list.better_side(11, key) == "higher"
         assert stat_list.better_side(13, key) == "higher"
-        assert stat_list.better_side(10, key) is None
-    assert stat_list.better_sides(10) == {k: None for k in stat_list.listed_keys()}
+        assert stat_list.better_side(10, key) == "higher"
+        assert stat_list.better_side(1, key) is None
+    assert stat_list.better_sides(1) == {k: None for k in stat_list.listed_keys()}
 
     sparse = tmp_path / "sparse.json"
     sparse.write_text(json.dumps({"playlists": {"11": {"champion": {"stats": {"core.shots": {"median": 3, "p25": 2,

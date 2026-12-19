@@ -10,10 +10,7 @@ from pathlib import Path
 
 from backpost import backfill, db, leaks, replay_stats, stats_store
 from backpost import benchmarks as bm
-from backpost.metrics import compute_extras as _default_compute_extras
 from backpost.logutil import warn
-
-compute_extras = _default_compute_extras
 
 
 @dataclass
@@ -34,8 +31,19 @@ def _stage(enqueue, name: str, game_id: int | None) -> None:
             print(f"stage failed: {type(exc).__name__}", flush=True)
 
 
+def _rollback(con: sqlite3.Connection, where: str) -> None:
+    """Roll back an open transaction on `con` without masking the caller's exception."""
+    if not con.in_transaction:
+        return
+    try:
+        con.rollback()
+    except sqlite3.Error as err:
+        warn("pipeline", err, where)
+
+
 def _debrief(cfg, con, game_id: int, frames=None, *, reports_dir="reports", derived=None) -> Path | None:
     """Publish a debrief without interrupting replay completion."""
+    opened = con.in_transaction
     try:
         from backpost import debrief, win_format
         win_format.refresh()  # Each overlay sheet reads the Windows time form again
@@ -45,8 +53,12 @@ def _debrief(cfg, con, game_id: int, frames=None, *, reports_dir="reports", deri
             payload = debrief.build(con, game_id, frames=frames, cfg=cfg)
         path = debrief.write(payload, reports_dir)
         db.set_list_facts(con, game_id, payload)  # The Match list's overtime and length, never raises
+        if not opened and con.in_transaction:
+            _rollback(con, "debrief list facts rollback")
         return path
     except Exception as exc:
+        if not opened:
+            _rollback(con, "debrief rollback")
         print(f"debrief failed: {type(exc).__name__}", flush=True)
         return None
 
@@ -54,6 +66,7 @@ def _debrief(cfg, con, game_id: int, frames=None, *, reports_dir="reports", deri
 def _store_length_s(con: sqlite3.Connection, game_row) -> None:
     """Fill games.length_s from the stored match_detail when outputs=False (the historical / re-queued path), so
     Matches shows the game's Length without touching games.overtime. Never raises."""
+    opened = con.in_transaction
     try:
         from backpost import debrief, match_store
         _, detail = match_store.lookup(con, game_row)
@@ -62,21 +75,31 @@ def _store_length_s(con: sqlite3.Connection, game_row) -> None:
         _, length = db.list_facts({"meta": {"length": debrief.played_length(detail.get("length_s"))}})
         if length is None:
             return
-        opened = con.in_transaction
         con.execute("UPDATE games SET length_s = ? WHERE id = ?", (length, int(game_row["id"])))
         if not opened:
             con.commit()
     except Exception as exc:
+        if not opened:
+            _rollback(con, "match list length rollback")
         warn("pipeline", exc, "match list length")
 
 
 def _link_match(con: sqlite3.Connection, frames: dict | None, game_id: int, playlist) -> None:
-    """Join the match's outcome ledger row by the replay header MatchGUID: sets its
-    game_id and playlist. No MatchGUID or no ledger row changes nothing; a failure is reported on one line."""
+    """Join the match's outcome ledger row by the replay header MatchGUID in its own savepoint: sets its
+    game_id and playlist so a failure never leaves a partial update or aborts the game row. No MatchGUID or
+    no ledger row changes nothing; a failure is reported on one line."""
     try:
         guid = dict((frames or {}).get("meta", {}).get("all_headers") or {}).get("MatchGUID")
-        if guid:
+        if not guid:
+            return
+        con.execute("SAVEPOINT link_match_write")
+        try:
             db.link_match(con, str(guid), game_id, playlist)
+        except BaseException:
+            con.execute("ROLLBACK TO SAVEPOINT link_match_write")
+            con.execute("RELEASE SAVEPOINT link_match_write")
+            raise
+        con.execute("RELEASE SAVEPOINT link_match_write")
     except Exception as exc:
         print(f"ledger join failed: {type(exc).__name__}: {exc}", flush=True)
 
@@ -88,22 +111,6 @@ def _store_stats(con: sqlite3.Connection, game_id: int, game: dict) -> None:
         stats_store.write_game_metrics(con, game_id, game)
     except Exception as exc:
         print(f"stats not stored: {type(exc).__name__}: {exc}", flush=True)
-
-
-def _store_detectors(con: sqlite3.Connection, game_id: int, frames: dict | None, *,
-                     detected_touches=None) -> None:
-    """The kickoff and turnover stats of every player (stat_values source 'backpost') from the frames in hand, in
-    the game's transaction (write_stats' savepoint); a failure leaves no 'backpost' row and is reported on one line."""
-    if frames is None:
-        return
-    try:
-        from backpost import detectors
-        if detected_touches is not None:
-            detectors.store(con, game_id, frames, detected_touches=detected_touches)
-        else:
-            detectors.store(con, game_id, frames)
-    except Exception as exc:
-        print(f"detector stats not stored: {type(exc).__name__}: {exc}", flush=True)
 
 
 def process_game(cfg, con: sqlite3.Connection, path, *, outputs: bool = True, defer_parse_error: bool = False,
@@ -152,16 +159,7 @@ def process_game(cfg, con: sqlite3.Connection, path, *, outputs: bool = True, de
             con.commit()
             print(f"DUP {path.name} = game {duplicate}", flush=True)
             return GameResult(duplicate, False, f"duplicate of game {duplicate}")
-        detected_touches = None
-        if isinstance(frames, dict) and "frame_data" in frames and compute_extras is _default_compute_extras:
-            from backpost import touches as touches_mod
-            detected_touches = touches_mod.detect(frames)
-            extras = compute_extras(frames, game["player_id"], detected_touches=detected_touches)
-        else:
-            extras = compute_extras(frames, game["player_id"])
-        db.upsert_game_extras(con, game_id, extras)
         _store_stats(con, game_id, game)  # The owner's metrics also as stat_values rows (same transaction)
-        _store_detectors(con, game_id, frames, detected_touches=detected_touches)  # Kickoff and turnover stats
         _link_match(con, frames, game_id, game.get("playlist_id"))
         db.mark_replay(con, path, "parsed", None, game_id)
         con.commit()

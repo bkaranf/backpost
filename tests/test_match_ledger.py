@@ -803,3 +803,87 @@ def test_readers_on_a_database_without_the_columns(tmp_path):
     assert matches.lost_matches(con) == []
 
 
+# --- the ledger keeps each live match's start (schema step 16) -----------------------------------------------------
+
+def _ledger_cols(con):
+    return [r[1] for r in con.execute("PRAGMA table_info(matches)")]
+
+
+def _v15_ledger(path, monkeypatch):
+    """A database a build at schema v15 wrote: two ledger rows (one lost, one normal), no started_at column."""
+    with monkeypatch.context() as m:
+        m.setattr(db, "MIGRATIONS", db.MIGRATIONS[:15])
+        m.setattr(db, "SCHEMA_VERSION", 15)
+        con = db.connect(path, backup_dir=path.parent / "bk-build")
+        try:
+            assert db.schema_version(con) == 15 and "started_at" not in _ledger_cols(con)
+            con.execute("INSERT INTO matches (match_guid, ended_at, mode, playlist, own_score, opp_score, won, outcome, "
+                        "coach_version, player_id, end_reason, end_json) VALUES "
+                        "('KEPT', '2026-12-01T20:00:00+00:00', 'online', 11, 2, 1, 1, 'win', 'v', 'Epic:a', NULL, NULL), "
+                        "('LOST', '2026-12-01T20:10:00+00:00', 'online', 11, 0, 0, NULL, 'abandoned', 'v', 'Epic:a', "
+                        "'game_exited', '{}')")
+            con.commit()
+            rows = con.execute("SELECT * FROM matches ORDER BY match_guid").fetchall()
+        finally:
+            con.close()
+    return rows
+
+
+def test_a_new_database_has_the_start_column_and_a_written_start_reads_back(tmp_path):
+    con = db.connect(tmp_path / "fresh.db")
+    try:
+        assert db.SCHEMA_VERSION == 16 and db.schema_version(con) == 16
+        cols = {r[1]: r for r in con.execute("PRAGMA table_info(matches)")}
+        assert cols["started_at"][2] == "TEXT" and cols["started_at"][3] == 0 and cols["started_at"][4] is None
+        start = "2026-12-14T19:52:10.123456+00:00"
+        db.insert_match(con, "S1", "2026-12-14T19:58:40+00:00", "online", 11, 3, 1, 1, "win", "v", "Epic:a",
+                        None, None, start)
+        db.insert_match(con, "N1", "2026-12-14T20:08:40+00:00", "online", 11, 1, 2, 0, "loss", "v", "Epic:a")
+        # A lost row with its start, then the normal row that brings none: the replace keeps the stored start.
+        db.insert_match(con, "L1", "2026-12-14T20:20:00+00:00", "online", 11, 0, 0, None, "abandoned", "v",
+                        "Epic:a", "game_exited", "{}", start)
+        db.insert_match(con, "L1", "2026-12-14T20:21:00+00:00", "online", 11, 2, 0, 1, "win", "v", "Epic:a")
+        got = dict(con.execute("SELECT match_guid, started_at FROM matches").fetchall())
+        assert got == {"S1": start, "N1": None, "L1": start}
+        assert con.execute("SELECT outcome, end_reason FROM matches WHERE match_guid = 'L1'").fetchone() == ("win", None)
+    finally:
+        con.close()
+
+
+def test_a_v15_database_gets_the_start_column_on_connect_with_rows_unchanged(tmp_path, monkeypatch):
+    path = tmp_path / "backpost.db"
+    before = _v15_ledger(path, monkeypatch)
+    backups = tmp_path / "bk"
+    con = db.connect(path, backup_dir=backups)
+    try:
+        assert db.schema_version(con) == 16
+        cols = _ledger_cols(con)
+        assert cols[-1] == "started_at"
+        after = con.execute("SELECT * FROM matches ORDER BY match_guid").fetchall()
+        assert [row[:-1] for row in after] == before and [row[-1] for row in after] == [None, None]
+    finally:
+        con.close()
+    assert [p.name.rsplit("-", 2)[0] for p in backups.glob(f"{db.SCHEMA_BACKUP_PREFIX}*")] == ["pre-schema-v15-v16"]
+    copy = db.connect_readonly(next(backups.glob(f"{db.SCHEMA_BACKUP_PREFIX}*")) / "backpost.db")
+    try:
+        assert db.schema_version(copy) == 15 and "started_at" not in _ledger_cols(copy)
+    finally:
+        copy.close()
+
+
+def test_the_start_step_reruns_safely_and_a_v15_build_refuses_the_v16_file(tmp_path, monkeypatch):
+    path = tmp_path / "backpost.db"
+    con = db.connect(path)
+    try:
+        step = db.MIGRATIONS[15]
+        assert (step.version, step.name) == (16, "match start")
+        ctx = db.MigrationContext(str(path), backup_dir=tmp_path / "bk")
+        step.apply(con, ctx)
+        step.apply(con, ctx)
+        assert _ledger_cols(con).count("started_at") == 1
+    finally:
+        con.close()
+    monkeypatch.setattr(db, "MIGRATIONS", db.MIGRATIONS[:15])
+    monkeypatch.setattr(db, "SCHEMA_VERSION", 15)
+    with pytest.raises(db.SchemaNewer):
+        db.connect(path, backup_dir=tmp_path / "bk-v15")

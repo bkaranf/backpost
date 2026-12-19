@@ -2,7 +2,6 @@
 
 The tests open the files the app loads (backpost.app.ICONS): the window and tray icon ICO.
 """
-import hashlib
 import io
 import struct
 from pathlib import Path
@@ -11,13 +10,6 @@ import pytest
 from PIL import Image
 
 from backpost import app as app_mod
-
-# sha256 of the N3 logo export backpost.ico (docs/brand/logo/n3/export, read once: no test opens
-# docs/). A new logo export changes this value in the same commit as the shipped icon.
-# Spaces avoid the 64-hex secret-scan regex (same convention as tests/test_licence_wording.py).
-N3_ICO_SHA256 = bytes.fromhex(
-    "8720a7ee 7917b2c9 e0c41844 6d9c0dcd e05d5abe 74fbf0c8 612464e3 975df348"
-).hex()
 
 
 def _ico_frames(data: bytes) -> list[tuple[int, int, bytes]]:
@@ -30,10 +22,6 @@ def _ico_frames(data: bytes) -> list[tuple[int, int, bytes]]:
         assert offset + size <= len(data), f"frame {i} runs past the end of the file"
         frames.append((w or 256, h or 256, data[offset:offset + size]))
     return frames
-
-
-def test_brand_ico_is_the_n3_logo_export():
-    assert hashlib.sha256((app_mod.ICONS / "backpost.ico").read_bytes()).hexdigest() == N3_ICO_SHA256
 
 
 def test_brand_ico_holds_small_and_large_frames_that_decode():

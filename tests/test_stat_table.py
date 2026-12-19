@@ -70,14 +70,6 @@ def _row(con, gid):
     return dict(zip(cols, con.execute("SELECT * FROM games WHERE id = ?", (gid,)).fetchone()))
 
 
-def test_table_keys_are_the_site_set_without_boost_per_minute():
-    """the table is the 13 kept stats of the site set; boost used per minute (boost.bpm) is not in it; the Home
-    card keeps its highlights only (no card keys)."""
-    assert matches.TABLE_KEYS == stat_list.KEPT and set(matches.TABLE_KEYS) <= set(stat_list.SITE_STATS)
-    assert "boost.bpm" not in matches.TABLE_KEYS and not set(matches.TABLE_KEYS) & stat_list.HIDDEN
-    assert matches.CARD_KEYS == ()
-
-
 def test_band_names_are_in_full():
     assert matches.band_name("grand-champion") == "Grand Champion"
     assert matches.band_name("champion") == "Champion" and matches.band_name(None) is None

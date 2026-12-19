@@ -52,16 +52,16 @@ const COUNT = (key, label, short) => FLAT(key, label, short, '', '25', ['22', '+
 const METRES = (key, label, short) => FLAT(key, label, short, 'm', `24.0${NB}m`, [`23.0${NB}m`, `+1.0${NB}m`],
   [`23.5${NB}m`, `+0.5${NB}m`]);
 const TABLE_ROWS = [
-  PCT('movement.percent_high_air', 'Percent high in the air', 'High in the air'),
   TR('movement.percent_supersonic_speed', 'Percent at supersonic speed', 'Supersonic', '%', '14%', 0.14,
     ['10%', 0.1, '+4'], null, null),
+  PCT('movement.percent_high_air', 'Percent high in the air', 'High in the air'),
   COUNT('movement.count_powerslide', 'Powerslides', 'Powerslides'),
   COUNT('boost.count_stolen_small', 'Small pads stolen', 'Small pads stolen'),
   PCT('movement.percent_low_air', 'Percent low in the air', 'Low in the air'),
   COUNT('boost.amount_stolen', 'Boost stolen', 'Boost stolen'),
-  METRES('positioning.avg_distance_to_mates', 'Average distance to team-mates', 'Distance to mates'),
   FLAT('movement.avg_powerslide_duration', 'Average powerslide duration', 'Powerslide length', 's', `0.2${NB}s`,
     [`0.15${NB}s`, `+0.05${NB}s`], [`0.18${NB}s`, `+0.02${NB}s`]),
+  METRES('positioning.avg_distance_to_mates', 'Average distance to team-mates', 'Distance to mates'),
   PCT('positioning.percent_neutral_third', 'Percent in the neutral third', 'Neutral third'),
   PCT('boost.percent_boost_0_25', 'Percent with 0 to 25 boost', '0 to 25 boost'),
   PCT('boost.percent_boost_50_75', 'Percent with 50 to 75 boost', '50 to 75 boost'),
@@ -406,7 +406,7 @@ const voiced = {
 };
 
 // Api.match_stats of a match whose band cell holds 60 replays (stat_list
-// match_stat_list: `baseline_replays` only under 100): the All stats legend names the count beside the baseline.
+// match_stat_list: `baseline_replays` only under 500): the All stats legend names the count beside the baseline.
 // the values in the one number form (ui/src/format.ts): a precision, else the value decides; a unit after a
 // no-break space, "%" joined.
 const statsThin = {
@@ -500,7 +500,7 @@ const states = {
       '#m-this-game .mv-sect-hint': 'Against your usual (your last 20 2v2 games) and the Champion median.',
       '#m-stat-table .mv-row:nth-child(2)': 'High in the air 12% 10% 11%',
       // the checks read the text with each run of spaces as one plain space (the no-break space too)
-      '#m-stat-table .mv-row:nth-child(8)': 'Powerslide length 0.2 s 0.15 s 0.18 s',
+      '#m-stat-table .mv-row:nth-child(8)': 'Distance to mates 24.0 m 23.0 m 23.5 m',
       '#bench': null, '#bench-title': null,
       '#m-cmp': 'Compare with Bronze Silver Gold Platinum Diamond Champion Grand Champion SSL',
       '#m-bands [aria-selected="true"]': 'Champion',

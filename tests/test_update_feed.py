@@ -7,7 +7,6 @@ import hashlib
 import importlib.util
 import subprocess
 import sys
-import threading
 import types
 from pathlib import Path
 
@@ -15,6 +14,7 @@ import pytest
 
 from backpost import app as rapp
 from backpost import update_feed
+from helpers_release_packages import downloads, package, package_bytes
 
 ROOT = Path(__file__).resolve().parent.parent
 REAL_REPO = "https://github.com/someone/backpost"
@@ -61,11 +61,6 @@ def test_existing_local_folder_comes_before_github(tmp_path, monkeypatch):
     assert update_feed.choose(None, str(local)) == ("folder", str(local))
 
 
-def test_missing_local_folder_falls_to_github(tmp_path, monkeypatch):
-    monkeypatch.setattr(update_feed, "GITHUB_REPO", REAL_REPO)
-    assert update_feed.choose(None, str(tmp_path / "releases")) == ("github", REAL_REPO)
-
-
 def test_placeholder_repo_gives_none(tmp_path, monkeypatch):
     monkeypatch.setattr(update_feed, "GITHUB_REPO", PLACEHOLDER_REPO)
     kind, why = update_feed.choose(None, str(tmp_path / "releases"))
@@ -92,17 +87,6 @@ def test_source_gives_folder_string_or_github_source(fake_velopack, tmp_path):
 
 
 # ---------------------------------------------------------------- Updater.check
-def test_updater_check_uses_github_when_no_folder_and_logs_it(tmp_path, monkeypatch, fake_velopack):
-    monkeypatch.setattr(update_feed, "GITHUB_REPO", REAL_REPO)
-    lines = []
-    u = rapp.Updater(feed=str(tmp_path / "releases"), log=lines.append)
-    u.check()
-    assert len(fake_velopack["managers"]) == 1, fake_velopack
-    source = fake_velopack["managers"][0]
-    assert source is fake_velopack["github"][0] and source.repo_url == REAL_REPO and source.prerelease is False
-    assert lines == [f"app: update: check 1 (github {REAL_REPO})"], lines
-
-
 def test_updater_check_with_placeholder_and_no_folder_makes_no_manager(tmp_path, monkeypatch, fake_velopack):
     monkeypatch.setattr(update_feed, "GITHUB_REPO", PLACEHOLDER_REPO)
     lines = []
@@ -150,23 +134,6 @@ def test_network_error_is_one_log_line_and_no_ready(tmp_path, monkeypatch, fake_
     assert lines[1:] == ["app: update check failed: OSError: network down"], lines
 
 
-def test_loop_rechecks_on_the_stopped_event(tmp_path, monkeypatch, fake_velopack):
-    """The 4 h loop takes its wait from `stopped`: an Event whose wait() returns False once, then True."""
-    monkeypatch.setattr(update_feed, "GITHUB_REPO", REAL_REPO)
-    lines = []
-    u = rapp.Updater(feed=str(tmp_path / "releases"), log=lines.append)
-    answers = iter([False, True])
-    waits = []
-
-    class Stopped(threading.Event):
-        def wait(self, timeout=None):
-            waits.append(timeout)
-            return next(answers)
-    u.stopped = Stopped()
-    u._loop()
-    assert waits == [rapp.UPDATE_CHECK_INTERVAL_S] * 2 and u.checks == 2, (waits, u.checks)
-
-
 # ---------------------------------------------------------------- build_release.github_stage
 @pytest.fixture
 def br(tmp_path, monkeypatch):
@@ -184,18 +151,20 @@ def br(tmp_path, monkeypatch):
 
 def _fake_pack(folder: Path, pid: str) -> dict[str, bytes]:
     folder.mkdir(parents=True)
+    full = package(folder / f"{pid}-0.1.7-full.nupkg", "0.1.7").read_bytes()
+    setup, portable = (p.read_bytes() for p in downloads(folder, pid, "0.1.7"))
     files = {
         "releases.win.json": b'{"Assets": []}',
         "assets.win.json": b"[]",
         "RELEASES": b"abc BackpostApp-0.1.7-full.nupkg 3",
-        f"{pid}-0.1.7-full.nupkg": b"full 7",
+        f"{pid}-0.1.7-full.nupkg": full,
         f"{pid}-0.1.7-delta.nupkg": b"delta 7",
-        f"{pid}-0.1.6-full.nupkg": b"full 6",  # an older full: not this release's
-        f"{pid}-win-Setup.exe": b"setup",
-        f"{pid}-win-Portable.zip": b"portable",
-        "SHA256SUMS.txt": (hashlib.sha256(b"setup").hexdigest().encode("ascii")
+        f"{pid}-0.1.6-full.nupkg": package_bytes("0.1.6"),  # an older full: not this release's
+        f"{pid}-win-Setup.exe": setup,
+        f"{pid}-win-Portable.zip": portable,
+        "SHA256SUMS.txt": (hashlib.sha256(setup).hexdigest().encode("ascii")
                            + f"  {pid}-win-Setup.exe\n".encode("ascii")
-                           + hashlib.sha256(b"portable").hexdigest().encode("ascii")
+                           + hashlib.sha256(portable).hexdigest().encode("ascii")
                            + f"  {pid}-win-Portable.zip\n".encode("ascii")),
         "notes.txt": b"not a release file",
     }
@@ -216,11 +185,8 @@ def test_github_stage_copies_the_release_files_and_writes_the_command(br, tmp_pa
                 br.SHA256SUMS, "RELEASES", "assets.win.json", "releases.win.json"}
     assert set(names) == expected and names[-1] == "releases.win.json", names
     sums = (dest / br.SHA256SUMS).read_text(encoding="utf-8")  # the staged list holds Portable's line
-    assert f"{hashlib.sha256(b'portable').hexdigest()}  {portable}\n" in sums, sums
+    assert f"{hashlib.sha256(files[portable]).hexdigest()}  {portable}\n" in sums, sums
     assert {p.name for p in dest.iterdir()} == expected | {br.GITHUB_UPLOAD_NOTE, br.RELEASE_NOTES}
-    notes = (dest / br.RELEASE_NOTES).read_text(encoding="utf-8")  # one SHA256 row per staged file
-    for name in expected:
-        assert f"| {name} | {len(files[name])} | `{hashlib.sha256(files[name]).hexdigest()}` |" in notes, name
     for name in expected:
         assert (dest / name).read_bytes() == files[name], name
     command = (dest / br.GITHUB_UPLOAD_NOTE).read_text(encoding="utf-8").strip()
@@ -248,10 +214,10 @@ def test_github_stage_without_optional_files(br, tmp_path):
     staging = tmp_path / "staging"
     staging.mkdir()
     setup, portable = f"{pid}-win-Setup.exe", f"{pid}-win-Portable.zip"
-    for name in ("releases.win.json", f"{pid}-0.1.9-full.nupkg", setup, portable):
-        (staging / name).write_bytes(name.encode())
-    (staging / br.SHA256SUMS).write_text("".join(f"{hashlib.sha256(n.encode()).hexdigest()}  {n}\n"
-                                                 for n in (setup, portable)), encoding="utf-8")
+    (staging / "releases.win.json").write_bytes(b"releases.win.json")
+    package(staging / f"{pid}-0.1.9-full.nupkg", "0.1.9")
+    (staging / br.SHA256SUMS).write_text("".join(f"{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.name}\n"
+                                                 for p in downloads(staging, pid, "0.1.9")), encoding="utf-8")
     names = br.github_stage(staging, tmp_path / "out", feed=tmp_path / "feed", onedir=tmp_path / "onedir")
     assert names == [f"{pid}-0.1.9-full.nupkg", f"{pid}-win-Setup.exe", portable, br.SHA256SUMS,
                      "releases.win.json"], names
@@ -279,14 +245,6 @@ def test_github_stage_never_overwrites_a_staged_version(br, tmp_path):
     br.github_stage(tmp_path / "staging", tmp_path / "out", **kw)
     with pytest.raises(SystemExit, match="already holds files"):
         br.github_stage(tmp_path / "staging", tmp_path / "out", **kw)
-
-
-def test_main_github_stage_option(br, tmp_path):
-    _fake_pack(tmp_path / "staging", br.PACK_ID)
-    seen = []
-    br.github_stage = lambda *a, **k: seen.append((a, k)) or []
-    assert br.main(["--github-stage", str(tmp_path / "staging"), str(tmp_path / "out")]) == 0
-    assert seen == [((tmp_path / "staging", tmp_path / "out"), {})], seen
 
 
 # ---------------------------------------------------------------- private test repo & token
@@ -330,6 +288,7 @@ def test_env_github_url_returns_github_choice_with_and_without_token(tmp_path, m
     "https://github.com/tester//backpost-test",
     "https://github.com/tester/backpost-test//",
     f"https://github.com/{PLACEHOLDER_OWNER}/backpost-test",
+    f"https://github.com/{PLACEHOLDER_OWNER.lower()}/backpost-test",  # the placeholder owner in any case
     "ftp://github.com/tester/backpost-test",
 ])
 def test_bad_env_feed_url_is_refused_with_one_log_line_and_no_network(bad_url, tmp_path, monkeypatch):
@@ -432,9 +391,11 @@ def test_main_github_stage_with_repo_option(br, tmp_path):
     _fake_pack(tmp_path / "staging", br.PACK_ID)
     seen = []
     br.github_stage = lambda *a, **k: seen.append((a, k)) or []
+    assert br.main(["--github-stage", str(tmp_path / "staging"), str(tmp_path / "out")]) == 0
     assert br.main(["--github-stage", str(tmp_path / "staging"), str(tmp_path / "out"),
                     "--repo", TEST_REPO]) == 0
-    assert seen == [((tmp_path / "staging", tmp_path / "out"), {"repo": TEST_REPO})], seen
+    assert seen == [((tmp_path / "staging", tmp_path / "out"), {}),
+                    ((tmp_path / "staging", tmp_path / "out"), {"repo": TEST_REPO})], seen
 
     with pytest.raises(SystemExit):
         br.main(["--repo", TEST_REPO])

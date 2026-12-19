@@ -2,7 +2,8 @@
 // thin grid lines, date labels under the plot, one calm line and an end dot. When a rank band is present, draws the
 // band strip in the rank colour (--band-fill, --band-edge), names it in a 190 px right gutter (rank name + range,
 // clamped inside the plot height), cuts the line at the band edges (white in-band, green/red outside by better side),
-// and draws the latest value left of its point, clear of the line and inside the plot.
+// and draws the latest value left of its point, clear of the line and inside the plot (else over the plot with a
+// leader to its point, else not at all).
 import type {ReactNode} from 'react';
 import {clock, dateShort, dateTime} from '../format';
 import {readingTicks, tickDigits, type Scale} from './progressScale';
@@ -48,6 +49,15 @@ export const X_ROOM = 22;
 export const GUTTER = 190;
 /** The farthest a lifted or lowered latest-value label's text box may lie over or under its end dot's centre. */
 const NEAR_DOT = 40;
+/** The room over the plot's box a latest-value label may take: the gap under the value line over the Stat trend
+ * (Progress.tsx passes it to progress.css as --pg-trend-gap), whose text box ends 2 px higher still. */
+export const OVER_ROOM = 26;
+/** The air between a leader and the latest-value label's text box. */
+const LEAD_GAP = 2;
+/** Extra height for season captions above the highest MMR reading, in px. */
+export const SEASON_ROOM = 24;
+/** Keep the vertical step clear of the latest dot and its ring, even with hundreds of readings. */
+const STEP_INSET = 8;
 
 /** "higher" or "lower": the stat's better side (stat_list.better_side); null: none. */
 export type Better = 'higher' | 'lower' | null | undefined;
@@ -191,6 +201,9 @@ export interface LineSpec {
   tone?: boolean;
   /** Latest value text drawn left of the last point (13 px 700 with card-colour halo). */
   latestLabel?: string | null;
+  /** Index of the first reading in the new season, or values.length while awaiting that reading. */
+  breakAt?: number | null;
+  seasonLabels?: readonly [string, string] | null;
   /** The readout of x step i; `at`: the value its marker sits on when the line has none there. */
   point(i: number): {value: string; label: string; note?: string; at?: number};
 }
@@ -207,21 +220,66 @@ export function lineChart(spec: LineSpec, width: number, px: number): Drawn {
     (band.lo === band.hi ? band.lo >= scale.lo && band.hi <= scale.hi : band.hi > scale.lo && band.lo < scale.hi);
   const shownBand = bandFits && spec.strip !== false ? band : null;
   const right = gutter && shownBand ? width - GUTTER : width;
-  const xi = (i: number): number => (n < 2 ? right - pad : left + (i * (right - left - pad)) / (n - 1));
+  const breakAt =
+    typeof spec.breakAt === 'number' &&
+    Number.isInteger(spec.breakAt) &&
+    spec.breakAt > 0 &&
+    spec.breakAt <= n &&
+    n >= 2
+      ? spec.breakAt
+      : null;
+  const labels = breakAt === null ? null : spec.seasonLabels;
+  const caption = labels ? SEASON_ROOM : 0;
+  const floor = h + caption;
+  const plotWidth = right - left;
+  // Let each season keep its share of the readings, but leave room for both names at either extreme.
+  const room = (side: 0 | 1): number => Math.min(plotWidth / 2, labels ? labelWidth(labels[side].length, px) + 6 : 16);
+  const slots = breakAt === n ? n + 1 : n;
+  const splitX = breakAt === null
+    ? null
+    : left + Math.max(room(0), Math.min(plotWidth - room(1), (plotWidth * breakAt) / slots));
+  const xi = (i: number): number => {
+    if (n < 2) return right - pad;
+    if (breakAt === null || splitX === null) return left + (i * (right - left - pad)) / (n - 1);
+    if (i < breakAt) {
+      return left + (splitX - STEP_INSET - left) * i / Math.max(1, breakAt - 1);
+    }
+    if (i === n - 1) return right - pad;
+    const start = splitX + STEP_INSET;
+    return start + (right - pad - start) * (i - breakAt) / (n - breakAt - 1);
+  };
   const span = scale.hi - scale.lo || 1;
-  const yIn = (v: number): number => h - pad - ((v - scale.lo) / span) * (h - 2 * pad);
+  const yIn = (v: number): number => floor - pad - ((v - scale.lo) / span) * (h - 2 * pad);
   const y = (v: number): number => yIn(Math.max(scale.lo, Math.min(scale.hi, v)));
   const at = values.map((v, i) => (typeof v === 'number' && Number.isFinite(v) ? i : -1)).filter(i => i >= 0);
-  const runs = pieces(
-    at.map(xi),
-    at.map(i => values[i] as number),
-    band,
-    y,
-  );
+  const beforeAt = breakAt === null ? [] : at.filter(i => i < breakAt);
+  const afterAt = breakAt === null ? at : at.filter(i => i >= breakAt);
+  const prior = beforeAt.at(-1);
+  const next = afterAt[0];
+  const runs = [
+    ...pieces(
+      beforeAt.map(xi),
+      beforeAt.map(i => values[i] as number),
+      band,
+      y,
+    ).map(r => ({...r, before: true})),
+    ...pieces(
+      afterAt.map(xi),
+      afterAt.map(i => values[i] as number),
+      band,
+      y,
+    ).map(r => ({...r, before: false})),
+  ];
   const lastI = at[at.length - 1];
   const last = lastI === undefined ? null : (values[lastI] as number);
   const tone = (side: Side): string => (spec.tone ? ` pg-tone pg-${toneOf(side, spec.better)}` : '');
-  const x = spec.times && spec.times.length === n && n > 0 ? dateTicks(spec.times, xi, px, right - left) : null;
+  const x = spec.times && spec.times.length === n && n > 0 ? dateTicks(spec.times, xi, px, plotWidth) : null;
+  // A date directly under the step would read as the start date, not the date of a reading.
+  const ticks = breakAt === null ? x?.ticks : [0, n - 1];
+  // A year or clock can make the two dates wider than the shaded region. Use the axis margin first.
+  const dateRoom = x && breakAt !== null ? labelWidth(x.text(0).length + x.text(n - 1).length, px) + 4 : 0;
+  const lastTickX = breakAt === n ? Math.min(right - END_INSET, Math.max(xi(n - 1) + 4, dateRoom)) : right - END_INSET;
+  const firstTickX = breakAt === null ? left : Math.max(0, Math.min(left, lastTickX - dateRoom));
   const edge = (v: number): number => Math.round(v) + 0.5;
   const top = shownBand ? edge(y(Math.min(shownBand.hi, scale.hi))) : 0;
   const bottom = shownBand ? edge(y(Math.max(shownBand.lo, scale.lo))) : 0;
@@ -236,8 +294,12 @@ export function lineChart(spec: LineSpec, width: number, px: number): Drawn {
   // line point, segment and overlapping end dot under it by 4 px, or, when that does not fit or lies more than
   // NEAR_DOT px above the end dot's centre, lowered under the line the same way; a lifted or lowered place whose text
   // box lies more than NEAR_DOT px over or under the end dot's centre is refused. Neither holds: the below place slid
-  // left by at most its box width w the same way, else a tight lift/lower over the text alone, else the below place.
-  let latestPos: {x: number; y: number; text: string} | null = null;
+  // left by at most its box width w the same way, else a tight lift/lower over the text alone. None of these: over
+  // the plot, its text box in the OVER_ROOM px over the plot's box and 4 px or more over the line's 2 px stroke,
+  // centred over the end dot (end-aligned at the plot's right edge when that passes it), when that box lies at most
+  // NEAR_DOT px over the dot's centre; a 1 px leader runs straight up from the dot's edge to LEAD_GAP px under the
+  // text box. Else no label: the value stands in the line over the chart.
+  let latestPos: {x: number; y: number; text: string; lead: {x: number; y1: number; y2: number} | null} | null = null;
   if (spec.latestLabel && last !== null && lastI !== undefined) {
     const lx = xi(lastI);
     const ly = y(last);
@@ -312,8 +374,18 @@ export function lineChart(spec: LineSpec, width: number, px: number): Drawn {
       }
       return null;
     };
+    // The place over the plot with its leader, or null when it does not fit.
+    const overPlot = (): {x: number; y: number; lead: {x: number; y1: number; y2: number}} | null => {
+      const v = px - 1 - OVER_ROOM;
+      const xAt = Math.min(right - END_INSET, lx + textW / 2);
+      const lead = {x: Math.round(lx) + 0.5, y1: ly - 4, y2: v + 3 + LEAD_GAP};
+      const room = v + 3 <= pad - 5 && near(v) && lead.y1 - lead.y2 >= 2 && xAt - textW >= left;
+      return room ? {x: xAt, y: v, lead} : null;
+    };
     let ty = aboveY;
     let shift = 0;
+    let lead: {x: number; y1: number; y2: number} | null = null;
+    let shown = true;
     if (aboveY - px < 2 || nearPoint(aboveY) || !clear(tx, aboveY)) {
       ty = belowY;
       const s = slide(textW);
@@ -328,16 +400,26 @@ export function lineChart(spec: LineSpec, width: number, px: number): Drawn {
           if (wide !== null) {
             shift = wide;
           } else {
-            ty = place(reach(textLeft, tx + 1), 8) ?? belowY;
+            const tight = place(reach(textLeft, tx + 1), 8);
+            const over = tight === null ? overPlot() : null;
+            if (tight !== null) {
+              ty = tight;
+            } else if (over) {
+              ty = over.y;
+              shift = tx - over.x;
+              lead = over.lead;
+            } else {
+              shown = false;
+            }
           }
         }
       }
     }
-    latestPos = {x: tx - shift, y: ty, text: spec.latestLabel};
+    latestPos = shown ? {x: tx - shift, y: ty, text: spec.latestLabel, lead} : null;
   }
 
   return {
-    floor: h,
+    floor,
     points: values.map((v, i) => {
       const p = spec.point(i);
       const value = typeof v === 'number' && Number.isFinite(v) ? v : (p.at ?? scale.lo);
@@ -350,6 +432,17 @@ export function lineChart(spec: LineSpec, width: number, px: number): Drawn {
             <rect x={left} y={top} width={Math.max(0, right - left)} height={Math.max(0, bottom - top)} />
             <line className="pg-band-edge" x1={left} y1={top} x2={right} y2={top} />
             {bottom > top ? <line className="pg-band-edge" x1={left} y1={bottom} x2={right} y2={bottom} /> : null}
+          </g>
+        ) : null}
+        {splitX !== null ? (
+          <g>
+            <rect className="pg-season-shade" x={left} y={0} width={splitX - left} height={floor} />
+            {labels ? (
+              <g textAnchor="middle">
+                <text className="pg-t pg-season-label" x={(left + splitX) / 2} y={16}>{labels[0]}</text>
+                <text className="pg-t pg-season-label pg-current" x={(splitX + right) / 2} y={16}>{labels[1]}</text>
+              </g>
+            ) : null}
           </g>
         ) : null}
         {axis ? yAxis(scale.ticks, y, left, right, px, axis) : null}
@@ -367,11 +460,22 @@ export function lineChart(spec: LineSpec, width: number, px: number): Drawn {
             ))}
           </g>
         ) : null}
+        {splitX !== null && prior !== undefined && next !== undefined ? (
+          <polyline
+            className="pg-season-step"
+            points={[
+              [xi(prior), y(values[prior] as number)],
+              [splitX, y(values[prior] as number)],
+              [splitX, y(values[next] as number)],
+              [xi(next), y(values[next] as number)],
+            ].map(p => p.join(',')).join(' ')}
+          />
+        ) : null}
         {runs.map((r, i) =>
           r.pts.length > 1 ? (
             <polyline
               key={i}
-              className={`pg-line${tone(r.side)}`}
+              className={`pg-line${r.before ? ' pg-line-before' : ''}${tone(r.side)}`}
               data-side={r.side}
               points={r.pts.map(([px0, py]) => `${px0.toFixed(1)},${py.toFixed(1)}`).join(' ')}
             />
@@ -385,19 +489,29 @@ export function lineChart(spec: LineSpec, width: number, px: number): Drawn {
             r={4}
           />
         ) : null}
+        {latestPos?.lead ? (
+          <line
+            className="pg-lead"
+            x1={latestPos.lead.x}
+            y1={latestPos.lead.y1}
+            x2={latestPos.lead.x}
+            y2={latestPos.lead.y2}
+            style={{stroke: 'var(--color-text-secondary)', strokeWidth: 1}}
+          />
+        ) : null}
         {latestPos ? (
           <text className="pg-t pg-latest" x={latestPos.x} y={latestPos.y} textAnchor="end">
             {latestPos.text}
           </text>
         ) : null}
-        {x
-          ? x.ticks.map((i, k) => (
+        {x && ticks
+          ? ticks.map((i, k) => (
               <text
                 key={i}
                 className="pg-t pg-x"
-                x={k === 0 ? left : k === x.ticks.length - 1 ? right - END_INSET : xi(i)}
-                y={h + 18}
-                textAnchor={k === 0 ? 'start' : k === x.ticks.length - 1 ? 'end' : 'middle'}
+                x={k === 0 ? firstTickX : k === ticks.length - 1 ? lastTickX : xi(i)}
+                y={floor + 18}
+                textAnchor={k === 0 ? 'start' : k === ticks.length - 1 ? 'end' : 'middle'}
               >
                 {x.text(i)}
               </text>

@@ -62,13 +62,15 @@ const fault = (name: string) => (err: unknown): void => {
 const askAction = (name: string): Promise<unknown> => (ask as A)(name).then(need);
 
 // A surface of a page that is not shown (or of a hidden window) is not drawn; its props wait in HELD and the page
-// draws them when it shows (flush). Every draw below goes through this update (mount.ts update for the rest, the
-// shell among them). The shell is drawn only when its props changed (drawShell).
+// draws them when it shows (flush), in the same commit as the page change. A surface of another page is first drawn
+// on that page's first show, with the newest props held for it. Every draw below goes through this update (mount.ts
+// update for the rest, the shell among them). The shell is drawn only when its props changed (drawShell).
 const PAGE_OF: Record<string, PageName> = {'match-card': 'home', 'home-setup': 'home', 'home-session': 'home',
   'home-recent': 'home', session: 'session', progress: 'progress', journal: 'journal',
   'matches-list': 'matches', 'matches-rail': 'matches', 'match-view': 'matches', setup: 'setup', settings: 'settings'};
 const HELD: Record<string, object> = {};
-const DRAWN = new Set<string>();  // each surface gets its first frame at once, shown or not (start())
+// The surfaces drawn once: a surface of the page shown gets its first frame at once, also in a hidden window (start())
+const DRAWN = new Set<string>();
 // The window is hidden: the document says so (minimised; the tray, where app.py hides the WebView2 control), or the host
 // said so through window.backpostHostShown (app.py's fallback when it cannot reach the control).
 let hostHidden = false;
@@ -90,13 +92,13 @@ function handOver(id: string, props: object): void {
 }
 function update(id: string, props: object): void {
   const page = PAGE_OF[id];
-  if (page && DRAWN.has(id) && (page !== SH.page || pageHidden())) { HELD[id] = props; return; }
+  if (page && (page !== SH.page || (DRAWN.has(id) && pageHidden()))) { HELD[id] = props; return; }
   delete HELD[id];
   DRAWN.add(id);
   handOver(id, props);
 }
 function flush(page: PageName): void {
-  Object.keys(HELD).forEach(id => { if (PAGE_OF[id] === page) { const props = HELD[id]!; delete HELD[id]; handOver(id, props); } });
+  Object.keys(HELD).forEach(id => { if (PAGE_OF[id] === page) { const props = HELD[id]!; delete HELD[id]; DRAWN.add(id); handOver(id, props); } });
 }
 const RUNNING: Record<string, 1> = {starting: 1, watching: 1, restarting: 1};
 // The database stop states are terminal too: the Setup row reads Problem and the error bar shows
@@ -602,7 +604,8 @@ function liveCard(c: A): LiveCard {
 }
 
 // ---- Session page: one Rocket League run, polled every 2 s while it plays or is analysed
-const SX: A = {id: null, seq: 0, timer: 0, asking: false, askedAt: 0, data: undefined, failed: false, last: undefined, runs: null};
+const SX: A = {id: null, seq: 0, timer: 0, asking: false, askedAt: 0, data: undefined, failed: false, last: undefined,
+  runs: null, statusReason: null, statusWhy: ''};
 function sessionPlaylist(): string | null {
   const m = SX.data && SX.data.usual && typeof SX.data.usual.mode === 'string' ? SX.data.usual.mode : '';
   return m === '1v1' || m === '2v2' || m === '3v3' ? m : null;
@@ -626,6 +629,7 @@ function drawSession(): void {
   const band = solo ? null : (PG.bands[pl] || null);
   const ownBand = solo ? null : (pl in PG.own ? PG.own[pl] : null);
   update('session', {session: SX.data, failed: SX.failed, runs: SX.runs,
+    statusReason: SX.statusReason, statusWhy: SX.statusWhy,
     bands, band, ownBand, onBand: pickSessionBand,
     onOpen: openSession, onGame: (id: unknown) => openMatch(id, 'overview'), onLive: openLiveRow});
 }
@@ -797,6 +801,13 @@ function renderStatus(s: A): void {
   updateChip(s, label);
   const userOff = !on;  // Home's Off line shows only in user-off
   if (HOME.off !== userOff) { HOME.off = userOff; drawHomeSession(); }
+  const statusReason = s && typeof s.reason === 'string' ? s.reason : null;
+  const statusWhy = s && typeof s.why === 'string' ? s.why : '';
+  if (SX.statusReason !== statusReason || SX.statusWhy !== statusWhy) {
+    SX.statusReason = statusReason;
+    SX.statusWhy = statusWhy;
+    drawSession();
+  }
 
   let button = '';
   // No Pause or Resume; a running or paused engine draws no button (the app ends a paused
@@ -863,8 +874,11 @@ function formChanged(): void {
 function drawLatestCard(): void {
   const report = latestResult ? {...latestResult, empty: EMPTY} : null;
   const good = LAST.latest_report;
-  update('match-card', {report, state: latestState(), updated: good ? clock(good.at) : '', liveOpen: latestLiveOpen,
-    onOpen: openLatest, onRetry: retryLatest});
+  const state = latestState();
+  // The card shows the time of the last good answer only when stale: any other state hands no time, so the card
+  // keeps its props when a good answer lands in a new minute.
+  update('match-card', {report, state, updated: state === 'stale' && good ? clock(good.at) : '',
+    liveOpen: latestLiveOpen, onOpen: openLatest, onRetry: retryLatest});
 }
 function loadLatest(): void {
   if (!bridgeUp()) return;
@@ -1144,7 +1158,8 @@ let checksRunning = false, doneTimer: ReturnType<typeof setTimeout> | null = nul
 // "Applied" mark; `err` the foot's error line; `seq` counts the changes made (the card ends a key recording that a
 // mouse capture answered); `gen` counts the drops (an Apply answer after a page change touches no new state).
 const HK: A = {pending: {}, refused: {}, busy: false, flash: false, err: null, seq: 0, gen: 0, flashSeq: 0};
-// `now` hands the props over while Setup is hidden too (its Journal row gets the first journal answer at once)
+// `now` hands the props over while a drawn Setup is hidden too (its Journal row gets the first journal answer at
+// once); a Setup not drawn yet holds them for its first show, as every page
 function drawSetup(now = false): void {
   drawSettings();
   const props = {checks: SU.checks, checksFailed: SU.checksFailed, onRetryChecks: retryChecks,
@@ -1152,9 +1167,8 @@ function drawSetup(now = false): void {
     you: youProps(),
     // No Journal row while the Journal is off
     account: foundAccount(), journal: JR.enabled === false ? undefined : journalProps(), onOpenJournal: () => go('journal')};
-  if (!now) { update('setup', props); return; }
+  if (!now || !DRAWN.has('setup')) { update('setup', props); return; }
   delete HELD.setup;
-  DRAWN.add('setup');
   handOver('setup', props);
 }
 function renderChecks(r: A): void {
@@ -2435,7 +2449,8 @@ declare global {
   }
 }
 
-/** Starts the app window: the shell's first frame, every surface with what it has, the routes and the poll. */
+/** Starts the app window: the shell's first frame, the shown page's surfaces with what they have (the other pages
+ * hold theirs until they show), the routes and the poll. */
 export function start(): void {
   // app.py runs these (evaluate_js): the tray, the overlay's chord and a session's end open their page
   window.backpostOpenMatch = openRoute;

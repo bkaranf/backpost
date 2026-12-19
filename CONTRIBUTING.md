@@ -74,7 +74,7 @@ old; `--no-pack` builds without a package and goes on. The tool that refreshes t
 ## Rules for changes
 
 - Stats only: the app shows stats, stat highlights and trends. No coach and no advice text.
-- Scope: ranked 1v1, 2v2 and 3v3 (rank-band comparisons cover 2v2 and 3v3), Epic Games version of Rocket League,
+- Scope: ranked 1v1, 2v2 and 3v3 (rank-band comparisons cover all three), Epic Games version of Rocket League,
   Windows.
 - No new network call without a line in [PRIVACY.md](PRIVACY.md).
 - No reads or writes of the game's memory and no change to game files beyond `TAStatsAPI.ini`.

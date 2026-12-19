@@ -6,17 +6,20 @@
 - `build_info.json` when found, `config.yaml` without its secret lines (app_settings.strip_secret_lines),
 - `checks.txt` (the last check results the caller passes) and `manifest.txt` (members, sizes, redaction counts).
 Never the database, replays, tokens, keys or any other file. Every text member is redacted first (`Redactor`):
-account ids become `<id-1>`, `<id-2>`, ... (one tag per id across all members), the Windows user name and the
-user folder become `<user>`, and secret shapes (auth schemes, JWTs, GitHub/AWS keys, private key blocks, secret
-key-value pairs) become `<secret>`. Player display names (every name the database holds, read-only, and the
-names the caller passes) become "Player 1", "Player 2", ... (one placeholder per name across all members; whole
-words, case kept; names shorter than NAME_MIN_LEN or equal to a tag word stay). SIZE_CAP bytes of members at most:
-the oldest engine logs leave first, and the manifest names them.
+account ids become `<id-1>`, `<id-2>`, ... (one tag per id across all members), the Windows user name and
+user folders (including names with spaces) become `<user>`, `OneDrive - <Org>` folders become `OneDrive - <org>`,
+custom path roots become `<path>`, and secret shapes (auth schemes, JWTs, GitHub/AWS keys, private key blocks, secret
+key-value pairs) become `<secret>`. Player display names (every name column and stored `psynet_matches.entry` and
+`match_detail.payload` payloads in the database, read-only, plus the names the caller passes) become "Player 1",
+"Player 2", ... (one placeholder per name across all members; whole words, case kept; names shorter than NAME_MIN_LEN
+or equal to a tag word stay). SIZE_CAP bytes of members at most: the oldest engine logs leave first, and the manifest
+names them.
 """
 from __future__ import annotations
 
 import ctypes
 import datetime as _dt
+import json
 import os
 import re
 import sqlite3
@@ -24,6 +27,7 @@ import subprocess
 import sys
 import uuid
 import zipfile
+import zlib
 from pathlib import Path
 
 import yaml
@@ -39,12 +43,23 @@ NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 CLIP_ENV = "BACKPOST_DIAGNOSTICS_ZIP"  # the zip path reaches powershell through the environment, never the command text
 
 NAME_MIN_LEN = 3  # a 1 or 2 letter name would hit "OK", "id" and the like in every line
-_TAG_WORDS = {"epic", "steam", "user", "player", "secret"}  # never a name: the tags and placeholders use them
+_TAG_WORDS = {"epic", "steam", "user", "player", "secret", "org", "onedrive", "path"}  # never a name: the tags and placeholders use them
 # Every display name column in backpost.db (backpost/db.py); a missing table or column is skipped
 _NAME_COLUMNS = (("stat_values", "player_name"), ("live_scoreboard", "player_name"),
                  ("live_statfeed", "player_name"), ("live_statfeed", "other_name"), ("live_goals", "scorer_name"),
                  ("live_goals", "assister_name"), ("live_goals", "last_touch_name"), ("live_cars", "player_name"),
-                 ("live_hits", "player_name"), ("live_crossbars", "last_touch_name"))
+                 ("live_cars", "attacker_name"), ("live_hits", "player_name"),
+                 ("live_crossbars", "last_touch_name"))
+_MAX_DETAIL_BYTES = 16 * 1024 * 1024  # cap decompressed match_detail.payload to guard against corrupt blobs
+_CONFIG_PATH_KEYS = ("data_dir", "demos_dir", "backup_dir")
+_ONEDRIVE_ENV_VARS = ("OneDrive", "OneDriveCommercial", "OneDriveConsumer")
+_STANDARD_USER_FOLDERS = frozenset({"appdata", "desktop", "documents", "downloads", "onedrive"})
+_USERS_PREFIX = re.compile(r"^[A-Za-z]:[\\/]+Users[\\/]+[^\\/]+(?:[\\/]+([^\\/]+))?", re.IGNORECASE)
+_ONEDRIVE_ORG = re.compile(
+    r"\b(?P<od>OneDrive)[ \t]++-[ \t]++(?!<org>(?![\w]))"
+    r"(?:[^\\/:\*\?\"<>|\r\n']++(?=[\\/])|[^\\/:\*\?\"<>|\r\n'\"()\[\]{};]++)",
+    re.IGNORECASE,
+)
 _ENGINE_LOG = re.compile(r"^engine-(\d{8})\.txt$")
 # One pass, in this order: the Stats API form, the prefixed ids, then the bare ids
 _IDS = re.compile(
@@ -76,13 +91,82 @@ _AUTH_SCHEME_QUOTED = re.compile(r"^(?P<scheme>(?i:Bearer|Basic))(?P<sp>[ \t]+)(
 _ALREADY_SECRET = re.compile(r"^(?:(?i:Bearer|Basic|Token|Digest|ApiKey|Bot|OAuth)[ \t]+)?<secret>$")
 
 
-class Redactor:
-    """Replaces account ids and the user name in text; the same id gets the same tag in every text it sees."""
+def _normalize_root(path) -> str:
+    """Normalise one custom path root; "" when blank, relative, or a bare drive/UNC root."""
+    if path is None:
+        return ""
+    raw = str(path).strip().strip("\"'")
+    if not raw:
+        return ""
+    raw = raw.rstrip("\\/")
+    if not raw or re.match(r"^[A-Za-z]:$", raw):
+        return ""
+    if raw.startswith(("\\\\", "//")):
+        parts = [p for p in re.split(r"[\\/]+", raw.lstrip("\\/")) if p]
+        return raw if len(parts) >= 2 else ""
+    if re.match(r"^[A-Za-z]:[\\/]", raw):
+        parts = [p for p in re.split(r"[\\/]+", raw) if p]
+        return raw if len(parts) >= 2 else ""
+    if raw.startswith("/"):
+        parts = [p for p in raw.split("/") if p]
+        return raw if len(parts) >= 2 else ""
+    return ""
 
-    def __init__(self, user_name: str = "", home=None, player_names=()):
+
+def _path_regex(raw: str) -> str:
+    """Regex matching `raw` across single/double backslashes and forward slashes."""
+    prefix = r"[\\/]+" if raw[0] in "\\/" else ""
+    parts = [p for p in re.split(r"[\\/]+", raw.lstrip("\\/")) if p]
+    return prefix + r"[\\/]+".join(re.escape(p) for p in parts) + r"(?![\w])"
+
+
+def _norm_key(raw: str) -> str:
+    """Slash-normalised lowercase path key for deduplication and prefix checks."""
+    return re.sub(r"[\\/]+", "/", raw).rstrip("/").lower()
+
+
+def _is_standard_user_path(raw: str, home=None) -> bool:
+    """True when `raw` is `home` or a standard Windows user folder (<Users>\\<name>\\Documents|AppData|OneDrive...)
+    already covered by `<user>` and `OneDrive - <org>` so its relative subfolder stays readable."""
+    norm = _norm_key(raw)
+    if home:
+        home_norm = _norm_key(str(home))
+        if norm == home_norm:
+            return True
+        if norm.startswith(home_norm + "/"):
+            first = norm[len(home_norm) + 1:].split("/", 1)[0]
+            if first in _STANDARD_USER_FOLDERS or first.startswith("onedrive - "):
+                return True
+    m = _USERS_PREFIX.match(raw)
+    if m:
+        first = (m.group(1) or "").lower()
+        if not first or first in _STANDARD_USER_FOLDERS or first.startswith("onedrive - "):
+            return True
+    return False
+
+
+def filter_custom_roots(roots, *, home=None) -> list[str]:
+    """Return normalized absolute roots that lie outside `home` and standard Windows user folders."""
+    out: list[str] = []
+    seen: set[str] = set()
+    for path in roots or ():
+        norm = _normalize_root(path)
+        if not norm or _is_standard_user_path(norm, home):
+            continue
+        key = _norm_key(norm)
+        if key not in seen:
+            seen.add(key)
+            out.append(norm)
+    return out
+
+
+class Redactor:
+    """Replaces account ids, user/org/custom paths, secrets, and player names in text; one id keeps one tag."""
+
+    def __init__(self, user_name: str = "", home=None, player_names=(), path_roots=()):
         self.tags: dict[str, str] = {}
         self.ids = 0  # id occurrences replaced
-        self.users = 0  # user name and user folder occurrences replaced
+        self.users = 0  # user name, user folder, OneDrive org, and custom path root occurrences replaced
         self.players: dict[str, str] = {}  # display name -> "Player N", in order of first sight
         self.names = 0  # display name occurrences replaced
         self.secrets = 0  # secret shape occurrences replaced
@@ -91,15 +175,39 @@ class Redactor:
                        key=lambda n: (-len(n), n))  # the longest first: "Mate One" before "Mate"
         self._names = (re.compile(r"(?<![\w])(?:" + "|".join(re.escape(n) for n in names) + r")(?![\w])")
                        if names else None)
+        roots_by_key: dict[str, str] = {}
+        for root in path_roots or ():
+            norm = _normalize_root(root)
+            if norm:
+                roots_by_key.setdefault(_norm_key(norm), norm)
+        ordered_roots = sorted(roots_by_key.values(), key=lambda r: (-len(r), r))
+        self._roots = (re.compile("|".join(f"(?:{_path_regex(r)})" for r in ordered_roots), re.IGNORECASE)
+                       if ordered_roots else None)
+        user_names: list[str] = []
         name = (user_name or "").strip()
+        if name:
+            user_names.append(name)
+        home_str = str(home).strip().rstrip("\\/") if home else ""
+        if home_str:
+            home_path = Path(home_str)
+            if home_path.parent.name.lower() == "users":
+                folder_name = home_path.name.strip()
+                if folder_name and folder_name.lower() not in {u.lower() for u in user_names}:
+                    user_names.append(folder_name)
+        user_names.sort(key=lambda u: (-len(u), u))
         user_res = []
-        if home:
-            user_res.append(re.escape(str(home)).replace(r"\\", r"[\\/]+") + r"(?![\w])")
-        if name:
-            user_res.append(r"[A-Za-z]:[\\/]+Users[\\/]+" + re.escape(name) + r"(?![\w])")
-        user_res.append(r"[A-Za-z]:[\\/]+Users[\\/]+(?!<user>)[^\\/\s:*?\"<>|']+")  # any other user folder
-        if name:
-            user_res.append(r"(?<![\w])" + re.escape(name) + r"(?![\w])")
+        if home_str:
+            user_res.append(_path_regex(home_str))
+        for uname in user_names:
+            user_res.append(r"[A-Za-z]:[\\/]+Users[\\/]+" + re.escape(uname) + r"(?![\w])")
+        # Other Windows user folders, including names with spaces when closed by a matching slash or quote.
+        user_res.append(r"[A-Za-z]:\\++Users\\++(?!<user>)[^\\/:\*\?\"<>|\r\n';=()\[\]{}]++(?=\\)")
+        user_res.append(r"[A-Za-z]:/++Users/++(?!<user>)[^\\/:\*\?\"<>|\r\n';=()\[\]{}]++(?=/)")
+        user_res.append(r"[A-Za-z]:[\\/]++Users[\\/]++(?!<user>)[^\\/:\*\?\"<>|\r\n'\";=()\[\]{}]++(?=['\"])")
+        user_res.append(r"[A-Za-z]:[\\/]++Users[\\/]++(?!<user>)[^\\/\s:*?\"<>|']++")
+        for uname in user_names:
+            if uname.lower() not in _TAG_WORDS:
+                user_res.append(r"(?<![\w])" + re.escape(uname) + r"(?![\w])")
         self._user = re.compile("|".join(f"(?:{r})" for r in user_res), re.IGNORECASE)
 
     def _tag(self, value: str) -> str:
@@ -117,6 +225,14 @@ class Redactor:
         if m.group("stp"):
             return f"Steam:{self._tag(m.group('stid'))}"
         return self._tag(m.group("hex") or m.group("steam"))
+
+    def _root_sub(self, m: re.Match) -> str:
+        self.users += 1
+        return "<path>"
+
+    def _onedrive_sub(self, m: re.Match) -> str:
+        self.users += 1
+        return f"{m.group('od')} - <org>"
 
     def _user_sub(self, m: re.Match) -> str:
         self.users += 1
@@ -189,6 +305,10 @@ class Redactor:
         return f"{head}<secret>"
 
     def text(self, text: str) -> str:
+        if self._roots is not None:
+            text = self._roots.sub(self._root_sub, text)
+        # Redact OneDrive - <Org> before _user so a username shared with the org does not break the folder match.
+        text = _ONEDRIVE_ORG.sub(self._onedrive_sub, text)
         text = self._user.sub(self._user_sub, text)
         text = self._redact_pem(text)
         if ":" in text or "=" in text:
@@ -226,6 +346,86 @@ def config_and_local_names(config_path, *, logs_dir=None) -> list[str]:
     return sorted(names)
 
 
+def config_path_roots(config_path) -> list[str]:
+    """Configured absolute path roots (`data_dir`, `demos_dir`, `backup_dir`) from `config_path`."""
+    if config_path is None:
+        return []
+    path = Path(config_path)
+    try:
+        if not path.is_file():
+            return []
+        raw = yaml.safe_load(path.read_text(encoding="utf-8", errors="replace"))
+    except (OSError, yaml.YAMLError) as exc:
+        warn("diagnostics", exc, f"path roots from {path.name}", once="diagnostics-config-roots")
+        return []
+    if not isinstance(raw, dict):
+        return []
+    roots: list[str] = []
+    for key in _CONFIG_PATH_KEYS:
+        val = raw.get(key)
+        if isinstance(val, str):
+            norm = _normalize_root(val)
+            if norm:
+                roots.append(norm)
+    return roots
+
+
+def _add_name(names: set[str], value) -> None:
+    if isinstance(value, str):
+        text = value.strip()
+        if text:
+            names.add(text)
+
+
+def _psynet_entry_names(raw) -> set[str]:
+    """Player display names inside one psynet_matches.entry JSON string."""
+    if not isinstance(raw, (str, bytes, bytearray)) or not raw:
+        return set()
+    data = json.loads(raw)
+    if not isinstance(data, dict):
+        return set()
+    out: set[str] = set()
+    for key in ("PlayerName", "VerifiedPlayerName", "player_name"):
+        _add_name(out, data.get(key))
+    for list_key in ("Players", "players"):
+        players = data.get(list_key)
+        if isinstance(players, list):
+            for player in players:
+                if isinstance(player, dict):
+                    for key in ("PlayerName", "Name", "name", "player_name"):
+                        _add_name(out, player.get(key))
+    return out
+
+
+def _match_detail_names(blob) -> set[str]:
+    """Player display names inside one match_detail.payload zlib-compressed JSON blob."""
+    if blob is None:
+        return set()
+    raw_bytes = bytes(blob) if isinstance(blob, (bytes, bytearray, memoryview)) else str(blob).encode("utf-8")
+    if not raw_bytes:
+        return set()
+    dec = zlib.decompressobj()
+    unpacked = dec.decompress(raw_bytes, _MAX_DETAIL_BYTES + 1)
+    if len(unpacked) > _MAX_DETAIL_BYTES or dec.unconsumed_tail:
+        raise ValueError("match_detail payload exceeds size cap")
+    data = json.loads(unpacked.decode("utf-8"))
+    if not isinstance(data, dict):
+        return set()
+    out: set[str] = set()
+    for list_key in ("players", "boost_players", "heat_players", "marks"):
+        items = data.get(list_key)
+        if isinstance(items, list):
+            for item in items:
+                if isinstance(item, dict):
+                    _add_name(out, item.get("name"))
+    goals = data.get("goals")
+    if isinstance(goals, list):
+        for goal in goals:
+            if isinstance(goal, (list, tuple)) and len(goal) >= 2:
+                _add_name(out, goal[1])
+    return out
+
+
 def player_names(db_path) -> tuple[list[str], str]:
     """The distinct display names in the database at `db_path`, opened read-only, and a note ("" when read).
     No database file or an unreadable one: no names and a note for the manifest (a broken database is when the
@@ -242,7 +442,20 @@ def player_names(db_path) -> tuple[list[str], str]:
                 cols[table] = {row[1] for row in con.execute(f"PRAGMA table_info('{table}')")}
             for table, col in _NAME_COLUMNS:
                 if col in cols.get(table, ()):
-                    names.update(r[0] for r in con.execute(f"SELECT DISTINCT {col} FROM {table}") if r[0])
+                    for (val,) in con.execute(f"SELECT DISTINCT {col} FROM {table}"):
+                        _add_name(names, val)
+            if "entry" in cols.get("psynet_matches", ()):
+                for (raw,) in con.execute("SELECT entry FROM psynet_matches WHERE entry IS NOT NULL"):
+                    try:
+                        names.update(_psynet_entry_names(raw))
+                    except (ValueError, TypeError) as exc:
+                        warn("diagnostics", exc, "psynet_matches.entry names", once="diagnostics-psynet-names")
+            if "payload" in cols.get("match_detail", ()):
+                for (blob,) in con.execute("SELECT payload FROM match_detail WHERE payload IS NOT NULL"):
+                    try:
+                        names.update(_match_detail_names(blob))
+                    except (ValueError, TypeError, zlib.error, UnicodeDecodeError) as exc:
+                        warn("diagnostics", exc, "match_detail.payload names", once="diagnostics-detail-names")
         finally:
             con.close()
     except sqlite3.Error as exc:
@@ -292,11 +505,11 @@ def default_build_info() -> Path | None:
 
 
 def build(dest_folder, now=None, *, state_dir, data_dir, user_name, home, checks: str = "",
-          config_path=None, build_info=None, db_path=None, names=()) -> Path:
+          config_path=None, build_info=None, db_path=None, names=(), path_roots=()) -> Path:
     """Write the diagnostics zip into `dest_folder` and return its path (module docstring). `now` is a local
     datetime (the name and the 7 days), `checks` the text of checks.txt, `config_path` defaults to
     <data_dir>\\config.yaml, `build_info` to default_build_info(), `db_path` (the display names) to backpost.db beside the config;
-    `names` adds display names. Raises OSError when the zip can't be written."""
+    `names` adds display names and `path_roots` adds custom absolute path roots to redact. Raises OSError when the zip can't be written."""
     now = now or _dt.datetime.now()
     state_dir, data_dir, dest = Path(state_dir), Path(data_dir), Path(dest_folder)
     config_path = Path(config_path) if config_path else data_dir / "config.yaml"
@@ -308,7 +521,13 @@ def build(dest_folder, now=None, *, state_dir, data_dir, user_name, home, checks
     if note:
         notes.append(f"display names: {note}")
     extra_names = config_and_local_names(config_path, logs_dir=data_dir / "logs")
-    red = Redactor(user_name, home, [*found, *extra_names, *names])
+    auto_roots = filter_custom_roots(
+        [state_dir, data_dir, config_path.parent, db_path.parent,
+         *config_path_roots(config_path), *(os.environ.get(k, "") for k in _ONEDRIVE_ENV_VARS)],
+        home=home,
+    )
+    all_roots = [*auto_roots, *path_roots]
+    red = Redactor(user_name, home, [*found, *extra_names, *names], path_roots=all_roots)
 
     engine = []
     for f in _engine_logs(data_dir / "logs", now.date()):
@@ -347,7 +566,7 @@ def build(dest_folder, now=None, *, state_dir, data_dir, user_name, home, checks
     lines = [f"{brand.NAME} diagnostics {now:%Y-%m-%d %H:%M:%S}", "", "files:"]
     lines += [f"  {name}  {len(text.encode('utf-8'))} bytes" for name, text in members]
     lines += ["", "redaction:", f"  account ids: {len(red.tags)} distinct, {red.ids} replaced",
-              f"  user name and user folder: {red.users} replaced",
+              f"  user name, user folders and paths: {red.users} replaced",
               f"  player display names: {len(red.players)} distinct, {red.names} replaced",
               f"  secrets: {red.secrets} replaced"]
     if notes:

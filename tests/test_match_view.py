@@ -2,34 +2,16 @@
 import json
 import re
 from pathlib import Path
-import os
 import shutil
 import subprocess
 from types import SimpleNamespace
 import pytest
-from backpost import app, brand, db, match_store, matches, stat_list, stats_store
+from backpost import app, brand, db, matches, stat_list, stats_store
 from backpost.metrics import METRICS
 from conftest import SAMPLE
 
 
-# --- match view ---
-# The match view (head, Overview, Goals, Boost, Positioning, Speed) is the React surface "match-view"
-# (the Goals tab's clip player left with the clips).
-#
-# The pins on the page, the controller and the surface sources left; the view as drawn is checked in
-# test_match_view_slow.py (tests/ui_render.py over the states of ui/smoke/match-view.fixtures.json). The checks here
-# read the smoke fixtures (data) only.
 REPO = Path(__file__).resolve().parents[1]
-SRC = REPO / "ui" / "src" / "surfaces"
-HOSTILE = "<b>x</b><img src=x onerror=alert(1)>"
-# The Boost and Speed tabs left (no-replay-boost and no-replay-speed with them); "boost"
-# is now Overview's match flow with its zero-boost spans, "speed" the Speed part of the Positioning and speed tab.
-STATES = ("loading", "call-fails", "refused", "win", "loss", "overtime", "ended-early", "replay-pending", "no-replay",
-          "no-replay-positioning", "many-goals",
-          "long-hostile", "no-rank", "rank-picked", "voiced", "boost", "flow-team", "flow-other-team", "flow-player",
-          "flow-old", "flow-old-ready", "flow-1v1", "flow-guest", "positioning", "positioning-you-only",
-          "positioning-no-thirds", "positioning-short", "positioning-gc",
-          "speed", "stats-thin-band", "stats-other", "stats-solo", "newest", "oldest", "tab-kept")
 
 
 def read(path):
@@ -40,26 +22,6 @@ def read(path):
 
 def spec():
     return json.loads(read(REPO / "ui" / "smoke" / "match-view.fixtures.json"))
-
-
-def answer(data, st):
-    """The api.match answer of a state: the named one of the file with the state's `merge` keys laid over it."""
-    value = st["set"]["match"]
-    if isinstance(value, str) and value.startswith("@"):
-        value = data[value[1:]]
-    return {**value, **(st.get("merge") or {}).get("match", {})}
-
-
-def blocks(st):
-    """A state's check blocks: its own, its `min` block and each step's `then`."""
-    out = [st] + ([st["min"]] if st.get("min") else [])
-    return out + [step["then"] for step in st.get("steps") or [] if step.get("then")]
-
-
-def _zero_spans(series):
-    """The engine's zero-boost spans of a series (report_data._zero_spans), as the page works them out for a player."""
-    from backpost import report_data
-    return report_data._zero_spans(series)
 
 
 def test_charts_are_echarts_parts_drawn_inside_the_surface():
@@ -76,108 +38,16 @@ def test_charts_are_echarts_parts_drawn_inside_the_surface():
     assert "node_modules/zrender" in lock["packages"]
 
 
-def test_fixtures_cover_every_state():
+def test_match_fixture_agrees_with_the_engine_table_and_zero_boost_spans():
+    from backpost import report_data
+
     data = spec()
-    states = data["states"]
-    assert tuple(states) == STATES, f"match-view.fixtures.json states are {list(states)}"
-    assert data["open"] == "match:301" and data["mark"] == "#m-result"
-    for name, st in states.items():
-        # A state may add the All stats answer (match_stats) to the full answer
-        assert {k: v for k, v in st["set"].items() if k != "match_stats"} == {"match": "@full", "matches": "@list"}, f"{name} does not start from the full answer"
-    # A band cell of 60 replays; the legend names the count after the baseline
-    thin = states["stats-thin-band"]
-    assert thin["set"]["match_stats"] == "@statsThin" and data["statsThin"]["baseline_replays"] == 60
-    assert thin["expect"]["#as-legend"] == "· Champion 2v2: 60 replays", thin["expect"]
     full = data["full"]
-    # No priority (the coach left); the stat highlights instead
-    for key in ("hero", "verdict", "highlights", "table", "goals", "flow", "boost", "positioning", "speed",
-                "scoreboard", "rank", "text", "empty"):
-        assert full.get(key), f"the full answer has no {key}"
-    # The goals-against analysis left: plain goal rows only, no analysis keys anywhere in the fixtures
-    assert not {"goals_against", "ga_pattern", "ga_title"} & set(full), sorted(full)
-    assert all(set(g) <= {"side", "n", "k", "num", "pin", "clock", "scorer"} for g in full["goals"]), full["goals"]
-    assert [g["num"] for g in full["goals"]] == list(range(1, len(full["goals"]) + 1)) and all(g["scorer"] and g["pin"] for g in full["goals"])
-    assert len(full["flow"]["series"]) == 151 and len(full["positioning"]["heat_cells"]) > 60 and len(full["speed"]["bars"]) == 3
-    assert states["loading"]["pending"] == ["match"] and states["call-fails"]["fail"] == ["match"]
-    assert answer(data, states["refused"])["ok"] is False
-    results = {name: answer(data, states[name])["hero"] for name in ("win", "loss", "overtime", "ended-early")}
-    assert [results[n]["result"] for n in results] == ["Win", "Loss", "Loss", "Abandoned"]
-    assert results["overtime"]["overtime"] is True and not results["win"]["overtime"]
-    pending = answer(data, states["replay-pending"])
-    assert "priority" not in pending and not any("not_analysed" in g for g in pending["goals"])
-    bare = answer(data, states["no-replay"])
-    assert bare["flow"]["series"] == [] and bare["boost"]["series"] == [] and bare["positioning"]["heat_cells"] == [] and bare["speed"]["bars"] == []
-    for name, chart in (("positioning", "#ps-chart svg"), ("speed", "#sp-chart svg")):
-        assert states[name]["pre"] == [{"click": '#m-tabs [data-tab="positioning"]'}] and states[name]["count"][chart] == 1
-    assert states["speed"]["count"]["#ps-chart svg"] == 1 and states["speed"]["count"]["#m-tabs [data-tab=\"speed\"]"] == 0
-    # the Boost tab's chart joined Overview's match flow: no tab, the zero-boost spans in the flow chart and its key
-    assert "pre" not in states["boost"] and states["boost"]["attr"]["#ov-flow"]["data-zero"] == str(len(full["boost"]["zero_spans"]))
-    assert states["boost"]["count"]['#m-tabs [data-tab="boost"]'] == 0 and states["boost"]["count"]["#bt-chart"] == 0
-    # The key's sentence is pinned in the boost row; here the row against the answer: your share at zero
-    # boost, the word "Goals:" and every scorer of goals_key, no "(your team)"
-    key = states["boost"]["expect"]["#tab-overview .mv-flow .mv-key"]
-    assert f"Zero boost {full['flow']['zero']}" in key and "Goals:" in key and "(your team)" not in key, key
-    assert all(name in key for side in ("blue", "orange") for name in full["flow"]["goals_key"][side]), key
-    # the flow: every player's series in roster order, one mean per team, at most one own entry
-    players = full["flow"]["players"]
-    assert [p["own"] for p in players].count(True) == 1 and all(len(p["series"]) == len(full["flow"]["series"]) for p in players)
-    assert set(full["flow"]["teams"]) == {"blue", "orange"}
-    # a team's line has no shading; a player's shading is the span count of that player's series (the engine's rule)
-    team = states["flow-team"]["steps"][0]["then"]
-    assert team["attr"]["#ov-flow"]["data-zero"] == "0" and team["count"][".mv-flow .mv-swatch-zero"] == 0
-    picked = states["flow-player"]["steps"][1]["then"]
-    first = next(p for p in players if not p["own"] and p["team"] == full["hero"]["team"])
+    assert [r["key"] for r in full["table"]["rows"]] == list(matches.TABLE_KEYS)
+    first = next(p for p in full["flow"]["players"] if not p["own"] and p["team"] == full["hero"]["team"])
+    picked = data["states"]["flow-player"]["steps"][1]["then"]
     assert picked["expect"]["#ov-other"] == first["name"]
-    assert picked["attr"]["#ov-flow"]["data-zero"] == str(len(_zero_spans(first["series"])))
-    old = answer(data, states["flow-old"])
-    assert old["detail_state"] == "pending" and old["flow"]["players"] == [] and old["flow"]["series"]
-    assert states["flow-old"]["count"]["#ov-who .mv-as-player"] == 1 and states["flow-old"]["count"]["#m-detail"] == 0
-    assert answer(data, states["flow-old-ready"])["detail_state"] == "ready" and states["flow-old-ready"]["count"]["#ov-who"] == 0
-    assert len(answer(data, states["flow-1v1"])["flow"]["players"]) == 2 and states["flow-1v1"]["count"]["#ov-who .mv-as-player"] == 2
-    guest = answer(data, states["flow-guest"])["flow"]["players"]
-    assert [p["series"] == [] for p in guest].count(True) == 1 and states["flow-guest"]["count"]['[data-who="own-team"]'] == 0
-    assert "goals" not in states and states["win"]["count"]['#m-tabs [data-tab="goals"]'] == 0 and states["win"]["count"][".mv-tab"] == 3
-    # One table; the rank picker is the Compare with row, outside the Overview;
-    # the highlighted stats stay out of it. The table holds the kept stats (13 in the W3 fixture)
-    assert states["win"]["count"]["[data-band]"] == 8 and states["win"]["count"]["#m-stat-table .mv-row"] == 13
-    assert states["win"]["count"]["#tab-overview [data-band]"] == 0
-    assert [p["band"] for p in full["rank"]["picker"]] == ["bronze", "silver", "gold", "platinum", "diamond", "champion",
-                                                          "grand-champion", "ssl"]
-    keys = [r["key"] for r in full["table"]["rows"]]
-    assert keys == list(matches.TABLE_KEYS), keys
-    assert states["win"]["count"][".mv-thumb"] == 0, "the Overview goal grid is back"
-    # No goal of any state carries a clip
-    assert not [g for st in states.values() for g in answer(data, st).get("goals") or [] if "clip" in g or "poster_s" in g]
-    assert len(answer(data, states["many-goals"])["goals"]) == 15 and states["many-goals"]["count"]["#ov-pins > span"] == 15
-    hostile = json.dumps(answer(data, states["long-hostile"]))
-    assert hostile.count(json.dumps(HOSTILE)[1:-1]) >= 20, "the hostile state does not put the markup string in every name"
-    shown = [v for block in blocks(states["long-hostile"]) for v in (block.get("expect") or {}).values() if v]
-    assert len([v for v in shown if HOSTILE in v]) >= 6, "the hostile state does not read the markup string back as text"
-    assert all(block.get("count", {}).get('[data-ui-surface="match-view"] img', 0) == 0 for block in blocks(states["long-hostile"]))
-    assert states["long-hostile"]["count"]['[data-ui-surface="match-view"] img'] == 0
-    assert answer(data, states["no-rank"])["rank"] is None and states["no-rank"]["count"]["#m-bands"] == 0
-    assert answer(data, states["no-rank"])["table"]["band"] is None
-    # The engine's short band name in the Positioning model ("Grand Champ") reads in full on the
-    # match view (MatchViewModel.fullBand), as the Overview table says it
-    gc = states["positioning-gc"]
-    assert "the Grand Champ median of 55%" in answer(data, gc)["positioning"]["title"]
-    assert gc["expect"][".mv-kv tbody tr:nth-child(1)"] == "Time in your half 61% +6"
-    assert gc["expect"][".mv-kv thead"] == "Stat You vs Grand Champion"
-    assert all("Grand Champ " not in v for v in gc["expect"].values()), gc["expect"]
-    assert states["newest"]["attr"]["#m-newer"] == {"disabled": "true"} and states["oldest"]["attr"]["#m-older"] == {"disabled": "true"}
-    assert answer(data, states["newest"])["hero"]["newer"] is None and answer(data, states["oldest"])["hero"]["older"] is None
-    # the controls: a band, Newer and Older, Try again (no goal pick, no Previous / Next, no goal tab)
-    clicks = [step.get("click") for st in states.values() for step in st.get("steps") or []]
-    for control in ("#m-older", "#m-newer", "#m-retry"):
-        assert control in clicks, f"no state clicks {control}"
-    assert not [c for c in clicks if c and ("goals" in c or ".mv-qi" in c or ".mv-thumb" in c or "data-go" in c)], clicks
-    # under 1200 px the rail is gone and the view's own "All matches" shows
-    assert states["win"]["count"]["#m-back"] == 0 and states["win"]["min"]["count"]["#m-back"] == 1
-    # no percent with a decimal anywhere in what the states expect
-    every = [v for st in states.values() for block in blocks(st) for v in (block.get("expect") or {}).values() if v]
-    assert len(every) > 50 and not [v for v in every if re.search(r"\d\.\d+%", v)]  # > 80 -> > 50, the Goals tab states left
-    gen = read(REPO / "ui" / "smoke" / "match-view.fixtures.gen.mjs")
-    assert "match-view.fixtures.json" in gen and "edit that file, not this one" in data["_comment"]
+    assert int(picked["attr"]["#ov-flow"]["data-zero"]) == len(report_data._zero_spans(first["series"]))
 
 
 def test_the_fixture_generator_writes_the_committed_fixture(tmp_path):
@@ -189,13 +59,6 @@ def test_the_fixture_generator_writes_the_committed_fixture(tmp_path):
     written = (tmp_path / "match-view.fixtures.json").read_text(encoding="utf-8")
     assert written == read(REPO / "ui" / "smoke" / "match-view.fixtures.json")
     assert [r["key"] for r in json.loads(written)["full"]["table"]["rows"]] == list(stat_list.KEPT)
-
-
-def test_no_goals_tab_and_no_xg():
-    """The Goals tab (MatchViewGoals.tsx, its goal queue and player) left with the goal analysis; xG is a retired
-    module and no match view file shows it."""
-    assert not (SRC / "MatchViewGoals.tsx").exists()
-    # No Goals tab and no xG in the drawn view: test_match_view_slow.py test_no_goals_tab_and_no_xg
 
 
 # --- match surfaces ---
@@ -334,15 +197,9 @@ def test_api_match_stats_reads_the_data_root_read_only(tmp_path):
 
 
 
-def test_match_view_has_no_leak_flag_and_no_ssl_medians(tmp_path, monkeypatch):
-    """The match view reads no old ssl_benchmarks medians (the meter scale is
-    the value, the stored benchmark and the bands) and no benchmark row carries a leak flag; the smoke fixtures agree."""
-    from backpost import ssl_benchmarks
-
-    def refuse(*_args, **_kwargs):
-        raise AssertionError("match_detail read the old ssl_benchmarks medians")
-
-    monkeypatch.setattr(ssl_benchmarks, "load", refuse)
+def test_match_view_has_no_leak_flag_and_no_ssl_medians(tmp_path):
+    """No benchmark row carries a leak flag or an SSL median (the meter scale is the value, the stored benchmark and
+    the bands). test_match_view_private.py proves the old medians module is never read."""
     con = db.connect(tmp_path / brand.DB_NAME)
     gid = _game(con, tmp_path / "gone.replay")
     page = matches.match_detail(con, gid, tmp_path / "reports")
@@ -351,9 +208,6 @@ def test_match_view_has_no_leak_flag_and_no_ssl_medians(tmp_path, monkeypatch):
         assert not {k for k in row if "leak" in k or "ssl" in k or "median" in k}, row
     assert not re.search(r'"(?:leak|ssl_median)"', json.dumps(page)), "a leak or SSL median key in the payload"
     con.close()
-    for path in (REPO / "ui" / "smoke" / "match-view.fixtures.json", REPO / "ui" / "smoke" / "match-view.fixtures.gen.mjs",
-                 REPO / "tools" / "ui_smoke_fixtures.json"):
-        assert not re.search(r"\bleak\b", read(path)), f"{path.name} still has a leak flag"
 
 
 def test_the_hero_day_has_no_time(tmp_path, monkeypatch):

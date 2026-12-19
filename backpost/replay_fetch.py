@@ -32,6 +32,7 @@ import threading
 import time
 import urllib.parse
 import urllib.request
+from collections.abc import Mapping
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -96,6 +97,12 @@ GAP_LINE = "session: run {} now ends {}: {} match(es) played while the engine wa
 # mark: the run's close fetch (_finish_close), or a later fetch when the close fetch got no history (PsyNet failed,
 # signed out): _cover_owed.
 GAP_OWED_KEY = "gap_owed:{}"
+# A run's replays are still owed after its close fetch failed (meta key (rl_sessions id) -> the time of the release):
+# the run is 'ready' and its matches read "Replay coming" (matches.live_note) while a later fetch may still bring the
+# files. Stored so an engine restart keeps it. Written with the run's release (_finish_close), dropped by the next
+# good fetch (it fetches every missing replay) and by age (FETCH_OWED_DAYS), so the note never stays for ever.
+FETCH_OWED_KEY = "fetch_owed:{}"
+FETCH_OWED_DAYS = 14
 
 
 def session_end() -> list[int]:
@@ -141,6 +148,17 @@ def _unlock_file(fh) -> None:
 def _wall() -> str:
     """timeutil.now_iso() (UTC ISO '+00:00'; compares with games.played_at through timeutil)."""
     return timeutil.now_iso()
+
+
+def _older(stamp, cutoff: datetime) -> bool:
+    """True when a stored _wall() time is before `cutoff` (UTC), or cannot be read (such a mark would never go)."""
+    try:
+        when = datetime.fromisoformat(str(stamp))
+    except ValueError:  # silent: an unreadable time counts as old, so its mark is dropped
+        return True
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=timezone.utc)
+    return when < cutoff
 
 
 LOOPBACK_HOSTS = ("127.0.0.1", "localhost", "::1")  # http only here, and only under the fake PsyNet
@@ -193,11 +211,32 @@ def _get(url: str) -> bytes:
 
 
 class _Skills(list):
-    """The skills list handed to psynet.match_history; `error` is the skills request's failure, if any."""
+    """The skills list handed to psynet.match_history; `error` is the skills request's failure, or the first bad item's, if any (the good items stay)."""
     error: BaseException | None = None
 
 
 RANK_NAMES = {10: "1v1", 11: "2v2", 13: "3v3"}  # The playlists whose rank is stored as an mmr snapshot
+
+
+def _entry_counter(entry) -> tuple[int, int, int | None, int | None] | None:
+    """(playlist, matches, placement_matches, placement_matches_played) when `entry` carries a MatchesPlayed
+    counter for a ranked playlist (RANK_NAMES), else None. Absent is never 0: `'MatchesPlayed'` must be in
+    `entry['keys']` (an entry with no `keys` list has no counter)."""
+    if not isinstance(entry, Mapping):
+        return None
+    keys = entry.get("keys")
+    if not isinstance(keys, (list, tuple, set, frozenset)) or "MatchesPlayed" not in keys:
+        return None
+    playlist, matches = _plain_int(entry.get("playlist")), _plain_int(entry.get("matches"))
+    if playlist not in RANK_NAMES or matches is None or matches < 0:
+        return None  # text, a float, a bool or None is no counter: never coerced, never raised on
+    return (playlist, matches, _plain_int(entry.get("placement_matches")),
+            _plain_int(entry.get("placement_matches_played")))
+
+
+def _plain_int(val) -> int | None:
+    """`val` when it is a plain int (not a bool), else None."""
+    return val if isinstance(val, int) and not isinstance(val, bool) else None
 
 
 def _norm(guid) -> str:
@@ -270,6 +309,8 @@ class ReplayFetcher:
         self._closing: list[int] = []  # Close-session ids whose close fetch has not run yet (busy)
         self._failed = False  # The last fetch failed (Epic, PsyNet history or database error)
         self._game_updated = False  # The last fetch failed because PsyNet does not know this RL build
+        self._sign_in_expired = False  # The last fetch saw an expired sign-in (needs_sign_in, not signed out)
+        self._manual_fetch = False  # True while a manual fetch_now() runs (60 s rlapi hold instead of 6 h)
         self._close_tries = 0  # Close-fetch tries for the ids in _closing
         self._close_retry_at: float | None = None  # When the next close-fetch try is due
         self._close_base: float | None = None  # The clock the retries count from (RL exit seen)
@@ -304,6 +345,8 @@ class ReplayFetcher:
         # None outside a close (a timer or startup fetch signs in and asks for rank afresh)
         self._psy_auth: dict | None = None
         self._close_skills: tuple[str, list[dict]] | None = None
+        self._close_skills_ts: str | None = None
+        self._close_counters_done = False
         self.live_up = None  # () -> bool: the live client is connected (watch mode wires it); None: never
         self._live_was = False  # The last tick's live_up() answer (a False -> True edge checks RL at once)
         self._session_id: int | None = None  # The open rl_sessions row of this Rocket League run
@@ -313,6 +356,7 @@ class ReplayFetcher:
         # closing runs whose close got the match history (_finish_close drops their mark); Windows ended the session
         # (end_session: no run opens again); one thread at a time changes the run rows (the loop, the session-end handler)
         self._listed: set[int] = set()
+        self._fetch_owed: set[int] = set()  # Closing runs whose close fetch gave up: FETCH_OWED_KEY at their release
         self._born = _wall()
         self._ended = False
         self._session_lock = threading.RLock()
@@ -360,13 +404,13 @@ class ReplayFetcher:
             return self.con, False
         return (db.connect(self.con) if timeout is None else db.connect(self.con, timeout=timeout)), True
 
-    def fetch_now(self) -> int:
+    def fetch_now(self, *, manual: bool = True) -> int:
         """One fetch: the number of replays written. 0 while Rocket League runs (no sign-in, one line saying
         to close it), while in a match (deferred), when signed out (one sign-in line) or on an error (one line per
-        kind)."""
+        kind). `manual` defaults to True (Settings "Download now": 60 s rlapi hold); automatic callers pass False."""
         if self._rl_blocks_sign_in():
             return 0
-        return self._locked_fetch()
+        return self._locked_fetch(manual=manual)
 
     def _rl_blocks_sign_in(self) -> bool:
         """Rocket League runs, or the probe failed (unknown: never risk kicking the game): the error and the
@@ -384,7 +428,7 @@ class ReplayFetcher:
             self._say(RL_RUNNING_LINE)
         return running
 
-    def _locked_fetch(self) -> int:
+    def _locked_fetch(self, *, manual: bool = True) -> int:
         """One fetch at a time across all fetchers in all processes (in-process lock + OS file lock)."""
         if not _FETCH_LOCK.acquire(blocking=False):
             return self._busy_now()
@@ -401,7 +445,7 @@ class ReplayFetcher:
                     return self._busy_now()
             try:
                 self._busy = False
-                return self._fetch()
+                return self._fetch(manual=manual)
             finally:
                 if fh is not None:
                     _unlock_file(fh)
@@ -442,19 +486,76 @@ class ReplayFetcher:
             except OSError:  # silent: cleanup: temp file removal
                 pass
 
-    def _fetch(self) -> int:
+    def _fetch(self, *, manual: bool = True) -> int:
         self._failed = False
         self._game_updated = False
+        self._sign_in_expired = False
         if self._live():
             self._pending = True
             return 0
         self._pending = False
         self.last_failed = 0
-        count = self._fetch_once()
+        self._clear_marks_if_signed_out(aged=False)  # The app's Download now also runs while the engine is Off
+        self._manual_fetch = bool(manual)
+        try:
+            count = self._fetch_once()
+        finally:
+            self._manual_fetch = False
         self._write_status(count, self.last_failed)
-        if not self._failed and self.last_error is None and not self.signed_out:
+        good = not self._failed and self.last_error is None and not self.signed_out
+        if good:
             self._good_fetch, self._rl_ran, self._timer_owed = True, False, False  # A successful fetch
+            self._fetch_owed.clear()  # An earlier failed try of a closing run is made good: no mark at its release
+        self._drop_fetch_marks(every=good)
         return count
+
+    def _clear_marks_if_signed_out(self, *, aged: bool) -> None:
+        """After an explicit sign-out (epic.signed_out_at), drop every FETCH_OWED_KEY mark set up to its time, then
+        forget it; a mark set after it (a later sign-in) stays. `aged` also drops the marks past FETCH_OWED_DAYS.
+        Never raises."""
+        signed_out = epic.signed_out_at()
+        if signed_out is None and not aged:
+            return
+        if self._drop_fetch_marks(every=False, before=signed_out) and signed_out is not None:
+            epic.clear_sign_out_mark()
+
+    @staticmethod
+    def _is_expired_sign_in() -> bool:
+        """True when stored Epic tokens exist and need a new sign-in (expired, not signed out)."""
+        try:
+            acct = epic.account()
+        except Exception as exc:
+            warn("replays", exc, "Epic account check", once="replays-epic-account")
+            return False
+        return isinstance(acct, Mapping) and bool(acct.get("needs_sign_in"))
+
+    def _drop_fetch_marks(self, every: bool, before: datetime | None = None) -> bool:
+        """Drop the FETCH_OWED_KEY marks: all of them after a good fetch (it fetched every missing replay), else
+        those older than FETCH_OWED_DAYS or set before `before`. True when the database check committed cleanly.
+        Never raises (one line)."""
+        from datetime import timedelta
+        prefix = FETCH_OWED_KEY.format("")
+        try:
+            con, own = self._connection()
+            try:
+                rows = con.execute("SELECT key, value FROM meta WHERE substr(key, 1, ?) = ?",
+                                   (len(prefix), prefix)).fetchall()
+                cutoff = datetime.fromisoformat(_wall()) - timedelta(days=FETCH_OWED_DAYS)
+                old = [key for key, value in rows
+                       if every or _older(value, cutoff) or (before is not None and _older(value, before))]
+                if old:
+                    con.executemany("DELETE FROM meta WHERE key = ?", [(key,) for key in old])
+                    con.commit()
+                return True
+            except Exception:
+                con.rollback()  # No transaction stays open on a shared connection
+                raise
+            finally:
+                if own:
+                    con.close()
+        except Exception as exc:
+            self._report("replay mark", exc)
+            return False
 
     def _timer_skip(self) -> bool:
         """A timed fetch now would sign in to PsyNet for nothing: the last fetch succeeded, Rocket League has not
@@ -476,7 +577,7 @@ class ReplayFetcher:
             return None
         if fs != "":
             return None
-        table, note = psynet.rlapi_build(ver, getattr(self.cfg, "data_dir", None))
+        table, note = psynet.rlapi_build(ver, getattr(self.cfg, "data_dir", None), manual=self._manual_fetch)
         if table:
             self._table = f"rlapi {ver}"
             key, line = f"rlapi:{ver}", f"replays: build table fetched from rlapi ({ver})"
@@ -486,6 +587,26 @@ class ReplayFetcher:
             self._reported.add(key)
             self._say(line)
         return table
+
+    def _note_build_fallback(self, override) -> None:
+        """When Launch.log names a build missing from every build table and PsyNet answered with the newest
+        known build, say one line once per game build (no secret). Never raises."""
+        if os.environ.get("BACKPOST_FAKE_PSYNET"):
+            return
+        try:
+            ver, fs = psynet.version(override=override)
+            if fs != "" or ver in psynet.builds(override):
+                return
+            fallback = psynet.fallback_entry(override)[0]
+        except Exception as exc:
+            warn("replays", exc, "build fallback note", once="replays-build-fallback")
+            return
+        if not fallback or fallback == ver:
+            return
+        key = f"fallback:{ver}"
+        if key not in self._reported:
+            self._reported.add(key)
+            self._say(f"replays: PsyNet answered build {fallback} for Rocket League {ver}")
 
     def _fetch_once(self) -> int:
         try:
@@ -500,6 +621,7 @@ class ReplayFetcher:
                 self._say(SIGN_IN_LINE)
             self.last_error = "signed out"
             self.signed_out = True
+            self._sign_in_expired = self._is_expired_sign_in()
             return 0
         self._reported.discard("signin")
         if self.signed_out:  # Once per sign-in, no restart needed
@@ -532,8 +654,13 @@ class ReplayFetcher:
                 return 0
             self._report("history", exc)
             return 0
+        self._note_build_fallback(override)
+        read_ts: str | None = None
         if skills is not None and skills.error is None and self._closing:
+            read_ts = _wall()
             self._close_skills = (account_id, list(skills))
+            self._close_skills_ts = read_ts
+            self._close_counters_done = False
         rank_skills = cached_skills if skills is None else skills
         self._history = list(history or [])
         if history and history[0].get("player_name") and history[0]["player_name"] != sess.get("display_name"):
@@ -551,7 +678,12 @@ class ReplayFetcher:
         failed, first_failure = 0, None  # Failed downloads in this run and the first reason
         if skills is not None and skills.error is not None:
             self._report("skills", skills.error)
-        self._store_rank(con, rank_skills, account_id)
+        write_counters = skills is not None or (cached_skills is not None and not self._close_counters_done)
+        if read_ts is None and skills is None:
+            read_ts = self._close_skills_ts
+        self._store_rank(con, rank_skills, account_id, write_counters=write_counters, read_ts=read_ts)
+        if cached_skills is not None or (skills is not None and skills.error is None and self._closing):
+            self._close_counters_done = True
         psynet.store_history(con, history, self._account)  # Every listing entry in full; never raises
         if history:
             self._listed.update(self._closing)  # Their close got the history (_finish_close drops their mark)
@@ -780,16 +912,24 @@ class ReplayFetcher:
         with self._state_lock:
             return str(file_name).lower() in self._wrote
 
-    def _store_rank(self, con, skills, account_id="") -> None:
+    def _store_rank(self, con, skills, account_id="", *, write_counters: bool = True,
+                    read_ts: str | None = None) -> None:
         """Ranked 1v1/2v2/3v3 MMR from the session's skills as a psynet mmr snapshot, only when it changed; one
         log line per stored value. The row carries the signed-in account ('Epic:<hex>' from the session's
-        raw account_id) and "changed" compares with that account's own last row (mmr, tier and division)."""
+        raw account_id) and "changed" compares with that account's own last row (mmr, tier and division).
+        When `write_counters` is True and an account is signed in, also records each entry's MatchesPlayed
+        counter (independent of tier/MMR/change guards and under its own error guard). Rank fields are plain ints; an
+        entry with a text, float or bool one writes no row."""
         raw = str(account_id or "").strip()
         account = (raw if raw.startswith("Epic:") else f"Epic:{raw}") if raw else None
-        try:
-            for entry in skills:
-                playlist, mmr = int(entry.get("playlist") or 0), int(entry.get("mmr") or 0)
-                tier, division = int(entry.get("tier") or 0), int(entry.get("division") or 0)
+        for entry in skills or ():
+            # One guard per entry: a bad entry is reported and the entries after it still write their rows
+            try:
+                fields = [0 if entry.get(k) is None else _plain_int(entry.get(k))
+                          for k in ("playlist", "mmr", "tier", "division")]
+                if None in fields:
+                    continue  # a text, float or bool number is no rank value: never coerced
+                playlist, mmr, tier, division = fields
                 if playlist not in RANK_NAMES or tier <= 0 or not 0 <= mmr <= db.MMR_MAX:
                     continue
                 if db.last_rank(con, playlist, account_id=account) == (mmr, tier, division):
@@ -797,8 +937,39 @@ class ReplayFetcher:
                 db.insert_mmr(con, playlist, mmr, source="psynet", account_id=account, tier=tier, division=division)
                 con.commit()
                 self._say(f"replays: rank {RANK_NAMES[playlist]} mmr {mmr} (tier {tier} div {division})")
+            except Exception as exc:
+                try:
+                    if con.in_transaction:
+                        con.rollback()
+                except Exception as rb_exc:
+                    warn("replays", rb_exc, "rank rollback")
+                self._report("rank", exc)
+        if write_counters and account:
+            self._store_counters(con, skills, account, read_ts=read_ts)
+
+    def _store_counters(self, con, skills, account: str, *, read_ts: str | None = None) -> None:
+        """Record MatchesPlayed counters from a fresh skills read (RANK_NAMES playlists only; entries without
+        MatchesPlayed in `keys` are skipped). Own try/report guard so a fault never stops mmr snapshots."""
+        stamp = read_ts or _wall()
+        try:
+            wrote = False
+            for entry in skills or ():
+                parsed = _entry_counter(entry)
+                if parsed is None:
+                    continue
+                playlist, matches, pm, pmp = parsed
+                db.record_games_counter(con, account, playlist, matches, stamp,
+                                        placement_matches=pm, placement_matches_played=pmp)
+                wrote = True
+            if wrote:
+                con.commit()
         except Exception as exc:
-            self._report("rank", exc)
+            try:
+                if con.in_transaction:
+                    con.rollback()
+            except Exception as rb_exc:
+                warn("replays", rb_exc, "counter rollback")
+            self._report("counter", exc)
 
     @staticmethod
     def _record(con, guid: str, path: Path) -> None:
@@ -839,6 +1010,7 @@ class ReplayFetcher:
         if not self._owed_checked:
             self._owed_checked = True
             self._reown_fetching()
+            self._clear_marks_if_signed_out(aged=True)  # A mark past FETCH_OWED_DAYS goes also when no fetch runs
         live = self._live_now()
         if live and not self._live_was:
             self._next_rl = now  # A Stats API connect proves Rocket League runs: the run row opens at this tick
@@ -872,10 +1044,12 @@ class ReplayFetcher:
                 self._rl_ran = True  # The next timed fetch runs (unknown counts too: never skip on a doubt)
                 self._closed_at, self._left_open, self._close_try_owed, self._close_writes = None, False, False, 0
                 self._psy_auth = None  # A session kept for a close never outlives a relaunch
-                self._close_skills = None
+                self._close_skills, self._close_skills_ts, self._close_counters_done = None, None, False
                 if running is True:
                     self._open_session()
                 if self._closing and self._close_retry_at is not None:
+                    if self._failed:  # The last close try failed: a later fetch may still bring their replays
+                        self._fetch_owed.update(self._closing)
                     self._finish_close()  # Rocket League started again: the retries stop
             elif running is False and self._was_running is None and self._open_left():
                 # a run left open by an engine stopped mid-run: it ends at its last known activity
@@ -925,7 +1099,7 @@ class ReplayFetcher:
                 self._release_at, self._release_writes = None, 0  # this close's release takes every closing run
                 self._closing.extend(sid for sid in closed if sid not in self._closing)
                 self._psy_auth = {}
-                self._close_skills = None
+                self._close_skills, self._close_skills_ts, self._close_counters_done = None, None, False
                 self._close_tries, self._close_retry_at, self._close_base = 0, None, base
         if self._closing and self._close_retry_at is not None:
             if now < self._close_retry_at:
@@ -935,7 +1109,7 @@ class ReplayFetcher:
         if trigger:
             self._failed = False
             try:
-                self.fetch_now()
+                self.fetch_now(manual=False)
             finally:
                 if not (self._busy and self.last_error == "busy"):  # A busy close fetch re-arms (pending)
                     self._after_close_try(now)
@@ -953,6 +1127,8 @@ class ReplayFetcher:
             self._close_base = now
         self._close_tries += 1
         if self._game_updated or (not self._failed and self.last_error == "signed out"):
+            if self._failed or self._sign_in_expired:
+                self._fetch_owed.update(self._closing)  # A later fetch may still bring their replays
             self._finish_close()
             return
         missing: dict[int, set[str]] = {}
@@ -972,6 +1148,7 @@ class ReplayFetcher:
             return
         if self._failed:
             self._timer_owed = True  # The next timed fetch runs (the line below says so)
+            self._fetch_owed.update(self._closing)  # Their replays are still owed: FETCH_OWED_KEY at the release
             self._say(f"replays: close fetch gave up after {self._close_tries} tries ({self.last_error}); "
                       "the next timer fetch tries again")
         elif missing:
@@ -1012,6 +1189,9 @@ class ReplayFetcher:
                             con.execute("DELETE FROM meta WHERE key = ?", (GAP_OWED_KEY.format(sid),))
                     con.execute("UPDATE rl_sessions SET state = 'analysing' WHERE id = ? AND state = 'fetching'",
                                 (sid,))
+                    if sid in self._fetch_owed:  # Its close fetch gave up: its matches read "Replay coming"
+                        con.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
+                                    (FETCH_OWED_KEY.format(sid), _wall()))
                 con.commit()
             except Exception:
                 con.rollback()  # No transaction stays open on a shared connection
@@ -1021,7 +1201,8 @@ class ReplayFetcher:
                     con.close()
         except Exception as exc:
             self._report("session", exc)
-            self._close_retry_at, self._psy_auth, self._close_skills = None, None, None
+            self._close_retry_at, self._psy_auth = None, None
+            self._close_skills, self._close_skills_ts, self._close_counters_done = None, None, False
             self._close_tries = CLOSE_TRIES  # its retries are spent: a later fetch is one try, then releases them
             self._release_writes += 1
             if self._release_writes < CLOSE_TRIES:
@@ -1033,10 +1214,11 @@ class ReplayFetcher:
         self._release_at, self._release_writes = None, 0
         self._close_tries, self._close_retry_at, self._close_base = 0, None, None
         self._psy_auth = None  # the close is over (or Rocket League started again): the kept session is dropped
-        self._close_skills = None
+        self._close_skills, self._close_skills_ts, self._close_counters_done = None, None, False
         for sid in closing:
             CLOSING.discard(sid)
             self._listed.discard(sid)
+            self._fetch_owed.discard(sid)
 
     def _cover_owed(self, con) -> None:
         """After a fetch that got the match history. Each run whose gap cover is still owed (GAP_OWED_KEY: its

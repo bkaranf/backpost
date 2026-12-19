@@ -1,14 +1,12 @@
 """Tests of the stat surfaces through the registry."""
 import json
 import os
-import shutil
 import sqlite3
-import subprocess
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 import pytest
-from backpost import app, brand, db, debrief, progress, stat_list, stats_store
+from backpost import app, brand, db, progress, stat_list, stats_store
 from backpost.metrics import METRICS
 from conftest import SAMPLE
 
@@ -68,8 +66,6 @@ SLIDES, SMALL, STOLEN = "movement.count_powerslide", "boost.count_stolen_small",
 def test_default_keys_are_site_keys_with_labels():
     for key in stat_list.DEFAULT_KEYS:
         assert key in stat_list.SHOWN and stat_list.SITE_STATS[key]["label"] not in ("", key), key
-    # the default set is the kept list, the one table of 13
-    assert stat_list.DEFAULT_KEYS == stat_list.KEPT and len(stat_list.KEPT) == 13
 
 
 def test_owner_summary_one_game_and_the_mean_of_a_run(tmp_path):
@@ -175,7 +171,7 @@ def test_mean_counts_the_games_that_hold_the_stat(tmp_path, monkeypatch):
 
 # --- thin band cells --------------------------------------------------------------------------------------
 # A band cell's medians rest on its replay count (`n_replays` of site_baseline.json). Under stat_list.MARK_REPLAYS
-# (100) every answer that carries a band value carries the count with it (the surfaces show "60 replays" beside it:
+# (500) every answer that carries a band value carries the count with it (the surfaces show "250 replays" beside it:
 # StatSummary's legend, MatchViewAll's baseline line, the Progress cards); under rank_benchmarks.THIN_REPLAYS (50) no
 # value is sent at all (stat_list.band_cell is empty, as for a band the file lacks).
 
@@ -189,34 +185,45 @@ def _thin_baseline(tmp_path, monkeypatch, cells: dict) -> Path:
         return {"n_replays": n, "stats": {k: {"median": m, "p25": m - 1, "p75": m + 1, "n": n * 4}
                                           for k, m in ((SLIDES, v), ("movement.percent_supersonic_speed", v * 100))}}
     path = tmp_path / "thin-baseline.json"
+    before = path.stat() if path.exists() else None
     path.write_text(json.dumps({"built_at": "2026-11-26T00:00:00+00:00",
                                 "replay_dates": {"from": "2024-06-02", "to": "2026-04-26"},
                                 "playlists": {str(pl): {band: cell(n, MEDIAN[pl]) for band, n in bands.items()}
                                               for pl, bands in cells.items()}}), encoding="utf-8")
+    if before:
+        # The baseline cache key is the file's mtime alone; an NTFS rewrite inside one clock tick keeps the old
+        # mtime, so a rewrite sets the later mtime (one second on) that a real later write has
+        os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns + 1_000_000_000))
     monkeypatch.setattr(stat_list, "BASELINE_FILE", path)
     return path
 
 
-def test_thin_band_cell_under_100_carries_its_replay_count_with_its_value(tmp_path, monkeypatch):
+def test_thin_band_cell_under_500_carries_its_replay_count_with_its_value(tmp_path, monkeypatch):
     from backpost import stat_views
     con = db.connect(tmp_path / brand.DB_NAME)
     gid = _game(con, 1)  # ranked 2v2, no rank reading: the own band is Champion
     _stats(con, gid, {"powerslide.press_count": 4})
-    # the shipped file: every cell holds MARK_REPLAYS replays or more, so no answer carries a count
+    # the shipped file: Champion 2v2 holds MARK_REPLAYS replays or more, so no answer carries a count
     full = stat_list.band_baseline(con, 11)
     assert full["n_replays"] >= stat_list.MARK_REPLAYS and full["replays"] is None
     assert "baseline_replays" not in stat_list.owner_summary(con, [gid])
-    _thin_baseline(tmp_path, monkeypatch, {11: {"champion": 60}})
+    # exactly 500 replays: no mark
+    _thin_baseline(tmp_path, monkeypatch, {11: {"champion": 500}})
+    at_limit = stat_list.band_baseline(con, 11)
+    assert (at_limit["n_replays"], at_limit["replays"]) == (500, None)
+    assert "baseline_replays" not in stat_list.owner_summary(con, [gid])
+    # 499 replays, the last count under the limit: carries its count
+    _thin_baseline(tmp_path, monkeypatch, {11: {"champion": 499}})
     base = stat_list.band_baseline(con, 11)
     assert base["values"] == {SLIDES: 3.0, "movement.percent_supersonic_speed": 300.0}
-    assert (base["n_replays"], base["replays"]) == (60, 60)
+    assert (base["n_replays"], base["replays"]) == (499, 499)
     summary = stat_list.owner_summary(con, [gid])  # Home, Session and the sheet
-    assert summary["baseline"] == {SLIDES: 3.0} and summary["baseline_replays"] == 60
+    assert summary["baseline"] == {SLIDES: 3.0} and summary["baseline_replays"] == 499
     assert summary["baseline_label"] == "Champion · 2v2 median"
     table = stat_list.match_stat_list(con, gid)  # the match view's All stats
-    assert table["baseline"] == {SLIDES: 3.0} and table["baseline_replays"] == 60
+    assert table["baseline"] == {SLIDES: 3.0} and table["baseline_replays"] == 499
     block = stat_views.band_position(con, "2v2", "all", now=NOW)  # Progress (Comparison to peers)
-    assert block["band"] == "Champion" and block["replays"] == 60
+    assert block["band"] == "Champion" and block["replays"] == 499
     page = progress.progress(con, "2v2", "all", now=NOW)
     assert page["compare"] == "champion" and "stats" not in page
     con.close()
@@ -249,12 +256,17 @@ def test_thin_band_cell_under_50_gives_no_value(tmp_path, monkeypatch):
     con.close()
 
 
-def test_thin_band_cell_none_in_the_shipped_file():
-    """The shipped file is the topped-up pull s20261126: no cell under MARK_REPLAYS."""
+def test_thin_band_cells_in_the_shipped_file():
+    """The shipped file is the grown pull s20261126t208 (1v1 from s20261127t216): no cell under THIN_REPLAYS, and
+    exactly five cells under MARK_REPLAYS."""
+    from backpost import rank_benchmarks
     data = stat_list.baseline_data(stat_list.BASELINE_FILE)
-    assert data["pull_id"] == "s20261126"
+    assert data["pull_id"] == "s20261126t208" and data["pull_ids"] == {"10": "s20261127t216"}
     counts = {(pl, band): cell["n_replays"] for pl, bands in data["playlists"].items() for band, cell in bands.items()}
-    assert counts and min(counts.values()) >= stat_list.MARK_REPLAYS, sorted(counts.items(), key=lambda i: i[1])
+    assert counts and min(counts.values()) >= rank_benchmarks.THIN_REPLAYS, sorted(counts.items(), key=lambda i: i[1])
+    marked = {k: n for k, n in counts.items() if n < stat_list.MARK_REPLAYS}
+    assert marked == {("10", "bronze"): 200, ("11", "bronze"): 433,
+                      ("13", "bronze"): 186, ("13", "silver"): 462, ("13", "ssl"): 237}, marked
 
 
 # --- Home and the Session rows read the stored overtime ------------------------------------------------------
@@ -386,7 +398,9 @@ def test_one_mmr_number_the_launch_log_feeds_the_rank_line(tmp_path):
     assert got["value"] == 1324 and got["readings"] == 2 and got["delta"] == 24
     assert [v for _, v in got["series"]] == [1300, 1324]
     every = progress.progress(con, "2v2", "all", now=NOW)["rank"]
-    assert every["readings"] == 3 and every["delta"] == 224
+    assert [v for _, v in every["series"]] == [1100, 1300, 1324]
+    # the 200-day-old reading lies before the season 24 start: series keeps it, delta and readings count from the start
+    assert every["season_start"] is not None and every["readings"] == 2 and every["delta"] == 24
     assert progress.rank_bands(con, 11, "mmr") is None
     # the stored readings stay: the app only stops drawing the card
     assert con.execute("SELECT COUNT(*) FROM launchlog_queues").fetchone()[0] == 4

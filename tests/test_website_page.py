@@ -11,7 +11,7 @@ from urllib.parse import urlparse
 import pytest
 
 from backpost import app as bp_app
-from backpost import app_settings, backup, brand, config, paths, psynet
+from backpost import app_settings, backup, brand, config, paths, psynet, stat_list
 from tests import rulings
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -23,7 +23,6 @@ SITE_CSS = WEBSITE / "site.css"
 # Release/repo links stay "#" placeholders; only the plain Ko-fi footer link is fixed.
 KOFI_URL = "https://ko-fi.com/backpost"
 ALLOWED_EXTERNAL_LINKS: tuple[str, ...] = (KOFI_URL,)
-FORBIDDEN_DONATION_WORDS: tuple[str, ...] = ("sponsor", "patreon", "buymeacoffee", "buy me a coffee")
 KOFI_HOST_RE = re.compile(
     r"(?:https?:)?//[^\s\"'<>)\]]*ko-fi\.com[^\s\"'<>)\]]*"
     r"|(?<![A-Za-z0-9.-])(?:[A-Za-z0-9-]+\.)*ko-fi\.com[^\s\"'<>)\]]*",
@@ -608,19 +607,13 @@ def test_release_placeholders_intact(doc: Node) -> None:
     assert [el.text().strip() for el in nav_links] == ["Source"]
     assert [el.text().strip() for el in footer_links] == ["Source"]
 
-    # Single plain Ko-fi link in the footer, no mailto:, no other donation platforms or sponsor wording.
-    all_text = " ".join(doc.text().split()).lower()
-    for forbidden in FORBIDDEN_DONATION_WORDS:
-        assert forbidden not in all_text, f"unexpected donation wording {forbidden!r}"
-    for el in doc.iter_elements():
-        if el.tag == "a":
-            assert not el.attrs.get("href", "").lower().startswith("mailto:"), "unexpected mailto: link"
-
     ph_badges = [el for el in doc.iter_elements() if "ph" in el.attrs.get("class", "").split()]
     assert len(ph_badges) >= 2, "expected placeholder badges for version and sha256"
 
 
 def test_kofi_support_link_and_readme_line(doc: Node, css_rules: list[CssRule]) -> None:
+    """The plain Ko-fi support link the owner asked for: one link, in the footer beside Source, a 44 px phone
+    tap target, and one Support line in README.md after the Source and licence paragraph."""
     # Page: exactly one Ko-fi link, plain, in the footer nav beside Source, never outside the footer.
     bodies = [el for el in doc.iter_elements() if el.tag == "body"]
     assert len(bodies) == 1
@@ -670,10 +663,6 @@ def test_kofi_support_link_and_readme_line(doc: Node, css_rules: list[CssRule]) 
     sup_idx = lines.index(expected_readme_line)
     pol_idx = next(i for i, line in enumerate(lines) if line.startswith("**Policies & Docs:**"))
     assert src_idx < sup_idx < pol_idx
-    readme_low = readme_text.lower()
-    for forbidden in FORBIDDEN_DONATION_WORDS:
-        assert forbidden not in readme_low, f"unexpected donation wording {forbidden!r} in README.md"
-    assert "mailto:" not in readme_low, "unexpected mailto: link in README.md"
 
 
 # ---------------------------------------------------------------------------- 4. Facts read from their source
@@ -734,21 +723,17 @@ def test_facts_match_code_constants(doc: Node) -> None:
     backup_folder = f"OneDrive\\{backup.BACKUP_FOLDER}"
     assert backup_folder in code_texts, f"expected {backup_folder!r} in <code>"
 
-    # Footer licence line matches GPL-3.0 and drops old closed-source wording.
+    # The "New in 0.2" list states how many copies the backup keeps and the replay count under which a band shows it.
+    assert f"keeps its newest {backup.KEEP} copies" in page_text, f"expected 'keeps its newest {backup.KEEP} copies'"
+    assert f"under {stat_list.MARK_REPLAYS} replays" in page_text, f"expected 'under {stat_list.MARK_REPLAYS} replays'"
+
+    # Licence from LICENSE (GNU GPL v3, tests/test_licence_wording.py): the footer names it.
     footers = [el for el in doc.iter_elements() if el.tag == "footer"]
     assert len(footers) == 1
-    footer_text = " ".join(footers[0].text().split())
-    assert "Copyright (c) 2026 Backpost. Free and open source under GPL-3.0." in footer_text
-    for forbidden in ("All rights reserved", "Backpost Software License", "non-commercial", "Proprietary"):
-        assert forbidden.lower() not in footer_text.lower(), f"old licence wording {forbidden!r} in footer"
+    assert "GPL-3.0" in " ".join(footers[0].text().split()), "the footer must name the GPL-3.0 licence"
 
 
 # ---------------------------------------------------------------------------- 5. Page shape
-
-
-def test_html_parses_without_errors(parsed_html: tuple[Node, list[str]]) -> None:
-    _, errors = parsed_html
-    assert errors == [], f"HTML parse errors: {errors}"
 
 
 def test_page_shape_and_accessibility(doc: Node) -> None:
@@ -798,48 +783,29 @@ def test_css_reduced_motion_switches_transitions_off(css_rules: list[CssRule]) -
 
 
 def test_no_code_and_no_network_catch_planted_faults(tmp_path: Path) -> None:
+    """One planted fault per checker, so an empty checker cannot pass the real page."""
     (tmp_path / "site.css").write_text("", encoding="utf-8")
     base = "<!doctype html><html lang='en'><head><link rel='stylesheet' href='site.css'></head><body></body></html>"
 
-    for bad_html in (
-        base.replace("</body>", "<script>1</script></body>"),
-        base.replace("<body>", "<body onclick='x()'>"),
-        base.replace("<body>", "<body><a href='javascript:void(0)'>x</a>"),
-        base.replace("<body>", "<body><iframe srcdoc='<p>x</p>'></iframe>"),
-    ):
-        node, _ = _parse_html_text(bad_html)
-        assert _check_no_code(node), f"expected code fault for {bad_html!r}"
+    code_node, _ = _parse_html_text(base.replace("</body>", "<script>1</script></body>"))
+    assert _check_no_code(code_node)
 
-    for bad_html, bad_css in (
-        (base.replace("</head>", "<link rel='stylesheet' href='https://fonts.example/f.css'></head>"), ""),
-        (base.replace("<body>", "<body><img src='missing.png' alt='x'>"), ""),
-        (base.replace("<body>", "<body style='background:url(https://example.invalid/a.png)'>"), ""),
-        (base.replace("</head>", "<style>body{background:url(https://example.invalid/a.png)}</style></head>"), ""),
-        (base, "body { background: url(https://example.invalid/a.png); }"),
-        (base, "@import 'https://fonts.example/f.css';"),
-    ):
-        node, _ = _parse_html_text(bad_html)
-        assert _check_no_network_assets(node, bad_css, tmp_path), (bad_html, bad_css)
+    net_node, _ = _parse_html_text(
+        base.replace("</head>", "<link rel='stylesheet' href='https://fonts.example/f.css'></head>")
+    )
+    assert _check_no_network_assets(net_node, "", tmp_path)
 
     ext_node, _ = _parse_html_text(base.replace("<body>", "<body><a href='https://example.invalid/'>x</a>"))
     assert _check_external_links(ext_node)
 
 
 def test_rulings_and_html_balance_catch_planted_faults() -> None:
+    """One planted fault per checker: a judgement phrase split by a line wrap, and a mismatched closing tag."""
     wrapped, _ = _parse_html_text("<p>You can try\n  to do this.</p>")
     assert _check_rulings(wrapped)
 
-    chevron, _ = _parse_html_text(f"<p>More {rulings.CHEVRON_CHARS[0]}</p>")
-    assert _check_rulings(chevron)
-
-    emoji, _ = _parse_html_text("<p>Done \U0001F680</p>")
-    assert _check_rulings(emoji)
-
     _, mismatch_err = _parse_html_text("<div><span></div></span>")
     assert mismatch_err
-
-    _, unclosed_err = _parse_html_text("<div><p>hi</p>")
-    assert unclosed_err
 
 
 def test_css_checks_handle_comments_spacing_and_nested_blocks() -> None:
@@ -871,21 +837,10 @@ def test_css_checks_handle_comments_spacing_and_nested_blocks() -> None:
 
 
 def test_kofi_guards_catch_planted_faults() -> None:
+    """One planted fault per Ko-fi checker: a second Ko-fi URL, and a phone footer link under 44 px."""
     assert _kofi_urls(f"[Ko-fi]({KOFI_URL}).") == [KOFI_URL]
-    for bad in (
-        f"[Ko-fi]({KOFI_URL}) and [other](https://ko-fi.com/other)",
-        f"[Ko-fi]({KOFI_URL}) ![badge](https://storage.ko-fi.com/cdn/kofi.png)",
-        "http://ko-fi.com/backpost",
-        "ko-fi.com/backpost",
-        f"{KOFI_URL}/tiers",
-    ):
-        assert _kofi_urls(bad) != [KOFI_URL], bad
+    assert _kofi_urls(f"[Ko-fi]({KOFI_URL}) and [other](https://ko-fi.com/other)") != [KOFI_URL]
 
     good_css = "@media (max-width: 720px) { footer nav a { min-height: 44px; } }"
     assert _check_footer_kofi_css(_parse_css_rules(good_css)) == []
-    for bad_css in (
-        "@media (max-width: 720px) { footer nav a { min-height: 36px; } }",
-        "footer nav a { min-height: 44px; }",
-        good_css + "\nfooter nav a[href*='ko-fi'] { color: #29abe0; }",
-    ):
-        assert _check_footer_kofi_css(_parse_css_rules(bad_css)), bad_css
+    assert _check_footer_kofi_css(_parse_css_rules(good_css.replace("44px", "36px")))

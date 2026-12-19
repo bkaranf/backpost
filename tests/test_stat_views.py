@@ -1,12 +1,14 @@
 """Tests of the stat views: session usual, band position, new highest."""
 import json
+import sqlite3
 
 import pytest
 from backpost import app, brand, db, stat_views
 from backpost import app, db, matches, stat_views
-from backpost import app, db, debrief, stat_views
+from backpost import app, db, stat_views
 from helpers_stat_views import NOW, at, band, game
 from helpers_stat_views import at, game
+from helpers_stat_views import HeldLoad, SeenWaits, in_thread
 
 
 # --- band position (was test_band_position.py) ---
@@ -47,6 +49,15 @@ def test_counts_and_places_of_each_stat(con, tmp_path, monkeypatch):
     assert (goals["mean_text"], goals["lo_text"], goals["median_text"], goals["hi_text"]) == ("15%", "10%", "10%", "20%")
     speed = by[SPEED]  # display units: uu x 0.01 = m
     assert (speed["mean"], speed["lo"], speed["hi"], speed["mean_text"]) == (14.0, 14.5, 15.5, "14.0 m")
+
+
+def test_a_mean_on_a_band_end_is_in_the_middle_half(con, tmp_path, monkeypatch):
+    # The place rule: "above" over p75, "below" under p25; a mean on an end itself is in the middle half
+    band(tmp_path, monkeypatch, CELLS)
+    _games(con, **{GOALS: 20, SAVES: 1})  # GOALS on its p75 (20), SAVES on its p25 (1)
+    got = stat_views.band_position(con, "2v2", "all", now=NOW.astimezone())
+    places = {s["key"]: s["place"] for s in got["stats"]}
+    assert (places[GOALS], places[SAVES]) == ("middle", "middle")
 
 
 def test_a_mean_outside_the_band_that_prints_as_its_end_takes_one_digit_more(con, tmp_path, monkeypatch):
@@ -143,7 +154,6 @@ def test_the_band_block_keeps_the_kept_stats_and_sends_the_tile_name(con, tmp_pa
         "Supersonic", "Percent at supersonic speed")
     # The band block's no-numbers words
     assert block["words"]["band_no_band"] == "No {mode} numbers for your rank yet."
-    assert not hasattr(stat_views, "records")  # the Your highest answer left with its block
 
 
 def test_the_shipped_band_files_directions_decide(con, tmp_path, monkeypatch):
@@ -300,6 +310,13 @@ def test_fewer_than_ten_usual_games_give_the_empty_state(con):
         "Your usual needs 10 2v2 games before this session. You have 9.")  # no 30-day window
 
 
+def test_ten_usual_games_are_enough_for_the_card(con):
+    # The minimum is ten usual games (stat_views.USUAL_MIN): the tenth game ends the empty state
+    _usual(con, 10)
+    got = stat_views.session_usual(con, _tonight(con))
+    assert (got["state"], got["n"]) == ("ready", 10) and got["rows"]
+
+
 def test_the_usual_holds_the_earlier_games_of_the_same_playlist_however_old(con):
     _usual(con, 6)                       # days 1 to 6: counted
     _usual(con, 6, days_from=31)         # 31 days or more before the session: counted too (was out)
@@ -322,13 +339,6 @@ def test_the_usual_is_the_last_20_games_of_the_playlist_and_the_legend_says_so(c
                       "games with replays, 1 won, 1 lost.")
     assert not any("30 days" in str(text) for text in got["words"].values())
     assert got["rows"] and got["rows"][0]["key"] == SPEED_session_usual
-
-
-def test_a_player_back_after_weeks_off_keeps_a_full_usual(con):
-    # The typical user plays a couple of days a week; after five weeks off the 30 days before held nothing (thin card)
-    _usual(con, 12, days_from=36)
-    got = stat_views.session_usual(con, _tonight(con))
-    assert (got["state"], got["n"]) == ("ready", 12)
 
 
 def test_only_the_newest_20_games_count(con):
@@ -677,3 +687,95 @@ def test_band_position_trimmed_mean_side_and_untouched_session_precision(con, tm
     sid = [game(con, at(hours=1), {pct: 3.4}, n=200)]
     s_row = next(r for r in stat_views.session_usual(con, sid)["rows"] if r["key"] == pct)
     assert (s_row["band_text"], s_row["ssl_text"]) == ("5%", "7%")
+
+
+# --- the shared load: pywebview answers each page call on a thread of its own, so pages that open together (Home and
+# Session at a game close) miss the cache together. Source: the shared page load task: one caller computes a missing
+# load and the callers with the same stamp wait for it; release the waiters on an error; reject a late result of an
+# older stamp.
+
+def _read_on_own_connection(path):
+    def read():
+        ro = db.connect_readonly(path)
+        try:
+            return stat_views.owner_games(ro)
+        finally:
+            ro.close()
+    return read
+
+
+def _shared_load_world(con, tmp_path, monkeypatch, fail=None):
+    for i in range(4):
+        game(con, at(days=1 + i), {SCORE: 500 + i, SPEED: 1400 + i}, n=i)
+    monkeypatch.setattr(stat_views, "_CACHE", {})
+    held = HeldLoad(stat_views._read_games, fail=fail)
+    seen = SeenWaits(stat_views._Load)
+    monkeypatch.setattr(stat_views, "_read_games", held)
+    monkeypatch.setattr(stat_views, "_Load", seen)
+    return tmp_path / brand.DB_NAME, held, seen
+
+
+def _lone_read(path, held):
+    ro = db.connect_readonly(path)
+    try:
+        return held.real(ro)
+    finally:
+        ro.close()
+
+
+def test_two_reads_that_miss_together_share_one_load(con, tmp_path, monkeypatch):
+    path, held, seen = _shared_load_world(con, tmp_path, monkeypatch)
+    first, first_out = in_thread(_read_on_own_connection(path))
+    assert held.started.wait(10)
+    second, second_out = in_thread(_read_on_own_connection(path))
+    assert seen.waiting.wait(10), "the second read must wait for the load in flight"
+    held.release.set()
+    first.join(10)
+    second.join(10)
+    assert not first.is_alive() and not second.is_alive()
+    lone = _lone_read(path, held)
+    assert held.calls == 1
+    assert len(lone) == 4 and first_out["value"] == second_out["value"] == lone
+
+
+def test_a_failed_load_releases_its_waiter_which_reads_on_its_own(con, tmp_path, monkeypatch):
+    path, held, seen = _shared_load_world(con, tmp_path, monkeypatch, fail=sqlite3.OperationalError("disk I/O error"))
+    first, first_out = in_thread(_read_on_own_connection(path))
+    assert held.started.wait(10)
+    second, second_out = in_thread(_read_on_own_connection(path))
+    assert seen.waiting.wait(10)
+    held.release.set()
+    first.join(10)
+    second.join(10)
+    assert not second.is_alive(), "the waiter must be released when the load it waits for fails"
+    assert isinstance(first_out.get("error"), sqlite3.OperationalError)
+    assert held.calls == 2  # the failed load and the waiter's own read
+    assert len(second_out["value"]) == 4 and second_out["value"] == _lone_read(path, held)
+
+
+def test_a_late_result_of_an_older_stamp_does_not_replace_the_newer_one(con, tmp_path, monkeypatch):
+    path, held, _seen = _shared_load_world(con, tmp_path, monkeypatch)
+    older, older_out = in_thread(_read_on_own_connection(path))
+    assert held.started.wait(10)  # the older load holds its 4 games
+    game(con, at(hours=1), {SCORE: 600, SPEED: 1500}, n=9)  # a new game: a newer stamp
+    newer = _read_on_own_connection(path)()
+    held.release.set()
+    older.join(10)
+    assert not older.is_alive()
+    assert len(older_out["value"]) == 4 and len(newer) == 5
+    loads = held.calls
+    assert _read_on_own_connection(path)() == newer
+    assert held.calls == loads, "the cache must keep the newer stamp's games"
+
+
+def test_the_cache_keeps_only_a_stamp_known_to_be_newer(monkeypatch):
+    # The turns taken before and after each stamp read order two reads only when one read began after the other ended
+    monkeypatch.setattr(stat_views, "_CACHE", {})
+    stat_views._keep("db", ("db", "new"), ["new"], (3, 6))
+    stat_views._keep("db", ("db", "old"), ["old"], (1, 2))  # ended before the cached read began: a late older result
+    assert stat_views._CACHE["db"][1] == ["new"]
+    stat_views._keep("db", ("db", "other"), ["other"], (4, 5))  # overlaps with another stamp: no order is known
+    assert "db" not in stat_views._CACHE
+    stat_views._keep("db", ("db", "new"), ["new"], (3, 6))
+    stat_views._keep("db", ("db", "newer"), ["newer"], (7, 8))  # began after the cached read ended
+    assert stat_views._CACHE["db"][1] == ["newer"]

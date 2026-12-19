@@ -47,6 +47,8 @@
 html {
   background: var(--page);
   color-scheme: dark;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
 }
 
 body {
@@ -312,8 +314,9 @@ footer nav a {
   color: var(--text2);
 }
 
-/* Screenshots: single 1 px border on the frame, subtle elevation shadow */
+/* Screenshots: single 1 px border on the frame, subtle elevation shadow. Each frame is a link to the full picture. */
 .shot {
+  display: block;
   position: relative;
   border: 1px solid var(--border);
   border-radius: 12px;
@@ -396,6 +399,12 @@ h2 {
   display: grid;
   grid-template-columns: 1fr;
   gap: 48px;
+}
+
+.news {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  column-gap: 24px;
 }
 
 /* Privacy */
@@ -617,7 +626,32 @@ footer p + p {
     padding: 0 20px;
   }
 
+  /* The section links move to a second row under the name, so the tap targets stay 44 px tall. Download hides:
+     the page opens on the download block. */
+  .band {
+    height: auto;
+  }
+
+  .band .wrap {
+    flex-wrap: wrap;
+  }
+
+  .wm {
+    min-height: 44px;
+  }
+
   .links {
+    margin: 0 -8px;
+    width: calc(100% + 16px);
+    justify-content: space-between;
+  }
+
+  .links a {
+    min-height: 44px;
+    padding: 0 8px;
+  }
+
+  .links a.on {
     display: none;
   }
 
@@ -676,7 +710,8 @@ footer p + p {
 
   .screens,
   .priv,
-  .steps {
+  .steps,
+  .news {
     grid-template-columns: 1fr;
   }
 

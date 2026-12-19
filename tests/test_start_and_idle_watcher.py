@@ -37,58 +37,83 @@ def _setup_backup_start(monkeypatch, tmp_path):
 
 
 def test_catch_up_waits_after_task_registration_and_runs_once(monkeypatch, tmp_path):
-    """backup.ensure_task runs before the wait; backup.catch_up does not run before the wait ends and runs once
-    after it."""
+    """backup.ensure_task waits TASK_REGISTER_DELAY_S (off second 0); backup.catch_up waits the remaining time up to
+    CATCH_UP_DELAY_S and runs once after it."""
     _setup_backup_start(monkeypatch, tmp_path)
     order: list = []
     waited_with: list[float] = []
-    entered_wait = threading.Event()
-    release_wait = threading.Event()
+    wait_calls = 0
+    entered_first = threading.Event()
+    release_first = threading.Event()
+    entered_second = threading.Event()
+    release_second = threading.Event()
     done = threading.Event()
 
     class FakeStop:
         def wait(self, timeout=None):
+            nonlocal wait_calls
+            wait_calls += 1
             waited_with.append(timeout)
             order.append(("wait", timeout))
-            entered_wait.set()
-            release_wait.wait(5)
+            if wait_calls == 1:
+                entered_first.set()
+                release_first.wait(5)
+            else:
+                entered_second.set()
+                release_second.wait(5)
             return False
 
     monkeypatch.setattr(backup, "ensure_task", lambda exe: order.append(("task", exe)))
     monkeypatch.setattr(backup, "catch_up", lambda cfg, path: (order.append(("catch-up", Path(path))), done.set()))
 
     cli._register_backup_task(stop=FakeStop())
-    assert entered_wait.wait(5), "backup thread did not reach the catch-up wait"
-    assert order == [("task", Path(sys.executable)), ("wait", cli.CATCH_UP_DELAY_S)], order
-    assert cli.CATCH_UP_DELAY_S > cli.START_CHECK_DELAY_S
+    assert entered_first.wait(5), "backup thread did not reach the task registration wait"
+    assert order == [("wait", cli.TASK_REGISTER_DELAY_S)], order
+    assert cli.START_CHECK_DELAY_S < cli.TASK_REGISTER_DELAY_S < watcher.RETENTION_DELAY_S
+    assert cli.CATCH_UP_DELAY_S > cli.TASK_REGISTER_DELAY_S
     assert cli.CATCH_UP_DELAY_S != watcher.RETENTION_DELAY_S
-    release_wait.set()
+    release_first.set()
+    assert entered_second.wait(5), "backup thread did not reach the catch-up wait"
+    remaining = cli.CATCH_UP_DELAY_S - cli.TASK_REGISTER_DELAY_S
+    assert order == [("wait", cli.TASK_REGISTER_DELAY_S), ("task", Path(sys.executable)), ("wait", remaining)], order
+    release_second.set()
     assert done.wait(5), "catch_up did not run after the wait"
     for thread in [t for t in threading.enumerate() if t.name == "backpost-backup-task"]:
         thread.join(5)
-    assert [step[0] for step in order] == ["task", "wait", "catch-up"], order
-    assert waited_with == [cli.CATCH_UP_DELAY_S]
+    assert [step[0] for step in order] == ["wait", "task", "wait", "catch-up"], order
+    assert waited_with == [cli.TASK_REGISTER_DELAY_S, remaining]
 
 
 def test_catch_up_skips_when_stopped_before_wait_ends(monkeypatch, tmp_path):
-    """When the engine stops before CATCH_UP_DELAY_S ends, ensure_task already ran and catch_up does not run."""
+    """When the engine stops before TASK_REGISTER_DELAY_S ends, neither ensure_task nor catch_up runs;
+    stopping after ensure_task still skips catch_up."""
     _setup_backup_start(monkeypatch, tmp_path)
-    task_ran = threading.Event()
+    tasks: list = []
     caught: list = []
-    monkeypatch.setattr(backup, "ensure_task", lambda exe: task_ran.set())
+    monkeypatch.setattr(backup, "ensure_task", lambda exe: tasks.append(exe))
     monkeypatch.setattr(backup, "catch_up", lambda *a, **k: caught.append(a))
 
     stop = cli._register_backup_task()
     assert stop is not None
-    assert task_ran.wait(5), "ensure_task did not run at start"
     stop.set()
+    for thread in [t for t in threading.enumerate() if t.name == "backpost-backup-task"]:
+        thread.join(5)
+    assert tasks == [] and caught == [], (tasks, caught)
+
+    task_ran = threading.Event()
+    monkeypatch.setattr(cli, "TASK_REGISTER_DELAY_S", 0.0)
+    monkeypatch.setattr(backup, "ensure_task", lambda exe: task_ran.set())
+    stop2 = cli._register_backup_task()
+    assert stop2 is not None
+    assert task_ran.wait(5), "ensure_task did not run after task delay"
+    stop2.set()
     for thread in [t for t in threading.enumerate() if t.name == "backpost-backup-task"]:
         thread.join(5)
     assert caught == [], caught
 
 
-def test_unregister_task_runs_without_waiting(monkeypatch, tmp_path):
-    """backup: false unregisters the task at start without waiting for CATCH_UP_DELAY_S."""
+def test_unregister_task_waits_for_task_delay_without_waiting_for_catch_up(monkeypatch, tmp_path):
+    """backup: false waits TASK_REGISTER_DELAY_S before unregistering the task, without waiting for CATCH_UP_DELAY_S."""
     from backpost import config, frozen
     monkeypatch.setattr(sys, "frozen", True, raising=False)
     monkeypatch.setattr(playback, "active", lambda: False)
@@ -108,7 +133,7 @@ def test_unregister_task_runs_without_waiting(monkeypatch, tmp_path):
     assert unregistered.wait(5)
     for thread in [t for t in threading.enumerate() if t.name == "backpost-backup-task"]:
         thread.join(5)
-    assert waited == []
+    assert waited == [cli.TASK_REGISTER_DELAY_S], waited
 
 
 def test_retention_runs_once_after_delay_on_loop_thread(monkeypatch, tmp_path):

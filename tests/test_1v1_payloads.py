@@ -1,6 +1,7 @@
 """A Ranked 1v1 game (playlist 10) reaches every engine payload a surface reads, with the shipped band
-file that holds no "10" (the 1v1 band pull stays open). Each payload is built with no error and no swallowed warning,
-and says no false word: no band or rank number it does not have, no MVP, no assists, no team-mates, no team chips."""
+file that holds the 1v1 cells (playlist "10"). Each payload is built with no error and no swallowed warning, compares
+with the 1v1 band of the rank reading (Champion with no reading), and says no false word: no MVP, no assists, no
+team-mates, no team chips."""
 from __future__ import annotations
 
 import json
@@ -58,15 +59,16 @@ def _text(payload) -> str:
     return json.dumps(payload, ensure_ascii=False, default=str)
 
 
-def test_the_shipped_band_file_holds_no_1v1_cell():
-    """The premise of this file: the release ships no 1v1 band (the stat site pull is open). When it ships one, this
-    test fails and the band assertions below move to the band form."""
-    assert all(not stat_list.band_cell(10, band) for band in rank_benchmarks.BAND_ORDER)
-    assert "10" not in json.loads(stat_list.BASELINE_FILE.read_text(encoding="utf-8")).get("playlists", {})
+def test_the_shipped_band_file_holds_every_1v1_cell():
+    """The premise of this file: the release ships a 1v1 band for every rank, with no team-mate stat in it."""
+    assert all(stat_list.band_cell(10, band) for band in rank_benchmarks.BAND_ORDER)
+    cells = json.loads(stat_list.BASELINE_FILE.read_text(encoding="utf-8"))["playlists"]["10"]
+    assert set(cells) == set(rank_benchmarks.BAND_ORDER)
+    assert all("positioning.avg_distance_to_mates" not in c["stats"] for c in cells.values())
 
 
 @pytest.mark.parametrize("state", RANK_STATES)
-def test_a_1v1_rank_reading_gives_a_band_name_only_from_the_reading(tmp_path, state):
+def test_a_1v1_rank_reading_picks_the_1v1_band_to_compare_with(tmp_path, state):
     con, _ = _seed(tmp_path, state)
     if state == "no reading":
         assert rank_benchmarks.current_rank(con, 10) is None
@@ -79,15 +81,18 @@ def test_a_1v1_rank_reading_gives_a_band_name_only_from_the_reading(tmp_path, st
         assert progress.own_band(con, 10) == "diamond"
         want = "Diamond II" if state == "tier" else "Diamond"
         assert rank_benchmarks.own_label(con, 10) == want
-    # with no 1v1 cell there is no band to compare with, whatever the reading
-    assert stat_list.band_baseline(con, 10) is None
+    # the 1v1 cell of the reading's band; with no reading, the Champion cell
+    want = "champion" if state == "no reading" else "diamond"
+    base = stat_list.band_baseline(con, 10)
+    assert (base["band"], base["mode"]) == (want, "1v1"), base
     con.close()
 
 
 @pytest.mark.parametrize("state", RANK_STATES)
-def test_every_1v1_payload_builds_with_no_band_and_no_false_word(tmp_path, state, _env):
+def test_every_1v1_payload_builds_with_its_band_and_no_false_word(tmp_path, state, _env):
     warned = _env
     con, gids = _seed(tmp_path, state)
+    band = "champion" if state == "no reading" else "diamond"  # the band of the reading; Champion with none
     gid = gids[0]  # the newest game: 6 earlier 1v1 games make its usual
     game = matches._rows(con, "SELECT * FROM games WHERE id = ?", (gid,))[0]
     assert game["playlist_id"] == 10
@@ -96,13 +101,11 @@ def test_every_1v1_payload_builds_with_no_band_and_no_false_word(tmp_path, state
     page = matches.match_detail(con, gid, tmp_path / "reports")
     assert page["ok"], page
     assert page["hero"]["finish"] is None  # no MVP and no place on score in 1v1
-    assert page["benchmarks"] == [], page["benchmarks"]  # no band rows: no band cell
-    assert page["rank"] is None, page["rank"]  # no band block, whatever the rank reading
+    assert page["benchmarks"] and all(set(b["bands"]) == set(rank_benchmarks.BAND_ORDER) for b in page["benchmarks"])
+    assert (page["rank"]["used"], page["rank"]["playlist_label"]) == (band, "1v1"), page["rank"]
     table = matches.stat_table(con, game)
-    if table is not None:
-        for row in table.get("rows") or []:
-            assert row.get("band") is None and row.get("band_label") is None, row
-        assert not FALSE_WORDS.search(_text(table)), _text(table)
+    assert (table["band"], table["mode"]) == (band, "1v1")
+    assert not FALSE_WORDS.search(_text(table)), _text(table)
     hero_board = {k: v for k, v in page.items() if k not in ("scoreboard",)}
     assert not re.search(r"(?i)team-?mates?|\bmates\b|most back|most forward|last defender|of 2 on score",
                          _text(hero_board))
@@ -110,11 +113,11 @@ def test_every_1v1_payload_builds_with_no_band_and_no_false_word(tmp_path, state
     # Home: the last-game card and the highlights
     home = matches.home_insights(con, game)
     assert home["mode"] == "1v1"
-    assert home["ref_kind"] in (None, "gc") and home["ref_kind"] != "band", home
-    assert home.get("highlights") is not None  # None means the highlights failed (logged)
+    assert home["ref_kind"] == "band", home
+    assert home.get("highlights")  # None means the highlights failed (logged)
     assert not FALSE_WORDS.search(_text(home)), _text(home)
     for h in home["highlights"]:
-        assert not h.get("band") and not h.get("band_label"), h
+        assert h.get("band") == band, h
 
     # Matches list
     listing = matches.match_list(con, tmp_path / "reports")
@@ -125,7 +128,8 @@ def test_every_1v1_payload_builds_with_no_band_and_no_false_word(tmp_path, state
     # Progress, the playlist switch on 1v1, every range
     for range_ in ("week", "month", "all"):
         pg = progress.progress(con, "1v1", range_, now=NOW)
-        assert pg["ok"] and pg["playlist"] == "1v1", pg
+        assert pg["ok"] and pg["playlist"] == "1v1" and pg["compare"] == band, pg
+        assert [b["key"] for b in pg["bands"]] == list(rank_benchmarks.BAND_ORDER)
         assert not FALSE_WORDS.search(_text(pg)), _text(pg)
 
     # Session: the usual of the session's games

@@ -42,16 +42,13 @@ def test_the_three_loaders_pass(br, tmp_path):
     assert br._runtime_problems(internal, static_src) == []
 
 
-@pytest.mark.parametrize("missing", ["win-arm64", "win-x86", "win-x64"])
-def test_a_missing_loader_fails_the_build(br, tmp_path, missing):
-    present = [p for p in ("win-x64", "win-arm64", "win-x86") if p != missing]
+@pytest.mark.parametrize("present, missing", [
+    (("win-x64", "win-x86"), ["win-arm64"]),
+    (("win-x64", "win-arm64"), ["win-x86"]),
+    (("win-arm64", "win-x86"), ["win-x64"]),
+    (("win-x64",), ["win-arm64", "win-x86"]),  # each missing loader gets its own line, not only the first
+])
+def test_a_missing_loader_fails_the_build(br, tmp_path, present, missing):
     internal, static_src = _tree(br, tmp_path, present)
     probs = br._runtime_problems(internal, static_src)
-    assert probs == [f"webview2: {LOADER.format(missing)} missing in the build"], probs
-
-
-def test_only_the_x64_loader_fails_the_build(br, tmp_path):
-    """A build that carries the x64 loader only."""
-    internal, static_src = _tree(br, tmp_path, ("win-x64",))
-    probs = br._runtime_problems(internal, static_src)
-    assert sorted(probs) == sorted(f"webview2: {LOADER.format(p)} missing in the build" for p in ("win-arm64", "win-x86"))
+    assert probs == [f"webview2: {LOADER.format(p)} missing in the build" for p in missing], probs

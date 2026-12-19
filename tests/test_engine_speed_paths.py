@@ -36,7 +36,6 @@ from backpost import (
     site_stats,
     stat_list,
     stats_store,
-    touches,
 )
 
 
@@ -236,7 +235,7 @@ def test_owner_game_values_batches_queries():
         con.close()
 
 
-# ---------- Pipeline reuses touches, derived, and skips unchanged leaks ----------
+# ---------- Pipeline reuses derived, and skips unchanged leaks ----------
 
 def _minimal_frames(player_id: str, guid: str) -> dict:
     meta_frames = [
@@ -275,18 +274,10 @@ def _minimal_frames(player_id: str, guid: str) -> dict:
     }
 
 
-def test_pipeline_reuses_touches_and_derived_and_skips_unchanged_leaks(monkeypatch, tmp_path):
+def test_pipeline_reuses_derived_and_skips_unchanged_leaks(monkeypatch, tmp_path):
     con = _mem_db()
     try:
         cfg = SimpleNamespace(player_ids=["Epic:abc"], playlists={11}, benchmark_overrides={})
-        touch_calls = 0
-        orig_touches = touches.detect
-
-        def spy_touches(frames):
-            nonlocal touch_calls
-            touch_calls += 1
-            return orig_touches(frames)
-
         derived_calls = 0
         orig_derived = report_data.derived
 
@@ -303,7 +294,6 @@ def test_pipeline_reuses_touches_and_derived_and_skips_unchanged_leaks(monkeypat
             recompute_calls += 1
             return orig_recompute(c, b)
 
-        monkeypatch.setattr(touches, "detect", spy_touches)
         monkeypatch.setattr(report_data, "derived", spy_derived)
         monkeypatch.setattr(leaks, "recompute", spy_recompute)
         monkeypatch.setattr(debrief, "write", lambda payload, reports_dir="reports": tmp_path / "d.json")
@@ -329,9 +319,8 @@ def test_pipeline_reuses_touches_and_derived_and_skips_unchanged_leaks(monkeypat
             res = pipeline.process_game(cfg, con, rpath, outputs=True, media_async=False)
             assert res.qualifying is True
 
-        # 2 games: touches.detect once per game (not 4), report_data.derived once per game (not 4),
-        # leaks.recompute once total (skipped on game 2 because benchmarks did not change)
-        assert touch_calls == 2
+        # 2 games: report_data.derived once per game (not 4), leaks.recompute once total (skipped on game 2 because
+        # benchmarks did not change)
         assert derived_calls == 2
         assert recompute_calls == 1
     finally:
@@ -370,6 +359,7 @@ def test_live_stats_hoists_live_imports(monkeypatch):
 
     monkeypatch.setattr(builtins, "__import__", spy_import)
     for i in range(20):
+        ev_update["Data"]["Players"][0]["Score"] = 101 + i
         col.feed(ev_update, 3.0 + i * 0.1, lambda t=101.0 + i: t)
     assert live_imports == 0
     assert col.count >= 20

@@ -11,10 +11,23 @@ file (tools/public_allow.txt), and tools/build_release.py loads it by path."""
 from __future__ import annotations
 
 import datetime as _dt
+import json
 import os
+import platform
 import subprocess
 import sys
 from pathlib import Path
+
+NO_NPM_CI_ENV = "BACKPOST_NO_NPM_CI"
+_ARCH_MAP = {
+    "amd64": "x64",
+    "x86_64": "x64",
+    "arm64": "arm64",
+    "aarch64": "arm64",
+    "x86": "ia32",
+    "i386": "ia32",
+    "i686": "ia32",
+}
 
 # base.css, the shared stylesheets; chart.js, the chart engine app.js loads when a chart first shows
 BUNDLE = ("app.js", "app.css", "overlay.js", "overlay.css", "base.css", "chart.js")
@@ -62,33 +75,100 @@ def stale_line(root: Path) -> str | None:
     return None
 
 
+def _npm_arch() -> str:
+    machine = platform.machine().lower()
+    return _ARCH_MAP.get(machine, machine)
+
+
+def _match_filter(values, current: str) -> bool:
+    if not isinstance(values, list) or not values:
+        return True
+    blocked = {v[1:] for v in values if isinstance(v, str) and v.startswith("!")}
+    allowed = {v for v in values if isinstance(v, str) and not v.startswith("!")}
+    if current in blocked:
+        return False
+    return not allowed or current in allowed
+
+
+def _platform_matches(entry: dict, os_name: str | None = None, cpu_name: str | None = None) -> bool:
+    cur_os = sys.platform if os_name is None else os_name
+    cur_cpu = _npm_arch() if cpu_name is None else cpu_name
+    return _match_filter(entry.get("os"), cur_os) and _match_filter(entry.get("cpu"), cur_cpu)
+
+
+def _is_link(path: Path) -> bool:
+    is_junction = getattr(os.path, "isjunction", None)
+    return bool(is_junction and is_junction(path)) or os.path.islink(path)
+
+
+def lock_matches_installed(lock_path, installed_path, *, os_name: str | None = None,
+                           cpu_name: str | None = None) -> bool:
+    """True when `installed_path` (node_modules/.package-lock.json) holds the exact packages resolved in
+    `lock_path` (package-lock.json) for this platform. npm omits the root '' entry and foreign-platform optional
+    packages from the hidden lockfile."""
+    try:
+        lock = json.loads(Path(lock_path).read_text(encoding="utf-8"))
+        installed = json.loads(Path(installed_path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    if not isinstance(lock, dict) or not isinstance(installed, dict):
+        return False
+    lv = lock.get("lockfileVersion")
+    if lv is None or lv != installed.get("lockfileVersion"):
+        return False
+    pa, pb = lock.get("packages"), installed.get("packages")
+    if not isinstance(pa, dict) or not isinstance(pb, dict):
+        return False
+    for key, val in pb.items():
+        if key not in pa or pa[key] != val:
+            return False
+    for key, val in pa.items():
+        if key == "" or key in pb:
+            continue
+        if isinstance(val, dict) and val.get("optional") is True and not _platform_matches(val, os_name, cpu_name):
+            continue
+        return False
+    return True
+
+
 def npm_ci_needed(ui):
-    """True when <ui>/node_modules is missing or package-lock.json is newer than the lock npm wrote
-    into it (node_modules/.package-lock.json)."""
+    """True when <ui>/node_modules is missing, or when package-lock.json is newer than
+    node_modules/.package-lock.json and its resolved packages do not match the installed lock."""
     ui = Path(ui)
     installed = ui / "node_modules" / ".package-lock.json"
     lock = ui / "package-lock.json"
     if not installed.is_file():
         return True
     try:
-        return lock.stat().st_mtime > installed.stat().st_mtime
+        if lock.stat().st_mtime <= installed.stat().st_mtime:
+            return False
     except OSError:
         return True
+    return not lock_matches_installed(lock, installed)
 
 
-def ui_build_steps(ui, run=subprocess.run):
-    """The gate and tools/build_release.py share this rule: in <ui>, `npm ci` when
-    npm_ci_needed, then `npm run typecheck`, then `npm run build` (writes backpost/static/ui/). Returns None when
-    all pass, else '<step> exit <code>: <last output line>' for the first that fails."""
+def ui_build_steps(ui, run=subprocess.run, *, allow_npm_ci: bool | None = None):
+    """The gate and tools/build_release.py share this rule: in <ui>, `npm ci` when npm_ci_needed (refused when
+    ui/node_modules is a link or when BACKPOST_NO_NPM_CI=1 / allow_npm_ci=False), then `npm run typecheck`, then
+    `npm run build` (writes backpost/static/ui/). Returns None when all pass, else '<step> exit <code>: <last output
+    line>' for the first that fails."""
     import shutil
 
     ui = Path(ui)
     if not (ui / "package.json").is_file():
         return f"no package.json in {ui}"
+    need_ci = npm_ci_needed(ui)
+    if need_ci:
+        if _is_link(ui / "node_modules"):
+            return "npm ci refused: ui/node_modules is a link and does not match package-lock.json"
+        allow = (os.environ.get(NO_NPM_CI_ENV) != "1") if allow_npm_ci is None else bool(allow_npm_ci)
+        if not allow:
+            why = f"{NO_NPM_CI_ENV} is set" if os.environ.get(NO_NPM_CI_ENV) == "1" else "disabled (--no-npm-ci)"
+            return f"npm ci refused: {why} and ui/node_modules is missing or does not match package-lock.json"
     npm = shutil.which("npm")
     if not npm:
         return "npm not found on PATH"
-    steps = ([("npm ci", [npm, "ci"], 900)] if npm_ci_needed(ui) else []) + [
+    steps = ([("npm ci", [npm, "ci"], 900)] if need_ci else []) + [
         ("typecheck", [npm, "run", "typecheck"], 300), ("build", [npm, "run", "build"], 300)]
     for name, cmd, limit in steps:
         try:

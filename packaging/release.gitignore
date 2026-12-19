@@ -2,6 +2,7 @@
 .DS_Store
 Thumbs.db
 __pycache__/
+.codex/
 *.py[cod]
 .pytest_cache/
 .venv/

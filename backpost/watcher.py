@@ -998,7 +998,7 @@ def _start_live(cfg, con, panel=None):
     try:
         db_path = _db_path(con)
         from backpost import playback
-        if getattr(cfg, "live_record", True) and not playback.active():  # Never under playback
+        if getattr(cfg, "live_record", False) and not playback.active():  # Never under playback
             stream = livestream.StreamWriter(Path(cfg.data_dir) / "live-streams")
         hook = _connection_hook(stream)
         return live.start(cfg, db_path, overlay=panel, on_connection=hook, stream=stream)
@@ -1134,7 +1134,8 @@ REPLAY_TMP_MAX_AGE_S = 600.0  # A fetch's <guid>.<pid>-<tid>.replay.tmp older th
 def _fetched_split(con) -> tuple[set[str], set[str]]:
     """(unready_run, fresh_all) lower-case file names from fetched_replays:
     `unready_run`: fetched in a run (the latest rl_sessions row started at or before fetched_at) that exists and
-    is not in db.RUN_CLOSED; `fresh_all`: fetched in a run that exists and is not 'ready', or within FRESH_FETCH_S.
+    is not in db.RUN_CLOSED; `fresh_all`: fetched in a run that exists and is not in db.RUN_CLOSED, or within
+    FRESH_FETCH_S.
     Raises on DB errors."""
     if con is None:
         return set(), set()
@@ -1158,7 +1159,7 @@ def _fetched_split(con) -> tuple[set[str], set[str]]:
             else:
                 break
         is_unready = run is not None and run not in db.RUN_CLOSED
-        is_fresh = (run is not None and run != "ready") or (now - when).total_seconds() < FRESH_FETCH_S
+        is_fresh = is_unready or (now - when).total_seconds() < FRESH_FETCH_S
         if not (is_unready or is_fresh):
             continue
         names = []
@@ -1175,8 +1176,8 @@ def _fetched_split(con) -> tuple[set[str], set[str]]:
 
 def _fresh_fetched(con) -> set[str]:
     """Lower-case file names of fetched replays that are new work, not history: the run they were
-    fetched in (the latest rl_sessions row started at or before fetched_at) is not 'ready', or they were fetched
-    within FRESH_FETCH_S. Never raises."""
+    fetched in (the latest rl_sessions row started at or before fetched_at) is not closed (db.RUN_CLOSED), or they
+    were fetched within FRESH_FETCH_S. Never raises."""
     try:
         return _fetched_split(con)[1]
     except Exception as exc:
@@ -1192,7 +1193,7 @@ def folder_replays(folder: Path) -> set[str]:
 def startup_unknown(folder: Path, known: set[str], con=None) -> set[str]:
     """The .replay files in the folder at watch start that `replays` does not know. They are not processed
     here: they enter the watcher's one stable-file queue like any new file and are stored.
-    With `con`, a file the built-in fetch wrote for a run not yet 'ready' (or fetched < 24 h ago) is
+    With `con`, a file the built-in fetch wrote for a run not yet closed (or fetched < 24 h ago) is
     left out: it is new work (e.g. an engine restart during the close) and takes the normal path."""
     try:
         unknown = folder_replays(folder) - known

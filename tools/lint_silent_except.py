@@ -16,7 +16,8 @@ type is the source text of the `except` expression without outer brackets (`OSEr
 
 Allow list (default tools/lint_silent_except.allow): one site per line, `file | qualname | type | reason`; `#`
 starts a comment line. An entry covers every silent handler with that key. An entry that matches no silent handler
-now is stale, and a stale entry fails like a new finding, so the list cannot rot.
+now is stale, and a stale entry fails like a new finding, so the list cannot rot. An entry whose file is absent
+from the tree is not stale (the public tree has no owner-only modules).
 
 Output: one line per finding, `path:line: function: reason`, then one line per stale entry, then the verdict line
 `silent except: ok (N allowed sites, M entries)` or `silent except: FAIL ...`. Exit 0 when every silent handler is
@@ -136,7 +137,8 @@ def lint(root, allow_path=ALLOW_DEFAULT):
     sites = silent_handlers(root)
     new = [s for s in sites if (s[0], s[2], s[3]) not in allow]
     seen = {(s[0], s[2], s[3]) for s in sites}
-    stale = [key for key in allow if key not in seen]
+    # An entry for a file this tree lacks is not stale: the public tree leaves the owner-only modules out
+    stale = [key for key in allow if key not in seen and (Path(root) / key[0]).is_file()]
     return new, stale, len(sites) - len(new)
 
 

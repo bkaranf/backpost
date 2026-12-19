@@ -21,6 +21,7 @@
 
 <p>
   <a href="#download">Download</a> ·
+  <a href="#whats-new-in-02">What's new</a> ·
   <a href="#features">Features</a> ·
   <a href="#replay-download">Replay download</a> ·
   <a href="#how-it-works">How it works</a> ·
@@ -37,7 +38,18 @@
 </div>
 
 > [!NOTE]
-> **Public Beta** — Backpost is built and tested on **Windows 11 x64** with the **Epic Games** version of Rocket League (Windows 10 x64 with WebView2 is untested; the installer bootstraps WebView2 automatically; Steam is not supported). The beta installer is currently unsigned (see SmartScreen & Smart App Control steps under [Download](#download)). Known beta caveats: clicks on the open in-game overlay can reach Rocket League — Settings includes **"Pause Free Play when the report opens"**; rank-band comparisons use an April 2026 baseline with thin bands marked in-app.
+> **Public Beta** — Backpost is built and tested on **Windows 11 x64** with the **Epic Games** version of Rocket League (Windows 10 x64 with WebView2 is untested; the installer bootstraps WebView2 automatically; Steam is not supported). The beta installer is currently unsigned (see SmartScreen & Smart App Control steps under [Download](#download)). Known beta caveats: clicks on the open in-game overlay can reach Rocket League — Settings includes **"Pause Free Play when the report opens"**; rank-band comparisons use an April 2026 baseline with bands under 500 replays showing their replay count.
+
+## What's new in 0.2
+
+The main changes since 0.1.1. [CHANGELOG.md](CHANGELOG.md) lists the notable changes of each version.
+
+- **Ranked 1v1 rank bands:** Ranked 1v1 has rank-band comparisons. Most bands of 2v2 and 3v3 rest on a larger sample of replays, and a band under 500 replays shows its replay count.
+- **Progress:** the Rank chart marks the season start. The recent mean of a stat shows above its chart in larger type.
+- **Overlay:** the pill, the report sheet and the lobby fade in. With reduced motion on, they show at once. The pill and the sheet have a darker background.
+- **Live stats status:** the status chip and Session say when Rocket League runs without sending live stats. Session counts the replays it could not read.
+- **Speed:** the app starts sooner, and its pages load faster as match history grows.
+- **Backups:** the automatic database backup keeps its newest 3 copies.
 
 ## Features
 
@@ -45,7 +57,7 @@ Every feature is free, with no ads.
 
 - **Home** — Your latest match card with key stat highlights, last session summary, and recent matches at a glance.
 - **Session** — Session win/loss record, MMR movement, and per-game stat deltas against your usual and chosen rank band. Works without signing in.
-- **Matches** — Full history across ranked `1v1`, `2v2`, and `3v3` (rank-band comparisons cover `2v2` and `3v3`): scoreboard, stat highlights, **Overview**, **Positioning and speed**, and **All stats** tabs.
+- **Matches** — Full history across ranked `1v1`, `2v2`, and `3v3`: scoreboard, stat highlights, **Overview**, **Positioning and speed**, and **All stats** tabs.
 - **Progress** — Rank MMR, win rate, weekly game volume, and any stat over time plotted against the middle band of your target rank.
 - **Journal** — Optional local log of mood, sleep, and substances tied to your sessions so you can compare your win rate and MMR across entries. The open session works without signing in.
 - **In-game overlay** — Compact post-match pill (hides after 10 s), full match report sheet (`Ctrl+Shift+F8` toggles the report sheet; `Ctrl+Shift+R` opens the match in Backpost), and ranked match-start **Lobby** (`Ctrl+Shift+L`), plus controller or Mouse 3–5 bindings in Settings.
@@ -121,7 +133,7 @@ The release also lists `BackpostApp-win-Portable.zip`: the same app without the 
 1. **Turn on the Stats API.** Close Rocket League. On the **Setup** page, click **Turn on**. Backpost writes `PacketSendRate` and `WebPort` into `Documents\My Games\Rocket League\TAGame\Config\TAStatsAPI.ini` and keeps a backup of the original file (**Restore** in Settings → **Help** puts it back).
 2. **Play a ranked match.** Run Rocket League in **Borderless** or **Windowed** display mode: exclusive **Fullscreen** hides the overlay. After the match finishes, Setup asks *"Which player are you?"* — pick your player name.
 3. **Get replays for full stats.** Full match stats come from each match's `.replay` file in `Documents\My Games\Rocket League\TAGame\DemosEpic` (`demos_dir` in Settings → **Help** → **Settings as text** (`config.yaml`) sets another folder):
-   - **Save replays in-game:** save a replay at match end, or batch-save recent games in Rocket League via **Profile → Match History**. Backpost watches the replay folder and imports saved `.replay` files automatically. While replay download is off or expired, leaving a ranked match without saving shows *"Replay not saved — save in-game for full stats"* on the post-match pill.
+   - **Save replays in-game:** save a replay at match end, or batch-save recent games in Rocket League via **Profile → Match History**. Backpost watches the replay folder and imports saved `.replay` files automatically. While replay download is off or expired, leaving a ranked match without saving shows *"No replay saved: live stats only"* on the post-match pill.
    - **Optional replay download:** turn on **Replay download** in **Settings** if you want replays downloaded automatically along with your own rank and MMR readings (see [Replay download](#replay-download)).
 
 <details>

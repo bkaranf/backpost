@@ -10,17 +10,13 @@ from pathlib import Path
 
 def test_live_event_names_and_source():
     from backpost import live
-    assert live.SNAP_EVENT == "BackpostSnap"
-    assert live.BOOST_EVENT == "BackpostBoost"
     assert live.SHORT_EVENT == "BackpostShort"
     assert live.SOURCES == ("stats_api", "capture", "backpost")  # stored live_events.source values
 
 
 def test_stat_source_and_versions():
-    from backpost import detectors, stats_store
+    from backpost import stats_store
     from backpost.metrics import METRICS_VERSION
-    assert detectors.SOURCE == "backpost"  # stored stat_values.source of the detector rows
-    assert detectors.SOURCE_VERSION == f"backpost-detectors {detectors.VERSION}"
     got = stats_store.replay_version()
     assert re.fullmatch(rf"backpost-metrics {re.escape(str(METRICS_VERSION))}; subtr-actor-py \S+", got), got
 
@@ -43,13 +39,12 @@ def test_stream_header_key(tmp_path):
 
 
 def test_database_and_lock_file_names():
-    from backpost import backup, brand, db, lock, rank_refresh, replay_fetch
+    from backpost import backup, brand, db, lock, replay_fetch
     assert brand.DB_NAME == "backpost.db"
     assert backup.DB_NAME == brand.DB_NAME
     assert inspect.signature(db.connect).parameters["path"].default == brand.DB_NAME
     assert lock.LOCK_FILE == "backpost.lock"
     assert backup.RUN_LOCK == "backpost-backup.lock"
-    assert rank_refresh.lock_path(brand.DB_NAME) == "backpost.db.rank-refresh.lock"
     assert replay_fetch.LOCK_NAME == ".backpost-fetch.lock"
 
 

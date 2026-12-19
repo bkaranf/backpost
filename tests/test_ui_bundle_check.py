@@ -30,6 +30,14 @@ if "%2"=="build" (
 """
 
 
+@pytest.fixture(autouse=True)
+def _no_caller_npm_switch(monkeypatch):
+    """The ui build rule reads BACKPOST_NO_NPM_CI from the environment, in this process and in each child that
+    copies os.environ. A caller's shell that holds it refuses the `npm ci` these tests expect; a test that needs the
+    switch sets it itself."""
+    monkeypatch.delenv("BACKPOST_NO_NPM_CI", raising=False)
+
+
 def _tree(tmp_path, bundle_at=SOURCES_AT + 10, sources_at=SOURCES_AT, bundle=BUNDLE):
     root = tmp_path / "repo"
     (root / "tools").mkdir(parents=True)
@@ -280,6 +288,154 @@ def test_node_and_python_builds_make_the_same_npm_calls(tmp_path, monkeypatch, i
     monkeypatch.setenv("PATH", env["PATH"])  # ui_build_steps finds npm by shutil.which
     assert _twin().ui_build_steps(root / "ui") is None
     assert node_calls == calls() == want
+
+
+def _sample_locks(*, version="1.0.0", extra_installed=None, extra_lock=None):
+    """Minimal npm v3 package-lock.json and node_modules/.package-lock.json dicts."""
+    core = {"version": version, "resolved": f"https://example.invalid/core-{version}.tgz", "integrity": "sha512-aaa"}
+    win_opt = {"version": "2.0.0", "optional": True, "os": ["win32"], "cpu": ["x64"]}
+    mac_opt = {"version": "2.0.0", "optional": True, "os": ["darwin"], "cpu": ["arm64"]}
+    lock = {
+        "name": "sample-ui",
+        "version": "0.0.0",
+        "lockfileVersion": 3,
+        "requires": True,
+        "packages": {
+            "": {"name": "sample-ui", "version": "0.0.0"},
+            "node_modules/core": core,
+            "node_modules/native-win": win_opt,
+            "node_modules/native-mac": mac_opt,
+            **(extra_lock or {}),
+        },
+    }
+    installed = {
+        "name": "sample-ui",
+        "version": "0.0.0",
+        "lockfileVersion": 3,
+        "requires": True,
+        "packages": {
+            "node_modules/core": dict(core),
+            "node_modules/native-win": dict(win_opt),
+            **(extra_installed or {}),
+        },
+    }
+    return lock, installed
+
+
+def test_matching_lockfile_newer_than_installed_skips_npm_ci(tmp_path, monkeypatch):
+    """When ui/package-lock.json has a newer mtime than node_modules/.package-lock.json (a fresh checkout sharing
+    node_modules) but holds the same resolved packages for this platform, both Python and Node skip npm ci."""
+    root = _tree(tmp_path, bundle=())
+    lock, installed = _sample_locks()
+    lock_file = root / "ui" / "package-lock.json"
+    lock_file.write_text(json.dumps(lock), encoding="utf-8")
+    os.utime(lock_file, (SOURCES_AT + 100, SOURCES_AT + 100))
+    inst_file = root / "ui" / "node_modules" / ".package-lock.json"
+    inst_file.parent.mkdir()
+    inst_file.write_text(json.dumps(installed), encoding="utf-8")
+    os.utime(inst_file, (SOURCES_AT, SOURCES_AT))  # older mtime than package-lock.json
+    (root / "tools" / "build.mjs").write_text(BUILD_PROBE, encoding="utf-8")
+    bin_dir, env = _fake_npm(tmp_path)
+    log = bin_dir / "npm.log"
+
+    twin = _twin()
+    assert twin.npm_ci_needed(root / "ui") is False
+    monkeypatch.setenv("PATH", env["PATH"])
+    assert twin.ui_build_steps(root / "ui") is None
+    py_calls = [ln.strip() for ln in log.read_text(encoding="utf-8").splitlines() if ln.strip()]
+    log.unlink()
+
+    node = shutil.which("node")
+    assert node, "node is not on PATH"
+    res = subprocess.run([node, str(root / "tools" / "build.mjs"), str(root)], capture_output=True, text=True,
+                         encoding="utf-8", cwd=root, env={**os.environ, **env}, timeout=60)
+    assert res.returncode == 0, res.stderr
+    node_calls = [ln.strip() for ln in log.read_text(encoding="utf-8").splitlines() if ln.strip()]
+    assert py_calls == node_calls == ["run typecheck", "run build"]
+
+
+def test_changed_lockfile_refuses_npm_ci_through_junction_and_under_no_npm_ci(tmp_path, monkeypatch):
+    """A changed package-lock.json needs npm ci, but both Python and Node refuse npm ci when ui/node_modules is a
+    junction or when BACKPOST_NO_NPM_CI=1 is set, leaving the linked folder untouched."""
+    import _winapi
+
+    root = _tree(tmp_path, bundle=())
+    target_nm = tmp_path / "shared_node_modules"
+    target_nm.mkdir()
+    sentinel = target_nm / "keep.txt"
+    sentinel.write_text("intact", encoding="utf-8")
+
+    lock_v2, installed_v1 = _sample_locks(version="2.0.0")
+    _, installed_v1 = _sample_locks(version="1.0.0")
+    lock_file = root / "ui" / "package-lock.json"
+    lock_file.write_text(json.dumps(lock_v2), encoding="utf-8")
+    os.utime(lock_file, (SOURCES_AT + 100, SOURCES_AT + 100))
+    inst_file = target_nm / ".package-lock.json"
+    inst_file.write_text(json.dumps(installed_v1), encoding="utf-8")
+    os.utime(inst_file, (SOURCES_AT, SOURCES_AT))
+
+    link_nm = root / "ui" / "node_modules"
+    _winapi.CreateJunction(str(target_nm), str(link_nm))
+    try:
+        (root / "tools" / "build.mjs").write_text(BUILD_PROBE, encoding="utf-8")
+        bin_dir, env = _fake_npm(tmp_path)
+        log = bin_dir / "npm.log"
+        monkeypatch.setenv("PATH", env["PATH"])
+
+        twin = _twin()
+        assert twin.npm_ci_needed(root / "ui") is True
+        err = twin.ui_build_steps(root / "ui")
+        assert err and "npm ci refused" in err and "link" in err, err
+        assert not log.exists(), "npm must not be called when node_modules is a link"
+
+        node = shutil.which("node")
+        res = subprocess.run([node, str(root / "tools" / "build.mjs"), str(root)], capture_output=True, text=True,
+                             encoding="utf-8", cwd=root, env={**os.environ, **env}, timeout=60)
+        assert res.returncode != 0 and "npm ci refused" in res.stderr and "link" in res.stderr, res.stderr
+        assert not log.exists() and sentinel.read_text(encoding="utf-8") == "intact"
+    finally:
+        if os.path.isjunction(link_nm):
+            os.rmdir(link_nm)
+
+    # Without node_modules (no link), BACKPOST_NO_NPM_CI=1 / allow_npm_ci=False also refuses npm ci in both twins.
+    err2 = twin.ui_build_steps(root / "ui", allow_npm_ci=False)
+    assert err2 and "npm ci refused" in err2 and "--no-npm-ci" in err2, err2
+    monkeypatch.setenv("BACKPOST_NO_NPM_CI", "1")
+    err3 = twin.ui_build_steps(root / "ui")
+    assert err3 and "npm ci refused" in err3 and "BACKPOST_NO_NPM_CI" in err3, err3
+    monkeypatch.delenv("BACKPOST_NO_NPM_CI", raising=False)
+    res2 = subprocess.run([node, str(root / "tools" / "build.mjs"), str(root)], capture_output=True, text=True,
+                          encoding="utf-8", cwd=root, env={**os.environ, **env, "BACKPOST_NO_NPM_CI": "1"}, timeout=60)
+    assert res2.returncode != 0 and "npm ci refused" in res2.stderr and "BACKPOST_NO_NPM_CI" in res2.stderr, res2.stderr
+    assert not log.exists()
+
+
+def test_lock_matches_installed_detects_missing_and_extra_packages(tmp_path):
+    """lock_matches_installed catches added non-optional deps, added current-platform optional deps, and extra
+    installed deps while ignoring foreign-platform optional deps."""
+    twin = _twin()
+    base_lock, base_inst = _sample_locks()
+    lp, ip = tmp_path / "package-lock.json", tmp_path / ".package-lock.json"
+    lp.write_text(json.dumps(base_lock), encoding="utf-8")
+    ip.write_text(json.dumps(base_inst), encoding="utf-8")
+    assert twin.lock_matches_installed(lp, ip, os_name="win32", cpu_name="x64") is True
+
+    # Missing current-platform optional dep -> mismatch
+    l_add_opt, _ = _sample_locks(extra_lock={"node_modules/win-extra": {"version": "1.0.0", "optional": True,
+                                                                        "os": ["win32"], "cpu": ["x64"]}})
+    lp.write_text(json.dumps(l_add_opt), encoding="utf-8")
+    assert twin.lock_matches_installed(lp, ip, os_name="win32", cpu_name="x64") is False
+
+    # Added non-optional dep -> mismatch
+    l_add, _ = _sample_locks(extra_lock={"node_modules/newpkg": {"version": "1.0.0"}})
+    lp.write_text(json.dumps(l_add), encoding="utf-8")
+    assert twin.lock_matches_installed(lp, ip, os_name="win32", cpu_name="x64") is False
+
+    # Extra installed package removed from package-lock.json -> mismatch
+    _, i_extra = _sample_locks(extra_installed={"node_modules/stale": {"version": "0.1.0"}})
+    lp.write_text(json.dumps(base_lock), encoding="utf-8")
+    ip.write_text(json.dumps(i_extra), encoding="utf-8")
+    assert twin.lock_matches_installed(lp, ip, os_name="win32", cpu_name="x64") is False
 
 
 def test_win_tray_refuses_a_stale_bundle(tmp_path, monkeypatch, capsys):

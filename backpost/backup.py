@@ -1,9 +1,9 @@
 """Copy the SQLite DB and the reports folder (old video folder excluded) to a stamped
 folder under default_dir() (config backup_dir overrides it) on Rocket League close and nightly
-from a Task Scheduler job; the 7 newest stamp folders are kept. Nothing here raises into its caller.
+from a Task Scheduler job; the 3 newest stamp folders are kept. Nothing here raises into its caller.
 All of it only while enabled(cfg) (off for a new install; on for one that already has copies).
 A backup is written to <stamp>.part, checked and renamed; it is skipped when free
-space is below twice the source; only complete stamps count toward the 7; every delete goes through _remove."""
+space is below twice the source; only complete stamps count toward KEEP; every delete goes through _remove."""
 from __future__ import annotations
 
 import calendar
@@ -18,7 +18,7 @@ from pathlib import Path
 
 from backpost import brand, db
 
-KEEP = 7
+KEEP = 3
 KEEP_PRE_SCHEMA = 2
 STAMP_FORMAT = "%Y%m%d-%H%M%S"
 STAMP_RE = re.compile(r"^\d{8}-\d{6}$")
@@ -64,10 +64,50 @@ def _log(line: str) -> None:
             pass
 
 
+ONEDRIVE_VARS = ("OneDriveConsumer", "OneDrive")  # The variables OneDrive sets to its folder, in the order read
+
+
+def _named_onedrive() -> list[Path]:
+    """The folders the OneDrive variables name, in ONEDRIVE_VARS order; an empty, unset or relative variable is
+    skipped (a relative one would be read against the working folder here and against the data folder by
+    _abs_target)."""
+    named = []
+    for key in ONEDRIVE_VARS:
+        value = (os.environ.get(key) or "").strip()
+        if value and os.path.isabs(value):
+            named.append(Path(value))
+    return named
+
+
+def _is_dir(path: Path) -> bool:
+    try:
+        return path.is_dir()
+    except OSError as exc:
+        _log(f"OneDrive folder check failed ({_err_tag(exc)})")
+        return False
+
+
 def default_dir() -> Path:
-    """The folder used when config has no backup_dir (2.6): <home>/OneDrive/BackpostBackup (no owner path in
-    code). Reads only."""
-    return Path.home() / "OneDrive" / BACKUP_FOLDER
+    """The folder used when config has no backup_dir (2.6): <home>/OneDrive/BackpostBackup while <home>/OneDrive
+    exists, else BackpostBackup in the first existing folder that %OneDriveConsumer% or %OneDrive% names, else
+    <home>/OneDrive/BackpostBackup (no owner path in code). Reads only; never raises."""
+    home_default = Path.home() / "OneDrive" / BACKUP_FOLDER
+    if _is_dir(home_default.parent):
+        return home_default
+    for folder in _named_onedrive():
+        if _is_dir(folder):
+            return folder / BACKUP_FOLDER
+    return home_default
+
+
+def _is_onedrive_folder(folder: Path) -> bool:
+    """True when `folder` exists and is <something>/OneDrive or a folder a OneDrive variable names."""
+    if not _is_dir(folder):
+        return False
+    if folder.name.lower() == "onedrive":
+        return True
+    mine = os.path.normcase(os.path.abspath(str(folder)))
+    return any(os.path.normcase(os.path.abspath(str(named))) == mine for named in _named_onedrive())
 
 
 def target_dir(cfg) -> Path:
@@ -433,7 +473,7 @@ def newest_good(cfg, *, root=None, now: datetime | None = None, future: bool = T
 
 def run(cfg, db_path, *, now: datetime | None = None, prune_pre_schema: bool = False) -> Path | None:
     """One backup (atomic): copy the database and reports/ (no OLD_VIDEO) into <target>/<stamp>.part, check the
-    copied database, rename to <target>/<YYYYMMDD-HHMMSS>, then prune to 7 complete stamps. With
+    copied database, rename to <target>/<YYYYMMDD-HHMMSS>, then prune to KEEP complete stamps. With
     `prune_pre_schema=True` (the nightly command only), cleans up older pre-schema copies beyond KEEP_PRE_SCHEMA
     once a stamp is saved, under the same RUN_LOCK. Returns the stamp folder, or None (one warning line) when
     the target's parent is missing, space is short, another backup of the same database runs (RUN_LOCK) or a
@@ -943,10 +983,8 @@ def copies_info(cfg, *, root=None, now: datetime | None = None, form=None) -> di
     task_hour_short = f"{(th % 12) or 12}:{tm:02d}" if fmt.hour12 else f"{th:02d}:{tm:02d}"
     default_path = default_dir()
     try:
-        default_in_onedrive = (
-            default_path.parent.is_dir() and default_path.parent.name.lower() == "onedrive"
-        )
-    except OSError as exc:
+        default_in_onedrive = _is_onedrive_folder(default_path.parent)
+    except Exception as exc:
         _log(f"copies_info: default parent check failed ({_err_tag(exc)})")
         default_in_onedrive = False
     folder_str = str(default_path)

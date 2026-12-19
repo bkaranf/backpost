@@ -21,7 +21,7 @@ sheet_pad: off             # the controller button that shows or hides the repor
 # journal_reminders: true  # the Journal notices over the game; false = off
 # Display scale of the app window and the in-game overlay: auto, or 50 to 200 in steps of 10.
 # display_scale: auto
-# live_record: true        # keep recordings of the Stats API stream of ranked matches (<data folder>\live-streams)
+# live_record: false       # true = keep recordings of the Stats API stream of ranked matches (<data folder>\live-streams)
 # backup: false            # true = copy the database and reports to the backup folder each night and after a session
 # backup_dir: null         # the backup folder; null = OneDrive\BackpostBackup in your user folder
 # data_dir: 'D:\BackpostData'  # where the database, reports and logs go; left out = the default data folder

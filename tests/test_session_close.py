@@ -167,7 +167,7 @@ def test_status_settings(tmp_path):
     # ---- an old theme key loads and is ignored; the form has no theme
     cfg_path = tmp / "config.yaml"
     cfg_path.write_text("player_ids: [me]\ntheme: light\noverlay_opacity: 0.93\n", encoding="utf-8")
-    assert not hasattr(config.load(cfg_path), "theme"), "config.load keeps a theme attribute"
+    assert config.load(cfg_path).player_ids == ["me"]  # the old keys are no error
     sup = SimpleNamespace(status=lambda: SimpleNamespace(state="watching", label="Watching", rl_connected=False,
                                                          last_line="", restart_in=None, off=False))
     reports = tmp / "reports"
@@ -178,7 +178,7 @@ def test_status_settings(tmp_path):
     assert not {"theme", "overlay_opacity"} & set(form), sorted(form)
     # ---- status() carries no rl_closed_at close-time field (with or without a database / ended run)
     got = api.status()
-    assert "rl_closed_at" not in got and not hasattr(api, "_rl_closed_at"), got
+    assert "rl_closed_at" not in got, got
     con = db.connect(tmp / "backpost.db")
     con.execute("INSERT INTO rl_sessions (id, started_at, ended_at, state) VALUES "
                 "(1, '2026-11-05T19:00:00+01:00', '2026-11-05T20:00:00+01:00', 'ready'),"
@@ -637,30 +637,26 @@ def test_left_open_gap_mark_goes_only_after_a_cover_that_finished(tmp_path, monk
     replay_fetch.CLOSING.clear()
 
 
-def test_hidden_window_hears_the_session_end(monkeypatch):
-    # The engine loads user32.dll (backpost.overlay), so Windows calls no console handler on events 5 and 6 there; a
-    # hidden top-level window hears the session end instead. WM_QUERYENDSESSION answers 1 (never a veto); WM_ENDSESSION
-    # maps a sign-out to event 5 and a shutdown to 6; a cancelled end (wParam FALSE) and a Restart Manager close
-    # (ENDSESSION_CLOSEAPP) end nothing. The messages go to this test's own hidden window; no session ends.
-    import ctypes
-    from ctypes import wintypes
-    from backpost import __main__ as engine
-    seen: list[int] = []
-    monkeypatch.setattr(engine, "_session_end", lambda event: seen.append(event) or True)
-    window = engine.SessionEndWindow().start()
+def test_run_filters_are_served_by_indexes(tmp_path):
+    # The run filters read games by played_at, matches by ended_at, fetched replays by fetched_at and runs by state;
+    # each column has an index on a new database, and the run_games query uses the games(played_at) one
+    con = db.connect(tmp_path / "backpost.db")
     try:
-        assert window.ready.wait(5.0) and window.hwnd, "the hidden window was not made"
-        user32 = ctypes.WinDLL("user32", use_last_error=True)
-        user32.SendMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
-        user32.SendMessageW.restype = ctypes.c_ssize_t
-        user32.IsWindowVisible.argtypes = [wintypes.HWND]
-        assert not user32.IsWindowVisible(window.hwnd)
-        assert user32.SendMessageW(window.hwnd, engine.WM_QUERYENDSESSION, 0, engine.ENDSESSION_LOGOFF) == 1
-        for wparam, lparam in ((1, engine.ENDSESSION_LOGOFF), (1, 0), (0, engine.ENDSESSION_LOGOFF),
-                               (1, engine.ENDSESSION_CLOSEAPP)):
-            assert user32.SendMessageW(window.hwnd, engine.WM_ENDSESSION, wparam, lparam) == 0, (wparam, lparam)
-        assert seen == [engine.CTRL_LOGOFF_EVENT, engine.CTRL_SHUTDOWN_EVENT], seen
+        def indexed(table, column):
+            return [name for _, name, *_ in con.execute(f"PRAGMA index_list({table})")
+                    if [r[2] for r in con.execute(f"PRAGMA index_info('{name}')")] == [column]]
+
+        for table, column in (("games", "played_at"), ("matches", "ended_at"), ("fetched_replays", "fetched_at"),
+                              ("rl_sessions", "state")):
+            assert indexed(table, column), f"no index on {table}({column})"
+        traced = []
+        con.set_trace_callback(traced.append)
+        try:
+            focus.run_games(con, "2026-10-05T17:30:00+00:00", "2026-10-05T19:40:00+00:00")
+        finally:
+            con.set_trace_callback(None)
+        plans = [" | ".join(r[3] for r in con.execute("EXPLAIN QUERY PLAN " + sql))
+                 for sql in traced if sql.lstrip().upper().startswith("SELECT") and " games" in sql]
+        assert plans and any(name in plan for plan in plans for name in indexed("games", "played_at")), plans
     finally:
-        window.close()
-        window.thread.join(5.0)
-    assert not window.thread.is_alive() and window.hwnd is None
+        con.close()

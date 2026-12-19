@@ -146,10 +146,9 @@ def test_same_part_of_day_session_label_uses_session_start_time(tmp_path):
 
 
 def test_a_session_that_opens_with_a_game_with_no_replay_starts_at_that_game(tmp_path):
-    """The span (session_bounds) starts at the session's first match: a game with no replay before the first
-    replay game moves the start to its time, the time its row shows. A lost match before it (listed, never
-    counted) does not, so Matches and the Session page show one span; the list label and the match hero read the
-    same start."""
+    """When a live-only first game has no started_at (NULL), the span (session_bounds) keeps today's rule and
+    starts at its ended_at (the time its row shows). A lost match before it (listed, never counted) does not, so
+    Matches and the Session page show one span; the list label and the match hero read the same start."""
     from datetime import timedelta, timezone
     from backpost import app, db, focus
     con = db.connect(tmp_path / "backpost.db")
@@ -176,5 +175,67 @@ def test_a_session_that_opens_with_a_game_with_no_replay_starts_at_that_game(tmp
         assert first["label"].endswith(f", from {matches.clock_text(start)}"), first["label"]
         assert app.session_detail(con, runs[0], tmp_path / "reports")["span"] == first["span"]
         assert matches.match_detail(con, ids[0], tmp_path / "reports")["hero"]["session_label"] == first["label"]
+    finally:
+        con.close()
+
+
+def test_a_session_that_opens_with_a_live_only_game_starts_at_its_started_at(tmp_path):
+    """A live-only first game with UTC started_at before ended_at moves the span, session label, match hero label
+    and Session duration earlier to started_at; bad or non-before started_at counts as missing, and a replay-first
+    session is unchanged."""
+    from datetime import timedelta, timezone
+    from backpost import app, db, focus
+    con = db.connect(tmp_path / "backpost.db")
+    base = datetime(2026, 11, 20, 20, 15, tzinfo=timezone.utc)
+    runs = [con.execute("INSERT INTO rl_sessions (started_at, ended_at, state) VALUES (?, ?, 'ready')",
+                        ((base + timedelta(minutes=a)).isoformat(), (base + timedelta(minutes=b)).isoformat())
+                        ).lastrowid for a, b in ((-12, 12), (25, 42))]
+    live_start, live_end = base - timedelta(minutes=9), base - timedelta(minutes=4)
+    db.insert_match(con, "LIVE1", live_end.isoformat(), "3v3", 13, 3, 1, 1, "win", "rules",
+                    started_at=live_start.isoformat())
+    # Run 2 opens with a replay game (30..35) followed by a live-only game (36..41): replay-first stays unchanged
+    db.insert_match(con, "LIVE2", (base + timedelta(minutes=41)).isoformat(), "3v3", 13, 2, 1, 1, "win", "rules",
+                    started_at=(base + timedelta(minutes=36)).isoformat())
+    ends = [(base + timedelta(minutes=m)).strftime("%Y-%m-%d %H-%M-%S") for m in (3, 10, 35)]
+    ids = [db.insert_game(con, dict(path=f"g{i}.replay", player_id="Epic:me", played_at=end, playlist_id=13,
+                                    team_size=3, duration_s=300.0, won=1, own_score=3, opp_score=1,
+                                    active_seconds=290.0, game_key=f"G{i}", match_guid=f"g{i}"))
+           for i, end in enumerate(ends)]
+    con.commit()
+    try:
+        listing = matches.match_list(con, tmp_path / "reports")
+        first = next(s for s in listing["sessions"] if any(r.get("match_guid") == "LIVE1" for r in s["rows"]))
+        second = next(s for s in listing["sessions"] if any(r.get("match_guid") == "LIVE2" for r in s["rows"]))
+        want_start = focus.stored_local(live_start.isoformat())
+        want_end = matches.try_local(ends[1])
+        assert first["span"] == matches.span_text(want_start, want_end), first["span"]
+        assert first["label"].endswith(f", from {matches.clock_text(want_start)}"), first["label"]
+        detail = app.session_detail(con, runs[0], tmp_path / "reports")
+        assert detail["span"] == first["span"]
+        assert detail["duration"] == "19 min", detail["duration"]
+        assert matches.match_detail(con, ids[0], tmp_path / "reports")["hero"]["session_label"] == first["label"]
+
+        # Replay-first session starts at played_at - duration_s (unchanged)
+        replay_start = matches.try_local(ends[2]) - timedelta(seconds=300)
+        live2_end = focus.stored_local((base + timedelta(minutes=41)).isoformat())
+        assert second["span"] == matches.span_text(replay_start, live2_end), second["span"]
+
+        # Non-before or unreadable started_at counts as missing (falls back to ended_at)
+        for idx, bad in enumerate((live_end.isoformat(), (live_end + timedelta(minutes=2)).isoformat(),
+                                   "not-a-time", "")):
+            end_dt = focus.stored_local((base + timedelta(hours=idx + 2)).isoformat())
+            r_start = (end_dt - timedelta(minutes=10)).isoformat()
+            r_end = (end_dt + timedelta(minutes=5)).isoformat()
+            db.insert_match(con, f"BAD{idx}", end_dt.isoformat(), "3v3", 13, 1, 0, 1, "win", "rules",
+                            started_at=bad if idx >= 2 else (
+                                end_dt.isoformat() if idx == 0 else (end_dt + timedelta(minutes=2)).isoformat()))
+            con.commit()
+            rows = focus.run_live_only(con, r_start, r_end)
+            assert len(rows) == 1 and rows[0]["started_at"] is None, (bad, rows)
+            assert matches.session_bounds([], rows) == (end_dt, end_dt)
+        # Direct session_bounds call with equal, after or unreadable started_at also falls back to ended_at
+        end_dt = focus.stored_local(live_end.isoformat())
+        for bad in (end_dt, end_dt + timedelta(seconds=1), "bad-stamp", None):
+            assert matches.session_bounds([], [{"ended_at": end_dt, "started_at": bad}]) == (end_dt, end_dt)
     finally:
         con.close()

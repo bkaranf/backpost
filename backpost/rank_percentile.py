@@ -11,7 +11,7 @@ import logging
 import math
 import re
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -21,6 +21,8 @@ DEFAULT_TABLE_PATH = Path(__file__).with_name("rank_distribution.json")
 VALID_PLAYLISTS = frozenset({"10", "11", "13"})
 LOG_LINEAR_THRESHOLD = 0.25
 STALE_MAX_DAYS = 165
+NEXT_SEASON_WAIT_DAYS = 14
+NEXT_SEASON_MIN_GAMES = 10
 _SEASON_RE = re.compile(r"^[a-zA-Z]*(\d+)$")
 
 
@@ -106,17 +108,49 @@ def load_table(path: Path | str = DEFAULT_TABLE_PATH) -> dict | None:
     return data
 
 
-def _is_stale(table: dict, *, today: date, current_season: Any) -> bool:
+def _within_wait(today: date | datetime, season_start: date | datetime) -> bool:
+    """True while `today` is still inside the first NEXT_SEASON_WAIT_DAYS days after `season_start`."""
+    if isinstance(today, datetime) and isinstance(season_start, datetime):
+        now_utc = (today.astimezone(timezone.utc) if today.tzinfo
+                   else today.astimezone().astimezone(timezone.utc))
+        start_utc = (season_start.astimezone(timezone.utc) if season_start.tzinfo
+                     else season_start.astimezone().astimezone(timezone.utc))
+        return (now_utc - start_utc) < timedelta(days=NEXT_SEASON_WAIT_DAYS)
+    today_date = _parse_date(today)
+    start_date = _parse_date(season_start)
+    if today_date is None or start_date is None:
+        return True
+    return (today_date - start_date).days < NEXT_SEASON_WAIT_DAYS
+
+
+def _is_stale(
+    table: dict,
+    *,
+    today: date | datetime,
+    current_season: Any,
+    season_start: date | datetime | None = None,
+    games_played: int | None = None,
+) -> bool:
     if current_season is not None:
         cur_num = _parse_season_number(current_season)
         tbl_num = _parse_season_number(table.get("season"))
         if cur_num is None or tbl_num is None:
             return True
-        return (cur_num - tbl_num) > 1
+        if (cur_num - tbl_num) > 1:
+            return True
+        if cur_num == tbl_num + 1:
+            if games_played is not None:
+                if isinstance(games_played, bool) or not isinstance(games_played, int):
+                    return True
+                return games_played < NEXT_SEASON_MIN_GAMES
+            if season_start is not None:
+                return _within_wait(today, season_start)
+        return False
+    today_date = _parse_date(today)
     season_end = _parse_date(table.get("season_end"))
-    if season_end is None:
+    if today_date is None or season_end is None:
         return True
-    return (today - season_end).days > STALE_MAX_DAYS
+    return (today_date - season_end).days > STALE_MAX_DAYS
 
 
 def _extract_tiers(table: dict, playlist_key: str) -> list[tuple[float, float]] | None:
@@ -157,6 +191,8 @@ def top_share(
     *,
     today: date | datetime | str,
     current_season: int | str | None = None,
+    season_start: date | datetime | None = None,
+    games_played: int | None = None,
     table: dict | Path | str | None = None,
 ) -> TopShareResult | None:
     """Return the cumulative top share for (playlist, mmr), or None when unavailable."""
@@ -172,6 +208,7 @@ def top_share(
     today_date = _parse_date(today)
     if today_date is None:
         return None
+    today_check: date | datetime = today if isinstance(today, datetime) else today_date
 
     if table is None:
         loaded = load_table(DEFAULT_TABLE_PATH)
@@ -184,7 +221,13 @@ def top_share(
     if loaded is None:
         return None
 
-    if _is_stale(loaded, today=today_date, current_season=current_season):
+    if _is_stale(
+        loaded,
+        today=today_check,
+        current_season=current_season,
+        season_start=season_start,
+        games_played=games_played,
+    ):
         return None
 
     tiers = _extract_tiers(loaded, playlist_key)
@@ -217,13 +260,23 @@ def top_share_in_tier(
     *,
     today: date | datetime | str,
     current_season: int | str | None = None,
+    season_start: date | datetime | None = None,
+    games_played: int | None = None,
     table: dict | Path | str | None = None,
 ) -> TopShareResult | None:
     """top_share, kept inside the stored PsyNet tier (1 Bronze I to 22 Supersonic
     Legend, the table's tier rows in order) so the rank name and the line never disagree: the share stays between the
     tier's floor share and the next tier's. A stored Supersonic Legend reads the top floor ("Top <"). No tier, or a tier
     the table does not hold: top_share as it is."""
-    got = top_share(playlist, mmr, today=today, current_season=current_season, table=table)
+    got = top_share(
+        playlist,
+        mmr,
+        today=today,
+        current_season=current_season,
+        season_start=season_start,
+        games_played=games_played,
+        table=table,
+    )
     if got is None or isinstance(tier, bool) or not isinstance(tier, int):
         return got
     loaded = table if isinstance(table, dict) else load_table(DEFAULT_TABLE_PATH if table is None else table)

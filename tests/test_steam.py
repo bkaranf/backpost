@@ -230,16 +230,6 @@ def test_check_stats_api_does_not_read_the_steam_install_ini(tmp_path, monkeypat
     assert c.level == "problem" and str(rl) not in c.title, (c.level, c.text, c.title)
 
 
-def test_rl_launch_install_ignores_steam(tmp_path, monkeypatch):
-    """rl_launch.install detects an Epic manifest or install-list entry only, never falling back to a Steam install."""
-    _root, rl = _steam_tree(tmp_path)
-    monkeypatch.setattr(steam, "install", lambda root_=None: rl)
-    assert rl_launch.install(tmp_path / "none") == {"found": False}
-    rl_launch._reset()
-    assert rl_launch.install(_manifests(tmp_path, _epic(tmp_path))) == {"found": True}
-    rl_launch._reset()
-    new_list = _installs(tmp_path, {"artifactId": "Sugar", "dir": str(_epic(tmp_path))})
-    assert rl_launch.install(tmp_path / "none", new_list) == {"found": True}
 
 
 def test_find_install_reads_new_install_list_with_priority(tmp_path):

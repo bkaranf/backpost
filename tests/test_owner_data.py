@@ -7,6 +7,7 @@
    stamps in its OneDrive backup folder."""
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
 import shutil
@@ -82,20 +83,76 @@ def test_backup_never_targets_the_owner_folder(support, monkeypatch, tmp_path):
     assert got is not None and _under(got, own) and not _under(got, home / "OneDrive"), got
 
 
-def test_any_folder_in_the_owner_onedrive_is_guarded(support, monkeypatch, tmp_path):
-    """The suite's backup.run guard aims every target inside the owner's OneDrive at the sandbox, whatever the
-    backup folder is called."""
+def _home_and_onedrive_vars(monkeypatch, tmp_path, consumer=None, plain=None):
+    """A home folder in tmp_path (no OneDrive in it) and the two OneDrive variables set to `consumer` and `plain`."""
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("USERPROFILE", str(home))
+    monkeypatch.setenv("HOME", str(home))
+    for key, value in (("OneDriveConsumer", consumer), ("OneDrive", plain)):
+        if value is None:
+            monkeypatch.delenv(key, raising=False)
+        else:
+            monkeypatch.setenv(key, str(value))
+    return home
+
+
+def test_default_backup_folder_follows_the_folder_onedrive_names(monkeypatch, tmp_path):
+    """OneDrive outside the home folder: the default backup folder and the Settings summary follow the folder the
+    OneDrive variables name, OneDriveConsumer first."""
+    consumer, plain = tmp_path / "D" / "OneDrive - Personal", tmp_path / "E" / "Cloud"
+    consumer.mkdir(parents=True)
+    plain.mkdir(parents=True)
+    home = _home_and_onedrive_vars(monkeypatch, tmp_path, consumer=consumer, plain=plain)
+    assert backup.default_dir() == consumer / backup.BACKUP_FOLDER
+    info = backup.copies_info(SimpleNamespace(backup_dir=None), root=tmp_path)
+    assert info["default_dir"] == str(consumer / backup.BACKUP_FOLDER)
+    assert info["default_in_onedrive"] is True
+    monkeypatch.setenv("OneDriveConsumer", "")  # empty counts as not set
+    assert backup.default_dir() == plain / backup.BACKUP_FOLDER
+    (home / "OneDrive").mkdir()  # the home folder's OneDrive comes first while it exists
+    assert backup.default_dir() == home / "OneDrive" / backup.BACKUP_FOLDER
+    assert not (consumer / backup.BACKUP_FOLDER).exists() and not (plain / backup.BACKUP_FOLDER).exists()
+
+
+def test_default_backup_folder_without_any_onedrive_folder_is_the_home_path(monkeypatch, tmp_path):
+    home = _home_and_onedrive_vars(monkeypatch, tmp_path, consumer=tmp_path / "gone-a", plain=tmp_path / "gone-b")
+    assert backup.default_dir() == home / "OneDrive" / backup.BACKUP_FOLDER
+    info = backup.copies_info(SimpleNamespace(backup_dir=None), root=tmp_path)
+    assert info["default_in_onedrive"] is False
+    assert not (home / "OneDrive").exists()
+    (tmp_path / "rel").mkdir()  # a relative variable is not a OneDrive folder, even where it exists
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("OneDriveConsumer", "rel")
+    assert backup.default_dir() == home / "OneDrive" / backup.BACKUP_FOLDER
+
+
+def _install_day_backup_folder() -> str:
+    """The install-day backup folder name, read from tools/build_release.py where it is spelled."""
+    spec = importlib.util.spec_from_file_location("build_release_backup_names", ROOT / "tools" / "build_release.py")
+    release = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(release)
+    assert release.SHIP_BACKUP_DEFAULT.parent.name == "OneDrive", release.SHIP_BACKUP_DEFAULT
+    return release.SHIP_BACKUP_DEFAULT.name
+
+
+def test_every_owner_onedrive_backup_folder_is_guarded(support, monkeypatch, tmp_path):
+    """The suite's backup.run guard aims each backup folder in the owner's OneDrive at the sandbox: the default
+    folder, the install-day manual folder and any other folder name, both as the default and as an explicit
+    backup_dir. Each one is checked before the call."""
+    assert getattr(backup.run, "__wrapped__", None) is not None, "backup.run is not guarded in the suite"
     sandbox = support.USER_SANDBOX
     home = Path(support.REAL_USER_DIRS["USERPROFILE"] or Path.home())
     src = tmp_path / "source.db"
     db.connect(src).close()
-    for name in (backup.BACKUP_FOLDER, "AnyOtherFolder"):
+    for name in (backup.BACKUP_FOLDER, _install_day_backup_folder(), "AnyOtherFolder"):
         target = home / "OneDrive" / name
         # Checked before any call: without the guard backup.run would write into the owner's OneDrive
         assert support._inside_owner_onedrive(target), target
         monkeypatch.setattr(backup, "default_dir", lambda target=target: target)
-        lines = []
-        monkeypatch.setattr(backup, "_log", lines.append)
-        assert backup.run(SimpleNamespace(backup_dir=None), str(src)) is None
-        assert len(lines) == 1 and str(sandbox / "OneDrive") in lines[0], lines
+        for cfg_dir in (None, str(target)):
+            lines = []
+            monkeypatch.setattr(backup, "_log", lines.append)
+            assert backup.run(SimpleNamespace(backup_dir=cfg_dir), str(src)) is None, (name, cfg_dir)
+            assert len(lines) == 1 and str(sandbox / "OneDrive") in lines[0], (name, cfg_dir, lines)
     assert not support._inside_owner_onedrive(tmp_path / "OneDrive" / "BackpostBackup")

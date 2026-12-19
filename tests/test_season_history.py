@@ -135,7 +135,7 @@ def test_match_history_keeps_the_match_object(monkeypatch):
             pass
     monkeypatch.delenv("BACKPOST_FAKE_PSYNET", raising=False)
     monkeypatch.setattr(psynet, "version", lambda override=None: (psynet.GAME_VERSION, ""))
-    monkeypatch.setattr(psynet, "auth_player", lambda *a, **k: {"PerConURLv2": "wss://x", "VerifiedPlayerName": "me"})
+    monkeypatch.setattr(psynet, "auth_player", lambda *a, **k: {"PerConURLv2": "wss://psynet.example/ws", "VerifiedPlayerName": "me"})
     monkeypatch.setattr(psynet, "Rpc", FakeRpc)
     got = psynet.match_history(OWNER_HEX, "tok", "me", skills=[])
     assert got == [{"guid": "H2", "replay_url": "u", "start": m["RecordStartTimestamp"], "playlist": 11,
@@ -274,3 +274,629 @@ def test_rank_series_starts_at_its_first_queue(con):
     assert p["first"] == datetime(2025, 3, 14, 20, 0, tzinfo=timezone.utc).astimezone().date().isoformat()
     assert p["rank"]["series"][0][0] == int(first_queue.timestamp() * 1000)
     assert p["rank"]["since"] == first_queue.astimezone().date().isoformat()
+
+
+# ---- games counter and fall recording -------------------------------------------------------------------------------
+
+ALT_HEX = "1" * 32
+ALT_OWNER = f"Epic:{ALT_HEX}"
+
+
+def _skill(playlist=11, matches=10, tier=15, division=2, mmr=1200, *, keys="default",
+           placement_matches=None, placement_matches_played=None):
+    entry = {"playlist": playlist, "mu": (mmr - 100) / 20.0, "tier": tier, "division": division,
+             "matches": matches, "mmr": mmr, "placement_matches": placement_matches,
+             "placement_matches_played": placement_matches_played}
+    if keys == "default":
+        entry["keys"] = ["Division", "MatchesPlayed", "Mu", "Playlist", "Tier"]
+    elif keys is not None:
+        entry["keys"] = keys
+    return entry
+
+
+def _offline_fetcher(tmp_path, monkeypatch, con, *, log=None, psynet_build=None, clock=None, rlapi=None):
+    import socket
+    from backpost import playback
+
+    def no_network(*a, **k):
+        raise AssertionError("the test must stay offline")
+
+    monkeypatch.setattr(socket.socket, "connect", no_network)
+    monkeypatch.setattr(replay_fetch, "_get", no_network)
+    monkeypatch.setattr(psynet, "rlapi_build", no_network if rlapi is None else rlapi)
+    monkeypatch.delenv("BACKPOST_PLAYBACK", raising=False)
+    monkeypatch.delenv("BACKPOST_FAKE_PSYNET", raising=False)
+    monkeypatch.setattr(playback, "active", lambda: False)
+    monkeypatch.setattr(opener, "_processes", lambda: [(4, 0, "system"), (812, 4, "explorer.exe")])
+    demos = tmp_path / "DemosEpic"
+    demos.mkdir(exist_ok=True)
+    cfg = type("Cfg", (), {"player_id": OWNER, "player_ids": [OWNER],
+                           "data_dir": str(tmp_path / "fetch-data"), "psynet_build": psynet_build})()
+    lines = [] if log is None else log
+    f = replay_fetch.ReplayFetcher(cfg, demos, con, log=lines.append, clock=clock or (lambda: 0.0))
+    f.in_match = lambda: False
+    f.rl_running = lambda: False
+    return f, lines
+
+
+def test_games_counter_transitions_falls_placements_and_readonly(tmp_path):
+    """First read, same value, higher value, lower value (fall), placements (0 vs None),
+    corrupt meta rows, and read-only connections."""
+    db_path = tmp_path / "counter.db"
+    con = db.connect(db_path)
+    try:
+        t1 = "2026-11-10T10:00:00+00:00"
+        t2 = "2026-11-10T11:00:00+00:00"
+        t3 = "2026-11-10T12:00:00+00:00"
+        t4 = "2026-11-10T13:00:00+00:00"
+        t5 = "2026-11-10T14:00:00+00:00"
+
+        assert db.games_counter(con, OWNER, 11) is None
+        assert db.counter_falls(con) == []
+
+        # First read: writes row, no prev, no fall; 0 placement stays 0.
+        assert db.record_games_counter(con, OWNER, 11, 20, t1, placement_matches=10,
+                                       placement_matches_played=0) is False
+        assert db.games_counter(con, OWNER, 11) == {
+            "value": 20, "ts": t1, "first_ts": t1, "prev_value": None, "prev_ts": None,
+            "placement_matches": 10, "placement_matches_played": 0,
+        }
+        assert db.counter_falls(con) == []
+
+        # Second read with the same value: keeps first_ts, moves ts; placement absent stays None.
+        assert db.record_games_counter(con, OWNER, 11, 20, t2) is False
+        assert db.games_counter(con, OWNER, 11) == {
+            "value": 20, "ts": t2, "first_ts": t1, "prev_value": None, "prev_ts": None,
+            "placement_matches": None, "placement_matches_played": None,
+        }
+        assert db.counter_falls(con) == []
+
+        # Higher value: moves the old pair (20, t2) to prev and resets first_ts; no fall.
+        assert db.record_games_counter(con, OWNER, 11, 25, t3, placement_matches=10,
+                                       placement_matches_played=10) is False
+        assert db.games_counter(con, OWNER, 11) == {
+            "value": 25, "ts": t3, "first_ts": t3, "prev_value": 20, "prev_ts": t2,
+            "placement_matches": 10, "placement_matches_played": 10,
+        }
+        assert db.counter_falls(con) == []
+
+        # Lower value: appends one fall; before_fall_ts is the newest read time stored before it (t3).
+        assert db.record_games_counter(con, OWNER, 11, 0, t4, placement_matches=10,
+                                       placement_matches_played=0) is True
+        assert db.games_counter(con, OWNER, 11) == {
+            "value": 0, "ts": t4, "first_ts": t4, "prev_value": 25, "prev_ts": t3,
+            "placement_matches": 10, "placement_matches_played": 0,
+        }
+        assert db.counter_falls(con) == [{
+            "account_id": OWNER, "playlist": 11, "before_fall_ts": t3, "fall_ts": t4,
+            "before": 25, "after": 0,
+        }]
+
+        # Another account has its own counter and fall filter; oldest-first order is kept.
+        assert db.record_games_counter(con, ALT_OWNER, 11, 8, t4) is False
+        assert db.record_games_counter(con, ALT_OWNER, 11, 2, t5) is True
+        assert db.games_counter(con, OWNER, 11)["value"] == 0
+        assert len(db.counter_falls(con)) == 2
+        assert [f["account_id"] for f in db.counter_falls(con)] == [OWNER, ALT_OWNER]
+        assert db.counter_falls(con, account_id=OWNER) == [{
+            "account_id": OWNER, "playlist": 11, "before_fall_ts": t3, "fall_ts": t4,
+            "before": 25, "after": 0,
+        }]
+        assert db.counter_falls(con, account_id=ALT_OWNER) == [{
+            "account_id": ALT_OWNER, "playlist": 11, "before_fall_ts": t4, "fall_ts": t5,
+            "before": 8, "after": 2,
+        }]
+
+        # Empty account writes nothing.
+        assert db.record_games_counter(con, "", 11, 5, t5) is False
+        assert db.record_games_counter(con, None, 11, 5, t5) is False
+        con.commit()
+
+        # Both readers work on a read-only connection.
+        ro = db.connect_readonly(db_path)
+        try:
+            assert db.games_counter(ro, OWNER, 11)["value"] == 0
+            assert db.games_counter(ro, OWNER, 11)["placement_matches_played"] == 0
+            assert len(db.counter_falls(ro)) == 2
+            assert len(db.counter_falls(ro, account_id=OWNER)) == 1
+        finally:
+            ro.close()
+
+        # Broken meta values read as None / [] with no exception.
+        con.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
+                    (db.GAMES_COUNTER_KEY.format(OWNER, 13), "{not json"))
+        con.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
+                    (db.GAMES_COUNTER_KEY.format(OWNER, 10), json.dumps({"value": "bad", "ts": t1})))
+        con.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
+                    (db.COUNTER_FALLS_KEY, "{not a list"))
+        con.commit()
+        assert db.games_counter(con, OWNER, 13) is None
+        assert db.games_counter(con, OWNER, 10) is None
+        assert db.counter_falls(con) == []
+    finally:
+        con.close()
+
+
+def test_store_rank_counters_guards_accounts_and_falls(tmp_path, monkeypatch, con):
+    """Three playlists falling in one read share fall_ts; tier 0 writes counter but no mmr; unchanged rank still
+    updates counter; absent MatchesPlayed / absent keys never write or fall; accounts stay separate; faults isolate."""
+    f, lines = _offline_fetcher(tmp_path, monkeypatch, con)
+    now_wall = ["2026-11-11T10:00:00+00:00"]
+    monkeypatch.setattr(replay_fetch, "_wall", lambda: now_wall[0])
+
+    # 1. Seed three ranked playlists (1v1, 2v2, 3v3) plus a non-ranked playlist (27, ignored).
+    f._store_rank(con, [
+        _skill(10, 30, tier=12, division=1, mmr=1000, placement_matches=10, placement_matches_played=10),
+        _skill(11, 40, tier=15, division=2, mmr=1200, placement_matches=10, placement_matches_played=10),
+        _skill(13, 50, tier=16, division=0, mmr=1260),
+        _skill(27, 15, tier=8, division=0, mmr=800),
+    ], OWNER_HEX)
+    assert db.games_counter(con, OWNER, 27) is None
+    assert db.games_counter(con, OWNER, 11)["value"] == 40
+    assert db.games_counter(con, OWNER, 13)["placement_matches"] is None
+    assert db.games_counter(con, OWNER, 13)["placement_matches_played"] is None
+    assert len(con.execute("SELECT id FROM mmr").fetchall()) == 3
+
+    # 2. Rank unchanged, counter increased -> counter updated, no duplicate mmr row.
+    now_wall[0] = "2026-11-11T11:00:00+00:00"
+    f._store_rank(con, [_skill(11, 41, tier=15, division=2, mmr=1200)], OWNER_HEX)
+    assert db.games_counter(con, OWNER, 11) == {
+        "value": 41, "ts": "2026-11-11T11:00:00+00:00",
+        "first_ts": "2026-11-11T11:00:00+00:00",
+        "prev_value": 40, "prev_ts": "2026-11-11T10:00:00+00:00",
+        "placement_matches": None, "placement_matches_played": None,
+    }
+    assert len(con.execute("SELECT id FROM mmr").fetchall()) == 3
+
+    # 3. Absent MatchesPlayed in keys AND absent keys at all: nothing written, no fall (even with stored > 0).
+    now_wall[0] = "2026-11-11T12:00:00+00:00"
+    f._store_rank(con, [
+        _skill(10, 0, tier=12, division=1, mmr=1000, keys=["Division", "Mu", "Playlist", "Tier"]),
+        _skill(11, 0, tier=15, division=2, mmr=1200, keys=None),
+    ], OWNER_HEX)
+    assert db.games_counter(con, OWNER, 10)["value"] == 30
+    assert db.games_counter(con, OWNER, 10)["ts"] == "2026-11-11T10:00:00+00:00"
+    assert db.games_counter(con, OWNER, 11)["value"] == 41
+    assert db.games_counter(con, OWNER, 11)["ts"] == "2026-11-11T11:00:00+00:00"
+    assert db.counter_falls(con) == []
+
+    # 4. Three playlists fall in one read (with tier 0 and out-of-range MMR): 3 falls, same fall_ts, no new mmr row.
+    now_wall[0] = "2026-11-11T13:00:00+00:00"
+    f._store_rank(con, [
+        _skill(10, 0, tier=0, division=0, mmr=980, placement_matches=10, placement_matches_played=0),
+        _skill(11, 1, tier=0, division=0, mmr=1180, placement_matches=10, placement_matches_played=1),
+        _skill(13, 0, tier=16, division=0, mmr=db.MMR_MAX + 500, placement_matches=10, placement_matches_played=0),
+    ], OWNER_HEX)
+    falls = db.counter_falls(con)
+    assert len(falls) == 3
+    assert {e["fall_ts"] for e in falls} == {"2026-11-11T13:00:00+00:00"}
+    assert [(e["playlist"], e["before"], e["after"], e["before_fall_ts"]) for e in falls] == [
+        (10, 30, 0, "2026-11-11T10:00:00+00:00"),
+        (11, 41, 1, "2026-11-11T11:00:00+00:00"),
+        (13, 50, 0, "2026-11-11T10:00:00+00:00"),
+    ]
+    assert db.games_counter(con, OWNER, 10)["placement_matches_played"] == 0
+    assert len(con.execute("SELECT id FROM mmr").fetchall()) == 3, "tier 0 and out-of-range mmr write no mmr row"
+
+    # 5. Second account gets its own row, first account unchanged, no fall; empty account writes nothing.
+    now_wall[0] = "2026-11-11T14:00:00+00:00"
+    f._store_rank(con, [_skill(11, 0, tier=0, division=0, mmr=900)], ALT_HEX)
+    assert db.games_counter(con, ALT_OWNER, 11)["value"] == 0
+    assert db.games_counter(con, OWNER, 11)["value"] == 1
+    assert len(db.counter_falls(con)) == 3
+    f._store_rank(con, [_skill(11, 99, tier=15, division=0, mmr=1200)], "")
+    assert con.execute("SELECT key FROM meta WHERE key LIKE 'games_counter::%'").fetchall() == []
+
+    # 6. Fault in counter write: mmr row is still stored and one error line is reported.
+    now_wall[0] = "2026-11-11T15:00:00+00:00"
+    def boom(*a, **k):
+        raise RuntimeError("counter disk fault")
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(db, "record_games_counter", boom)
+        f._store_rank(con, [_skill(11, 2, tier=15, division=3, mmr=1234)], OWNER_HEX)
+    assert db.last_rank(con, 11, account_id=OWNER) == (1234, 15, 3)
+    counter_err = [x for x in lines if "counter error RuntimeError: counter disk fault" in x]
+    assert len(counter_err) == 1, lines
+
+    # 7. Fault in mmr write: counter is still stored and rank error is reported.
+    now_wall[0] = "2026-11-11T16:00:00+00:00"
+    def mmr_boom(*a, **k):
+        raise RuntimeError("mmr fault")
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(db, "insert_mmr", mmr_boom)
+        f._store_rank(con, [_skill(11, 5, tier=16, division=0, mmr=1299)], OWNER_HEX)
+    assert db.games_counter(con, OWNER, 11)["value"] == 5
+    assert any("rank error RuntimeError: mmr fault" in x for x in lines), lines
+
+
+def test_record_games_counter_stores_only_plain_ints(tmp_path):
+    """A text, float, bool or missing playlist or value stores no counter and never raises."""
+    con = db.connect(tmp_path / "plain.db")
+    try:
+        ts = "2026-11-10T10:00:00+00:00"
+        for playlist, value in (("11", 12), (11, "12"), (11, 12.0), (11.0, 12), (True, 12), (11, True), (11, None),
+                                (None, 12)):
+            assert db.record_games_counter(con, OWNER, playlist, value, ts) is False, (playlist, value)
+        assert db.games_counter(con, OWNER, 11) is None
+        assert con.execute("SELECT key FROM meta WHERE key LIKE 'games_counter::%'").fetchall() == []
+        assert db.record_games_counter(con, OWNER, 11, 12, ts) is False  # the first plain read stores, no fall
+        assert db.games_counter(con, OWNER, 11)["value"] == 12
+    finally:
+        con.close()
+
+
+def test_match_history_keeps_the_good_skills_items_when_one_item_is_bad(monkeypatch):
+    """A real skills reply with one item whose tier is text: the other items still come out, and the error is carried."""
+    class SkillsList(list):
+        error = None
+
+    class FakeRpc:
+        def __init__(self, *a, **k):
+            pass
+
+        def request(self, service, body):
+            if service.startswith("Matches/"):
+                return {"Matches": []}
+            return {"Skills": [
+                {"Playlist": 10, "Mu": 40.0, "Tier": "gold", "Division": 1, "MatchesPlayed": 3},
+                {"Playlist": 11, "Mu": 55.0, "Tier": 15, "Division": 2, "MatchesPlayed": 40},
+                {"Playlist": 13, "Mu": 60.0, "Tier": 16, "Division": 0, "MatchesPlayed": 50}]}
+
+        def close(self):
+            pass
+    monkeypatch.delenv("BACKPOST_FAKE_PSYNET", raising=False)
+    monkeypatch.setattr(psynet, "version", lambda override=None: (psynet.GAME_VERSION, ""))
+    monkeypatch.setattr(psynet, "auth_player", lambda *a, **k: {"PerConURLv2": "wss://psynet.example/ws",
+                                                                "VerifiedPlayerName": "me"})
+    monkeypatch.setattr(psynet, "Rpc", FakeRpc)
+    skills = SkillsList()
+    psynet.match_history(OWNER_HEX, "tok", "me", skills=skills)
+    assert [(s["playlist"], s["tier"]) for s in skills] == [(11, 15), (13, 16)], skills
+    assert isinstance(skills.error, ValueError), skills.error
+
+
+def test_store_rank_never_coerces_a_text_number(tmp_path, monkeypatch, con):
+    """A text playlist, mmr, tier or division writes no rank row; the plain-int entry after it still does."""
+    f, lines = _offline_fetcher(tmp_path, monkeypatch, con)
+    text_tier, text_mmr = _skill(10, 30, tier=12, division=1, mmr=1000), _skill(10, 30, tier=12, division=1, mmr=1000)
+    text_tier["tier"], text_mmr["mmr"] = "12", "1000"
+    f._store_rank(con, [text_tier, text_mmr, _skill(11, 40, tier=15, division=2, mmr=1200)], OWNER_HEX)
+    assert db.last_rank(con, 10, account_id=OWNER) is None
+    assert db.last_rank(con, 11, account_id=OWNER) == (1200, 15, 2)
+
+
+def test_store_rank_one_bad_entry_does_not_stop_the_rows_after_it(tmp_path, monkeypatch, con):
+    """An entry that is no mapping is reported once; the entries after it still write their rank rows."""
+    f, lines = _offline_fetcher(tmp_path, monkeypatch, con)
+    f._store_rank(con, [None, _skill(11, 40, tier=15, division=2, mmr=1200), _skill(13, 50, tier=16, division=0, mmr=1260)],
+                  OWNER_HEX)
+    assert db.last_rank(con, 11, account_id=OWNER) == (1200, 15, 2)
+    assert db.last_rank(con, 13, account_id=OWNER) == (1260, 16, 0)
+    assert len([x for x in lines if "rank error AttributeError" in x]) == 1, lines
+
+
+def test_close_retry_reused_skills_does_not_rewrite_counter(tmp_path, monkeypatch, con):
+    """A retry inside one close reuses _close_skills: no second counter write, read time does not move."""
+    now = [0.0]
+    walls = iter([
+        "2026-11-12T10:00:00+00:00",  # fetcher _born
+        "2026-11-12T10:01:00+00:00",  # exit_wall
+        "2026-11-12T10:02:00+00:00",  # first skills read
+        "2026-11-12T10:03:00+00:00",  # status / later calls
+        "2026-11-12T10:04:00+00:00",
+        "2026-11-12T10:05:00+00:00",
+        "2026-11-12T10:06:00+00:00",
+    ])
+    monkeypatch.setattr(replay_fetch, "_wall", lambda: next(walls, "2026-11-12T10:09:00+00:00"))
+    monkeypatch.setattr(psynet, "version", lambda *a, **k: (psynet.GAME_VERSION,
+                                                            psynet.KNOWN_BUILDS[psynet.GAME_VERSION][0]))
+    monkeypatch.setattr(replay_fetch.epic, "session",
+                        lambda *a, **k: {"account_id": OWNER_HEX, "access_token": "tok", "display_name": "me"})
+
+    calls = {"history": 0, "skills": 0}
+    real_record = db.record_games_counter
+    record_calls = []
+
+    def spy_record(*a, **k):
+        record_calls.append((a[1], a[2], a[3], a[4]))
+        return real_record(*a, **k)
+
+    monkeypatch.setattr(db, "record_games_counter", spy_record)
+
+    def fake_history(account_id, token, name="", skills=None, **kw):
+        calls["history"] += 1
+        if skills is not None:
+            calls["skills"] += 1
+            skills.append(_skill(11, 18, tier=15, division=2, mmr=1200,
+                                 placement_matches=10, placement_matches_played=10))
+        return []
+
+    monkeypatch.setattr(psynet, "match_history", fake_history)
+    f, _lines = _offline_fetcher(tmp_path, monkeypatch, con, clock=lambda: now[0])
+
+    # Pre-seed an older higher value so a second write would move ts (and a fall only happens once).
+    real_record(con, OWNER, 11, 25, "2026-11-11T10:00:00+00:00")
+    con.commit()
+
+    # Open a closing session with an unpublished match so the close retries and reuses _close_skills.
+    con.execute("INSERT INTO rl_sessions (started_at, ended_at, state) VALUES (?, ?, 'fetching')",
+                ("2026-11-12T09:50:00+00:00", "2026-11-12T10:01:00+00:00"))
+    sid = con.execute("SELECT last_insert_rowid()").fetchone()[0]
+    con.execute("INSERT INTO matches (match_guid, ended_at, mode, playlist, outcome, won, own_score, opp_score) "
+                "VALUES ('AAAA1111', '2026-11-12T10:00:00+00:00', '2v2', 11, 'win', 1, 2, 1)")
+    con.commit()
+    f._closing = [sid]
+    f._psy_auth = {}
+
+    f.fetch_now()  # Try 1: asks PsyNet for skills, records counter and fall once.
+    first_state = db.games_counter(con, OWNER, 11)
+    assert calls == {"history": 1, "skills": 1}
+    assert len(record_calls) == 1
+    assert len(db.counter_falls(con)) == 1
+
+    f.fetch_now()  # Try 2 (retry inside same close): reuses _close_skills, NO second write.
+    assert calls == {"history": 2, "skills": 1}
+    assert len(record_calls) == 1
+    assert db.games_counter(con, OWNER, 11) == first_state
+    assert len(db.counter_falls(con)) == 1
+
+
+def test_partial_skills_after_error_writes_only_present_entries(tmp_path, monkeypatch, con):
+    """A partial skills list after a skills error writes only the entries it holds and reports the error."""
+    monkeypatch.setattr(replay_fetch, "_wall", lambda: "2026-11-13T10:00:00+00:00")
+    monkeypatch.setattr(psynet, "version", lambda *a, **k: (psynet.GAME_VERSION,
+                                                            psynet.KNOWN_BUILDS[psynet.GAME_VERSION][0]))
+    monkeypatch.setattr(replay_fetch.epic, "session",
+                        lambda *a, **k: {"account_id": OWNER_HEX, "access_token": "tok", "display_name": "me"})
+
+    def partial_history(account_id, token, name="", skills=None, **kw):
+        if skills is not None:
+            skills.append(_skill(11, 7, tier=14, division=1, mmr=1150))
+            skills.error = psynet.PsyNetError("partial skills timeout")
+        return []
+
+    monkeypatch.setattr(psynet, "match_history", partial_history)
+    f, lines = _offline_fetcher(tmp_path, monkeypatch, con)
+    f.fetch_now()
+    assert db.games_counter(con, OWNER, 11)["value"] == 7
+    assert db.games_counter(con, OWNER, 10) is None
+    assert db.games_counter(con, OWNER, 13) is None
+    assert any("skills error PsyNetError: partial skills timeout" in x for x in lines), lines
+
+
+def test_unknown_build_fallback_line_once_known_and_refused(tmp_path, monkeypatch, con):
+    """Fallback line is said once per unknown Launch.log build when PsyNet answered, carries no secret,
+    is not said for a known build, and is not said when PsyNet refused."""
+    v_unknown = "261299.9999.999999"
+    v_latest = psynet.fallback_entry()[0]
+    secret_latest = psynet.fallback_entry()[2]
+    assert v_unknown not in psynet.KNOWN_BUILDS
+
+    monkeypatch.setattr(replay_fetch.epic, "session",
+                        lambda *a, **k: {"account_id": OWNER_HEX, "access_token": "tok", "display_name": "me"})
+    monkeypatch.setattr(psynet, "rlapi_build", lambda *a, **k: (None, "offline"))
+    monkeypatch.setattr(psynet, "match_history", lambda *a, **k: [])
+
+    # 1. Unknown build succeeds: fallback line said once across two fetches, names both builds, no secret.
+    monkeypatch.setattr(psynet, "version", lambda override=None: (v_unknown, ""))
+    f, lines = _offline_fetcher(tmp_path, monkeypatch, con, rlapi=lambda *a, **k: (None, "offline"))
+    f.fetch_now()
+    f.fetch_now()
+    fb = [x for x in lines if "PsyNet answered build" in x]
+    assert fb == [f"replays: PsyNet answered build {v_latest} for Rocket League {v_unknown}"], lines
+    assert all(secret_latest not in x for x in lines), lines
+
+    # 2. Known build succeeds: no fallback line.
+    v_known = psynet.GAME_VERSION
+    monkeypatch.setattr(psynet, "version", lambda override=None: (v_known, psynet.KNOWN_BUILDS[v_known][0]))
+    f2, lines2 = _offline_fetcher(tmp_path, monkeypatch, con)
+    f2.fetch_now()
+    assert not any("PsyNet answered build" in x for x in lines2), lines2
+
+    # 3. Unknown build refused by PsyNet (GameUpdated): no fallback line.
+    monkeypatch.setattr(psynet, "version", lambda override=None: (v_unknown, ""))
+    monkeypatch.setattr(psynet, "match_history",
+                        lambda *a, **k: (_ for _ in ()).throw(psynet.GameUpdated(v_unknown)))
+    f3, lines3 = _offline_fetcher(tmp_path, monkeypatch, con, rlapi=lambda *a, **k: (None, "offline"))
+    f3.fetch_now()
+    assert not any("PsyNet answered build" in x for x in lines3), lines3
+
+
+
+def test_odd_matches_values_write_nothing_and_never_stop_the_good_entry(tmp_path, monkeypatch, con):
+    """A games counter that is text, a float, a bool, None or negative is no counter: nothing is written, no fall,
+    no error line; a good entry later in the same read is still written. A keys value that is not a list
+    (text that holds the name, a dict) is no counter either."""
+    f, lines = _offline_fetcher(tmp_path, monkeypatch, con)
+    monkeypatch.setattr(replay_fetch, "_wall", lambda: "2026-11-14T10:00:00+00:00")
+    db.record_games_counter(con, OWNER, 10, 30, "2026-11-14T09:00:00+00:00")
+    db.record_games_counter(con, OWNER, 13, 30, "2026-11-14T09:00:00+00:00")
+    con.commit()
+    f._store_rank(con, [
+        _skill(10, "abc"), _skill(10, "12"), _skill(10, 3.0), _skill(10, True), _skill(10, None), _skill(10, -1),
+        _skill("eleven", 5), _skill(13, 4, keys="MatchesPlayed"), _skill(13, 4, keys={"MatchesPlayed": 1}),
+        _skill(11, 9, placement_matches="ten", placement_matches_played=2.5),
+    ], OWNER_HEX)
+    assert db.games_counter(con, OWNER, 10)["value"] == 30
+    assert db.games_counter(con, OWNER, 10)["ts"] == "2026-11-14T09:00:00+00:00"
+    assert db.games_counter(con, OWNER, 13)["value"] == 30
+    assert db.games_counter(con, OWNER, 11) == {
+        "value": 9, "ts": "2026-11-14T10:00:00+00:00",
+        "first_ts": "2026-11-14T10:00:00+00:00",
+        "prev_value": None, "prev_ts": None,
+        "placement_matches": None, "placement_matches_played": None,
+    }
+    assert db.counter_falls(con) == []
+    assert not any("counter error" in x for x in lines), lines
+
+
+def test_clock_back_broken_rows_and_session_account_forms(tmp_path, monkeypatch, con):
+    """A read time earlier than the stored one (a clock set back) only moves the times, no fall; a broken counter row
+    or falls list is replaced by the next write with no exception; an 'Epic:' session id keys the same row as a
+    bare one; the schema version does not move."""
+    version = con.execute("PRAGMA user_version").fetchone()[0]
+    f, lines = _offline_fetcher(tmp_path, monkeypatch, con)
+    wall = ["2026-11-15T12:00:00+00:00"]
+    monkeypatch.setattr(replay_fetch, "_wall", lambda: wall[0])
+    f._store_rank(con, [_skill(11, 20)], OWNER_HEX)
+    wall[0] = "2026-11-15T11:00:00+00:00"  # the clock went back an hour
+    f._store_rank(con, [_skill(11, 20)], OWNER)  # the session gave the 'Epic:' form this time
+    got = db.games_counter(con, OWNER, 11)
+    assert got["ts"] == "2026-11-15T11:00:00+00:00"
+    assert got["first_ts"] == "2026-11-15T12:00:00+00:00"
+    assert db.counter_falls(con) == []
+    assert con.execute("SELECT COUNT(*) FROM meta WHERE key LIKE 'games_counter:%'").fetchone()[0] == 1
+
+    con.execute("UPDATE meta SET value = '{not json' WHERE key = ?", (db.GAMES_COUNTER_KEY.format(OWNER, 11),))
+    con.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, '[1, {\"x\": 2}')", (db.COUNTER_FALLS_KEY,))
+    con.commit()
+    f._store_rank(con, [_skill(11, 21)], OWNER_HEX)  # broken row reads as none: a first read, no fall
+    assert db.games_counter(con, OWNER, 11)["value"] == 21
+    wall[0] = "2026-11-15T13:00:00+00:00"
+    f._store_rank(con, [_skill(11, 2)], OWNER_HEX)  # a fall replaces the broken list
+    assert db.counter_falls(con) == [{"account_id": OWNER, "playlist": 11,
+                                      "before_fall_ts": "2026-11-15T11:00:00+00:00",
+                                      "fall_ts": "2026-11-15T13:00:00+00:00", "before": 21, "after": 2}]
+    assert not any("counter error" in x for x in lines), lines
+    assert con.execute("PRAGMA user_version").fetchone()[0] == version
+
+
+def test_two_closes_in_one_run_are_two_reads(tmp_path, monkeypatch, con):
+    """The second close of one engine run asks PsyNet again and writes the counter again with its own read time."""
+    walls = iter(f"2026-11-16T10:{m:02d}:00+00:00" for m in range(60))
+    monkeypatch.setattr(replay_fetch, "_wall", lambda: next(walls))
+    monkeypatch.setattr(psynet, "version", lambda *a, **k: (psynet.GAME_VERSION,
+                                                            psynet.KNOWN_BUILDS[psynet.GAME_VERSION][0]))
+    monkeypatch.setattr(replay_fetch.epic, "session",
+                        lambda *a, **k: {"account_id": OWNER_HEX, "access_token": "tok", "display_name": "me"})
+    counter = [18]
+
+    def fake_history(account_id, token, name="", skills=None, **kw):
+        if skills is not None:
+            skills.append(_skill(11, counter[0]))
+        return []
+
+    monkeypatch.setattr(psynet, "match_history", fake_history)
+    f, _lines = _offline_fetcher(tmp_path, monkeypatch, con)
+    sids = []
+    for _ in range(2):
+        con.execute("INSERT INTO rl_sessions (started_at, ended_at, state) VALUES (?, ?, 'fetching')",
+                    ("2026-11-16T09:00:00+00:00", "2026-11-16T09:30:00+00:00"))
+        sids.append(con.execute("SELECT last_insert_rowid()").fetchone()[0])
+    con.commit()
+    f._closing, f._psy_auth = [sids[0]], {}
+    f.fetch_now()
+    first = db.games_counter(con, OWNER, 11)
+    f._finish_close()
+    counter[0] = 19
+    f._closing, f._psy_auth = [sids[1]], {}
+    f.fetch_now()
+    second = db.games_counter(con, OWNER, 11)
+    assert (first["value"], second["value"]) == (18, 19)
+    assert second["prev_ts"] == first["ts"] and second["ts"] > first["ts"]
+    assert first["first_ts"] == first["ts"] and second["first_ts"] == second["ts"]
+
+
+def test_games_counter_first_ts_repeated_falls_accounts_and_legacy_rows(tmp_path):
+    """Owner ruling: preserve first and latest observation times for an unchanged counter value, reset first_ts
+    when the value changes or falls, isolate accounts, and read legacy rows without first_ts with no schema step."""
+    db_path = tmp_path / "first_ts.db"
+    con = db.connect(db_path)
+    try:
+        version_before = con.execute("PRAGMA user_version").fetchone()[0]
+        t1 = "2026-11-10T10:00:00+00:00"
+        t2 = "2026-11-10T11:00:00+00:00"
+        t3 = "2026-11-10T12:00:00+00:00"
+        t4 = "2026-11-10T13:00:00+00:00"
+        t5 = "2026-11-10T14:00:00+00:00"
+        t6 = "2026-11-10T15:00:00+00:00"
+        t7 = "2026-11-10T16:00:00+00:00"
+
+        # Repeated unchanged readings keep first_ts at t1 while ts advances to t3.
+        assert db.record_games_counter(con, OWNER, 11, 15, t1) is False
+        assert db.record_games_counter(con, OWNER, 11, 15, t2) is False
+        assert db.record_games_counter(con, OWNER, 11, 15, t3) is False
+        assert db.games_counter(con, OWNER, 11) == {
+            "value": 15, "ts": t3, "first_ts": t1, "prev_value": None, "prev_ts": None,
+            "placement_matches": None, "placement_matches_played": None,
+        }
+
+        # Another account on the same playlist tracks its own span and falls without touching OWNER.
+        assert db.record_games_counter(con, ALT_OWNER, 11, 15, t2) is False
+        assert db.record_games_counter(con, ALT_OWNER, 11, 15, t4) is False
+        assert db.record_games_counter(con, ALT_OWNER, 11, 0, t5) is True
+        assert db.games_counter(con, ALT_OWNER, 11) == {
+            "value": 0, "ts": t5, "first_ts": t5, "prev_value": 15, "prev_ts": t4,
+            "placement_matches": None, "placement_matches_played": None,
+        }
+        assert db.games_counter(con, OWNER, 11) == {
+            "value": 15, "ts": t3, "first_ts": t1, "prev_value": None, "prev_ts": None,
+            "placement_matches": None, "placement_matches_played": None,
+        }
+
+        # Value increase resets first_ts; a later unchanged reading keeps that new first_ts.
+        assert db.record_games_counter(con, OWNER, 11, 16, t4) is False
+        assert db.record_games_counter(con, OWNER, 11, 16, t5) is False
+        assert db.games_counter(con, OWNER, 11) == {
+            "value": 16, "ts": t5, "first_ts": t4, "prev_value": 15, "prev_ts": t3,
+            "placement_matches": None, "placement_matches_played": None,
+        }
+
+        # Counter fall resets first_ts and records before_fall_ts from the prior latest ts (t5).
+        assert db.record_games_counter(con, OWNER, 11, 0, t6) is True
+        assert db.record_games_counter(con, OWNER, 11, 0, t7) is False
+        assert db.games_counter(con, OWNER, 11) == {
+            "value": 0, "ts": t7, "first_ts": t6, "prev_value": 16, "prev_ts": t5,
+            "placement_matches": None, "placement_matches_played": None,
+        }
+        assert db.counter_falls(con, account_id=OWNER) == [{
+            "account_id": OWNER, "playlist": 11, "before_fall_ts": t5, "fall_ts": t6,
+            "before": 16, "after": 0,
+        }]
+        assert db.counter_falls(con, account_id=ALT_OWNER) == [{
+            "account_id": ALT_OWNER, "playlist": 11, "before_fall_ts": t4, "fall_ts": t5,
+            "before": 15, "after": 0,
+        }]
+
+        # Legacy row (no first_ts field) reads with first_ts == ts and preserves that ts on an unchanged write.
+        legacy_row = {
+            "value": 30, "ts": t1, "prev_value": None, "prev_ts": None,
+            "placement_matches": 10, "placement_matches_played": 10,
+        }
+        con.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
+                    (db.GAMES_COUNTER_KEY.format(OWNER, 13), json.dumps(legacy_row)))
+        con.commit()
+
+        ro = db.connect_readonly(db_path)
+        try:
+            assert db.games_counter(ro, OWNER, 13) == {
+                "value": 30, "ts": t1, "first_ts": t1, "prev_value": None, "prev_ts": None,
+                "placement_matches": 10, "placement_matches_played": 10,
+            }
+        finally:
+            ro.close()
+
+        assert db.record_games_counter(con, OWNER, 13, 30, t2) is False
+        assert db.games_counter(con, OWNER, 13) == {
+            "value": 30, "ts": t2, "first_ts": t1, "prev_value": None, "prev_ts": None,
+            "placement_matches": None, "placement_matches_played": None,
+        }
+        assert db.record_games_counter(con, OWNER, 13, 31, t3) is False
+        assert db.games_counter(con, OWNER, 13) == {
+            "value": 31, "ts": t3, "first_ts": t3, "prev_value": 30, "prev_ts": t2,
+            "placement_matches": None, "placement_matches_played": None,
+        }
+
+        # Malformed first_ts values read as None without raising.
+        for bad_first in ("", 123, None, ["bad"]):
+            con.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
+                        (db.GAMES_COUNTER_KEY.format(OWNER, 10),
+                         json.dumps({"value": 5, "ts": t1, "first_ts": bad_first,
+                                     "prev_value": None, "prev_ts": None})))
+            assert db.games_counter(con, OWNER, 10) is None
+
+        assert con.execute("PRAGMA user_version").fetchone()[0] == version_before
+    finally:
+        con.close()

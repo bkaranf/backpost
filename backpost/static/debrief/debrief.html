@@ -18,10 +18,9 @@
   <script src="../ui/overlay.js" defer></script>
 </head>
 <body data-surface="pill" data-state="ready">
-  <!-- The four surfaces are React (ui/src/surfaces: Pill.tsx, Sheet.tsx, Scrim.tsx, Lobby.tsx), each mounted in
+  <!-- The three surfaces are React (ui/src/surfaces: Pill.tsx, Sheet.tsx, Lobby.tsx), each mounted in
        its host [data-ui-surface]; ui/src/overlay-host.ts keeps the host contract. Each window draws the one surface
        its hash names. -->
-  <div class="scrim" data-ui-surface="scrim"></div>
   <div class="pill" id="ready" data-layer="ready"><div data-ui-surface="pill"></div></div>
   <div class="sheet" data-ui-surface="sheet"></div>
   <div class="lobby" data-ui-surface="lobby"></div>

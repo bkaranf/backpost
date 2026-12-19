@@ -4,7 +4,7 @@ the live-only card and the match view's band rows draw a bar and its reference t
   300 at or above the larger one (675 against 489: axis 900, bar 0.75, tick 0.543).
 - Count meters (shots floor 5, saves floor 4, the live sheet's goals and assists floor 3): the largest
   of the floor, the value and the reference; under the floor the old shares.
-- Every other meter keeps its axis. The Matches list's one exact axis for all rows is in test_points_axis.py."""
+- Every other meter keeps its axis."""
 import json
 import sqlite3
 

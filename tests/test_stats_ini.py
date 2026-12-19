@@ -164,15 +164,17 @@ def test_undo_refuses_a_changed_app_made_file(docs):
 def test_broken_state_record_reads_as_no_app_made_file_and_logs(docs, capsys):
     from backpost import logutil
     logutil.reset()
+    ini = ini_of(docs)
+    ini.parent.mkdir(parents=True)
+    ini.write_text("", encoding="utf-8")  # a file in place: a whole record naming it as app-made gives an undo
     path = frozen.state_dir() / "stats-ini.json"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("{not json", encoding="utf-8")
-    assert stats_ini._read_state() == {}
     assert stats_ini.can_undo(docs) is False
     out = capsys.readouterr().out
     assert "stats_ini: warning state record unreadable, read as no app-made file: JSONDecodeError" in out, out
     path.unlink()
-    assert stats_ini._read_state() == {}
+    assert stats_ini.can_undo(docs) is False
     assert "warning" not in capsys.readouterr().out, "a missing record is the normal case and logs nothing"
 
 

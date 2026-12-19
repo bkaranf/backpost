@@ -6,7 +6,7 @@
 //   The card is ui/src/FaultCard.tsx, handed in as `fallback` (the
 //   app entry gives it to mount.ts setFaultView), so this file, which the overlay bundle loads, imports no Astryx
 //   component. The app entry sets the card before its first surface draws, so every app surface has it.
-// - An overlay surface (pill, sheet, scrim; `quiet`) draws nothing; so does a surface with no fallback. Its onCommit then never comes, so the overlay
+// - An overlay surface (pill, sheet, lobby; `quiet`) draws nothing; so does a surface with no fallback. Its onCommit then never comes, so the overlay
 //   host's "did not paint" path keeps window.__painted false and the window stays hidden.
 // tools/ui_boundary.mjs (tests/test_ui_bridge_slow.py) checks both.
 import {Component, type ComponentType, type ErrorInfo, type ReactNode} from 'react';

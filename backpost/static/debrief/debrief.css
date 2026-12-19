@@ -2,8 +2,8 @@
 
 /* The overlay page. The three surfaces are React (ui/src/surfaces: pill.css, sheet.css, in the
    bundle ../ui/overlay.css) and draw inside their hosts [data-ui-surface]. This sheet keeps what the page itself owns:
-   which surface a window shows and the 360 x 96 pill box with its fade-in. Dark only; no drop shadows.
-   One scheme with the app shell. The page reads only the motion and type-scale tokens of ../tokens.css; it reads
+   which surface a window shows and the 360 x 96 pill box. Dark only; no drop shadows.
+   One scheme with the app shell. The page reads only the type-scale tokens of ../tokens.css; it reads
    no navy brand colour and no brand face. Its text is Figtree (../ui/base.css, the stylesheets both windows share,
    declares the faces) in the shell's primary ink #ffffff; fonts.css (Barlow) is no longer imported. */
 :root { color-scheme: dark; --ov-o: .96; }
@@ -17,19 +17,16 @@ body { font: 400 var(--fs-18)/var(--lh-18) Figtree, 'Segoe UI', system-ui, sans-
   -webkit-user-select: none; user-select: none; cursor: default; }  /* pywebview's no-select rule, which the CSP refuses inline (debriefwin text_select=True) */
 
 /* the pill box (360 x 96, mockups.html 01): the surface draws its border, backing, padding and mood chrome
-   (ui/src/surfaces/pill.css); this box keeps its place, its size and its fade-in */
+   (ui/src/surfaces/pill.css); this box keeps its place and size */
 .pill { position: absolute; left: 0; top: 0; width: 360px; height: 96px; color: #ffffff; }
-/* The sheet (720 x 820) and the scrim are their hosts; ui/src/surfaces/sheet.css draws them. */
+/* The sheet (720 x 820) is its host; ui/src/surfaces/sheet.css draws it. */
 .sheet { position: absolute; left: 0; top: 0; width: 720px; height: 820px; }
-.scrim { position: absolute; inset: 0; }
 /* The lobby (312 stage px wide, its height is its card's); ui/src/surfaces/lobby.css draws it. */
 .lobby { position: absolute; left: 0; top: 0; width: 312px; }
-.sheet, .pill, .scrim, .lobby { display: none; }
-/* The ready pill fades in (opacity only, at every motion setting); the sheet does not animate */
-body[data-surface="pill"] .pill { display: block; transition: opacity var(--t-in) var(--ease-out); }
-@starting-style { body[data-surface="pill"] .pill { opacity: 0; } }
+.sheet, .pill, .lobby { display: none; }
+/* The host moves the fitted window only after paint, including on a warm reopen. */
+body[data-surface="pill"] .pill { display: block; }
 body[data-surface="pill"] [data-layer]:not(.active) { display: none; }
 body[data-surface="sheet"] .sheet { display: block; }
-body[data-surface="scrim"] .scrim { display: block; }
 body[data-surface="lobby"] .lobby { display: block; }
 [hidden] { display: none !important; }

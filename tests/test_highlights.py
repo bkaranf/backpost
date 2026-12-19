@@ -2,11 +2,7 @@
 import dataclasses
 import json
 import re
-from datetime import datetime, timedelta
-import shutil
-import subprocess
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
 import pytest
 from backpost import db, highlights, matches, rank_benchmarks, site_stats, stat_list, stats_store
 from backpost.highlights import Candidate
@@ -154,7 +150,7 @@ def test_own_baseline_is_last_20_values_same_playlist_before_the_match(con, no_b
         _game(con, 100 + i, {KP: 900.0}, playlist=11)
         _game(con, 200 + i, {KP: 800.0}, player="Epic:other")
     c = _by_key(highlights.candidates(con, _row(con, gid)))[KP]
-    assert c.own_n == highlights.OWN_GAMES == 20
+    assert c.own_n == 20
     vals = list(range(5, 25))
     mean = sum(vals) / 20
     assert c.own_mean == pytest.approx(mean)
@@ -181,9 +177,9 @@ def test_own_baseline_leaves_out_abandoned_games(con, no_band, monkeypatch):
     assert c.own_n == 4 and c.own_mean is None  # 6 games, 2 abandoned: below the floor
 
 
-def test_fewer_than_min_games_gives_no_own_baseline(con, no_band):
-    assert highlights.OWN_MIN_GAMES == 5
-    for i in range(highlights.OWN_MIN_GAMES - 1):
+def test_fewer_than_5_games_give_no_own_baseline(con, no_band):
+    # The own baseline needs 5 earlier values of the key (highlights.OWN_MIN_GAMES): 4 give none, 5 give the mean
+    for i in range(4):
         _game(con, i, {KP: 40.0})
     gid = _game(con, 10, {KP: 50.0})
     c = _by_key(highlights.candidates(con, _row(con, gid)))[KP]
@@ -390,7 +386,7 @@ def test_home_insights_and_match_detail_carry_highlights(con, monkeypatch, no_ba
     assert "stats" in home
     detail = matches.match_detail(con, gid, tmp_path / "reports")
     assert detail["ok"] is True and detail["highlights"] == home["highlights"]
-    assert detail["priority"] is None and detail["verdict"]["line"] is None and detail["voice"] is None
+    assert detail["priority"] is None and detail["verdict"]["line"] is None
     json.dumps(detail["highlights"])
 
 
@@ -411,7 +407,7 @@ def test_overlay_payload_carries_highlights(con, no_band):
     data = debrief.build(con, gid, frames=False)
     assert data["highlights"] == highlights.match_highlights(con, _row(con, gid))
     assert data["highlights"] and data["highlights"][0]["key"] == KP
-    assert data["voice"] is None and data["verdict"]["line"] is None and data["pill_lead"]  # no coach line
+    assert data["verdict"]["line"] is None and data["pill_lead"]  # no coach line
     json.dumps(data["highlights"])
 
 
@@ -512,9 +508,14 @@ def test_pick_returns_at_most_limit_given_candidates(limit):
     assert len({c.key for c in got}) == len(got)
 
 
-def test_pick_default_limit_is_3():
-    assert highlights.LIMIT == 3
-    assert len(highlights.pick_highlights(list(SET), highlights.LIMIT)) == 3
+def test_a_match_shows_3_highlights_by_default(con, no_band):
+    # Three highlights per match by default (highlights.LIMIT): four kept keys far from their own baseline give three
+    mates = "positioning.avg_distance_to_mates"
+    for i in range(6):
+        _game(con, i, {k: 40.0 + i for k in (KP, KD, KF, mates)})
+    gid = _game(con, 10, {KP: 90.0, KD: 400.0, KF: 90.0, mates: 400.0})
+    assert len(highlights.pick_highlights(highlights.candidates(con, _row(con, gid)), 10)) == 4
+    assert len(highlights.match_highlights(con, _row(con, gid))) == 3
 
 
 def test_pick_never_takes_a_zero_difference():
@@ -532,11 +533,12 @@ def test_pick_is_deterministic_and_order_free():
 
 
 def test_pick_cap_makes_freak_values_tie_and_key_decides():
-    freak = _cand("boost.bcpm", 2000.0, own_mean=400.0, own_sd=10.0)  # z 160
-    big = _cand(BEHIND, 52.0, own_mean=40.0, own_sd=2.0)  # z 6
-    assert highlights.PICK_CAP == 4.0
-    got = highlights.pick_highlights([big, freak], 2)
-    assert [c.key for c in got] == ["boost.bcpm", BEHIND]  # both capped at 4: key order
+    # A size above 4 counts as 4 (highlights.PICK_CAP): z 4 ties a z 980 freak and the key decides; z 3.9 stays below
+    freak = _cand(BEHIND, 2000.0, own_mean=40.0, own_sd=2.0)  # z 980
+    at_cap = _cand("boost.bcpm", 440.0, own_mean=400.0, own_sd=10.0)  # z 4
+    under_cap = _cand("boost.bcpm", 439.0, own_mean=400.0, own_sd=10.0)  # z 3.9
+    assert [c.key for c in highlights.pick_highlights([freak, at_cap], 2)] == ["boost.bcpm", BEHIND]
+    assert [c.key for c in highlights.pick_highlights([under_cap, freak], 2)] == [BEHIND, "boost.bcpm"]
 
 
 def test_pick_band_scale_is_the_p25_p75_spread():
@@ -556,8 +558,7 @@ def test_pick_band_scale_is_the_p25_p75_spread():
 
 
 def test_pick_minimum_strength():
-    m = highlights.PICK_MIN_STRENGTH
-    assert m == 0.5
+    m = 0.5  # below half a scale unit a difference is no highlight (highlights.PICK_MIN_STRENGTH)
     below = _cand("boost.bcpm", 400.0 + 10.0 * (m - 0.001), own_mean=400.0, own_sd=10.0)
     at = _cand(SPEED, 1500.0 + 100.0 * m, own_mean=1500.0, own_sd=100.0)
     assert highlights.pick_highlights([below], 3) == []

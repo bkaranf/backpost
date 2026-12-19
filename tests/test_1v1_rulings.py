@@ -1,11 +1,11 @@
-"""The 1v1 rulings in matches.py, debrief.py and debrief_ui.py (no MVP, no place on score,
-no assists in 1v1), and the better side of a stat (each stat table row sends the stat's better side)."""
+"""The 1v1 rulings in matches.py and debrief.py (no MVP, no place on score in 1v1), and the better side of a stat
+(each stat table row sends the stat's better side). The live count line: test_stats_1v1.py."""
 from __future__ import annotations
 
 import pytest
 
-from backpost import db, debrief, debrief_ui, logutil, matches, match_store, rank_benchmarks, stat_list
-from test_stats_1v1 import OPP, OWNER, _write_full_1v1_game
+from backpost import db, debrief, logutil, matches, rank_benchmarks, stat_list
+from test_stats_1v1 import _write_full_1v1_game
 
 
 @pytest.fixture(autouse=True)
@@ -21,17 +21,13 @@ def _game(con, gid):
     return matches._rows(con, "SELECT * FROM games WHERE id = ?", (gid,))[0]
 
 
-def test_a_1v1_match_has_no_mvp_and_no_place_on_score(tmp_path):
+def test_a_1v1_scoreboard_has_no_mvp(tmp_path):
     con = db.connect(tmp_path / "backpost.db")
     gid, _ = _write_full_1v1_game(con, 1, playlist=10, team_size=1)
     page = matches.match_detail(con, gid, tmp_path / "reports")
     assert page["ok"], page
     assert page["scoreboard"]["mvp"] is None
     assert not any(p.get("mvp") for t in page["scoreboard"]["teams"] for p in t["players"])
-    game = _game(con, gid)
-    roster = match_store.roster_without_detail(con, game)
-    assert {p.remote_id for p in roster} == {OWNER, OPP}
-    assert "on score" not in (debrief.verdict(game, roster)["sub"] or "")
     con.close()
 
 
@@ -54,16 +50,3 @@ def test_stat_table_rows_send_the_better_side(tmp_path):
     for row in table["rows"]:
         assert row["better"] == stat_list.better_side(11, row["key"]), row
     con.close()
-
-
-@pytest.mark.parametrize("playlist,solo", [(10, True), (11, False)])
-def test_the_live_count_line_drops_assists_in_1v1(tmp_path, monkeypatch, playlist, solo):
-    monkeypatch.chdir(tmp_path)  # the live report resolves against the data root (cwd)
-    controller = debrief_ui.DebriefController(clock=lambda: 0.0, sink=lambda op: None, playlists=[playlist])
-    controller.match_guid = "ABCDEF0123456789"
-    info = {"own": 2, "opp": 1, "owner_team": 0, "playlist": playlist, "mode": "1v1" if solo else "2v2",
-            "line": {"score": 400, "goals": 2, "assists": 0, "saves": 1, "shots": 3}}
-    controller._write_live(info)
-    assert controller.payload is not None
-    assert ("assists" in controller.payload["line"]) is not solo
-    assert controller.payload["line"]["goals"] == 2

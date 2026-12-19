@@ -9,6 +9,75 @@ the release notes, with the SHA256 of each file.
 
 ## [Unreleased]
 
+## [0.2.3] - 2026-12-18
+
+### Added
+- The pill, the sheet and the lobby fade in after they draw. With reduced motion on, they show at once.
+
+### Changed
+- The Progress page shows the recent mean above the stat chart in larger, bold type.
+- The pill and the sheet use a darker background, so their text reads better over bright game frames.
+- The automatic database backup keeps its newest 3 copies instead of 7.
+- The Session page loads faster after a game closes and when several pages load at the same time.
+
+### Fixed
+- Matches and Session say "No replay" for a match with no saved replay when replay download is off, as the post-match pill does.
+
+## [0.2.2] - 2026-12-17
+
+### Added
+- The Progress Rank chart marks the season start, and a card line reads "No reading since <day>" when no reading has come since the season began.
+
+### Changed
+- The app starts sooner: backup registration waits ten seconds after start instead of running at once.
+- The Session rank chip shows the after value alone across a season start, with no change number.
+- The games counter keeps the first read time of its value, so the season start rule uses the span of an unchanged value.
+- The installer and the public tree leave out owner-only modules.
+- Unused design tokens leave the product style sheet.
+
+### Fixed
+- The PsyNet client accepts only a secure address on a public host, and it caps the size of each answer it reads.
+- The live writer retries its last write at match end and at close, and a full queue no longer drops match rows.
+- Copying the diagnostics no longer changes any state or settings, and it hides more player names and folder paths; some short or unknown names can still appear.
+
+## [0.2.0] - 2026-12-14
+
+### Added
+- Ranked 1v1 now has rank-band comparisons, and most 2v2 and 3v3 rank bands rest on a larger sample of replays; bands
+  under 500 replays show their replay count beside the band value.
+- The status chip and Session now state when Rocket League is running without sending live stats, and Session notes
+  how many replays could not be read.
+- An offline close with a replay still owed now shows "Replay coming" instead of leaving the match unexplained.
+
+### Changed
+- The install no longer holds natively compiled modules; the app code ships as Python bytecode and the install package
+  is smaller (about 39 MB, was 44 MB).
+- Pages load faster as match history grows: Session, Matches, and Progress reuse cached stats and parsed timestamps,
+  Progress keeps its loaded stats while a match is played, and stored stats load once shortly after start rather than
+  while Rocket League runs.
+- Each page's UI now mounts when that page is first shown, the shared style sheet ships only the rules the windows use,
+  and the overlay's hidden extra window is gone.
+- Lighter work while playing: live stats reach the database at most once every two seconds, the Home match card redraws
+  only when its shown data changes, and reading a new replay no longer holds a database write lock during frame
+  parsing.
+- The post-match pill for a game with no saved replay now states plainly that only live stats are shown.
+- Raw live-stream recording now runs only when explicitly turned on.
+
+### Fixed
+- The default backup folder now follows the folder OneDrive is configured to use, even when OneDrive sits outside its
+  usual location.
+- In a small Settings window, the backup panel stays within the pane, truncates long folder paths with an ellipsis, and
+  keeps every copy row whole.
+- A session that starts with a live-only game now starts its time span at that game's start time rather than its end.
+- After joining a match late, a goal list shorter than the final score is no longer shown as the complete goal list.
+- On a Stat trend chart without a rank band, an end label that would collide with a zigzag line now stands above the
+  plot with a leader line.
+- A fetched replay from an ended run with no recorded games is now queued on the next start scan.
+
+### Removed
+- The app no longer stores raw live snapshots, unused replay stats, live moment rows, or old report files that no page
+  shows.
+
 ## [0.1.1] - 2026-12-14
 
 ### Changed

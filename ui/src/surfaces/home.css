@@ -85,9 +85,7 @@ font-variant-numeric:tabular-nums;
 overflow-wrap:anywhere;
 text-wrap:pretty;
 }
-/* --hs-tip-wait: the hover wait before the icon's label shows. A wait, not a motion: it stays under reduced motion.
-   tokens.css has no token for a wait yet (a shared --delay-tip), so it is named once, here. */
-[data-ui-surface="home-setup"] .hs-open{position:relative;flex:none;display:flex;--hs-tip-wait:400ms}
+[data-ui-surface="home-setup"] .hs-open{position:relative;flex:none;display:flex}
 /* the icon's label: under the icon, right-aligned in the card; in after the hover wait or on keyboard focus, out at once */
 [data-ui-surface="home-setup"] .hs-tip{
 position:absolute;
@@ -110,7 +108,7 @@ opacity:0;
 /* The fade is the motion token's (0 ms under reduced motion), after the hover wait; the
    visibility step has no length, so it names no curve */
 @media (hover: hover){
-[data-ui-surface="home-setup"] .hs-open:hover > .hs-tip{visibility:visible;opacity:1;transition:opacity var(--dur-fast) var(--ease-out) var(--hs-tip-wait),visibility 0s var(--hs-tip-wait)}
+[data-ui-surface="home-setup"] .hs-open:hover > .hs-tip{visibility:visible;opacity:1;transition:opacity var(--dur-fast) var(--ease-out) var(--delay-tip),visibility var(--dur-instant) var(--delay-tip)}
 }
 [data-ui-surface="home-setup"] .hs-open:has(:focus-visible) > .hs-tip{visibility:visible;opacity:1}
 [data-ui-surface="home-setup"] #engine-action{flex:none}

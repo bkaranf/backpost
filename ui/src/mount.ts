@@ -21,7 +21,7 @@ export function setFaultView(view: FaultView): void {
 
 interface Surface {
   render(props: object): ReactElement;
-  /** An overlay surface (pill, sheet, scrim): its fault fallback draws nothing. */
+  /** An overlay surface (pill, sheet, lobby): its fault fallback draws nothing. */
   quiet: boolean;
   root: Root | null;
   host: Element | null;

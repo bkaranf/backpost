@@ -705,3 +705,20 @@ def test_setup_page_offers_the_browser_sign_in_first():
     assert {"replays_browser_sign_in", "replays_sign_in_code", "replays_clipboard_code"} <= set(tray.API_NAMES)
 
 
+# ---------------------------------------------------------------- the replica's fake Epic answer (BACKPOST_FAKE_EPIC)
+def test_fake_epic_answers_only_in_the_replica_sandbox(tmp_path, monkeypatch):
+    from backpost import epic
+    posts = []
+    monkeypatch.setattr(epic, "_post", lambda url, form, basic=True: posts.append(url) or (599, {}))
+    answer = tmp_path / "epic-token.json"
+    answer.write_text(json.dumps({"status": 200, "body": {"access_token": "replica-refreshed-1", "expires_in": 7200}}))
+    monkeypatch.setenv("BACKPOST_FAKE_EPIC", str(answer))
+    monkeypatch.delenv("BACKPOST_REPLICA", raising=False)
+    assert epic._eos_token({"grant_type": "refresh_token"}) == (599, {}) and len(posts) == 1  # inert outside
+    monkeypatch.setenv("BACKPOST_REPLICA", "1")
+    assert epic._eos_token({"grant_type": "refresh_token", "refresh_token": "secret"}) == \
+        (200, {"access_token": "replica-refreshed-1", "expires_in": 7200})
+    calls = (tmp_path / "epic-token.json.calls").read_text(encoding="utf-8")
+    assert len(posts) == 1 and '"grant_type": "refresh_token"' in calls and "secret" not in calls
+    answer.unlink()
+    assert epic._eos_token({"grant_type": "refresh_token"}) == (503, {}) and len(posts) == 1  # no file: no network

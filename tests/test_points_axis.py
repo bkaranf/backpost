@@ -1,6 +1,5 @@
-"""The points bars of the Matches list ("Score vs <rank>", matches.match_list) left:
-core.score is no kept stat, so a row carries no points, no bar and no reference tick;
-its stat is its first highlight. The single meters' axis stays in test_score_meter_axis.py."""
+"""The Matches list (matches.match_list): a row's stat is its first highlight. The single meters' axis stays in
+test_score_meter_axis.py."""
 import pytest
 
 from backpost import benchmarks, db, matches
@@ -28,13 +27,11 @@ def _game(con, n, score, playlist=13):
     return gid
 
 
-def test_the_list_rows_carry_no_points_meter(con, tmp_path):
+def test_the_list_rows_carry_their_highlight(con, tmp_path):
     for n, score in enumerate((943, 675, 450), 1):
         _game(con, n, score)
     out = matches.match_list(con, tmp_path / "reports")
     rows = [r for s in out["sessions"] for r in s["rows"] if r.get("replay")]
     assert len(rows) == 3
     for row in rows:
-        assert not {"points", "bar", "tick", "points_ref", "points_ref_label"} & set(row), row
-        assert "highlight" in row
-    assert [b.get("score") for b in out["bands"]] == [None], out["bands"]
+        assert "highlight" in row, row

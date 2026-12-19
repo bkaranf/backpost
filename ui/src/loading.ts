@@ -2,14 +2,15 @@
 // shows its loading shapes (.backpost-skeleton in ui/src/states.css): only after the load took BUSY_DELAY_MS, so a fast
 // load never flashes a skeleton, and then for BUSY_MIN_MS at least, so a load that ends just after the shapes came
 // does not flash them off. The css has no wait of its own: this hook is the one mechanism.
-// The wait counts only while the page is on screen. The shell draws a hidden page's first frame and holds its
-// later props until the page shows (shell/controller.ts update), so a wait counted while the page was hidden put
-// shapes over a list that had come long before. No ref or context tells the hook which page holds it, so it reads what
-// changes the screen: a `hidden` flip on an element that is or holds a surface host (a page, the Matches table or its
-// split) and the window hidden or shown (visibilitychange). Each change drops the shapes of every timer and starts
-// each wait that still runs again (screenChanged): a page that comes on screen counts its wait from that moment, and a
-// list that came while it was hidden shows at once. In this shell each such change swaps whole pages or the Matches
-// table and split, so no host stays on screen across one and no shape the player sees is dropped by it.
+// The wait counts only while the page is on screen. A page's surfaces mount when the page is first shown, and a
+// hidden page's or hidden window's later props wait until it shows (shell/controller.ts update), so a wait counted
+// while hidden would put shapes over a list that had come long before. No ref or context tells the hook which page
+// holds it, so it reads what changes the screen: a `hidden` flip on an element that is or holds a surface host (a
+// page, the Matches table or its split) and the window hidden or shown (visibilitychange). Each change drops the
+// shapes of every timer and starts each wait that still runs again (screenChanged): a page that comes on screen counts
+// its wait from that moment, and a list that came while it was hidden shows at once. In this shell each such change
+// swaps whole pages or the Matches table and split, so no host stays on screen across one and no shape the player sees
+// is dropped by it.
 import {useEffect, useRef, useState} from 'react';
 import {flushSync} from 'react-dom';
 

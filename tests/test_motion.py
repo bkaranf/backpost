@@ -305,5 +305,5 @@ def test_token_read():
     o = out()
     assert o["seconds"] == 300, "'.3s' is 300 ms"
     assert o["bad"] == 120, "a token that is no time falls back to the kind's own value"
-    assert o["missing"] == {"duration": 200, "delay": 0, "easing": EASE, "fill": "none"}, "no tokens: the fallbacks"
+    assert o["missing"] == {"duration": 200, "delay": 0, "easing": "ease-out", "fill": "none"}, "no tokens: the fallbacks"
     assert o["tokenMs"] == 1

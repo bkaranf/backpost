@@ -47,7 +47,7 @@ function ShellRoot() {
 function boot(): void {
   const host = document.getElementById('app');
   if (host) {
-    start();  // the shell's first props, then every surface's (#app is no host yet: update() only stores them)
+    start();  // the shell's first props, then the shown page's surfaces' (#app is no host yet: update() only stores them)
     // #app is the shell's surface host, themed like every other host: the band and the page frames take the
     // Neutral dark tokens and shell.css, and the bundle still styles nothing outside a host (tools/ui_mount.mjs)
     host.setAttribute('data-ui-surface', 'shell');

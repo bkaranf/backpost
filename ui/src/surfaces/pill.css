@@ -17,7 +17,7 @@ height:100%;
 padding:12px;
 border:1px solid var(--color-border);
 border-radius:var(--radius-container);
-background:rgb(from var(--color-background-surface) r g b / var(--ov-o,.96));
+background:rgb(from var(--color-background-card) r g b / var(--ov-o,.96));
 color:var(--color-text-primary);
 font-family:var(--font-family-body);
 line-height:1.3;

@@ -188,6 +188,7 @@ ROOT_NOTICE = "Saved. It applies when you close Rocket League."
 ROOT_APPLIED = "Now using this data folder"  # A pick out of a held start applies at once, no restart
 # The low-disk state of Api.status()["disk"]: the data root's drive under 10 GB free.
 STARTUP_CHECK_WAIT_S = 6.0  # Api.startup waits this long for the start check (under the UI's 8 s timer)
+WARM_AFTER_START_S = 60.0  # Api.warm_after_start: the one background Home read after the app's start
 LOW_DISK_GB = 10
 LOW_DISK_MARGIN_GB = 1  # clears only at LOW_DISK_GB + this, so a drive at the line logs no flip per check
 DISK_CHECK_S = 60.0  # one disk read per minute, whatever the page's poll rate
@@ -293,14 +294,29 @@ def _journal_clear_allowed(db_path) -> bool:
 
 def clear_next_entry(db_path, move: bool = False) -> int | None:
     """Delete the journal's "next" entry (journal.clear_next) in one transaction. `move`: a session open now takes the
-    entry first (journal.move_next), as at its start. Never raises: a missing database, another schema version or a
-    busy one gives one warning line and None; the next start tries again. Else the number of rows deleted. Under
-    playback only a database inside the valid sandbox is cleared (_journal_clear_allowed): never the owner's."""
-    from backpost import journal
+    entry first (journal.move_next), as at its start. Never raises: a missing database or a schema below this build's
+    (db.schema_ready) returns None cleanly with no warning; a newer schema or a busy database gives one warning line
+    and None; the next start tries again. Else the number of rows deleted. Under playback only a database inside the
+    valid sandbox is cleared (_journal_clear_allowed): never the owner's."""
+    from backpost import db, journal
     if not _journal_clear_allowed(db_path):
         return None
+    path = Path(db_path)
+    if not path.is_file():
+        return None
     try:
-        con = journal.open_write(db_path, timeout=JOURNAL_CLEAR_TIMEOUT_S)
+        ro = db.connect_readonly(path, timeout=JOURNAL_CLEAR_TIMEOUT_S)
+    except Exception as exc:
+        warn("app", exc, "journal: clear the next entry")
+        return None
+    try:
+        ready = db.schema_ready(ro)
+    finally:
+        ro.close()
+    if not ready:
+        return None
+    try:
+        con = journal.open_write(path, timeout=JOURNAL_CLEAR_TIMEOUT_S)
     except Exception as exc:
         warn("app", exc, "journal: clear the next entry")
         return None
@@ -1011,7 +1027,7 @@ def _drive_of(path) -> str:
 
 
 def _check_env() -> dict:
-    """The real paths for the setup checks (design section 7); Documents via the known-folder API."""
+    """The paths for the setup checks; Documents via paths.documents_dir() (sandboxed under BACKPOST_REPLICA=1)."""
     from backpost import paths
     try:
         documents = paths.documents_dir()
@@ -1103,7 +1119,7 @@ def _app_log(sup, text: str) -> None:
 
 def match_open(con, now: float, quiet: float = LIVE_QUIET_S) -> bool:
     """A match is being played: the newest live_events row (the engine appends, so the highest rowid) is under
-    `quiet` seconds old (the engine stores a snapshot each second of play) and its match has neither an end event
+    `quiet` seconds old (the engine stores an UpdateState every 5 s of a match) and its match has neither an end event
     (live.END_EVENTS) nor a matches row (the ledger row of an ended or lost match). Reads only."""
     from backpost.live import END_EVENTS, normalize_guid
     row = con.execute("SELECT match_guid, received_at FROM live_events ORDER BY rowid DESC LIMIT 1").fetchone()
@@ -1297,12 +1313,12 @@ def session_list(con, cfg=None) -> dict:
         run = focus.run_holding(windows, when)
         if run is not None:
             games_by_sid.setdefault(run["id"], []).append(game)
-    raw_live = con.execute(
-        "SELECT match_guid, ended_at, playlist, own_score, opp_score, won, outcome, mode FROM matches "
-        "WHERE game_id IS NULL AND outcome != 'abandoned' ORDER BY ended_at, id").fetchall()
+    raw_live = focus._select_live(
+        con, "match_guid, ended_at, playlist, own_score, opp_score, won, outcome, mode",
+        "FROM matches WHERE game_id IS NULL AND outcome != 'abandoned' ORDER BY ended_at, id")
     raw_live.sort(key=lambda r: timeutil.instant_key(r[1]))
     live_by_sid: dict[int, list[dict]] = {}
-    for guid, ended, playlist, own, opp, won, outcome, mode in raw_live:
+    for guid, ended, playlist, own, opp, won, outcome, mode, began in raw_live:
         when = focus.stored_local(ended)
         if when is None:
             continue
@@ -1311,8 +1327,8 @@ def session_list(con, cfg=None) -> dict:
             end = None if run["end"] is None else run["end"] - focus.RUN_END_PAD
             if end is None or when <= end:
                 live_by_sid.setdefault(run["id"], []).append(
-                    {"match_guid": guid, "ended_at": when, "playlist_id": playlist,
-                     "own_score": own, "opp_score": opp, "won": won, "mode": mode})
+                    {"match_guid": guid, "ended_at": when, "started_at": focus._live_started_local(began, when),
+                     "playlist_id": playlist, "own_score": own, "opp_score": opp, "won": won, "mode": mode})
     out = []
     for w in reversed(windows):
         sid, started_at, ended_at, state = w["id"], w["started_at"], w["ended_at"], w["state"]
@@ -1337,6 +1353,55 @@ class _RankHistory:
         self._matches_loaded = False
         self._matches_by_playlist: dict[int | None, list] = {}
         self._extra_matches: dict[int, list] = {}
+        self._seasons_loaded = False
+        self._season_starts: list[dict] = []
+
+    def season_cutoff(self, at_time, *, through=None):
+        """The newest ranked season start at or before `at_time` (aware UTC), or None when none exists
+        or the season read failed. Reads season_reset.season_starts at most once per _RankHistory."""
+        if at_time is None:
+            return None
+        from datetime import timezone
+        at_utc = at_time.astimezone(timezone.utc)
+        if not self._seasons_loaded:
+            self._seasons_loaded = True
+            from backpost import season_reset
+            try:
+                # The first playlist can finish before another playlist's close read. Cache the whole
+                # window once, then restrict each lookup to its own reading time.
+                self._season_starts = season_reset.season_starts(self._con, now=through or at_utc)
+            except Exception as exc:
+                warn("app", exc, "session rank card season starts", once="session-rank-season-read")
+                self._season_starts = []
+        cutoff = None
+        for entry in self._season_starts:
+            start = entry.get("start")
+            if start is not None and start <= at_utc and (cutoff is None or start > cutoff):
+                cutoff = start
+        return cutoff
+
+    def session_afters(self, start, end, until, *, since=None) -> list[tuple[int, int]]:
+        """(playlist_id, after) for each ranked playlist with a reading in [max(start, since), stop]."""
+        from bisect import bisect_right
+        from datetime import timedelta
+        from backpost import matches
+        if start is None or end is None:
+            return []
+        stop = end + timedelta(seconds=RANK_AFTER_S)
+        if until is not None:
+            stop = min(stop, until)
+        if stop < start:
+            return []
+        floor = max(start, since) if since is not None else start
+        if stop < floor:
+            return []
+        out = []
+        for playlist in matches.MMR_PLAYLISTS:
+            times, entries = self.mmr(playlist)
+            hi = bisect_right(times, stop)
+            if hi > 0 and times[hi - 1] >= floor:
+                out.append((playlist, entries[hi - 1][1]))
+        return out
 
     def mmr(self, playlist: int) -> tuple[list, list]:
         cached = self._mmr.get(playlist)
@@ -1395,10 +1460,10 @@ class _RankHistory:
         return False
 
 
-def _proved_before(con, playlist, start, *, _history: _RankHistory | None = None) -> int | None:
-    """The newest snapshot of the playlist at or before the run start, only when proved
-    unchanged since: a close-fetch read (source 'psynet'), read <= RANK_PROVED_S before the start, and no match of
-    that playlist (or without a playlist) ended between it and the start. Otherwise None."""
+def _proved_before(con, playlist, start, *, since=None, _history: _RankHistory | None = None) -> int | None:
+    """The newest snapshot at or before the run start, in the same season as the after reading.
+    Only a close-fetch read within RANK_PROVED_S counts, with no intervening match of that playlist
+    (or without a playlist). Otherwise None."""
     from bisect import bisect_right
     from datetime import timedelta
     times, entries = (_history if _history is not None else _RankHistory(con)).mmr(playlist)
@@ -1406,6 +1471,8 @@ def _proved_before(con, playlist, start, *, _history: _RankHistory | None = None
     if idx == 0:
         return None
     when, value, source = entries[idx - 1]
+    if since is not None and when < since:
+        return None
     if source != "psynet" or start - when > timedelta(seconds=RANK_PROVED_S):
         return None
     if _history is not None:
@@ -1440,8 +1507,11 @@ def _session_mmr(con, start, end, until, *, _history: _RankHistory | None = None
         times, entries = history.mmr(playlist)
         hi = bisect_right(times, stop)
         if hi > 0 and times[hi - 1] >= start:
-            after = entries[hi - 1][1]
-            before = _proved_before(con, playlist, start, _history=history) if _need_before else None
+            after_at, after, _ = entries[hi - 1]
+            before = None
+            if _need_before:
+                cutoff = history.season_cutoff(after_at, through=stop)
+                before = _proved_before(con, playlist, start, since=cutoff, _history=history)
             out.append({"playlist_id": playlist, "mode": mode, "before": before, "after": after,
                         "change": None if before is None else after - before})
     return out
@@ -1453,8 +1523,8 @@ BAND_STRIP = 5  # metrics on the "Session vs <band>" strip
 
 def _rank_cards(con, rows, at, mmr, cards, *, _history: _RankHistory | None = None) -> list[dict]:
     """Rank cards: _session_mmr entries plus band (the owner's own band), wl (W/L per match of that playlist,
-    oldest first) and sparkline (MMR after of the last <= SPARK_RUNS runs by started_at, this one last; [] when
-    fewer than 2 points)."""
+    oldest first) and sparkline (MMR after of the last <= SPARK_RUNS runs by started_at at or after the newest
+    season start <= the card's time, this one last; [] when fewer than 2 points)."""
     if not mmr:
         return []
     from backpost import focus, matches, rank_benchmarks
@@ -1467,12 +1537,14 @@ def _rank_cards(con, rows, at, mmr, cards, *, _history: _RankHistory | None = No
     by_start = sorted(range(len(rows)), key=started)
     pos = by_start.index(at)
     window = by_start[max(0, pos - SPARK_RUNS + 1):pos + 1]
+    card_end = focus.stored_local(rows[at][2])
+    cutoff = history.season_cutoff(card_end if card_end is not None else starts[at])
     afters: dict[int, list[int]] = {}
     for i in window:
         until = starts[i + 1] if i + 1 < len(rows) else None
-        for m in _session_mmr(con, starts[i], focus.stored_local(rows[i][2]), until,
-                              _history=history, _need_before=False):
-            afters.setdefault(m["playlist_id"], []).append(m["after"])
+        for playlist_id, after in history.session_afters(
+                starts[i], focus.stored_local(rows[i][2]), until, since=cutoff):
+            afters.setdefault(playlist_id, []).append(after)
     out = []
     for m in mmr:
         playlist = m["playlist_id"]
@@ -1493,18 +1565,17 @@ def _rank_cards(con, rows, at, mmr, cards, *, _history: _RankHistory | None = No
     return out
 
 
-def _session_gaps(con, games, benches) -> dict[str, list[dict]]:
+def _session_gaps(con, games, benches, own_ref=None) -> dict[str, list[dict]]:
     """Per metric, each analysed match's gap to the owner's own band median (benchmarks.own_reference):
     raw = signed percent difference as report._deltas, judged = raw with the favourable direction positive.
-    Neutral metrics (no favourable direction) and metrics without a band median are left out."""
-    from backpost import benchmarks, report
-    refs: dict = {}
+    Neutral metrics (no favourable direction) and metrics without a band median are left out. `own_ref`: the page's
+    per-playlist reference reader (matches._own_refs), so the band is read once per playlist for the page."""
+    from backpost import matches, report
+    own_ref = own_ref or matches._own_refs(con)
     out: dict[str, list[dict]] = {}
     for game in games:
         pl = game["playlist_id"]
-        if pl not in refs:
-            refs[pl] = benchmarks.own_reference(con, pl)
-        ref = refs[pl]
+        ref = own_ref(pl)
         if ref is None:
             continue
         rated, _unrated = report._deltas(game, benches)
@@ -1580,12 +1651,14 @@ def _band_strip(gaps) -> list[dict]:
     return out[:BAND_STRIP]
 
 
-def _card_metrics(con, game, benches) -> list[dict]:
-    """The SESSION_CARD_METRICS stats furthest from the band, as the Matches view rates them (report._deltas)."""
+def _card_metrics(con, game, benches, own_ref=None) -> list[dict]:
+    """The SESSION_CARD_METRICS stats furthest from the band, as the Matches view rates them (report._deltas).
+    `own_ref`: the page's per-playlist reference reader (matches._own_refs); without it the band is read here."""
     from backpost import benchmarks, report
     from backpost.debrief_ui import COUNT_METRICS, GC_REF_LABEL, count_gap
     rated, _unrated = report._deltas(game, benches)
-    band = benchmarks.own_reference(con, game["playlist_id"])
+    pl = game["playlist_id"]
+    band = own_ref(pl) if own_ref is not None else benchmarks.own_reference(con, pl)
     if band is not None:  # Judged against the own band, as the Matches bench
         return _band_card_metrics(game, benches, report._band_rated(rated, band), band)
     # Rate stats first (the Session chip reads the first non-count row), counts after, each by the gap size
@@ -1756,6 +1829,7 @@ def session_detail(con, session_id: int, reports_dir, cfg=None, *, rl_up=None, n
     # games); a short game's card keeps its stats and its highlight, and its result counts as any other
     left_out = matches.average_out(con, abandoned)
     session_hl = highlights.session_highlights(con, games, abandoned=abandoned)
+    own_ref = matches._own_refs(con)  # Each playlist's own band, read once for the page
     cards = []
     for game in games:
         when = focus.try_local(game["played_at"])
@@ -1768,15 +1842,46 @@ def session_detail(con, session_id: int, reports_dir, cfg=None, *, rl_up=None, n
             "score": report_fmt.score_text(game["own_score"], game["opp_score"]),
             "own": game["own_score"], "opp": game["opp_score"],
             "highlights": session_hl.get(game["id"]),  # The row's first highlight on the Session page
-            "metrics": _card_metrics(con, game, benches),
+            "metrics": _card_metrics(con, game, benches, own_ref),
             "overtime": matches.list_overtime(game, reports_dir),  # "· OT": the stored column, else the file
             "report_url": matches._report_url(game, reports_dir)}))
-    own_ref = matches._own_refs(con)
+    from backpost import app_settings
+    data_dir = getattr(cfg, "data_dir", None)
+    owed_marks: list = []  # The fetch_owed marks, read once for the page when a ready run's note needs them
+    dl_state: str | None = None
+    game_updated: bool | None = None
+
+    def owed(m) -> bool | None:
+        """matches._fetch_owed with the marks read once per page; None where live_note does not read them."""
+        if state != "ready":
+            return None
+        if not owed_marks:
+            owed_marks.append(matches._owed_keys(con))
+        if not owed_marks[0] or m.get("ended_at") is None:
+            return False
+        from backpost.replay_fetch import FETCH_OWED_KEY
+        found = matches._run_at(con, m["ended_at"])
+        return found is not None and FETCH_OWED_KEY.format(found[0]) in owed_marks[0]
+
+    unread_note_text = matches.skipped_note("parse_error")
+    unread = 0
+    replays = matches.LocalReplays(con, cfg)  # The replay folder listed at most once for the page
     for m in live_only:
+        is_owed = owed(m)
+        if state == "ready" and is_owed:
+            if dl_state is None:
+                dl_state = app_settings.replay_download_state()
+            if game_updated is None and dl_state == "on":
+                game_updated = matches._last_fetch_game_updated(con, data_dir)
+        note = matches.live_note(con, m, state, is_owed, download_state=dl_state,
+                                 game_updated=game_updated, data_dir=data_dir, replays=replays)
+        is_counted = m in counted
+        if is_counted and note == unread_note_text:
+            unread += 1
         cards.append((m["ended_at"], {
             "game_id": None, "match_guid": m["match_guid"], "time": timeutil.clock_text(m["ended_at"]), "replay": False,
-            "note": matches.live_note(con, m, state), "playlist_id": m["playlist_id"], "duration_s": None,
-            "playlist": matches._live_playlist(m["playlist_id"], m.get("mode")), "counted": m in counted,
+            "note": note, "playlist_id": m["playlist_id"], "duration_s": None,
+            "playlist": matches._live_playlist(m["playlist_id"], m.get("mode")), "counted": is_counted,
             "mode": matches.mode_of(m["playlist_id"], None, m.get("mode")),  # Was None
             "weekday": f"{m['ended_at']:%a}", "date": f"{m['ended_at']:%Y-%m-%d}",
             "result": "Win" if m["won"] else "Loss",
@@ -1790,7 +1895,7 @@ def session_detail(con, session_id: int, reports_dir, cfg=None, *, rl_up=None, n
         cards.append((m["ended_at"], {**matches.lost_fields(m), "counted": False, "duration_s": None, "metrics": []}))
     cards.sort(key=lambda item: item[0].timestamp() if item[0] is not None else 0.0)
     cards = [card for _, card in cards]
-    gaps = _session_gaps(con, [g for g in games if g["id"] not in left_out], benches)
+    gaps = _session_gaps(con, [g for g in games if g["id"] not in left_out], benches, own_ref)
     rank_history = _RankHistory(con)
     mmr = _session_mmr(con, start, end, focus.stored_local(until), _history=rank_history)
     bands = []
@@ -1813,6 +1918,7 @@ def session_detail(con, session_id: int, reports_dir, cfg=None, *, rl_up=None, n
             "best": _best(gaps), "band_strip": _band_strip(gaps),
             "band_label": " / ".join(band_labels), "own_label": " / ".join(own_labels),
             "history_note": _history_note(con, sid),
+            "unread_note": _unread_note(unread) if state in ("ready", "error") else None,
             # The owner's stats of the run's analysed games through the registry (stat_list.owner_summary);
             # With `fill` while stat rows may still come (_stats_card_fill)
             "stats": _session_stats(con, games, left_out, end, now),
@@ -1848,8 +1954,12 @@ def _stats_card_fill(con, summary: dict, ids: list, end, now) -> dict | None:
     (owner_summary `games`), against m, the run's games that can hold stat rows (a games row with a match key, the
     rows owner_summary reads; one per match key); None when all are in. `filling` (_filling): the run is open or ended
     under STATS_FILL_S ago, so the rows may still come (the page keeps asking)."""
+    import json
     from backpost import stats_store
-    m = len({key for gid in ids if (key := stats_store.match_key_for_game(con, gid))})
+    # stats_store.match_key_for_game of every id, in one read
+    rows = con.execute("SELECT match_guid, game_key FROM games WHERE id IN (SELECT value FROM json_each(?))",
+                       (json.dumps([int(gid) for gid in ids]),)).fetchall() if ids else []
+    m = len({key for guid, game_key in rows if (key := stats_store.match_key(guid) or stats_store.match_key(game_key))})
     n = int(summary.get("games") or 0)
     if n >= m:
         return None
@@ -1962,6 +2072,15 @@ def _history_note(con, session_id) -> str | None:
             f"your last 20 matches only.")
 
 
+def _unread_note(n: int) -> str | None:
+    """Count of counted live-only matches whose replay could not be read."""
+    if n <= 0:
+        return None
+    if n == 1:
+        return f"{brand.REPLAY_SKIPPED} for 1 match: the replay could not be read."
+    return f"{brand.REPLAY_SKIPPED} for {n} matches: the replays could not be read."
+
+
 def _with_band(con, m):
     """A live-only match with its playlist's own band reference (benchmarks.own_reference) under
     "band", so Home judges its live card as Matches and Session do; None stays None."""
@@ -2015,6 +2134,40 @@ class Api(JournalApi):
         self._no_live_since: float | None = None
         self._capture_lock = threading.Lock()  # Cancels a prior capture_pad when a new one starts
         self._capture_stop: threading.Event | None = None
+        self._warm_timer = None  # The pending warm-up of warm_after_start; stop_warm cancels it
+
+    def warm_after_start(self, delay: float = WARM_AFTER_START_S, timer=threading.Timer):
+        """Read Home's latest card once, `delay` seconds from now, on a daemon timer thread (`timer` takes
+        (delay, function); a test injects it). That read runs the shared loader stat_views.owner_games and fills
+        Home's card cache, so the first page after a start reads warm. Returns the timer."""
+        t = timer(delay, self._warm_reads)
+        t.daemon = True  # The app's exit never waits for it
+        self._warm_timer = t
+        t.start()
+        return t
+
+    def stop_warm(self) -> None:
+        """Cancel a warm-up that has not run yet (the app's close)."""
+        t, self._warm_timer = self._warm_timer, None
+        if t is not None:
+            t.cancel()
+
+    def _warm_reads(self) -> None:
+        """The warm-up itself: skipped for this app run while Rocket League runs or its state is unknown (a fresh
+        check; no retry: the first page read fills the caches then) and with no database yet. latest_report opens
+        and closes its own read-only connections, as every page read does; below this build's schema it reads
+        nothing (_latest_stamp). A failure is logged, never raised."""
+        from backpost import opener
+        self._warm_timer = None
+        try:
+            if opener.rl_up_or_unknown(fresh=True):
+                _app_log(self._sup, "app: start warm-up skipped (Rocket League running)")
+                return
+            if not Path(self._db_path()).is_file():
+                return
+            self.latest_report()
+        except Exception as exc:
+            _log_exc("start warm-up", exc)
 
     def _pill_status(self, s, running) -> dict:
         """Derive pill state (`pill`: 'on'|'off'|'starting', `reason`, `label`, `why`, `fault`) from engine status
@@ -2069,7 +2222,6 @@ class Api(JournalApi):
         from backpost import rl_launch
         s = self._sup.status()
         running = rl_launch.rl_running()  # Cached, a background refresh; never waits on the process list
-        found = rl_launch.install(EPIC_MANIFESTS, EPIC_INSTALLS)
         pill = self._pill_status(s, running)
         return {"state": s.state, "label": pill["label"], "rl_connected": s.rl_connected,
                 "pill": pill["pill"], "reason": pill["reason"], "why": pill["why"], "fault": pill["fault"],
@@ -2080,10 +2232,9 @@ class Api(JournalApi):
                 "app_voice": {},  # The voiced status lines left; the key stays (the page keeps its own words)
                 "first_run": self._first_run(),  # Home's Setup card in its first-run form
                 "disk": self.disk_state(),  # The data drive's low-disk state (None: unreadable)
-                # RocketLeague.exe runs (None: not read yet); an Epic install was found (rl_install);
+                # RocketLeague.exe runs (None: not read yet);
                 # steam_only, the last checks found only the Steam version (the rl_install check row)
-                "rl_running": running,
-                "rl_install": found["found"], "steam_only": self._steam_only(),
+                "rl_running": running, "steam_only": self._steam_only(),
                 # The Windows time form (format.ts), read again on each status read: the page asks it at once when
                 # the window opens, however it opens
                 win_format.FIELD: win_format.refresh().payload()}
@@ -2108,7 +2259,7 @@ class Api(JournalApi):
 
     def _roster_candidates(self, cfg) -> list[dict]:
         """roster.candidates over the data root's database (read-only), the replay folder and the Epic sign-in."""
-        from backpost import journal, paths, roster
+        from backpost import db, journal, paths, roster
         try:
             folder = str(paths.demos_dir(cfg)) if cfg is not None else ""
         except Exception as exc:
@@ -2123,6 +2274,9 @@ class Api(JournalApi):
         wait = getattr(self, "_read_timeout", journal.READ_TIMEOUT_S)
         con = roster.open_readonly(self._db_path(), timeout=wait)
         try:
+            if con is not None and not db.schema_ready(con):
+                con.close()
+                con = None
             return roster.candidates(con, folder, account)
         finally:
             if con is not None:
@@ -2294,8 +2448,9 @@ class Api(JournalApi):
         when stat_views._stamp cannot build a stamp (missing meta table). Raises on a locked or unreadable DB."""
         import hashlib
         import sqlite3
-        from backpost import benchmarks, journal, rank_benchmarks, stat_list, stat_views
-        from backpost.db import connect_readonly
+        from backpost import app_settings, benchmarks, debrief, journal, rank_benchmarks, replay_fetch
+        from backpost import paths, stat_list, stat_views
+        from backpost.db import connect_readonly, schema_ready
 
         cfg_stamp = (_mtime(self._config), _size(self._config))
         if db_mtime[0] is None:
@@ -2310,9 +2465,12 @@ class Api(JournalApi):
         wait = getattr(self, "_read_timeout", journal.READ_TIMEOUT_S)
         con = connect_readonly(db_path, timeout=wait)  # Never migrates
         try:
+            if not schema_ready(con):
+                return (None, str(db_path), cfg_stamp)
             base = stat_views._stamp(con)
             if base is None:
-                return ("mtime", str(db_path), db_mtime, cfg_stamp, ref_files, signed_in)
+                return ("mtime", str(db_path), db_mtime, cfg_stamp, ref_files, signed_in,
+                        app_settings.replay_download_state(), debrief._now().date().isoformat())
             try:
                 unlinked = tuple(con.execute(
                     "SELECT id, match_guid, ended_at, playlist, own_score, opp_score, won, outcome, "
@@ -2361,7 +2519,33 @@ class Api(JournalApi):
                         fetched = ()
                     else:
                         raise
-                live_note_stamp = (runs, skipped, fetched)
+                try:
+                    owed_prefix = replay_fetch.FETCH_OWED_KEY.format("")
+                    owed = tuple(con.execute(
+                        "SELECT key, value FROM meta WHERE substr(key, 1, ?) = ? ORDER BY key",
+                        (len(owed_prefix), owed_prefix),
+                    ).fetchall())
+                except sqlite3.OperationalError as exc:
+                    if stat_list.is_missing_table(exc):
+                        warn("app", exc, "latest stamp fetch_owed", once="latest-stamp-owed")
+                        owed = ()
+                    else:
+                        raise
+                dl_state = app_settings.replay_download_state()
+                status_path = db_path.parent / "logs" / replay_fetch.STATUS_NAME
+                cfg_obj = self._cfg_or_none()
+                if cfg_obj is not None and getattr(cfg_obj, "data_dir", None):
+                    status_path = Path(cfg_obj.data_dir) / "logs" / replay_fetch.STATUS_NAME
+                fetch_status = (_mtime(status_path), _size(status_path))
+                day = debrief._now().date().isoformat()
+                # The replay folder's own time changes when a replay is saved into it or removed (matches.LocalReplays)
+                demos = None
+                if cfg_obj is not None:
+                    try:
+                        demos = _mtime(paths.demos_dir(cfg_obj))
+                    except OSError as exc:  # The Documents folder lookup failed: no folder known
+                        warn("app", exc, "latest stamp replay folder", once="latest-stamp-demos")
+                live_note_stamp = (runs, skipped, fetched, owed, dl_state, fetch_status, day, demos)
             try:
                 mmr_stamp = tuple(con.execute(
                     "SELECT playlist, account_id, COUNT(*), MAX(id), MAX(entered_at), SUM(value), "
@@ -2516,7 +2700,7 @@ class Api(JournalApi):
     def _read(self, fill, missing: dict, error: str = "Matches didn't load. Try again.", *,
               timeout: float | None = None) -> dict:
         from backpost import journal
-        from backpost.db import connect_readonly
+        from backpost.db import connect_readonly, schema_ready
 
         path = Path(self._db_path())
         if not path.is_file():
@@ -2525,6 +2709,8 @@ class Api(JournalApi):
         try:
             con = connect_readonly(path, timeout=wait)  # Never migrates
             try:
+                if not schema_ready(con):
+                    return missing
                 return fill(con)
             finally:
                 con.close()
@@ -2646,11 +2832,13 @@ class Api(JournalApi):
         card = {}
         try:
             from backpost import debrief, journal, report, stat_list
-            from backpost.db import connect_readonly
+            from backpost.db import connect_readonly, schema_ready
 
             wait = getattr(self, "_read_timeout", journal.READ_TIMEOUT_S)
             con = connect_readonly(path, timeout=wait)  # Never migrates
             try:
+                if not schema_ready(con):
+                    return {}
                 con.row_factory = sqlite3.Row
                 row = con.execute("SELECT * FROM games WHERE id = ?", (game_id,)).fetchone()
                 con.row_factory = None
@@ -3121,12 +3309,14 @@ class Api(JournalApi):
     def _match_live_now(self) -> bool:
         """A match is live: the engine's Stats API link is up (status rl_connected) and the database (read-only)
         says a match is open (match_open). The link down reads as no match. A database that cannot be read while
-        the link is up reads as live (_live_match's rule)."""
+        the link is up reads as live (_live_match's rule); so does one below this build's schema (db.schema_ready)."""
         if not self._sup.status().rl_connected:
             return False
-        from backpost.db import connect_readonly
+        from backpost.db import connect_readonly, schema_ready
         con = connect_readonly(self._db_path(), timeout=0.5)  # Never migrates
         try:
+            if not schema_ready(con):
+                return True
             return match_open(con, self._clock())
         finally:
             con.close()
@@ -3136,10 +3326,10 @@ class Api(JournalApi):
         most UPDATE_BUSY_MAX_S): the engine starts or stops (a restart of watching), a run's close while it watches
         (an rl_sessions row 'playing', 'fetching' or 'analysing': the close fetch, its retries and the analysis) or a
         backup (backup.RUN_LOCK beside the database is held: the backup after a close, the start catch-up or the nightly
-        task). None: nothing. Reads only; an unreadable state reads as busy (the cap ends that wait). Not on the
-        bridge (a "_" name)."""
+        task). None: nothing. Reads only; an unreadable state reads as busy (the cap ends that wait), and so does a
+        database below this build's schema (db.schema_ready). Not on the bridge (a "_" name)."""
         from backpost import backup, lock
-        from backpost.db import connect_readonly
+        from backpost.db import connect_readonly, schema_ready
         db_path = Path(self._db_path())
         state = self._sup.status().state
         if state in ("starting", "stopping"):  # a restart of watching runs: its start would come during the install
@@ -3148,6 +3338,8 @@ class Api(JournalApi):
             try:
                 con = connect_readonly(db_path, timeout=0.5)  # Never migrates
                 try:
+                    if not schema_ready(con):
+                        return "database schema below this build"
                     row = con.execute("SELECT state FROM rl_sessions WHERE state IN ('playing', 'fetching', "
                                       "'analysing') LIMIT 1").fetchone()
                 finally:
@@ -3176,32 +3368,61 @@ class Api(JournalApi):
         method takes no argument); tests call _copy_diagnostics."""
         return self._copy_diagnostics()
 
-    def _copy_diagnostics(self, dest=None, copy=None):
-        """copy_diagnostics with the zip's folder `dest` and the clipboard step `copy` (tests). Not on the bridge
-        (pywebview leaves out names that start with "_")."""
-        from backpost import app_settings, diagnostics
-        lines = [f"{item['label']}: {item['level']}: {item['text']}".rstrip() for item in self.checks()["items"]]
-        known_names: list[str] = []
+    def _diagnostics_names(self, cfg) -> list[str]:
+        """Read-only display names for diagnostics redaction (config, Epic sign-in, live/replay roster).
+        Never calls roster() or _take_signed_in(), so config.yaml and the engine stay untouched."""
+        from backpost import diagnostics, epic, roster
+        names: list[str] = []
         try:
-            known_names.extend(diagnostics.config_and_local_names(self._config))
+            names.extend(diagnostics.config_and_local_names(self._config))
         except Exception as exc:
             warn("app", exc, "diagnostics: config names", once="app-diag-config-names")
         try:
-            r = self.roster()
-            if isinstance(r, dict):
-                acct = r.get("account")
-                if isinstance(acct, dict) and isinstance(acct.get("name"), str) and acct["name"].strip():
-                    known_names.append(acct["name"].strip())
-                for player in r.get("players") or []:
-                    if isinstance(player, dict) and isinstance(player.get("name"), str) and player["name"].strip():
-                        known_names.append(player["name"].strip())
+            acct = epic.account()
+            if isinstance(acct, dict):
+                display = str(acct.get("display_name") or "").strip()
+                if display:
+                    names.append(display)
+        except Exception as exc:
+            warn("app", exc, "diagnostics: Epic account name", once="app-diag-epic-name")
+        try:
+            for player in self._roster_candidates(cfg):
+                if not isinstance(player, dict):
+                    continue
+                name = str(player.get("name") or "").strip()
+                if not name or name == player.get("id"):
+                    continue
+                if player.get("source") == roster.SIGNED_IN and name == "Epic account":
+                    continue
+                names.append(name)
         except Exception as exc:
             warn("app", exc, "diagnostics: roster names", once="app-diag-roster-names")
+        return names
+
+    def _copy_diagnostics(self, dest=None, copy=None):
+        """copy_diagnostics with the zip's folder `dest` and the clipboard step `copy` (tests). Not on the bridge
+        (pywebview leaves out names that start with "_")."""
+        from backpost import app_settings, diagnostics, paths
+        lines = [f"{item['label']}: {item['level']}: {item['text']}".rstrip() for item in self.checks()["items"]]
+        cfg = self._cfg_or_none()
+        home = Path.home()
+        dest_dir = dest or diagnostics.downloads_dir()
+        known_names = self._diagnostics_names(cfg)
+        extra_roots: list[object] = [dest_dir]
+        missing = frozen.missing_root()
+        if missing is not None:
+            extra_roots.append(missing)
+        if cfg is not None:
+            try:
+                extra_roots.append(paths.demos_dir(cfg))
+            except Exception as exc:
+                warn("app", exc, "diagnostics: replay folder", once="app-diag-demos-dir")
+        custom_roots = diagnostics.filter_custom_roots(extra_roots, home=home)
         try:
-            path = diagnostics.build(dest or diagnostics.downloads_dir(), state_dir=frozen.state_dir(),
+            path = diagnostics.build(dest_dir, state_dir=frozen.state_dir(),
                                      data_dir=self._sup.log_dir.parent, user_name=os.environ.get("USERNAME", ""),
-                                     home=Path.home(), checks="\n".join(lines) + "\n", config_path=self._config,
-                                     names=known_names)
+                                     home=home, checks="\n".join(lines) + "\n", config_path=self._config,
+                                     names=known_names, path_roots=custom_roots)
         except OSError as exc:
             self._sup._log(f"app: diagnostics zip failed: {type(exc).__name__}: {exc.strerror or exc}")
             return {"ok": False, "path": "", "text": app_settings.io_problem("save the diagnostics zip", exc)}
@@ -4126,7 +4347,7 @@ class _App:
 
     def _log_line(self, line):
         _say(line)
-        log = getattr(self.sup, "_log", None)  # Windowed exe has no stdout; the S1 check reads the log
+        log = getattr(self.sup, "_log", None)  # The windowed exe has no stdout: the engine log keeps these lines
         # Bound methods compare equal when bound to the same Supervisor, so _say already reached _log via the sink
         if log is not None and log != logutil.get_sink():
             log(line)
@@ -4611,6 +4832,8 @@ class _App:
             timeout = getattr(api, "_read_timeout", journal.READ_TIMEOUT_S)
             con = db.connect_readonly(db_path, timeout=timeout)
             try:
+                if not db.schema_ready(con):
+                    return False
                 try:
                     if con.execute("SELECT 1 FROM games LIMIT 1").fetchone() is not None:
                         return True
@@ -5846,6 +6069,9 @@ def run(tray_silent: bool = False) -> int:
             except Exception as exc:  # the start goes on; Setup's pick list stays
                 warn("app", exc, "take account at start")
             supervisor.start()
+            warm = getattr(api, "warm_after_start", None)  # One Home read in 60 s, none while Rocket League runs
+            if warm is not None:
+                warm()
         api.run_checks()  # background thread; a result never shows or focuses the window
         _launch_startup_check(supervisor._log)  # frozen only, background
         api._updater.start()  # frozen only; dev never checks
@@ -5874,6 +6100,9 @@ def run(tray_silent: bool = False) -> int:
             stop = getattr(updater, "stopped", None)
             if stop is not None:
                 stop.set()  # The update re-check timer ends with the app
+            stop_warm = getattr(api, "stop_warm", None)
+            if stop_warm is not None:
+                stop_warm()  # A warm-up not yet run never runs during the quit
             try:
                 supervisor.quit(SESSION_END_SECONDS if supervisor.session_ending.is_set() else QUIT_ENGINE_SECONDS)
             finally:

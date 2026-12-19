@@ -78,9 +78,9 @@ def test_one_duration_on_home_and_the_match_view(tmp_path, monkeypatch):
         con.close()
 
 
-def test_all_stats_has_no_match_chip(tmp_path):
-    """All stats shows no Match chip and no play-time row (it read as a third length, "Play time 294 s"); the play
-    time stays the time base of the per-minute and percent stats."""
+def test_play_time_is_the_percent_base(tmp_path):
+    """The site's play time stays the time base of the per-minute and percent stats. That it is no All stats row
+    (it read as a third length, "Play time 294 s"): test_match_view.py::test_stat_list_lists_the_site_set_with_its_words."""
     con = db.connect(tmp_path / brand.DB_NAME)
     try:
         gid = _game(con, tmp_path / "played.replay")
@@ -105,9 +105,6 @@ def test_all_stats_has_no_match_chip(tmp_path):
         con.close()
     assert got["ok"] is True
     assert [(p["id"], p["kind"]) for p in got["players"]] == [(OWNER, "player"), ("team:0", "team")], got["players"]
-    assert stats_store.MATCH_PLAYER not in got["values"] and stat_list.PLAY not in got["stats"], sorted(got["values"])
-    assert not [pid for pid, values in got["values"].items() if stat_list.PLAY in values]
-    assert "match" not in [g["key"] for g in got["groups"]], got["groups"]
     # the play time is still the base of the owner's percent: 92.35 s with 0 to 25 boost of 294.32 s of play (a
     # kept percent)
     assert round(got["values"][OWNER]["boost.percent_boost_0_25"], 4) == round(92.35 / PLAY_S * 100, 4)

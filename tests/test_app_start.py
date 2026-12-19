@@ -209,3 +209,247 @@ def test_only_a_state_folder_error_ends_plainly(tmp_path, monkeypatch):
     finally:
         for handle in handles:
             lock.release(handle)
+
+
+class _FakeTimer:
+    """threading.Timer's shape without a thread or a sleep: fire() runs the function the delay would have run."""
+    made: list["_FakeTimer"] = []
+
+    def __init__(self, delay, function):
+        self.delay, self.function = delay, function
+        self.daemon = False
+        self.started = self.cancelled = False
+        _FakeTimer.made.append(self)
+
+    def start(self):
+        self.started = True
+
+    def cancel(self):
+        self.cancelled = True
+
+    def fire(self):
+        if not self.cancelled:
+            self.function()
+
+
+def _warm_api(tmp_path, monkeypatch, *, rl_up=False, games=3):
+    """An Api on a database with `games` analysed ranked games (stat values written), stat_views.owner_games and
+    every sqlite3 connection counted, Rocket League's state given by `rl_up`. Returns (api, owner_games calls, the
+    traced statements, the log lines)."""
+    import json
+    import sqlite3
+    import types
+    from backpost import app, brand, db, opener, stat_views
+    from test_read_paths import _insert_game, _write_site_stats
+    demos = tmp_path / "demos"
+    demos.mkdir()
+    cfg = tmp_path / "config.yaml"
+    cfg.write_text(f"player_ids: []\ndemos_dir: {json.dumps(str(demos))}\n", encoding="utf-8")
+    con = db.connect(tmp_path / brand.DB_NAME)
+    try:
+        for i in range(1, games + 1):
+            _insert_game(con, idx=i, played_at=f"2026-11-1{i} 18:00:00")
+            _write_site_stats(con, f"{i:032X}")
+        con.commit()
+    finally:
+        con.close()
+    lines: list[str] = []
+    api = app.Api(types.SimpleNamespace(_log=lines.append), tmp_path / "reports", cfg)
+    monkeypatch.setattr(api, "_db_path", lambda: tmp_path / brand.DB_NAME)
+    monkeypatch.setattr(opener, "rl_up_or_unknown", lambda **_k: rl_up)
+    calls: list[int] = []
+    real = stat_views.owner_games
+    monkeypatch.setattr(stat_views, "owner_games", lambda c: calls.append(1) or real(c))
+    traced: list[str] = []
+    real_connect = sqlite3.connect
+
+    def tracing(*a, **k):
+        c = real_connect(*a, **k)
+        c.set_trace_callback(traced.append)
+        return c
+    monkeypatch.setattr(sqlite3, "connect", tracing)
+    stat_views._CACHE.clear()
+    _FakeTimer.made.clear()
+    return api, calls, traced, lines
+
+
+def test_the_start_warm_up_reads_the_stat_values_once_after_the_delay(tmp_path, monkeypatch):
+    """warm_after_start schedules one daemon timer of 60 s and reads nothing before it fires; the fire runs
+    stat_views.owner_games once, and the next Home read (Api.latest_report) issues no stat_values statement."""
+    from backpost import app, stat_views
+    api, calls, traced, _lines = _warm_api(tmp_path, monkeypatch)
+    try:
+        timer = api.warm_after_start(timer=_FakeTimer)
+        assert (timer.delay, timer.daemon, timer.started) == (app.WARM_AFTER_START_S, True, True)
+        assert app.WARM_AFTER_START_S == 60.0
+        assert (calls, traced) == ([], []), "a read ran before the delay"
+        timer.fire()
+        assert len(calls) == 1, calls
+        assert any("FROM stat_values" in s for s in traced), "the warm-up read no stat values"
+        traced.clear()
+        home = api.latest_report()
+        assert home["latest"]["game_id"] == 3
+        assert [s for s in traced if "FROM stat_values" in s] == [], traced
+        assert len(calls) == 1
+    finally:
+        stat_views._CACHE.clear()
+
+
+def test_the_start_warm_up_never_runs_while_rocket_league_runs(tmp_path, monkeypatch):
+    """Rocket League up (or its state unknown) when the timer fires: no read, no retry timer, one log line; the first
+    page read then reads cold, as without the warm-up."""
+    from backpost import stat_views
+    api, calls, traced, lines = _warm_api(tmp_path, monkeypatch, rl_up=True)
+    try:
+        api.warm_after_start(timer=_FakeTimer).fire()
+        assert (calls, traced) == ([], [])
+        assert len(_FakeTimer.made) == 1, "the skipped warm-up scheduled another try"
+        assert lines == ["app: start warm-up skipped (Rocket League running)"], lines
+    finally:
+        stat_views._CACHE.clear()
+
+
+def test_a_failed_start_warm_up_is_logged_and_never_raises(tmp_path, monkeypatch):
+    """A read that raises inside the warm-up goes to the log once; the timer thread ends without an exception."""
+    from backpost import app, stat_views
+    api, _calls, _traced, _lines = _warm_api(tmp_path, monkeypatch)
+    warned: list[tuple] = []
+    monkeypatch.setattr(app, "warn", lambda *a, **k: warned.append(a))
+
+    def broken():
+        raise RuntimeError("disk gone")
+    monkeypatch.setattr(api, "latest_report", broken)
+    try:
+        api.warm_after_start(timer=_FakeTimer).fire()
+        assert len(warned) == 1 and warned[0][0] == "app" and warned[0][2] == "start warm-up", warned
+        assert str(warned[0][1]) == "disk gone"
+    finally:
+        stat_views._CACHE.clear()
+
+
+def test_the_close_with_the_warm_up_still_pending_does_not_wait(tmp_path, monkeypatch):
+    """The real threading.Timer, an hour away: it is a daemon, stop_warm cancels it at once, its thread ends and the
+    warm-up never reads."""
+    from backpost import stat_views
+    api, calls, traced, _lines = _warm_api(tmp_path, monkeypatch)
+    try:
+        timer = api.warm_after_start(delay=3600.0)
+        assert timer.daemon and timer.is_alive()
+        t0 = time.monotonic()
+        api.stop_warm()
+        timer.join(5.0)
+        assert not timer.is_alive() and time.monotonic() - t0 < 5.0
+        assert (calls, traced) == ([], [])
+        api.stop_warm()  # a second close finds nothing pending
+    finally:
+        stat_views._CACHE.clear()
+
+
+def test_debriefwin_activation_patch_blocks_real_winforms_topmost():
+    """On the real pythonnet System.Windows.Forms.Form (in a child process so System.Drawing does not leak into
+    the fast pytest process), _block_activation_until_shown intercepts self.TopMost = window.on_top on a
+    BrowserForm subclass so CLR Form.TopMost stays False."""
+    import subprocess
+    import sys
+
+    repo = Path(__file__).resolve().parents[1]
+    script = (
+        "import sys, types, clr\n"
+        "clr.AddReference('System.Windows.Forms')\n"
+        "import System.Windows.Forms as WinForms\n"
+        "from backpost import debriefwin\n"
+        "class RealBrowserForm(WinForms.Form):\n"
+        "    def __init__(self, window, cache_dir):\n"
+        "        super().__init__()\n"
+        "        self.pywebview_window = window\n"
+        "        self.TopMost = window.on_top\n"
+        "fake_winforms = types.ModuleType('webview.platforms.winforms')\n"
+        "fake_winforms.WinForms = WinForms\n"
+        "fake_winforms.BrowserView = types.SimpleNamespace(BrowserForm=RealBrowserForm)\n"
+        "fake_platforms = types.ModuleType('webview.platforms')\n"
+        "fake_platforms.winforms = fake_winforms\n"
+        "fake_webview = types.ModuleType('webview')\n"
+        "fake_webview.platforms = fake_platforms\n"
+        "sys.modules['webview'] = fake_webview\n"
+        "sys.modules['webview.platforms'] = fake_platforms\n"
+        "sys.modules['webview.platforms.winforms'] = fake_winforms\n"
+        "assert debriefwin._block_activation_until_shown() is True\n"
+        "wrapped = fake_winforms.BrowserView.BrowserForm(types.SimpleNamespace(on_top=True), 'cache')\n"
+        "try:\n"
+        "    assert isinstance(wrapped, debriefwin._HiddenStartForm)\n"
+        "    assert wrapped.TopMost is False\n"
+        "    assert WinForms.Form.TopMost.__get__(wrapped._form) is False\n"
+        "    assert wrapped._form.Visible is False\n"
+        "finally:\n"
+        "    wrapped._form.Dispose()\n"
+    )
+    env = dict(os.environ, PYTHONPATH=str(repo))
+    done = subprocess.run([sys.executable, "-c", script], cwd=repo, env=env,
+                          capture_output=True, text=True, timeout=60)
+    assert done.returncode == 0, (done.returncode, done.stdout, done.stderr)
+
+
+def test_debriefwin_activation_patch_subclasses_without_recompiling(monkeypatch):
+    """_block_activation_until_shown intercepts WinForms.Form.TopMost on a BrowserForm subclass without
+    calling inspect.getsource, wraps created forms in _HiddenStartForm, and fails closed on an unexpected shape."""
+    import inspect
+    import sys
+    import types
+    from backpost import debriefwin
+
+    base_setter_calls: list[bool] = []
+
+    class FakeForm:
+        @property
+        def TopMost(self):
+            return False
+
+        @TopMost.setter
+        def TopMost(self, value):
+            base_setter_calls.append(bool(value))
+
+    class FakeBrowserForm(FakeForm):
+        def __init__(self, window, cache_dir):
+            self.window = window
+            self.cache_dir = cache_dir
+            self.TopMost = window.on_top
+
+    fake_winforms = types.ModuleType("webview.platforms.winforms")
+    fake_winforms.WinForms = types.SimpleNamespace(Form=FakeForm)
+    fake_winforms.BrowserView = types.SimpleNamespace(BrowserForm=FakeBrowserForm)
+    fake_platforms = types.ModuleType("webview.platforms")
+    fake_platforms.winforms = fake_winforms
+    fake_webview = types.ModuleType("webview")
+    fake_webview.platforms = fake_platforms
+    monkeypatch.setitem(sys.modules, "webview", fake_webview)
+    monkeypatch.setitem(sys.modules, "webview.platforms", fake_platforms)
+    monkeypatch.setitem(sys.modules, "webview.platforms.winforms", fake_winforms)
+
+    def no_getsource(*_a, **_k):
+        raise AssertionError("inspect.getsource must not run")
+
+    monkeypatch.setattr(inspect, "getsource", no_getsource)
+
+    assert debriefwin._block_activation_until_shown() is True
+    wrapped = fake_winforms.BrowserView.BrowserForm(types.SimpleNamespace(on_top=True), "cache")
+    assert isinstance(wrapped, debriefwin._HiddenStartForm)
+    assert wrapped.TopMost is False
+    assert base_setter_calls == [], base_setter_calls
+
+    # Unexpected BrowserForm without TopMost in __init__ fails closed and leaves BrowserForm unchanged
+    class OtherForm(FakeForm):
+        def __init__(self, window, cache_dir):
+            self.window = window
+
+    fake_winforms.BrowserView.BrowserForm = OtherForm
+    assert debriefwin._block_activation_until_shown() is False
+    assert fake_winforms.BrowserView.BrowserForm is OtherForm
+
+    # Non-Form base class fails closed too
+    class NotAForm:
+        def __init__(self, window, cache_dir):
+            self.TopMost = window.on_top
+
+    fake_winforms.BrowserView.BrowserForm = NotAForm
+    assert debriefwin._block_activation_until_shown() is False
+    assert fake_winforms.BrowserView.BrowserForm is NotAForm

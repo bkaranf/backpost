@@ -52,6 +52,7 @@ import {
   SettingPreviewPanel,
   isPreviewKey,
   useReducedMotion,
+  type PreviewCut,
   type PreviewKey,
 } from '../parts/SettingPreview';
 import {Spinner} from '../parts/Spinner';
@@ -1304,39 +1305,6 @@ function scrollParentOf(el: HTMLElement): HTMLElement | null {
   return null;
 }
 
-interface DrawnStage {
-  box: HTMLElement;
-  stage: HTMLElement;
-  width: number;
-  scale: number;
-}
-
-/** The scaled stages of a preview panel's pictures, each with its box's width and its scale as drawn now. */
-function stagesOf(panel: HTMLElement | null): DrawnStage[] {
-  if (!panel) return [];
-  return [...panel.querySelectorAll<HTMLElement>('[data-preview-stage]')].flatMap(stage => {
-    const box = stage.parentElement;
-    const m = /^scale\(([^)]+)\)/.exec(stage.style.transform);
-    const scale = m ? parseFloat(m[1]!) : NaN;
-    return box && Number.isFinite(scale) ? [{box, stage, width: box.clientWidth, scale}] : [];
-  });
-}
-
-/** A picture box whose width changed in this frame: its stage drawn at the new width at once (the picture's own
- * measure draws it the same a frame later), so no frame shows the box's black fill past the stage. */
-function rescaleStages(was: DrawnStage[]): void {
-  for (const {box, stage, width, scale} of was) {
-    const now = box.clientWidth;
-    if (width <= 0 || now <= 0 || now === width || scale <= 0) continue;
-    const next = stage.classList.contains('pv-band-stage')
-      ? stage.offsetWidth > 0
-        ? Math.min(1, now / stage.offsetWidth)
-        : Math.min(1, (scale * now) / width)
-      : (scale * now) / width;
-    stage.style.transform = stage.style.transform.replace(/^scale\([^)]+\)/, `scale(${next})`);
-  }
-}
-
 function previewValuesOf(form: SettingsForm, saves: SettingsProps['saves']): Record<PreviewKey, boolean | LobbyRecords> {
   const overlayOn = saves.overlay?.state === 'saving' ? saves.overlay.value === true : form.overlay === true;
   const lobbySaved =
@@ -1401,12 +1369,14 @@ export function Settings(props: SettingsProps): ReactElement {
     innerWidth: number | null;
     figureSize: {w: number; h: number} | null;
     fit: 'normal' | 'tight' | null;
+    cut: PreviewCut | null;
   }>(() => ({
     twin: typeof window !== 'undefined' ? window.innerWidth >= 1200 : true,
     style: {},
     innerWidth: null,
     figureSize: null,
     fit: null,
+    cut: null,
   }));
 
   const activeRef = useRef(active);
@@ -1539,35 +1509,92 @@ export function Settings(props: SettingsProps): ReactElement {
       return out.sort((a, b) => a.y - b.y);
     };
 
+    interface TightStops {
+      end: number;
+      backup: number[];
+      tree: number[];
+      treeHasCopies: boolean;
+      facts: number[];
+    }
+
     const count = PREVIEW_SPECS[key].options.length;
     const measureNatural = (
       targetW: number,
       inW?: number,
       fit?: 'normal' | 'tight',
-    ): {h: number; picH: number; measured: boolean} => {
+    ): {h: number; picH: number; measured: boolean; stops?: TightStops} => {
       if (panel && panel.dataset.previewKey === key && !panel.classList.contains('pv-twin')) {
         const prevW = panel.style.width;
         const prevH = panel.style.height;
         const prevMaxH = panel.style.maxHeight;
         const prevInW = inner ? inner.style.width : '';
         const prevFit = panel.getAttribute('data-fit');
-        panel.style.width = `${targetW}px`;
-        panel.style.height = 'auto';
-        panel.style.maxHeight = '';
-        if (inner) inner.style.width = inW !== undefined ? `${inW}px` : '';
-        if (fit) panel.setAttribute('data-fit', fit);
-        const h = panel.getBoundingClientRect().height;
-        const vp = panel.querySelector<HTMLElement>('.pv-vp, .pv-band');
-        const picH = vp ? vp.getBoundingClientRect().height : 0;
-        panel.style.width = prevW;
-        panel.style.height = prevH;
-        panel.style.maxHeight = prevMaxH;
-        if (inner) inner.style.width = prevInW;
-        if (fit) {
-          if (prevFit === null) panel.removeAttribute('data-fit');
-          else panel.setAttribute('data-fit', prevFit);
+        const cutEls = [...panel.querySelectorAll<HTMLElement>('[data-cut]')];
+        const endEls = [...panel.querySelectorAll<HTMLElement>('[data-col-end]')];
+        let h = 0;
+        let picH = 0;
+        let stops: TightStops | undefined;
+        // the stops are read uncut, whatever the last cut was; the finally puts every value back on every path
+        try {
+          cutEls.forEach(el => el.removeAttribute('data-cut'));
+          endEls.forEach(el => el.removeAttribute('data-col-end'));
+          panel.style.width = `${targetW}px`;
+          panel.style.height = 'auto';
+          panel.style.maxHeight = '';
+          if (inner) inner.style.width = inW !== undefined ? `${inW}px` : '';
+          if (fit) panel.setAttribute('data-fit', fit);
+          const panelRect = panel.getBoundingClientRect();
+          h = panelRect.height;
+          const vp = panel.querySelector<HTMLElement>('.pv-vp, .pv-band');
+          picH = vp ? vp.getBoundingClientRect().height : 0;
+          if (fit === 'tight' && count === 0 && h > 0) {
+            const top = panelRect.top;
+            const cs = getComputedStyle(panel);
+            const end = parseFloat(cs.paddingBottom) + parseFloat(cs.borderBottomWidth);
+            const factRows = [...panel.querySelectorAll<HTMLElement>('.pv-pi-row')];
+            const valBottom = (el: HTMLElement | undefined): number => {
+              const v = el?.querySelector<HTMLElement>('.pv-pi-v');
+              return v ? v.getBoundingClientRect().bottom - top : 0;
+            };
+            if (key === 'backup') {
+              const perCol = Math.floor(factRows.length / 2);
+              const backup: number[] = [];
+              for (let r = 0; r < perCol; r++) {
+                backup.push(Math.max(valBottom(factRows[r]), valBottom(factRows[r + perCol])));
+              }
+              stops = {end, backup, tree: [], treeHasCopies: false, facts: []};
+            } else if (key === 'backup_dir') {
+              const treeEl = panel.querySelector<HTMLElement>('.pv-tree');
+              const treeCs = treeEl ? getComputedStyle(treeEl) : null;
+              const treeEnd = treeCs
+                ? parseFloat(treeCs.paddingBottom) + parseFloat(treeCs.borderBottomWidth)
+                : 0;
+              const listEl = treeEl?.querySelector<HTMLElement>('.pv-tree-list') ?? null;
+              const copyBlocks = listEl ? ([...listEl.children] as HTMLElement[]) : [];
+              const emptyEl = treeEl?.querySelector<HTMLElement>('.pv-tree-empty') ?? null;
+              const treeHasCopies = copyBlocks.length > 0;
+              const tree = treeHasCopies
+                ? copyBlocks.map(el => el.getBoundingClientRect().bottom - top + treeEnd)
+                : emptyEl
+                  ? [emptyEl.getBoundingClientRect().bottom - top + treeEnd]
+                  : [];
+              const facts = factRows.map(el => valBottom(el));
+              stops = {end, backup: [], tree, treeHasCopies, facts};
+            }
+          }
+        } finally {
+          panel.style.width = prevW;
+          panel.style.height = prevH;
+          panel.style.maxHeight = prevMaxH;
+          if (inner) inner.style.width = prevInW;
+          if (fit) {
+            if (prevFit === null) panel.removeAttribute('data-fit');
+            else panel.setAttribute('data-fit', prevFit);
+          }
+          cutEls.forEach(el => el.setAttribute('data-cut', ''));
+          endEls.forEach(el => el.setAttribute('data-col-end', ''));
         }
-        if (h > 0) return {h, picH, measured: true};
+        if (h > 0) return {h, picH, measured: true, stops};
       }
       const gapW = 20 * Math.max(0, count - 1);
       const effW = inW !== undefined ? inW : Math.max(0, targetW - 42);
@@ -1581,6 +1608,7 @@ export function Settings(props: SettingsProps): ReactElement {
     let nextTwin = false;
     let nextFigureSize: {w: number; h: number} | null = null;
     let nextFit: 'normal' | 'tight' | null = null;
+    let nextCut: PreviewCut | null = null;
 
     if (twoCol) {
       nextTwin = true;
@@ -1653,7 +1681,7 @@ export function Settings(props: SettingsProps): ReactElement {
     } else if (count === 0) {
       // One-column facts panel (backup / backup_dir): sits below or above the hovered row, card-wide, never over
       // the row. The normal layout where it fits on a side (below first); else the tight layout on the side with
-      // more room, which may reach the pane edge and is cut there (a hover panel never scrolls).
+      // more room, which keeps 8 px of air to the pane edge and is cut there (a hover panel never scrolls).
       const card = row.closest<HTMLElement>('.st-card');
       const box = card ? card.getBoundingClientRect() : rowRect;
       const left = Math.round(box.left - stRect.left);
@@ -1668,8 +1696,11 @@ export function Settings(props: SettingsProps): ReactElement {
       const aboveY = above ? Math.min(rowRect.top, above.y) : rowRect.top;
       const spaceBelow = Math.floor(vBot - belowY);
       const spaceAbove = Math.floor(aboveY - vTop);
+      const placedBottom = Math.round(stRect.bottom - aboveY);
+      const placedTop = Math.round(belowY - stRect.top);
       let placeAbove: boolean;
       let clampH: number | undefined;
+      let hide = false;
       if (measured && normal.h <= spaceBelow + 0.5) {
         nextFit = 'normal';
         placeAbove = false;
@@ -1679,25 +1710,66 @@ export function Settings(props: SettingsProps): ReactElement {
       } else {
         nextFit = 'tight';
         placeAbove = spaceAbove > spaceBelow;
-        const room = Math.max(0, (placeAbove ? spaceAbove : spaceBelow) + pad);
-        clampH = !measured || tight.h > room + 0.5 ? room : undefined;
+        // the room from the placed (rounded) edge to the pane edge less 8 px, so the panel never comes closer
+        const room = Math.max(
+          0,
+          Math.floor(placeAbove ? stRect.bottom - placedBottom - vTop : vBot - (stRect.top + placedTop)),
+        );
+        if (!measured) {
+          clampH = room;
+        } else if (tight.h > room && !tight.stops) {
+          clampH = room;
+        } else if (tight.h > room && tight.stops) {
+          const {end, backup, tree, treeHasCopies, facts} = tight.stops;
+          const fitCount = (arr: number[]): number => {
+            let n = 0;
+            for (let i = 0; i < arr.length; i++) {
+              if (Math.ceil(arr[i]! + end) <= room) n = i + 1;
+            }
+            return n;
+          };
+          if (key === 'backup' && backup.length > 0) {
+            const k = fitCount(backup);
+            if (k === 0) {
+              clampH = 0;
+              hide = true;
+            } else if (k < backup.length) {
+              clampH = Math.ceil(backup[k - 1]! + end);
+              nextCut = {facts: 2 * k, copies: 0};
+            }
+          } else if (key === 'backup_dir' && tree.length > 0 && facts.length > 0) {
+            const m = fitCount(tree);
+            const f = fitCount(facts);
+            if (m === 0 || f === 0) {
+              clampH = 0;
+              hide = true;
+            } else if (m < tree.length || f < facts.length) {
+              clampH = Math.ceil(Math.max(tree[m - 1]!, facts[f - 1]!) + end);
+              nextCut = {facts: f, copies: treeHasCopies ? m : 0};
+            }
+          } else {
+            clampH = room;
+          }
+        }
       }
       next = placeAbove
         ? {
             top: undefined,
-            bottom: Math.round(stRect.bottom - aboveY),
+            bottom: placedBottom,
             left,
             width: fullW,
             height: undefined,
             maxHeight: clampH,
+            visibility: hide ? 'hidden' : undefined,
           }
         : {
-            top: Math.round(belowY - stRect.top),
+            top: placedTop,
             bottom: undefined,
             left,
             width: fullW,
             height: undefined,
             maxHeight: clampH,
+            visibility: hide ? 'hidden' : undefined,
           };
     } else {
       const card = row.closest<HTMLElement>('.st-card');
@@ -1882,10 +1954,13 @@ export function Settings(props: SettingsProps): ReactElement {
       prev.style.width === next.width &&
       prev.style.height === next.height &&
       prev.style.maxHeight === next.maxHeight &&
+      prev.style.visibility === next.visibility &&
       prev.innerWidth === nextInnerWidth &&
       prev.figureSize?.w === nextFigureSize?.w &&
       prev.figureSize?.h === nextFigureSize?.h &&
-      prev.fit === nextFit
+      prev.fit === nextFit &&
+      prev.cut?.facts === nextCut?.facts &&
+      prev.cut?.copies === nextCut?.copies
         ? prev
         : {
             twin: nextTwin,
@@ -1893,6 +1968,7 @@ export function Settings(props: SettingsProps): ReactElement {
             innerWidth: nextInnerWidth,
             figureSize: nextFigureSize,
             fit: nextFit,
+            cut: nextCut,
           },
     );
   }, []);
@@ -1965,12 +2041,8 @@ export function Settings(props: SettingsProps): ReactElement {
     if (!renderedKey) return;
     measurePosition(renderedKey);
     const onMove = (): void => measurePosition(renderedKey);
-    // A scroll lays the panel out again and draws it in the same frame, its pictures' stages at their new width too.
-    const onScroll = (): void => {
-      const was = stagesOf(panelRef.current);
-      flushSync(() => measurePosition(renderedKey));
-      rescaleStages(was);
-    };
+    // A scroll lays the panel out again and draws it in the same frame; each picture redraws at its new width itself.
+    const onScroll = (): void => flushSync(() => measurePosition(renderedKey));
     window.addEventListener('resize', onMove);
     const scroller = stRef.current ? scrollParentOf(stRef.current) : null;
     scroller?.addEventListener('scroll', onScroll, {passive: true});
@@ -2091,6 +2163,7 @@ export function Settings(props: SettingsProps): ReactElement {
               innerWidth={posState.innerWidth}
               figureSize={posState.figureSize}
               fit={posState.fit}
+              cut={posState.cut}
               backup={{
                 info: settings?.backup_info,
                 folderValue: str(form?.backup_dir),

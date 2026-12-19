@@ -1,6 +1,6 @@
 // The engine thins a long per-game series to MAX_POINTS points (backpost/progress.py _thin: evenly picked, the
 // newest always kept). The chart readout names a point by its game in the full series, so the page repeats the same
-// pick here. No React and no css: tests/test_progress_page_slow.py runs this file in node against progress._thin.
+// pick here. tests/test_progress_page.py compares this module in Node with progress._thin.
 
 /** progress.MAX_POINTS. */
 export const MAX_POINTS = 400;

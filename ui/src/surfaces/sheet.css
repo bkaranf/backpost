@@ -1,4 +1,4 @@
-/* The overlay sheet and the scrim. Every selector ends inside a surface host, so nothing here reaches the
+/* The overlay sheet. Every selector ends inside a surface host, so nothing here reaches the
    old page. Unlayered, so it wins over the theme. Colours are the Neutral theme's dark tokens plus the kept praise,
    danger and team tokens (tokens.css); praise and danger mark the result only, never a stat. The type is
    Figtree on the shared scale of tokens.css, each size with its own line height, never under the overlay's 14 px
@@ -6,18 +6,13 @@
    72/72 for the result. Flat: no shadow, depth from 1 px borders and one raised step. Text wraps before it would be
    cut; nothing shrinks. */
 
-/* ---------- scrim: the dimmed game behind the open sheet, the page grey (--backpost-page, #111111) at .72; no navy ---------- */
-[data-ui-surface="scrim"][data-astryx-theme]{position:absolute;inset:0;background:rgb(from var(--backpost-page) r g b / .72)}
-[data-ui-surface="scrim"] > [data-astryx-theme]{display:contents}
-[data-ui-surface="scrim"] .scrim-fill{position:absolute;inset:0}
-
 /* ---------- sheet: the host is the 720 x 820 box; the backing keeps the opacity setting (--ov-o, 0.90 to 1.00) ---------- */
 [data-ui-surface="sheet"] [hidden]{display:none !important}
 [data-ui-surface="sheet"][data-astryx-theme]{
 box-sizing:border-box;
 border:1px solid var(--color-border);
 border-radius:8px;
-background:rgb(from var(--color-background-surface) r g b / var(--ov-o,.96));
+background:rgb(from var(--color-background-card) r g b / var(--ov-o,.96));
 color:var(--color-text-primary);
 font:400 var(--fs-body)/var(--lh-body) var(--font-family-body);
 overflow:hidden;
@@ -105,7 +100,6 @@ white-space:nowrap;
 transition:background-color var(--dur-fast) var(--ease-out);
 }
 @media (hover:hover){[data-ui-surface="sheet"] .hdr .close:hover{background:var(--step-2)}}
-[data-ui-surface="sheet"] .hdr .close:active{background:var(--step-2)}
 [data-ui-surface="sheet"] .hdr .close svg{width:14px;height:14px;fill:currentColor;flex:none}
 [data-ui-surface="sheet"] .hdr .meta{grid-area:meta;min-width:0;display:grid;gap:2px;font:500 var(--fs-body)/var(--lh-body) var(--font-family-body);color:var(--mu)}
 [data-ui-surface="sheet"] .hdr .meta #match-meta{color:var(--color-text-primary)}
@@ -154,6 +148,11 @@ color:var(--color-text-primary);
 font:600 var(--fs-body)/var(--lh-body) var(--font-family-body);
 white-space:nowrap;
 }
+@media (hover:hover){
+[data-ui-surface="sheet"] .th .more:hover{background-color:color-mix(in srgb,var(--step-2) 92%,var(--color-text-primary))}
+}
+[data-ui-surface="sheet"] .hdr .close:active,
+[data-ui-surface="sheet"] .th .more:active{background-color:color-mix(in srgb,var(--step-2) 88%,var(--color-text-primary))}
 [data-ui-surface="sheet"] .gl.scroll{
 overflow-x:hidden;
 overflow-y:auto;

@@ -38,8 +38,6 @@ const SPEC: Record<EnterKind, Spec> = {
   'side-left': {from: 'translateX(-12px)', dur: '--dur-base', fallback: 180},
   fade: {from: '', dur: '--dur-fast', fallback: 120},
 };
-const EASE_OUT = 'cubic-bezier(.23,1,.32,1)';
-const EASE_IN = 'cubic-bezier(.4,0,1,1)';
 /** The first STAGGER_MAX items of a list arrive one --dur-stagger apart; the rest arrive with the last of them. */
 export const STAGGER_MAX = 6;
 const DONE: Promise<void> = Promise.resolve();
@@ -81,7 +79,7 @@ function play(el: Element, kind: EnterKind, delay: number, onDone?: () => void):
   const frames: Keyframe[] = spec.from
     ? [{opacity: 0, transform: spec.from}, {opacity: 1, transform: 'none'}]
     : [{opacity: 0}, {opacity: 1}];
-  const easing = readToken(el, '--ease-out') || EASE_OUT;
+  const easing = readToken(el, '--ease-out') || 'ease-out';
   // fill backwards: a staggered item waits invisible, not drawn and then hidden
   let animation: Animation | null = el.animate(frames, {duration: ms, delay, easing, fill: delay > 0 ? 'backwards' : 'none'});
   let fired = false;
@@ -196,8 +194,8 @@ export function swap(host: Element | null | undefined, update: () => void, onDon
   }
   const out = tokenMs(host, '--dur-fast', 120);
   const inn = tokenMs(host, '--dur-page', 200);
-  const easeOut = readToken(host, '--ease-out') || EASE_OUT;
-  const easeIn = readToken(host, '--ease-in') || EASE_IN;
+  const easeOut = readToken(host, '--ease-out') || 'ease-out';
+  const easeIn = readToken(host, '--ease-in') || 'ease-in';
   running++;
   adopt(true);
   // The update waits on the browser's next frame; a window with no frame skips to it after SWAP_WAIT_MS

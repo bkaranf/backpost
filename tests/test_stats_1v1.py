@@ -177,7 +177,6 @@ def test_site_stats_omits_role_keys_and_mate_distance_without_teammate():
     assert "positioning.avg_distance_to_ball" in s
     assert "positioning.avg_distance_to_ball_possession" in s
     assert "positioning.avg_distance_to_ball_no_possession" in s
-    assert site_stats.ALIGN_VERSION == 1
 
 
 def test_site_stats_omits_role_keys_when_teammate_only_in_countdown():
@@ -438,5 +437,6 @@ def test_debrief_ui_solo_helpers_and_live_report(tmp_path, monkeypatch):
     board_11_left = _live_board(tmp_path, monkeypatch, playlist=11, mode="1v1")
     p11 = board_11_left.payload
     assert "assists" in [r["metric"] for r in p11["live_metrics"]]
+    assert "assists" in p11["line"]  # the 2v2 live count line keeps assists
     assert "0 assists" in p11["pill_fact"]
     assert "0 assists" in p11["live_headline"]["sub"]

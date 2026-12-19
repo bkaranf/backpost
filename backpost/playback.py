@@ -3,7 +3,7 @@
 `python -m backpost playback <GUID|path>` builds a sandbox under `<data_dir>\\playback\\<GUID>-<stamp>\\`, serves the
 stream recording's raw Stats API frames on a local websocket (a fake Stats API) and runs `python -m backpost` there with
 BACKPOST_PLAYBACK=1. Every engine switch is gated on `active()`: with the env unset nothing here runs. Playback never
-contacts Epic, PsyNet or ballchasing and never writes the owner's DB or reports.
+contacts Epic, PsyNet or ballchasing and never writes the user's DB or reports.
 `playback --diff-all` replays every recording with a golden, each in its own fresh tmp, and reports the drift grouped by
 leaf path. `playback --accept-all` backs up and re-accepts only the drifted goldens, then re-verifies each one."""
 from __future__ import annotations
@@ -37,7 +37,7 @@ connected = False  # set by live.LiveClient._set_connected under playback; opene
 
 
 class PlaybackRefused(Exception):
-    """Playback would touch the real game's port or the owner's data, or the recording is not the owner's."""
+    """Playback would touch the real game's port or the user's data, or the recording is not the user's."""
 
 
 def active() -> bool:
@@ -59,13 +59,13 @@ def _same(a, b) -> bool:
 
 
 def guard() -> None:
-    """Under playback the engine refuses the owner's real data root (settings.json's folder or the default, never
+    """Under playback the engine refuses the user's real data root (settings.json's folder or the default, never
     BACKPOST_DATA_ROOT) as its cwd, and a sandbox config on the real Stats API port. No-op when not active."""
     if not active():
         return None
     from backpost import frozen
     if _same(Path.cwd(), frozen.real_data_root()):
-        raise PlaybackRefused(f"playback: refusing to run on the owner's data root {Path.cwd()}")
+        raise PlaybackRefused(f"playback: refusing to run on your data root {Path.cwd()}")
     try:
         from backpost import config
         port = config.load(Path.cwd() / "config.yaml").stats_port
@@ -163,7 +163,7 @@ def _bind_error(port: int) -> OSError | None:
 
 def free_port(preferred=(DEFAULT_PORT,), avoid=()) -> int:
     """A TCP port that binds on 127.0.0.1 now: the first of `preferred` that binds, else one the OS assigns
-    (bind port 0). Never Rocket League's Stats API ports (49123, 49124) and never a port in `avoid` (the owner's
+    (bind port 0). Never Rocket League's Stats API ports (49123, 49124) and never a port in `avoid` (the user's
     stats_port). Windows excludes TCP port ranges inside the dynamic range 49152-65535 at each boot (Hyper-V,
     WinNAT: `netsh int ipv4 show excludedportrange protocol=tcp`), so every preferred port can fail to bind.
     Raises OSError only when no port binds at all. The port is free when probed; the caller binds it next."""
@@ -274,7 +274,7 @@ def serve(recording, port: int, speed: float = 1.0, gap_cap: float = 5.0, player
 
 # ---------------------------------------------------------------- sandbox
 def _copy_db(src: Path, dst: Path, guid: str) -> None:
-    """sqlite backup of the owner DB into the sandbox, minus this match's rows (so it is new to the engine)."""
+    """sqlite backup of the user's DB into the sandbox, minus this match's rows (so it is new to the engine)."""
     from backpost.backup import readonly_uri
     source = sqlite3.connect(readonly_uri(src), uri=True)  # A # ? or % in the path stays path
     target = sqlite3.connect(dst)
@@ -408,7 +408,7 @@ def cli(args) -> int:
     guid = str(header.get("match_guid") or _stem(rec).split(" ")[-1])
     sandbox = Path(cfg.data_dir) / "playback" / _sandbox_name(guid, datetime.now())
     if _same(sandbox, real_root):
-        print("playback: the sandbox would be the owner's data root", flush=True)
+        print("playback: the sandbox would be your data root", flush=True)
         return 2
     (sandbox / "demos").mkdir(parents=True, exist_ok=True)
     log = sandbox / "engine.log"
@@ -493,7 +493,7 @@ def add_arguments(parser) -> None:
                         help=f"fake Stats API port (default {DEFAULT_PORT}, else a free port the OS assigns)")
     parser.add_argument("--gap-cap", type=float, default=5.0, help="longest silence in seconds (default 5)")
     parser.add_argument("--db", choices=("copy", "fresh"), default="copy",
-                        help="sandbox DB: copy of the owner DB minus this match (default), or fresh")
+                        help="sandbox DB: copy of the user's DB minus this match (default), or fresh")
     parser.add_argument("--with-app", action="store_true", help=f"run the {brand.NAME} app (supervising the engine)")
     parser.add_argument("--keep", action="store_true", help="keep the sandbox after the run")
     parser.add_argument("--replay-delay", type=float, default=20.0,
@@ -502,7 +502,6 @@ def add_arguments(parser) -> None:
                         help="replay every golden in a fresh tmp each and report the drift grouped by leaf path")
     parser.add_argument("--accept-all", action="store_true",
                         help="back up, re-accept only the drifted goldens and re-verify them")
-
 
 
 # ---------------------------------------------------------------- Headless gate replay (design section 3)
@@ -790,68 +789,6 @@ def _accept_cli(target, real_root: Path) -> int:
     return 0
 
 
-GATE_WORKERS_CAP = 6  # The gate's replay pool: one worker per CPU, at most this many
-
-
-def gate_workers(jobs: int) -> int:
-    """The pool size for `jobs` recordings: the CPU count, capped at GATE_WORKERS_CAP and at `jobs`."""
-    return max(1, min(GATE_WORKERS_CAP, os.cpu_count() or 1, int(jobs)))
-
-
-def gate_one(rec, golden: bool) -> list[str]:
-    """One recording of the gate, replayed headless in its own fresh tmp folder. With a golden: `verify` (every
-    diff, then every error log line). Without: no golden is read or written, only the run's error log lines (the
-    `_error_line` rule) as `log: <line>`, or `Traceback: <Type>: <text>` when the run raises. [] = clean.
-    Independent of every other call: the recording and its paired replay are only read; every write (DB, config,
-    reports, demos copy) is under the tmp folder; the run's process-wide switches (env, cwd, stdout, live's ledger
-    clock, `connected`) are set and restored in this process; no socket is opened (frames go to LiveClient._handle)."""
-    import tempfile
-    with tempfile.TemporaryDirectory(prefix="backpost-gate-", ignore_cleanup_errors=True) as tmp:
-        if golden:
-            return verify(rec, tmp)
-        try:
-            _, lines = _run(rec, tmp)
-        except Exception as exc:
-            return [f"Traceback: {type(exc).__name__}: {exc}"]
-        return [f"log: {line}" for line in lines if _error_line(line)]
-
-
-def gate_line(data_dir, workers=None) -> str:
-    """The gate's one line over <data_dir>\\live-streams (read only): every recording replayed headless, each in
-    its own tmp folder (gate_one): a recording with a golden must match it, a recording without one must log no
-    error line (none is written or required). `workers` None = gate_workers (a process pool; 1 runs in this
-    process). `playback: none` (no recording) | `playback: ok N golden, M replayed without a golden (0 error lines)`
-    | `playback: FAIL <guid> <first failure>` (golden) | `playback: FAIL <guid> (no golden, K error lines) <first>`;
-    the first failure in recording order (goldens first) is the one named."""
-    recs, accepted = _accepted(data_dir)
-    if not recs:
-        return "playback: none"
-    jobs = [(rec, True) for rec in accepted] + [(rec, False) for rec in recs if rec not in accepted]
-    size = gate_workers(len(jobs)) if workers is None else max(1, int(workers))
-    if size == 1:
-        for rec, golden in jobs:
-            failures = gate_one(rec, golden)
-            if failures:
-                return _gate_fail(rec, golden, failures)
-    else:
-        from concurrent.futures import ProcessPoolExecutor
-        with ProcessPoolExecutor(max_workers=size) as pool:
-            futures = [(rec, golden, pool.submit(gate_one, rec, golden)) for rec, golden in jobs]
-            for rec, golden, future in futures:
-                failures = future.result()
-                if failures:
-                    for _, _, rest in futures:
-                        rest.cancel()
-                    return _gate_fail(rec, golden, failures)
-    return (f"playback: ok {len(accepted)} golden, {len(jobs) - len(accepted)} replayed without a golden "
-            f"(0 error lines)")
-
-
-def _gate_fail(rec, golden: bool, failures: list[str]) -> str:
-    what = "" if golden else f"(no golden, {len(failures)} error lines) "
-    return f"playback: FAIL {_guid(rec)} {what}{failures[0]}"[:300]
-
-
 # ---------------------------------------------------------------- --diff-all / --accept-all
 
 _NOT_DRIFT = ("log: ", "Traceback", "golden unreadable")  # verify lines that are errors, not golden drift
@@ -950,7 +887,7 @@ def _accept_all(data_dir) -> int:
 
 
 def _golden_cli(accept_all: bool, real_root: Path) -> int:
-    """data_dir = BACKPOST_DATA_DIR when set, else the owner config's (the invoked checkout is the code under test)."""
+    """data_dir = BACKPOST_DATA_DIR when set, else the user config's (the invoked checkout is the code under test)."""
     from backpost import config
     try:
         env = os.environ.get("BACKPOST_DATA_DIR")

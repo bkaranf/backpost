@@ -224,7 +224,7 @@ transition:transform var(--dur-page) var(--ease-out);
 [data-ui-surface="session"] .sx-progress.indeterminate .sx-bar > b{
 width:30%;
 transition:none;
-animation:sx-slide 1.4s linear infinite;
+animation:sx-slide var(--dur-slide) linear infinite;
 }
 @keyframes sx-slide{from{transform:translateX(-100%)}to{transform:translateX(334%)}}
 @media (prefers-reduced-motion:reduce){
@@ -410,12 +410,9 @@ z-index:2;
 pointer-events:none;
 background:linear-gradient(to right,var(--color-background-card),transparent);
 opacity:0;
-transition:opacity 150ms var(--ease-out);
+transition:opacity var(--dur-fade) var(--ease-out);
 }
 [data-ui-surface="session"] .pgt-shell[data-scrolled="true"] .pgt-fade{opacity:1}
-@media (prefers-reduced-motion:reduce){
-[data-ui-surface="session"] .pgt-fade{transition-duration:0ms}
-}
 [data-ui-surface="session"] .pgt-sticky{
 position:sticky;
 left:0;

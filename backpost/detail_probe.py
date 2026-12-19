@@ -8,8 +8,8 @@ before the match detail table. A Match page payload call on a read-only connecti
 say "pending" and queue one rebuild; a second call while it runs queues nothing more. The child must start, exit 0 and
 write the row; the next call must say "ready" with the detail a direct derivation from the frames gives. The child's
 lifetime is bounded: wait(--timeout), else stop_child() kills it by its process. The queue's Rocket League wait is
-turned off here (the replica's stand-in RocketLeague.exe may run); its rule is unit-tested. The last stdout line is
-`DETAILPROBE {json}`. """
+turned off here, so the probe gives the same result while the game runs; its rule is unit-tested. The last stdout
+line is `DETAILPROBE {json}`. """
 from __future__ import annotations
 
 import argparse

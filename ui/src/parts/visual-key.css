@@ -39,10 +39,10 @@ font-variant-numeric:tabular-nums;
 :where([data-ui-surface]) .vk [data-mark="rank"] .vk-s{width:3px;height:14px;border-radius:1px;background:var(--band-colour)}
 :where([data-ui-surface]) .vk .vk-rank{font-weight:var(--font-weight-semibold);color:var(--band-colour)}
 /* The bare samples in a row on the surface fill, each a 36 x 32 button; a 1 x 16 rule between two
-   groups. The tip: under its button, its right edge at the button's, wrapping at 280 px, in after the hover wait (--vk-tip-wait, as Home's .hs-tip) or
+   groups. The tip: under its button, its right edge at the button's, wrapping at 280 px, in after the hover wait (--delay-tip, as Home's .hs-tip) or
    at once on keyboard focus, out at once; Esc (data-hide) hides it. A tick or a rank line sits on a meter's track, as
    on the bars. */
-:where([data-ui-surface]) .vk.vk-symbols{flex-wrap:wrap;justify-content:flex-end;gap:var(--spacing-1) 0;padding:0 var(--spacing-1);border-radius:var(--radius-element);background:var(--color-background-surface);--vk-tip-wait:400ms}
+:where([data-ui-surface]) .vk.vk-symbols{flex-wrap:wrap;justify-content:flex-end;gap:var(--spacing-1) 0;padding:0 var(--spacing-1);border-radius:var(--radius-element);background:var(--color-background-surface)}
 :where([data-ui-surface]) .vk .vk-sym{position:relative;display:flex;flex:none}
 :where([data-ui-surface]) .vk .vk-sym{--vk-tone:var(--color-text-primary)}
 :where([data-ui-surface]) .vk .vk-sym[data-tone="muted"]{--vk-tone:var(--color-text-secondary)}
@@ -75,7 +75,7 @@ pointer-events:none;
 visibility:hidden;
 opacity:0;
 }
-:where([data-ui-surface]) .vk .vk-sym:hover > .vk-tip{visibility:visible;opacity:1;transition:opacity var(--dur-fast) var(--ease-out) var(--vk-tip-wait),visibility 0s var(--vk-tip-wait)}
+:where([data-ui-surface]) .vk .vk-sym:hover > .vk-tip{visibility:visible;opacity:1;transition:opacity var(--dur-fast) var(--ease-out) var(--delay-tip),visibility var(--dur-instant) var(--delay-tip)}
 :where([data-ui-surface]) .vk .vk-sym:has(:focus-visible) > .vk-tip{visibility:visible;opacity:1}
 :where([data-ui-surface]) .vk .vk-sym[data-hide="true"] > .vk-tip{visibility:hidden;opacity:0;transition:none}
 @media (forced-colors:active){

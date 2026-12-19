@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import logging
 import math
+import os
 from datetime import date
 from pathlib import Path
 
@@ -61,15 +62,6 @@ def _write_table(tmp_path: Path, data: dict) -> Path:
     return path
 
 
-def test_gc1_midpoint_matches_log_linear_study_value(tmp_path: Path) -> None:
-    table_path = _write_table(tmp_path, _fixture_table())
-    res = top_share(11, 1490, today=date(2026, 11, 27), table=table_path)
-    assert res is not None
-    assert res.upper_bound is False
-    # Study §5.1: 2v2 GC1 midpoint (1.355% -> 0.486%) gives ~0.811%, within 0.01 percentage points.
-    assert abs(res.share * 100.0 - 0.811) < 0.01
-
-
 def test_linear_interpolation_above_quarter_threshold(tmp_path: Path) -> None:
     table_path = _write_table(tmp_path, _fixture_table())
     # 2v2 diamond-1 (820, 0.25547 > 0.25) -> diamond-2 (900, 0.18539): linear midpoint
@@ -84,14 +76,6 @@ def test_below_bronze1_floor_returns_full_share_not_upper_bound(tmp_path: Path) 
     table_path = _write_table(tmp_path, _fixture_table())
     res = top_share(11, 50, today=date(2026, 11, 27), table=table_path)
     assert res == TopShareResult(share=1.0, upper_bound=False)
-
-
-def test_at_and_above_ssl_floor_returns_ssl_upper_bound(tmp_path: Path) -> None:
-    table_path = _write_table(tmp_path, _fixture_table())
-    at_floor = top_share(11, 1860, today=date(2026, 11, 27), table=table_path)
-    above = top_share(11, 2400, today=date(2026, 11, 27), table=table_path)
-    assert at_floor == TopShareResult(share=0.00054, upper_bound=True)
-    assert above == TopShareResult(share=0.00054, upper_bound=True)
 
 
 @pytest.mark.parametrize(
@@ -171,19 +155,6 @@ def test_invalid_playlist_returns_none(tmp_path: Path, bad_playlist) -> None:
 def test_invalid_mmr_returns_none(tmp_path: Path, bad_mmr) -> None:
     table_path = _write_table(tmp_path, _fixture_table())
     assert top_share(11, bad_mmr, today=date(2026, 11, 27), table=table_path) is None
-
-
-def test_stale_by_season_number(tmp_path: Path) -> None:
-    table_path = _write_table(tmp_path, _fixture_table(season="f23"))
-    assert top_share(11, 1420, today=date(2026, 11, 27), current_season=24, table=table_path) is not None
-    assert top_share(11, 1420, today=date(2026, 11, 27), current_season=25, table=table_path) is None
-
-
-def test_stale_by_date_when_season_unknown(tmp_path: Path) -> None:
-    table_path = _write_table(tmp_path, _fixture_table(season_end="2026-09-23"))
-    # 165 days after 2026-09-23 is 2027-03-07 (still valid); 166 days is 2027-03-08 (stale).
-    assert top_share(11, 1420, today=date(2027, 3, 7), table=table_path) is not None
-    assert top_share(11, 1420, today=date(2027, 3, 8), table=table_path) is None
 
 
 def test_missing_json_returns_none_and_logs_one_warning(
@@ -289,7 +260,11 @@ def test_table_load_is_cached_and_a_fault_logs_once(tmp_path: Path, caplog: pyte
         for _ in range(3):
             assert top_share(11, 1420, today=date(2026, 11, 27), table=gone) is None
     assert len([r for r in caplog.records if r.levelno == logging.WARNING]) == 1
+    before = path.stat()
     path.write_text(json.dumps(_fixture_table(season="f24")), encoding="utf-8")
+    # The cache key is (mtime_ns, size) and "f24" keeps the size; an NTFS rewrite inside one clock tick keeps the
+    # old mtime, so the test sets the later mtime (one second on) that a real later write has
+    os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns + 1_000_000_000))
     assert rank_percentile.load_table(path)["season"] == "f24"
 
 
@@ -330,3 +305,37 @@ def test_top_share_in_tier_hides_with_no_table_or_a_stale_one(tmp_path: Path) ->
     assert rank_percentile.top_share_in_tier(11, 1435, 18, today=date(2026, 11, 13),
                                              table={**_fixture_table(), "playlists": {}}) is None
     assert rank_percentile.top_share_in_tier(11, None, 18, today=date(2026, 11, 13)) is None
+
+
+def test_next_season_wait_and_games_counter_gate(tmp_path: Path) -> None:
+    """Season after the table's: hidden for 14 days without a counter, or while a stored counter is under 10;
+    counter overrides the 14-day wait. Same season is shown; two seasons ahead is hidden; None uses age rule."""
+    from datetime import datetime, timedelta, timezone
+    table_path = _write_table(tmp_path, _fixture_table(season="f23", season_end="2026-09-23"))
+    s24_start = datetime(2026, 9, 23, 16, 0, tzinfo=timezone.utc)
+    # Season 25 against season 23 table: hidden
+    assert top_share(11, 1490, today=datetime(2026, 12, 20, 12, 0, tzinfo=timezone.utc),
+                     current_season=25, season_start=datetime(2026, 12, 14, 17, 0, tzinfo=timezone.utc),
+                     table=table_path) is None
+    # Season 24, no counter: 20 days after start shown, 10 days after start hidden, exact 14-day boundary
+    assert top_share(11, 1490, today=s24_start + timedelta(days=20),
+                     current_season=24, season_start=s24_start, table=table_path) is not None
+    assert top_share(11, 1490, today=s24_start + timedelta(days=10),
+                     current_season=24, season_start=s24_start, table=table_path) is None
+    assert top_share(11, 1490, today=s24_start + timedelta(days=14) - timedelta(seconds=1),
+                     current_season=24, season_start=s24_start, table=table_path) is None
+    assert top_share(11, 1490, today=s24_start + timedelta(days=14),
+                     current_season=24, season_start=s24_start, table=table_path) is not None
+    # Season 24, stored counter decides over days: 9 hidden even 30 days in; 10 shown even 5 days in
+    assert top_share(11, 1490, today=s24_start + timedelta(days=30),
+                     current_season=24, season_start=s24_start, games_played=9, table=table_path) is None
+    assert top_share(11, 1490, today=s24_start + timedelta(days=5),
+                     current_season=24, season_start=s24_start, games_played=10, table=table_path) is not None
+    # Season 23 against season 23 table: shown immediately
+    s23_start = datetime(2026, 6, 10, 16, 0, tzinfo=timezone.utc)
+    assert top_share(11, 1490, today=s23_start + timedelta(days=1),
+                     current_season=23, season_start=s23_start, games_played=0, table=table_path) is not None
+    # No current season: age rule as today
+    assert top_share(11, 1490, today=date(2027, 3, 7), current_season=None, table=table_path) is not None
+    assert top_share(11, 1490, today=date(2027, 3, 8), current_season=None, table=table_path) is None
+

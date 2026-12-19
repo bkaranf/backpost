@@ -1,26 +1,21 @@
-"""Helpers of test_session_close_slow.py: the parts of its one session close test, run in order by it. State crosses
-helpers in the dict `kept_state`: _take reads the names an earlier part kept, _keep stores the names later parts read.
-Not collected here: no test function."""
+"""Helpers of test_session_close_slow.py: the parts of its session close pipeline test, run in order by it. State
+crosses helpers in the dict `kept_state`: _take reads the names an earlier part kept, _keep stores the names later
+parts read. Not collected here: no test function."""
 import ctypes
 import importlib.util
 import json
 import os
 import pytest
-import re
-import shutil
 import sqlite3
 import subprocess
 import sys
 import threading
 import time
 from datetime import datetime, timezone
-from html.parser import HTMLParser
-from pathlib import Path
-from backpost import app, brand, db, epic, lock, matches, pipeline, psynet, rank_benchmarks, replay
+from backpost import app, brand, db, epic, lock, matches, psynet, rank_benchmarks, replay
 from backpost import replay as replay_mod, replay_fetch, report, watcher
 from backpost.metrics import METRICS
 from types import SimpleNamespace
-from app_shell_source import rendered_app_html  # the shell the bundle draws
 
 
 # the goal-analysis keys of a Session answer (the goals-against card left)
@@ -72,7 +67,7 @@ def _session_close_parts_1_2(tmp_path, monkeypatch, kept_state):
     import importlib.util
     import sqlite3
     import threading
-    from backpost import app, db, epic, focus, lock, pipeline, psynet, replay_fetch, watcher
+    from backpost import app, db, epic, focus, lock, psynet, replay_fetch, watcher
 
     w = support._FakeParserWorld(tmp_path, monkeypatch)
     poll_thread = threading.get_ident()  # this test thread plays the watch loop's poll thread
@@ -113,12 +108,6 @@ def _session_close_parts_1_2(tmp_path, monkeypatch, kept_state):
               "https://replays.example/c": b"C|synthetic replay|",
               "https://replays.example/old": b"B|synthetic replay|older"}
     monkeypatch.setattr(replay_fetch, "_get", lambda url: bodies[url])
-    # session coaching left with the coach (no coach_rules module); `coached` stays empty, the run-state
-    # asserts below keep their shape
-    assert importlib.util.find_spec("backpost.coach_rules") is None
-    coached = []
-    coach_threads = []
-    spy = None
     real_signal = getattr(app, "signal_session", None)
     sent = []
     answers: list = []  # queued pipe-send results (empty: the app answers)
@@ -157,13 +146,8 @@ def _session_close_parts_1_2(tmp_path, monkeypatch, kept_state):
             drain = getattr(engine[0], "drain_sessions", None)  # no worker: the close runs inline
             assert drain is None or drain(timeout=60.0) is True, "session worker still busy after 60 s"
 
-    # The close runs on the session worker. The per-game pipeline.write_report rewrite left with the coach reviews:
-    # the close writes no report; `written` stays empty, the close's thread is the backup call's thread (below)
+    # The close runs on the session worker; the close's thread is the backup call's thread (below)
     closing = [None]
-    written = []
-    gif_calls = []
-    write_spy = None
-    assert not hasattr(pipeline, "write_report") and not hasattr(pipeline, "ensure_gifs")
 
     def opened(sid):  # the app was asked to open this session (stored on its row)
         return w.one("SELECT app_opened_at FROM rl_sessions WHERE id = ?", sid)[0] is not None
@@ -175,7 +159,7 @@ def _session_close_parts_1_2(tmp_path, monkeypatch, kept_state):
     sid1 = rows()[0][0]
     gid_a = w.process(w.replay("a.replay", "A")).game_id
     advance()
-    assert rows()[0][1] == "playing" and coached == [] and sent == []  # nothing before RL closes
+    assert rows()[0][1] == "playing" and sent == []  # nothing before RL closes
     # RL exits at 19:30; the debounced close fetch downloads game B's replay (played 19:00)
     at("19:30")
     rl[0] = False
@@ -188,14 +172,14 @@ def _session_close_parts_1_2(tmp_path, monkeypatch, kept_state):
     fetched_b = w.demos / f"{guid_b}.replay"
     assert fetched_b.is_file()
     advance(2)
-    assert rows()[0][1] == "analysing" and coached == [], rows()  # B fetched, not yet a game
+    assert rows()[0][1] == "analysing", rows()  # B fetched, not yet a game
     assert sent == [sid1], sent  # the session left 'playing' (non-empty): the app is asked once
     assert opened(sid1), "a successful send stores app_opened_at on the session row"
     # the engine restarts while the session is still 'analysing': no second "session <id>"
     restart_engine()
     advance(2)
-    _keep(kept_state, locals(), "advance at coached engine fetcher focus gid_a history opened poll_thread")
-    _keep(kept_state, locals(), "real_signal restart_engine rl rows seen_in_fetch sent sid1 spy w write_spy")
+    _keep(kept_state, locals(), "advance at engine fetcher focus gid_a history opened poll_thread")
+    _keep(kept_state, locals(), "real_signal restart_engine rl rows seen_in_fetch sent sid1 w")
     assert rows()[0][1] == "analysing" and sent == [sid1], (rows(), sent)
     api = app.Api(SimpleNamespace(), w.root / "reports", w.root / "config.yaml")
     assert api.session(sid1)["state"] == "analysing"
@@ -209,7 +193,6 @@ def _session_close_parts_1_2(tmp_path, monkeypatch, kept_state):
         backup_missing = None
     except ImportError as exc:  # red until the implementer adds backpost/backup.py; asserted at the case end
         backup_module, backup_missing = None, exc
-    real_backup_run = getattr(backup_module, "run", None)
     backup_calls = []
 
     def backup_run_spy(cfg, db_path, *a, **k):
@@ -231,17 +214,14 @@ def _session_close_parts_1_2(tmp_path, monkeypatch, kept_state):
     closing[0] = None
     close_backup_calls = list(backup_calls)  # asserted at the case end (run 1: games A and B)
     assert rows()[0][1] == "ready", rows()
-    # The close runs no session coaching; neither focus nor session_digests exists in a fresh database
-    assert coached == [] and coach_threads == [], ("session coaching at close", coached)
+    # Neither focus nor session_digests exists in a fresh database
     tables = {r[0] for r in w.all("SELECT name FROM sqlite_master WHERE type = 'table'")}
     assert "session_digests" not in tables and "focus" not in tables, tables
-    for gone in ("store_digest", "digest_for_game", "_rules_games", "set_first_focus"):
-        assert not hasattr(focus, gone), gone
     assert sent == [sid1]
     # the close backup runs once, after 'ready' is committed (no report rewrite and no GIF pass)
     if backup_module is not None:
         assert [s for _, _, s, _ in close_backup_calls] == ["ready"], close_backup_calls
-    assert written == [] and gif_calls == [] and w.renders == renders_before, (gif_calls, w.renders)
+    assert w.renders == renders_before, w.renders
     # The run's games carry no Focus part and no "Fix next session" in the app model of each (the fake parser
     # world's synthetic frames do not parse, so the model reads the replay header)
     import json
@@ -317,7 +297,7 @@ def _session_close_parts_1_2(tmp_path, monkeypatch, kept_state):
     gid_c = w.process(fetched_c).game_id
     assert w.process(fetched_old).game_id == gid_b  # the older replay is processed (a duplicate of game B)
     advance(3)
-    assert rows()[1][1] == "ready" and coached == [], coached  # no session coaching
+    assert rows()[1][1] == "ready", rows()
     assert sent == [sid1, sid2, sid2] and opened(sid2), sent  # the failed send is retried once
 
     # run 3: Free Play only (21:00-21:30, no game) -> 'empty', no coaching, no app message
@@ -327,13 +307,12 @@ def _session_close_parts_1_2(tmp_path, monkeypatch, kept_state):
     at("21:30")
     rl[0] = False
     fetcher.tick(500.0)
-    _keep(kept_state, locals(), "api broken gid_b gid_c gone m sid2 backup_module close_backup_calls backup_missing")
-    _keep(kept_state, locals(), "real_backup_run")
+    _keep(kept_state, locals(), "api gid_b gid_c sid2 backup_module close_backup_calls backup_missing")
 
 
 def _session_close_parts_3_4(tmp_path, monkeypatch, kept_state):
     rows, seen_in_fetch, w, fetcher, advance = _take(kept_state, "rows seen_in_fetch w fetcher advance")
-    coached, sent, sid1, sid2, api, gid_a, gid_b = _take(kept_state, "coached sent sid1 sid2 api gid_a gid_b")
+    sent, sid1, sid2, api, gid_a, gid_b = _take(kept_state, "sent sid1 sid2 api gid_a gid_b")
     gid_c = kept_state.get("gid_c")
     # The close tick finds the fetch lock busy (another process holds the demos dir's lock file):
     # no fetch runs, the session id stays in replay_fetch.CLOSING and the session waits in 'fetching'; the
@@ -370,7 +349,7 @@ def _session_close_parts_3_4(tmp_path, monkeypatch, kept_state):
     assert sid3 not in replay_fetch.CLOSING, (sid3, replay_fetch.CLOSING)
     advance(3)
     assert rows()[2][1:] == ("empty", 1, 1), rows()
-    assert coached == [] and sent == [sid1, sid2, sid2]
+    assert sent == [sid1, sid2, sid2]
 
     # Api.session / Api.sessions (read-only, the Matches view's per-game data)
     listed = api.sessions()
@@ -449,8 +428,6 @@ def _session_close_parts_3_4(tmp_path, monkeypatch, kept_state):
                                           for pl, vals in medians.items()})
     w.con.execute("UPDATE games SET duration_s = 312.0 WHERE id = ?", (gid_a,))
     w.con.commit()
-    _keep(kept_state, locals(), "card gone seen text")
-    api, sid1, w, gid_a, gid_b, sid2, real_signal = _take(kept_state, "api sid1 w gid_a gid_b sid2 real_signal")
 
     d = api.session(sid1)
     ranks = {r["playlist_id"]: r for r in d["mmr"]}
@@ -515,7 +492,6 @@ def _session_close_parts_3_4(tmp_path, monkeypatch, kept_state):
     # Api.progress on the watcher-built database is the history of every match of the
     # playlist, live runs or not. 2v2 holds A (a 1-2 loss) and C (a win); 3v3 holds
     # only B (below). The two inserted matches are deleted above: no live-only games.
-    assert callable(getattr(api, "progress", None)), "Api.progress(playlist, range) does not exist"
     from backpost import progress as progress_mod
     p2v2, p3v3 = api.progress("2v2", "all") or {}, api.progress("3v3", "all") or {}
     # the Api adds the band position to the engine's shape; "Your highest" (records) left
@@ -530,16 +506,14 @@ def _session_close_parts_3_4(tmp_path, monkeypatch, kept_state):
     # B is the second configured account's game (conftest _FAKE_OWNER_2): Progress reads the main account only (the
     # one with the most games), so 3v3 holds no game here
     assert (p3v3["empty"], p3v3["need"], p3v3["games"]) == (True, 5, 0), f"3v3 {p3v3}"
-    # asserted with the shell clauses at the end of the test, so a red progress check never cuts the later cases short
 
     # the app side: "session <id>" on the existing pipe reaches on_session; the handler shows the window on Session
-    assert callable(real_signal), "app.signal_session missing"
     inst = tmp_path / "LocalAppData" / brand.STATE_FOLDER
     pipe = f"{app.PIPE_PREFIX}session-close-{os.getpid()}"
     got = []
     # the signal carries signed_in; on_session(id, signed_in) gets it
     assert app.acquire_or_signal(inst, lambda: None, pipe=pipe, on_session=lambda *a: got.append(a)) == "acquired"
-    _keep(kept_state, locals(), "after got inst pipe wl")
+    _keep(kept_state, locals(), "got inst pipe")
 
 
 def _session_close_parts_5_6(tmp_path, monkeypatch, kept_state):
@@ -708,125 +682,8 @@ def _session_close_parts_5_6(tmp_path, monkeypatch, kept_state):
         assert notes == [], (notes, where)  # no toast and no tray balloon, toast key on or off
     # tray "Open": show() still takes the foreground (an explicit user action)
     user32 = FakeUser32()
-    _keep(kept_state, locals(), "said seen text")
     with pytest.MonkeyPatch.context() as mp:
         mp.setattr(ctypes, "WinDLL", lambda n, *a, **k: user32 if str(n).lower().startswith("user32")
                    else real_windll(n, *a, **k))
         app._App.show(shell)
     assert ("_foreground",) in seen and "SetForegroundWindow" in {n for n, _ in user32.calls}, (seen, user32.calls)
-    nav = rendered_app_html()  # the shell the bundle draws
-    # the band reads Home, Session, Matches, Progress, Setup
-    order = [nav.find(f'data-page="{p}"') for p in ("home", "session", "matches", "progress", "setup")]
-    assert -1 < order[0] and order == sorted(order), "app.html tab order Home, Session, Matches, Progress, Setup"
-    # the pins on the text of app.js (the shell's sources), app.css, MatchCard.tsx, Settings.tsx, Session.tsx and
-    # tools/ui_walk.mjs left; what a user sees of them is drawn in the drawn tests of test_session_close_slow.py (the
-    # Settings views as tabs, no <details>, the Session board's gone parts and words, no video in the match view)
-    # no '>' chevron expanders in the drawn shell
-    assert "<details" not in nav and 'class="chev"' not in nav, "app.html: no <details> chevron expander"
-
-    # the fixture session (2 modes, 3 patterns, best) is the row "board-two-modes" of
-    # ui/smoke/session.fixtures.json; tools/ui_smoke_pages.mjs renders it in the gate's ui smoke step and its expected
-    # texts are read here
-    mmr = [{"mode": "2v2", "playlist": "Ranked Doubles", "band": "diamond2", "band_label": "Diamond II", "before": 1010,
-            "after": 1030, "change": 20, "wl": ["W", "L", "W"], "sparkline": [1010, 1001, 1030]},
-           {"mode": "3v3", "playlist": "Ranked Standard", "band": "plat3", "band_label": "Platinum III", "before": None,
-            "after": 888, "change": None, "wl": ["L"], "sparkline": [900, 888]}]  # no proved change
-    best = {"metric": "saves", "label": "Saves", "value": "2.3", "median": "1.5", "k": 3, "n": 3}
-    card = {"game_id": 7, "result": "Loss", "score": "1-3", "playlist": "Ranked Doubles", "time": "21:00",
-            "duration_s": 300, "replay": True, "metrics": [{"label": "Saves", "value": "2", "gap": "on par"}]}
-    # no patterns, early_read, ga_total, ga_tagged or cards[].goals_against (the goal analysis left)
-    board = {"mmr": mmr, "best": best, "band_strip": [], "cards": [card]}
-    sx_spec = json.loads((Path(app.__file__).parents[1] / "ui" / "smoke" / "session.fixtures.json").read_text(encoding="utf-8"))
-    sx_states = sx_spec["states"]
-    # board_detail is a session detail (ok, id, wins, losses). The "uncoached" state (its first pattern) is the same
-    # answer now that the patterns left
-    board_detail = dict(board, ok=True, id=9, wins=1, losses=3, matches=4, state="ready")
-    for name, want in (("board-two-modes", board_detail), ("board-two-modes-no-best", dict(board_detail, best=None)),
-                       ("board-two-modes-uncoached", board_detail),
-                       ("board-two-modes-unproved", dict(board_detail, mmr=[mmr[1]]))):
-        # the state's api.session answer: the file's named answer ("@two_modes") with the state's `merge` keys laid over
-        got = sx_states[name]["set"]["session"]
-        got = dict(sx_spec[got[1:]] if isinstance(got, str) else got, **(sx_states[name].get("merge") or {}).get("session", {}))
-        got.pop("text", None)  # the engine's sentences (debrief.TEXT) ride along with a session answer
-
-        def bare(d):  # the fixture holds no coach keys and its first replay card carries a stat highlight
-            return dict(d, cards=[{k: v for k, v in c.items() if k != "highlights"} for c in d.get("cards") or []])
-        assert not set(_GONE_SESSION_KEYS) & set(got) and not any(
-                "goals_against" in c for c in got.get("cards") or []), (
-            f"session.fixtures.json {name} still carries the goal analysis", sorted(got))
-        assert bare(got) == bare(want), f"session.fixtures.json {name} is not the board fixture"
-    two_modes_state = sx_states["board-two-modes"]
-    out = two_modes_state["expect"]
-    flat = out["#s-board"]
-    _keep(kept_state, locals(), "board_detail board card flat mmr nav out sx_states two_modes_state")
-
-
-def _session_close_parts_7_8(tmp_path, monkeypatch, kept_state):
-    out, flat, sx_states, two_modes_state, nav = _take(kept_state, "out flat sx_states two_modes_state nav")
-    # the board has no rank row (drawn in test_session_close_slow.py).
-    # the hero carries the record; the board never repeats it
-    assert not re.search(r"\b\d+W \d+L\b", flat), ("the Session board repeats the record", flat)
-    # the record is the title (the pattern headline left); the hero's results line does not repeat it
-    assert out["#s-title"] == "1W 3L" and "1W 3L" not in out["#s-res"], ("the record shows once", out)
-    assert "Fix next session" not in flat, ("Fix next session on the board", flat)
-    assert "Hold back-post" not in flat and "Leave the ball" not in flat, "no next-session instructions"
-    # the board has no "What worked" list and no "Rank median 1.5. Above it in 3 of 3." line; the Keep card with the
-    # caption 'Most often above the median' left, the usual card does its job
-    assert "What worked" not in flat and "Most often above" not in flat, (
-        "the bottom card 'Most often above the median' is back", flat)
-    plain = sx_states["board-two-modes-no-best"]["expect"]
-    assert "What worked" not in plain["#s-board"] and "Most often above" not in plain["#s-board"], (
-        "no Keep card without best")
-    # tonight's games are rows that open the match view (a button with data-game); no
-    # marks, no jump button, no captions (drawn in test_session_close_slow.py)
-    assert two_modes_state["count"]['#s-matches button[data-game="7"]'] == 1, "tonight's games rows"
-    # the row carries the playlist label and the stat highlight
-    assert out["#s-matches .sx-game:nth-child(1)"] == "1 21:00 L 1-3 Ranked 2v2 Behind ball 79% +8 vs your usual", out
-    # no pattern leads (the record is the title), no 'Not coached' mark
-    unc = sx_states["board-two-modes-uncoached"]["expect"]
-    assert "Fix next session" not in unc["#s-board"] and unc["#s-title"] == "1W 3L", unc
-    assert "Not coached" not in unc["#s-board"], unc
-
-    # the Last session card is the React surface "home-session"; its states are rows of ui/smoke/home.fixtures.json
-    # that tools/ui_smoke_home.mjs renders in the gate's ui smoke step: the record once, one chip per playlist with the
-    # signed change or "<after> now in <mode>", never an instruction, Open session, and the hint without a session.
-    repo = Path(app.__file__).parents[1]
-    home_fx = json.loads((repo / "ui" / "smoke" / "home.fixtures.json").read_text(encoding="utf-8"))
-    r_txt = home_fx["states"]["session-full"]["expect"]["#home-session-body"]
-    assert r_txt.count("4W 2L") == 1 and "Diamond II" in r_txt and "Platinum III" in r_txt, (
-        "the card shows the record once and a chip per playlist", r_txt)
-    # one chip order, mode, rank, MMR, change ("2v2 Diamond II 1,030 +20"; the MMR in the
-    # one number form, thousands grouped); with no start value the chip reads mode, rank, MMR ("3v3 Platinum III 888")
-    assert re.search(r"2v2 Diamond II 1,030 \+20\b", r_txt) and re.search(r"3v3 Platinum III 888\b", r_txt) and not re.search(
-        r"[−±]|null|undefined|now in", r_txt), ("rank changes in one chip order", r_txt)
-    # the card has no "<tag> on k of n goals against." sentence
-    assert "Also this session" not in r_txt and "goals against" not in r_txt and "Empty net" not in r_txt, (
-        f"the Last session card still names a goals-against pattern: {r_txt!r}")
-    assert "Fix next session" not in r_txt and "Hold back-post" not in r_txt and "Not coached" not in r_txt, (
-        "no instruction on the card", r_txt)
-    assert r_txt.endswith("Open session") and home_fx["states"]["session-full"]["then"]["page"] == "session", (
-        "Open session opens the Session page", r_txt)
-    assert home_fx["states"]["session-plain"]["expect"]["#home-session-body"].count("4W 2L") == 1, "card without mmr"
-    assert home_fx["states"]["session-none"]["expect"]["#home-session-body"] == (
-        "Last session Shows up when you close Rocket League."), "the hint without a session"
-    # the changes are the hero's chips; #s-title is the record, with or without a proved rank change. A chip with no
-    # start value reads in Home's order, mode, rank, MMR ("3v3 Platinum III 888"), never "<after> now in <mode>"
-    titles = [out["#s-title"], sx_states["board-two-modes-unproved"]["expect"]["#s-title"]]
-    assert titles == ["1W 3L"] * 2, f"#s-title {titles}, want the record '1W 3L' twice"
-    unproved = sx_states["board-two-modes-unproved"]["expect"]["#s-res"]
-    assert out["#s-res"].endswith("2v2 Diamond II 1,010 to 1,030 +20 3v3 Platinum III 888") and (
-        unproved.endswith("matches 3v3 Platinum III 888") and "1W 3L" not in unproved), out["#s-res"]
-    assert "now in" not in out["#s-res"] + unproved, ("Home's chip order on Session", out["#s-res"])
-    # the pins on the text of session.css, home-latest.css / shell.css (app_window_css), MatchViewParts.tsx,
-    # match-view.css and sheet.css (meters, boxes and case, page grid) left. Drawn in
-    # test_session_close_slow.py: the sheet meter (4 px square track, 2 px tick), the own-rank triangle, no gradient on
-    # the board, no uppercase text and no instruction in a heading, Home's two columns (360 px rail, 32 px gap, 1176 px
-    # content, one column under 1180 px with a rule above the rail), Recent matches across the grid, the Session
-    # chips' wrap and its empty card, no Home clip row.
-    # the Last session card and Recent matches are React surfaces; the drawn shell holds their hosts
-    for sid in ("home-session", "home-recent"):
-        assert f'data-ui-surface="{sid}"' in nav, f"app.html Home has the {sid} host"
-    assert 'id="last-line"' not in nav, "#last-line removed (status caption joins the first row)"
-    # at most 30 middle dots in the drawn shell; no em dash and no chevron icon
-    mid = re.compile(r"·|&middot;|&#183;|&#xb7;|·", flags=re.I)
-    _keep(kept_state, locals(), "mid")

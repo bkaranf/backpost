@@ -1,4 +1,4 @@
-"""The Launch.log reader (backpost/launchlog.py) and its tables (db.py launchlog_queues, launchlog_matches).
+"""The Launch.log reader (backpost/launchlog.py) and its table (db.py launchlog_queues).
 
 Line shapes match Launch.log output with every id, token, number, time and account
 value below is made up; the build id and the region codes are the game's own.
@@ -111,34 +111,18 @@ def test_parser_never_carries_an_old_mmr_to_a_later_queue_block():
     assert [q.post_divide_mmr for q in launchlog.parse_lines(lines).queues] == [57.0, None, None]
 
 
-def test_parser_reads_matches_with_guid_finish_score_time_and_xp():
-    r = launchlog.parse_lines(LOG_LINES)
-    assert [m.match_guid for m in r.matches] == [GUID_1, GUID_2]
-    m1, m2 = r.matches
-    # the XP drop line names its match: its score and time win over the HUD line's
-    assert (m1.ranked_finished, m1.score, m1.match_time_s, m1.xp) == (True, 476, 301.4419, 3520.0)
-    assert m1.seen_at == "2026-08-26T16:38:00+00:00"  # queue 16:37:48 at 52.30 s, guid at 64.75 s
-    assert (m2.ranked_finished, m2.score, m2.match_time_s, m2.xp) == (False, 185, 118.4167, None)
-
-
-def test_parser_lower_case_guid_is_stored_upper_case_as_the_database_match_guid():
-    lines = [OPEN_LINE, f"[0001.00] ScriptLog: MatchGUID: {GUID_1.lower()}"]
-    assert launchlog.parse_lines(lines).matches[0].match_guid == GUID_1
-
-
 def test_unknown_format_marker_lines_are_counted_and_give_no_value():
     lines = [OPEN_LINE,
              "[0010.00] Matchmaking: Post-divide PartyLeaderMMR: n/a",
              "[0010.00] Matchmaking: PartyLeaderTier=(sixteen)",
              "[0010.00] Matchmaking: StartMatchmaking at 2026-08-26 19:00:00 in USE1 for playlists 11 on game server ",
              "[0011.00] Matchmaking: StartMatchmaking at tomorrow for everything",
-             "[0012.00] ScriptLog: MatchGUID: not-a-guid",
+             "[0012.00] ScriptLog: MatchGUID: " + GUID_1,
              "Post-divide PartyLeaderMMR: 57.0000 (a line with no prefix)"]
     r = launchlog.parse_lines(lines)
-    assert r.unknown == {"mmr": 2, "tier": 1, "queue": 1, "match_guid": 1}
+    assert r.unknown == {"mmr": 2, "tier": 1, "queue": 1}  # a match line is never an unknown-format warning
     (q,) = r.queues
     assert q.post_divide_mmr is None and q.party_leader_tier is None
-    assert r.matches == []
 
 
 def test_unknown_format_gives_one_loud_line_per_kind_with_the_count_and_no_log_text(tmp_path, capsys):
@@ -150,9 +134,9 @@ def test_unknown_format_gives_one_loud_line_per_kind_with_the_count_and_no_log_t
     counts = launchlog.read_into(str(tmp_path / "t.db"), folder)
     out = capsys.readouterr().out
     lines = [line for line in out.splitlines() if "unknown format" in line]
-    assert len(lines) == 2, out
-    assert "2 'mmr' lines" in out and "1 'match_guid' lines" in out
-    assert counts["queues"] == 0 and counts["matches"] == 0
+    assert len(lines) == 1, out  # the MatchGUID line is ignored: no match marker counts as unknown
+    assert "2 'mmr' lines" in out and "match_guid" not in out
+    assert counts["queues"] == 0
     for secret in (FAKE_AUTH, FAKE_JWT):
         assert secret not in out
 
@@ -262,17 +246,16 @@ def test_connect_creates_the_launchlog_tables_on_a_new_and_an_old_database(tmp_p
         db.connect(path).close()  # a second connect is a no-op
 
 
-def test_store_writes_queue_and_match_rows(tmp_path):
+def test_store_writes_queue_rows_without_the_log_line_and_no_match_row(tmp_path):
     con = db.connect(tmp_path / "t.db")
     counts = launchlog.store(con, [launchlog.parse_lines(LOG_LINES)], rule=stand_in_rule)
-    assert counts["queues"] == 2 and counts["matches"] == 2 and counts["refused"] == 0
+    assert counts["queues"] == 2 and counts["refused"] == 0
     rows = con.execute("SELECT log_key, line_no, playlist, log_file, queued_at, regions, playlists, mmr_raw, "
-                       "pre_divide_mmr, party_leader_tier FROM launchlog_queues ORDER BY line_no").fetchall()
+                       "pre_divide_mmr, party_leader_tier, raw_line FROM launchlog_queues ORDER BY line_no").fetchall()
     assert rows[0] == ("2026-08-26T10:41:27", 8, 11, "Launch.log", "2026-08-26T16:37:48+00:00", "USE1,USE3", "11",
-                       55.412, 55.412, 16)
-    m = con.execute("SELECT match_guid, ranked_finished, score, match_time_s, xp FROM launchlog_matches "
-                    "WHERE match_guid = ?", (GUID_1,)).fetchone()
-    assert m == (GUID_1, 1, 476, 301.4419, 3520.0)
+                       55.412, 55.412, 16, None)
+    assert [r[-1] for r in rows] == [None, None]  # the log line itself is never stored
+    assert con.execute("SELECT COUNT(*) FROM launchlog_matches").fetchone()[0] == 0
     con.close()
 
 
@@ -287,21 +270,20 @@ def test_reading_the_same_log_twice_or_after_the_game_renamed_it_adds_no_row(tmp
     third = launchlog.store(con, launchlog.read_folder(folder), rule=stand_in_rule)
     assert second["queues"] == 0 and third["queues"] == 0
     assert con.execute("SELECT COUNT(*) FROM launchlog_queues").fetchone()[0] == 2
-    assert con.execute("SELECT COUNT(*) FROM launchlog_matches").fetchone()[0] == 2
     con.close()
 
 
-def test_a_later_read_fills_a_match_that_was_still_running(tmp_path):
+def test_a_later_read_of_a_grown_log_adds_only_the_new_queue_rows(tmp_path):
     folder = tmp_path / "Logs"
     folder.mkdir()
     write_log(folder / "Launch.log", LOG_LINES[:12])  # the match started, no result line yet
     con = db.connect(tmp_path / "t.db")
-    launchlog.store(con, launchlog.read_folder(folder), rule=stand_in_rule)
-    assert con.execute("SELECT ranked_finished, score FROM launchlog_matches").fetchall() == [(0, None)]
+    first = launchlog.store(con, launchlog.read_folder(folder), rule=stand_in_rule)
     write_log(folder / "Launch.log", LOG_LINES)
-    launchlog.store(con, launchlog.read_folder(folder), rule=stand_in_rule)
-    assert con.execute("SELECT ranked_finished, score, xp FROM launchlog_matches WHERE match_guid = ?",
-                       (GUID_1,)).fetchall() == [(1, 476, 3520.0)]
+    second = launchlog.store(con, launchlog.read_folder(folder), rule=stand_in_rule)
+    assert (first["queues"], second["queues"]) == (1, 1)
+    assert [r[0] for r in con.execute("SELECT line_no FROM launchlog_queues ORDER BY line_no")] == [8, 19]
+    assert con.execute("SELECT COUNT(*) FROM launchlog_matches").fetchone()[0] == 0
     con.close()
 
 

@@ -18,19 +18,26 @@ A build refuses a dirty tree: uncommitted or untracked changes exit 2 before any
 --promote and --install-only build nothing and stay allowed.
 Band data age: next, a build that makes a package refuses (exit 2, no override) a backpost/site_baseline.json
 whose built_at is older than 60 days, missing, unparseable or more than a day ahead (rank_medians.json pulled_at the
-same while it is in the tree); 30 days on it warns. A --no-pack build prints the line and goes on (nothing ships).
+same while it is in the tree); 30 days on it warns, and the line also prints replay_dates.to. A --no-pack build prints
+the line and goes on (nothing ships).
 --promote, --install, --install-only and --ship refuse (exit 3) unless the three release checks pass on this checkout
 (release_checks: the fast tests, the ui typecheck and the ui build); --ship runs them after its first Rocket League
-check.
+check. Each of these commands runs the fast tests again: no saved result stands in for them. The fast tests here
+drop PYTEST_ADDOPTS and PYTEST_PLUGINS, so they are the whole fast tier.
+A task build (version <major>.<minor>.9000 or more, TASK_PATCH_MIN) never ships: --promote, --install, --install-only,
+--ship and --github-stage refuse it, also as one package among release packages of a folder, and --install-only
+refuses a Setup whose package holds a task build or another version than the expected one, or no usable
+build_info.json. --promote, --ship and --github-stage refuse a folder with a full package that holds no usable
+build_info.json or another version than its name, with two full packages of one version, or whose Setup or
+Portable.zip holds another build than its newest full package (downloads_refusal). A task build packs only into a
+folder of its own inside the replica root (task_output_refusal), never the feed or the shared staging.
 --github-stage stages Portable.zip with the packages and Setup, writes release-notes.md (the CHANGELOG section of the
-version, else its [Unreleased] section, and the SHA256 of each file) and refuses while the feed address is a
-placeholder."""
+version, else its [Unreleased] section, and the SHA256 of each file it uploads as staged) and refuses while the feed
+address is a placeholder."""
 from __future__ import annotations
 
 import argparse
 import ctypes
-import dataclasses
-import fnmatch
 import importlib.metadata
 import json
 import marshal
@@ -40,6 +47,7 @@ import shutil
 import struct
 import subprocess
 import sys
+import tempfile
 import time
 import types
 import xml.etree.ElementTree as ET
@@ -73,7 +81,7 @@ def ui_bundle_names(root: Path = ROOT) -> tuple[str, ...]:
 # override; from 30 days a warning line. (relative path, date key, must exist, the refresh tool). rank_medians.json
 # no longer ships: it is checked only while it is in the tree.
 BAND_MAX_DAYS, BAND_WARN_DAYS, BAND_SKEW_DAYS = 60, 30, 1
-BAND_FILES = (("backpost/site_baseline.json", "built_at", True, "tools/band_refresh.py"),
+BAND_FILES = (("backpost/site_baseline.json", "built_at", True, "tools/band_weekly.py ship"),
               ("backpost/rank_medians.json", "pulled_at", False, "tools/medians_pull.py export"))
 
 
@@ -81,12 +89,25 @@ def _days(n: int) -> str:
     return f"{n} day{'' if n == 1 else 's'}"
 
 
+def _newest_replay_date(data: dict) -> str | None:
+    """Return replay_dates.to as a single-line string when present and non-empty, else None."""
+    rd = data.get("replay_dates")
+    if not isinstance(rd, dict):
+        return None
+    raw = rd.get("to")
+    if not isinstance(raw, str):
+        return None
+    clean = " ".join(raw.strip().split())
+    return clean[:40] if clean else None
+
+
 def baseline_age(path, key: str, now: datetime, *, label: str | None = None,
-                 fix: str = "tools/band_refresh.py") -> tuple[str, str]:
+                 fix: str = "tools/band_weekly.py ship") -> tuple[str, str]:
     """("ok" | "warn" | "refuse", one line) for the date `key` (ISO 8601; no offset reads as UTC) of the JSON
     object in `path` at `now`. Refused: a missing or unreadable file, no date or one that does not parse (a date is
     never guessed), a date more than BAND_SKEW_DAYS after `now`, an age over BAND_MAX_DAYS whole days. Warn: an age
-    of BAND_WARN_DAYS whole days or more. Reads the file only."""
+    of BAND_WARN_DAYS whole days or more. For site_baseline.json (built_at), the line also prints replay_dates.to
+    without changing the 60-day built_at refuse rule. Reads the file only."""
     path = Path(path)
     name = label or path.name
 
@@ -116,15 +137,26 @@ def baseline_age(path, key: str, now: datetime, *, label: str | None = None,
     at = at if at.tzinfo else at.replace(tzinfo=timezone.utc)
     now = now if now.tzinfo else now.replace(tzinfo=timezone.utc)
     day = at.astimezone(timezone.utc).date().isoformat()
+    newest_replay = _newest_replay_date(data)
+    if newest_replay is not None:
+        replay_semi = f"; newest replay {newest_replay}"
+        replay_paren = f" (newest replay {newest_replay})"
+    elif key == "built_at":
+        replay_semi = "; newest replay unknown"
+        replay_paren = " (newest replay unknown)"
+    else:
+        replay_semi = ""
+        replay_paren = ""
     if at - now > timedelta(days=BAND_SKEW_DAYS):
-        return refuse(f"{key} {day} is {_days((at - now).days)} in the future (the clock or the file is wrong)")
+        return refuse(f"{key} {day} is {_days((at - now).days)} in the future (the clock or the file is wrong)"
+                      f"{replay_paren}")
     days = max((now - at).days, 0)
     if days > BAND_MAX_DAYS:
-        return refuse(f"{key} {day} is {_days(days)} old (limit {BAND_MAX_DAYS})")
+        return refuse(f"{key} {day} is {_days(days)} old (limit {BAND_MAX_DAYS}{replay_semi})")
     if days >= BAND_WARN_DAYS:
-        return "warn", (f"band data: WARNING {name} {key} {day} is {_days(days)} old; a release is refused after "
-                        f"{BAND_MAX_DAYS} days: refresh the band data ({fix})")
-    return "ok", f"band data: ok {name} {key} {day} ({_days(days)} old)"
+        return "warn", (f"band data: WARNING {name} {key} {day} is {_days(days)} old{replay_paren}; a release is "
+                        f"refused after {BAND_MAX_DAYS} days: refresh the band data ({fix})")
+    return "ok", f"band data: ok {name} {key} {day} ({_days(days)} old{replay_semi})"
 
 
 def band_data_check(root=None, now: datetime | None = None) -> tuple[list[str], list[str]]:
@@ -169,9 +201,12 @@ EXES = ("Backpost.exe", "backpost-engine.exe")
 # Must not be in the onedir or its PYZ archive: torch, RocketSim and the deleted sim / training modules
 # (backpost ships as bytecode in the PYZ, so _source_problems checks FORBIDDEN_MODULES stems there too).
 FORBIDDEN_PARTS = ("torch", "torchvision", "torchaudio", "rocketsim")
-FORBIDDEN_MODULES = ("selfplay.py", "selfplay_dashboard.py", "selfplay_dashboard.html", "sim.py", "nexto.py")
+FORBIDDEN_MODULES = ("selfplay.py", "selfplay_dashboard.py", "selfplay_dashboard.html", "sim.py", "nexto.py",
+                     "codex.py", "astra.py")
 FORBIDDEN_MODULE_STEMS = tuple(sorted({Path(name).stem.lower() for name in FORBIDDEN_MODULES}))
-EXCLUDED_OWNER_MODULES = ("backpost.rank_refresh", "backpost.ssl_benchmarks")
+# One list with _OWNER_ONLY in packaging/backpost.spec and the `!backpost/...` lines of tools/public_allow.txt.
+EXCLUDED_OWNER_MODULES = ("backpost.rank_refresh", "backpost.ssl_benchmarks", "backpost.game_guard",
+                          "backpost.detectors", "backpost.touches")
 SHA256SUMS = "SHA256SUMS.txt"
 WEBSITE_SRC = ROOT / "website"
 WEBSITE_DIR = "website"
@@ -182,13 +217,24 @@ DOWNLOAD_URL_ENV = "BACKPOST_DOWNLOAD_URL"
 TAG_RE = re.compile(r"v(0\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*))")
 
 
-def release_tags(root: Path = ROOT, run=subprocess.run) -> list[str]:
-    """The v0.x.y tags reachable from HEAD (`git tag --list v* --merged HEAD`), newest version first. Other tag
+def release_tags(root: Path = ROOT, run=subprocess.run, rev: str = "HEAD") -> list[str]:
+    """The v0.x.y tags reachable from `rev` (`git tag --list v* --merged <rev>`), newest version first. Other tag
     names (archive/..., parked/..., v1.2, v0.1.2-rc1) never count."""
-    out = run(["git", "tag", "--list", "v*", "--merged", "HEAD"], cwd=root, capture_output=True, text=True,
+    out = run(["git", "tag", "--list", "v*", "--merged", rev], cwd=root, capture_output=True, text=True,
               check=True).stdout
     tags = [t.strip() for t in (out or "").splitlines() if TAG_RE.fullmatch(t.strip())]
     return sorted(tags, key=lambda t: _version_key(t[1:]), reverse=True)
+
+
+def past_release_tag(root: Path = ROOT, run=subprocess.run, rev: str = "HEAD") -> str | None:
+    """The newest release tag reachable from `rev` when it points at another commit (a build of `rev` with no
+    --version refuses), else None. tools/replica.py build asks it before it clears an output folder."""
+    tags = release_tags(root, run, rev)
+    if not tags:
+        return None
+    at_rev = run(["git", "tag", "--points-at", rev, "--list", "v*"], cwd=root, capture_output=True, text=True,
+                 check=True).stdout
+    return None if tags[0] in {t.strip() for t in (at_rev or "").splitlines()} else tags[0]
 
 
 def version(root: Path = ROOT, run=subprocess.run) -> str:
@@ -201,13 +247,127 @@ def version(root: Path = ROOT, run=subprocess.run) -> str:
         count = run(["git", "rev-list", "--count", "HEAD"], cwd=root, capture_output=True, text=True,
                     check=True).stdout.strip()
         return f"0.1.{int(count)}"
-    newest = tags[0]
-    at_head = run(["git", "tag", "--points-at", "HEAD", "--list", "v*"], cwd=root, capture_output=True, text=True,
-                  check=True).stdout
-    if newest not in {t.strip() for t in (at_head or "").splitlines()}:
+    newest = past_release_tag(root, run)
+    if newest:
         raise SystemExit(f"version: refuse: HEAD is past the newest release tag {newest}; tag the release commit "
                          f"v0.x.y or pass --version")
-    return newest[1:]
+    return tags[0][1:]
+
+
+# A task build (docs/WORKFLOW.md, section 3) gets the version <major>.<minor>.9000 of the newest release: newer than
+# that release, so the update proof of the release step installs it over the last version. It is no release: it
+# never reaches a feed, an install or a GitHub release (task_build_refusal).
+TASK_PATCH_MIN = 9000
+
+
+def task_build_refusal(ver, what: str) -> str | None:
+    """The refusal line of `what` for a task build's version (patch TASK_PATCH_MIN or more), else None. `ver` is a
+    version text or a tuple of its numbers."""
+    parts = tuple(ver) if isinstance(ver, tuple) else tuple(int(p) for p in str(ver).split(".") if p.isdigit())
+    if len(parts) >= 3 and parts[2] >= TASK_PATCH_MIN:
+        return (f"{what}: refuse {'.'.join(map(str, parts))}: a task build (patch {TASK_PATCH_MIN} or more) never "
+                f"ships")
+    return None
+
+
+def task_folder_refusal(folder, what: str) -> str | None:
+    """The refusal line of `what` when any package in `folder` (full or delta) is a task build, else None: a folder
+    with one task package among release packages sends it on too. A missing folder holds none."""
+    names = [p.name for p in Path(folder).glob("*.nupkg") if p.is_file()]
+    task = [m.group(1) for m in map(_PKG_RE.match, names) if m and task_build_refusal(m.group(1), what)]
+    return task_build_refusal(max(task, key=_version_key), what) if task else None
+
+
+BUILD_INFO_MEMBER = "backpost/build_info.json"  # write_build_info's file, inside each package (packaging/backpost.spec)
+_BUILD_VERSION_RE = re.compile(r"\d+(?:\.\d+)*")
+_BUILD_SHA_RE = re.compile(r"[0-9a-f]{4,40}")  # git rev-parse --short: 4 to 40 hex characters, by core.abbrev
+
+
+def package_build_info(path) -> dict | None:
+    """The {version, sha} of the build in a package: a full nupkg, Portable.zip or Setup.exe (a zip reader opens
+    each: Setup carries its full package). None when the file holds no usable build_info.json: none, an unreadable
+    one, or one without a version of numbers and a commit id as write_build_info writes them (two records without a
+    sha would compare equal)."""
+    import zipfile
+    try:
+        with zipfile.ZipFile(path) as zf:
+            name = next((n for n in zf.namelist() if n.lower().endswith("/" + BUILD_INFO_MEMBER)), None)
+            info = json.loads(zf.read(name).decode("utf-8")) if name else None
+    except (OSError, zipfile.BadZipFile, ValueError, KeyError):
+        return None
+    if not isinstance(info, dict):
+        return None
+    ver, sha = info.get("version"), info.get("sha")
+    if not (isinstance(ver, str) and _BUILD_VERSION_RE.fullmatch(ver)
+            and isinstance(sha, str) and _BUILD_SHA_RE.fullmatch(sha)):
+        return None
+    return info
+
+
+def setup_refusal(setup, expected: str | None) -> str | None:
+    """Why `install` must not run this Setup, else None: a task build, by the expected version or by the package the
+    Setup carries (package_build_info), a Setup with no usable build_info.json, or a package of another version
+    than the expected one (None: not known yet). The expected version alone cannot name the Setup: Setup runs before
+    the install reads the installed version."""
+    refusal = task_build_refusal(expected or "", "install")
+    if refusal:
+        return refusal
+    info = package_build_info(setup)
+    if info is None:
+        return f"install: refuse {Path(setup).name}: no usable {BUILD_INFO_MEMBER} in it"
+    held = info["version"]
+    refusal = task_build_refusal(held, "install")
+    if refusal is None and expected is not None and held != expected:
+        refusal = f"install: refuse {Path(setup).name}: it holds {held}, not {expected}"
+    return refusal
+
+
+def downloads_refusal(folder, what: str) -> str | None:
+    """The refusal line of `what` when the release files of `folder` do not each hold the build their names show,
+    else None. Each full package must hold a usable build_info.json (package_build_info) of the version in its
+    name, and one version has one full package (never a plain and a -win name). The Setup and the Portable.zip
+    must hold the build of the newest full package: the same version and sha. promote, github_stage and ship send
+    these files on: a renamed package, a second package of one version or a download of another build would ship
+    a build that the names do not show, a task build among them."""
+    folder = Path(folder)
+    fulls: dict[tuple[int, ...], tuple[Path, dict]] = {}
+    for pkg in sorted(folder.glob("*.nupkg")):
+        m = _PKG_RE.match(pkg.name)
+        if not (m and m.group(2).lower() == "full" and pkg.is_file()):
+            continue
+        info = package_build_info(pkg)
+        if info is None:
+            return f"{what}: refuse {pkg.name}: no usable {BUILD_INFO_MEMBER} in it"
+        if info["version"] != m.group(1):
+            return f"{what}: refuse {pkg.name}: it holds {info['version']}, not the {m.group(1)} of its name"
+        key = _version_key(m.group(1))
+        if key in fulls:
+            return f"{what}: refuse {pkg.name}: a second full package of {m.group(1)} beside {fulls[key][0].name}"
+        fulls[key] = (pkg, info)
+    if not fulls:
+        return f"{what}: refuse {folder}: no full package in it"
+    pkg, want = fulls[max(fulls)]
+    for name in (f"{PACK_ID}-win-Setup.exe", f"{PACK_ID}-win-Portable.zip"):
+        got = package_build_info(folder / name)
+        if got is None:
+            return f"{what}: refuse {name}: no usable {BUILD_INFO_MEMBER} in it"
+        if (got["version"], got["sha"]) != (want["version"], want["sha"]):
+            return (f"{what}: refuse {name}: it holds {got['version']} built from {got['sha']}, the full "
+                    f"package {pkg.name} holds {want['version']} built from {want['sha']}")
+    return None
+
+
+def task_output_refusal(ver, out_dir) -> str | None:
+    """The refusal line of a task build packed outside its own folder, else None. A task build (docs/WORKFLOW.md,
+    section 3) packs only into a folder inside the replica root (tools/replica.py build --output-dir): never into
+    the feed, the shared staging folder or a folder outside the replica root."""
+    if not task_build_refusal(ver or "", "build"):
+        return None
+    out, rroot = Path(out_dir).resolve(), REPLICA_ROOT.resolve()
+    if out.is_relative_to(rroot) and out != rroot and out.relative_to(rroot).parts[0].lower() != SHIP_STAGING.name:
+        return None
+    return (f"build: refuse {ver} into {out_dir}: a task build packs only into its own folder inside {REPLICA_ROOT} "
+            "(tools/replica.py build --output-dir), never the feed or the shared staging")
 
 
 def dirty_tree(root: Path = ROOT, run=subprocess.run) -> list[str]:
@@ -383,7 +543,7 @@ NOT_PACKED = ("backpost/rank_medians.json",)
 # The folders next to the modules: static (packaging/backpost.spec packs it whole) and the bytecode cache.
 PKG_FOLDERS = ("static", "__pycache__")
 # Parts no built app holds: the dev folders, and any .md file but the notices (the licence texts of the parts).
-DEV_PARTS = ("tests", "tools", "docs")
+DEV_PARTS = ("tests", "tools", "docs", ".codex")
 SHIPPED_MD = ("THIRD_PARTY_NOTICES.md",)
 # pywebview's edgechromium adds all three runtimes/<platform>/native folders to the path at import (a
 # build without win-arm64 and win-x86 did not start), so the build carries the three loaders.
@@ -409,35 +569,35 @@ def code_data_files(pkg: Path | None = None) -> tuple[str, ...]:
     return tuple(sorted(found))
 
 
-def _native_modules():
-    """tools/native_modules.py loaded by path (lazy and cached per resolved path)."""
-    import importlib.util
-    path = (ROOT / "tools" / "native_modules.py").resolve()
-    name = "native_modules_build_release"
-    cached = sys.modules.get(name)
-    cached_file = getattr(cached, "__file__", None)
-    if cached is not None and cached_file and Path(cached_file).resolve() == path:
-        return cached
-    spec = importlib.util.spec_from_file_location(name, path)
-    mod = importlib.util.module_from_spec(spec)
-    sys.modules[name] = mod
-    spec.loader.exec_module(mod)
-    return mod
+def _is_excluded_owner_module(module: str) -> bool:
+    low = module.lower()
+    return any(low == ex.lower() or low.startswith(f"{ex.lower()}.") for ex in EXCLUDED_OWNER_MODULES)
 
 
-def native_build(root: Path = ROOT, build_dir: Path | None = None) -> list[Path]:
-    """Compile the core backpost modules to .pyd under build/native/ before PyInstaller runs."""
-    nm = _native_modules()
-    try:
-        return nm.compile_modules(root, build_dir)
-    except nm.NativeBuildError as exc:
-        raise SystemExit(str(exc)) from exc
+def shipped_modules(root: Path = ROOT) -> list[str]:
+    """Every backpost module the release build ships (backpost/**/*.py minus EXCLUDED_OWNER_MODULES)."""
+    pkg = Path(root) / "backpost"
+    if not pkg.is_dir():
+        return []
+    found: list[str] = []
+    for path in sorted(pkg.rglob("*.py")):
+        if "__pycache__" in path.parts:
+            continue
+        rel = path.relative_to(Path(root)).with_suffix("")
+        parts = list(rel.parts)
+        if parts[-1] == "__init__":
+            parts = parts[:-1]
+        mod = ".".join(parts)
+        if not mod or _is_excluded_owner_module(mod):
+            continue
+        found.append(mod)
+    return sorted(set(found))
 
 
-def _data_problems(internal: Path, pkg: Path | None = None, *, compiled: set[str] | None = None) -> list[str]:
+def _data_problems(internal: Path, pkg: Path | None = None) -> list[str]:
     """The packed data files against the files the code opens: RUNTIME_JSON lists exactly what the code opens and
-    every data file next to the modules, and _internal/backpost holds no other data file (a .py source, a compiled
-    .pyd of the compile list and the build's build_info.json are no data)."""
+    every data file next to the modules, and _internal/backpost holds no other data file (a .py/.pyc and the build's
+    build_info.json are no data)."""
     problems = []
     opened, listed = set(code_data_files(pkg)), set(RUNTIME_JSON)
     for rel in sorted(opened - listed):
@@ -455,16 +615,11 @@ def _data_problems(internal: Path, pkg: Path | None = None, *, compiled: set[str
             problems.append(f"data: {rel}/ sits next to the modules, the build check knows no such folder")
         elif path.is_file() and path.suffix not in (".py", ".pyc") and rel not in known:
             problems.append(f"data: {rel} sits next to the modules, RUNTIME_JSON does not list it")
-    nm = _native_modules()
-    compiled_set = set(nm.compile_list(ROOT)) if compiled is None else set(compiled)
     folder = Path(internal) / "backpost"
     if folder.is_dir():
         for path in sorted(folder.iterdir()):
             rel = f"backpost/{path.name}"
             if path.is_file() and path.suffix not in (".py", ".pyc") and rel not in listed | set(BUILD_DATA):
-                mod = nm.module_from_pyd(path.name)
-                if mod in compiled_set and path.name == nm.pyd_filename(mod):
-                    continue
                 problems.append(f"data: {rel} is packed, no code opens it")
     return problems
 
@@ -660,54 +815,18 @@ def _open_pyz_archives(exe_path: Path):
 
 
 _BUILD_ARTIFACT_EXTS = (".c", ".pyx", ".pxd", ".pyi", ".obj", ".lib", ".exp", ".pdb")
-_PYD_ABS_PATH_RE = re.compile(
-    r"(?:^|[\x00\r\n\t \"'(=,;])([A-Za-z]:[\\/][A-Za-z0-9_. -]+(?:[\\/][A-Za-z0-9_. -]+|\.[A-Za-z0-9]{1,5}))"
-)
-_PYD_WIN_BSLASH_RE = re.compile(
-    r"(?<!\\)[A-Za-z]:\\[A-Za-z0-9_. -]+(?:\\[A-Za-z0-9_. -]+|\.[A-Za-z0-9]{1,5})"
-)
-_PYD_PDB_RE = re.compile(r"[A-Za-z0-9_./\\ -]+\.pdb(?![A-Za-z0-9_])", re.IGNORECASE)
-_UTF16LE_RUN_RE = re.compile(rb"(?:[\x20-\x7e]\x00){4,}")
-
-
-def _pyd_path_leaks(raw: bytes, prepped_roots: tuple[tuple[str, str], ...]) -> list[str]:
-    """Leak reason(s) if a .pyd binary embeds an absolute path, .pdb path, or repository root (ASCII/UTF-16LE)."""
-    ascii_text = raw.decode("latin-1")
-    utf16_text = "\n".join(m.group(0).decode("utf-16le", errors="ignore") for m in _UTF16LE_RUN_RE.finditer(raw))
-    views = (ascii_text, utf16_text) if utf16_text else (ascii_text,)
-    leaks: list[str] = []
-
-    def add(why: str) -> None:
-        if why not in leaks:
-            leaks.append(why)
-
-    for text in views:
-        if _PYD_ABS_PATH_RE.search(text) or _PYD_WIN_BSLASH_RE.search(text):
-            add("absolute path")
-        if _PYD_PDB_RE.search(text):
-            add("embedded .pdb path")
-        low = text.replace("\\", "/").lower()
-        for r_norm, no_drive in prepped_roots:
-            if (r_norm and r_norm in low) or (no_drive and "/" in no_drive and no_drive in low):
-                add("holds repository root")
-                break
-    return leaks
 
 
 def _source_problems(onedir: Path, *, repo_root: Path | None = None, user: str | None = None,
-                     compiled: set[str] | None = None, bytecode: set[str] | None = None) -> list[str]:
-    """Fail the build on: any _internal/backpost/**/*.py or build artifact (.c/.pyx/.pxd/.pyi/.obj/.lib/.exp/.pdb)
-    on disk; missing, wrong-tag, uppercase-suffix, or unexpected .pyd files (including dev-only or
-    FORBIDDEN_MODULES stems); any .pyd leaking an absolute path, .pdb path, or repository root; any compiled module
-    also in the PYZ or any bytecode-table module missing from the PYZ of either EXE; a PYZ entry for an excluded
-    owner module or a FORBIDDEN_MODULES stem in any EXE of EXES; or any PYZ code object whose co_filename is absolute
-    (drive letter or root dev folder) or holds the build user's name or the repository/build tree root."""
+                     shipped: set[str] | None = None) -> list[str]:
+    """Fail the build on: any _internal/backpost/**/*.py, .pyd or build artifact
+    (.c/.pyx/.pxd/.pyi/.obj/.lib/.exp/.pdb) on disk; any shipped backpost module missing from the PYZ of either EXE;
+    a PYZ entry for an excluded owner module or a FORBIDDEN_MODULES stem in any EXE of EXES; or any PYZ code object
+    whose co_filename is absolute (drive letter or root dev folder) or holds the build user's name or the
+    repository/build tree root."""
     problems: list[str] = []
     root_dir = Path(onedir)
-    nm = _native_modules()
-    compiled_set = set(nm.compile_list(ROOT)) if compiled is None else set(compiled)
-    bytecode_set = set(nm.bytecode_list(ROOT)) if bytecode is None else set(bytecode)
-    bytecode_low = {m.lower(): m for m in bytecode_set}
+    shipped_set = set(shipped_modules(ROOT)) if shipped is None else set(shipped)
     excluded_low = tuple(ex.lower() for ex in EXCLUDED_OWNER_MODULES)
     roots: list[Path] = []
     for cand in (Path(repo_root) if repo_root is not None else ROOT, ROOT):
@@ -717,7 +836,6 @@ def _source_problems(onedir: Path, *, repo_root: Path | None = None, user: str |
     if resolved_onedir.parent.name.lower() == "dist" and resolved_onedir.parent.parent not in roots:
         roots.append(resolved_onedir.parent.parent)
     prepped_roots = _prep_roots(roots)
-    found_pyds: set[str] = set()
     pkg_dir = root_dir / "_internal" / "backpost"
     if pkg_dir.is_dir():
         for folder, _dirs, names in os.walk(pkg_dir, onerror=_reraise):
@@ -733,36 +851,19 @@ def _source_problems(onedir: Path, *, repo_root: Path | None = None, user: str |
                     problems.append(f"source: _internal/backpost/{rel} ships as build artifact ({ext})")
                 elif low.endswith(".pyd"):
                     stem = name.split(".", 1)[0].lower()
-                    in_root = Path(folder) == pkg_dir
-                    mod = nm.module_from_pyd(name) if in_root else None
-                    mod_low = (mod or "").lower()
+                    rel_parts = rel.split("/")
+                    rel_parts[-1] = stem
+                    rel_mod_low = "backpost." + ".".join(p.lower() for p in rel_parts if p)
                     stem_mod_low = f"backpost.{stem}"
-                    if (mod_low in excluded_low or stem_mod_low in excluded_low
-                            or any(mod_low.startswith(f"{ex}.") for ex in excluded_low)):
+                    if (rel_mod_low in excluded_low or stem_mod_low in excluded_low
+                            or any(rel_mod_low.startswith(f"{ex}.") for ex in excluded_low)):
                         problems.append(f"source: _internal/backpost/{rel} is an excluded owner module .pyd")
-                    elif stem in FORBIDDEN_MODULE_STEMS:
+                    elif stem in FORBIDDEN_MODULE_STEMS or any(p.lower() in FORBIDDEN_MODULE_STEMS for p in rel_parts):
                         problems.append(f"source: _internal/backpost/{rel} is a forbidden module .pyd")
-                    elif mod in bytecode_set or (in_root and stem_mod_low in bytecode_low):
-                        bc_mod = mod if mod in bytecode_set else bytecode_low[stem_mod_low]
-                        problems.append(f"source: _internal/backpost/{rel} ships as .pyd for bytecode module {bc_mod}")
-                    elif mod not in compiled_set:
-                        problems.append(f"source: _internal/backpost/{rel} is a .pyd outside the compile list")
-                    elif name != nm.pyd_filename(mod):
-                        problems.append(
-                            f"source: _internal/backpost/{rel} has wrong .pyd filename or tag "
-                            f"(expected {nm.pyd_filename(mod)})"
-                        )
                     else:
-                        found_pyds.add(mod)
-                        try:
-                            raw = (Path(folder) / name).read_bytes()
-                        except OSError as exc:
-                            problems.append(f"source: _internal/backpost/{rel}: unreadable ({exc})")
-                        else:
-                            for why in _pyd_path_leaks(raw, prepped_roots):
-                                problems.append(f"source: _internal/backpost/{rel} leaks {why}")
-    for mod in sorted(compiled_set - found_pyds):
-        problems.append(f"source: compiled module {mod} missing its .pyd in _internal/backpost/")
+                        problems.append(
+                            f"source: _internal/backpost/{rel} ships as .pyd (backpost modules ship as bytecode in PYZ)"
+                        )
     users = _build_users(user)
     user_pat = build_user_pattern(users) if users else None
     fn_cache: dict[str, str | None] = {}
@@ -794,8 +895,6 @@ def _source_problems(onedir: Path, *, repo_root: Path | None = None, user: str |
                 parts = mod_low.split(".")
                 if any(part in FORBIDDEN_MODULE_STEMS for part in parts):
                     problems.append(f"source: {exe}: forbidden module {mod_name} in PYZ")
-                if mod_name in compiled_set:
-                    problems.append(f"source: {exe}: compiled module {mod_name} is also in PYZ")
                 try:
                     code = pyz.extract(mod_name)
                 except extract_errors as exc:
@@ -813,8 +912,8 @@ def _source_problems(onedir: Path, *, repo_root: Path | None = None, user: str |
                     if why and (mod_name, fn) not in seen_bad:
                         seen_bad.add((mod_name, fn))
                         problems.append(f"source: {exe}: {mod_name} has bad co_filename ({why})")
-        for mod in sorted(bytecode_set - exe_pyz_mods):
-            problems.append(f"source: {exe}: bytecode module {mod} missing from PYZ")
+        for mod in sorted(shipped_set - exe_pyz_mods):
+            problems.append(f"source: {exe}: shipped module {mod} missing from PYZ")
     return problems
 
 
@@ -861,113 +960,9 @@ def _code_scan_bytes(code: types.CodeType) -> bytes:
     return "\n".join(parts).encode("utf-8", "replace")
 
 
-def _compiled_source_excs(rel: str, excs: list) -> list:
-    """The exceptions for one built file: a compiled module _internal/backpost/<pkg path>/<mod>.<abi tag>.pyd also
-    takes the exceptions of its source backpost/<pkg path>/<mod>.py, re-pointed at the .pyd path with their rules and
-    value hashes unchanged (the PYZ entries are scanned under their source path already)."""
-    parts = rel.split("/")
-    if len(parts) < 3 or parts[0].lower() != "_internal" or not parts[-1].lower().endswith(".pyd"):
-        return list(excs)
-    stem = parts[-1].split(".", 1)[0]
-    if not stem:
-        return list(excs)
-    source = "/".join([*parts[1:-1], f"{stem}.py"])
-    extra = [dataclasses.replace(x, paths=[rel]) for x in excs
-             if any(fnmatch.fnmatchcase(source, g) for g in x.paths)]
-    return [*excs, *extra]
-
-
-# The native build's output (tools/native_modules.py compile_modules): c/backpost/<pkg path>/<mod>.c is the
-# generated C of each compiled module, the only place that holds where one stored text ends and the next begins
-NATIVE_DIR = ROOT / "build" / "native"
-# A Cython module stores its texts end to end in one plain table (`static const char bytes[] = "..." "...";`, kept
-# plain by CYTHON_COMPRESS_STRINGS=0) and their byte lengths in str_length_index, then bytes_length_index
-_CY_LENGTHS = re.compile(r"\b(str|bytes)_length_index\[\]\s*=\s*\{([{}\d,\s]*)\};")
-_CY_TABLE = re.compile(r"\bstatic const char bytes\[\]\s*=\s*((?:\"(?:[^\"\\\n]|\\.)*\"\s*)+);")
-_C_PIECE = re.compile(r"\"((?:[^\"\\\n]|\\.)*)\"")
-_C_ESCAPE = re.compile(r"\\([0-7]{1,3}|x[0-9a-fA-F]+|.)")
-_C_SIMPLE_ESCAPES = {"n": 10, "r": 13, "t": 9, "a": 7, "b": 8, "f": 12, "v": 11, "\\": 92, '"': 34, "'": 39,
-                     "?": 63}
-
-
-def _c_literal_bytes(literal: str) -> bytes:
-    """The bytes of a C string literal, adjacent pieces joined ("a" "b" is ab); octal, hex and simple escapes."""
-    out = bytearray()
-    for piece in _C_PIECE.findall(literal):
-        pos = 0
-        for m in _C_ESCAPE.finditer(piece):
-            out += piece[pos:m.start()].encode("latin-1")
-            esc = m.group(1)
-            if esc[0] in "01234567":
-                out.append(int(esc, 8) & 0xFF)
-            elif esc[0] == "x":
-                out.append(int(esc[1:], 16) & 0xFF)
-            elif esc in _C_SIMPLE_ESCAPES:
-                out.append(_C_SIMPLE_ESCAPES[esc])
-            else:
-                raise ValueError(f"unknown C escape \\{esc}")
-            pos = m.end()
-        out += piece[pos:].encode("latin-1")
-    return bytes(out)
-
-
-def cython_texts(c_text: str) -> list[bytes]:
-    """The stored texts of a compiled module in table order (its str texts, then its bytes texts), read from its
-    generated C: the plain table cut at the stored lengths. [] for a module without a table. Raises ValueError when
-    the table or its lengths cannot be read, or the lengths do not add up to the table."""
-    lengths: dict[str, list[int]] = {}
-    for kind, body in _CY_LENGTHS.findall(c_text):
-        if kind in lengths:
-            raise ValueError(f"two {kind}_length_index tables")
-        lengths[kind] = [int(n) for n in re.findall(r"\{(\d+)\}", body)]
-    table = _CY_TABLE.search(c_text)
-    if not lengths:
-        if table is not None:
-            raise ValueError("a string table without its lengths")
-        return []
-    if table is None:
-        raise ValueError("string lengths without a plain string table")
-    blob = _c_literal_bytes(table.group(1))
-    sizes = lengths.get("str", []) + lengths.get("bytes", [])
-    if sum(sizes) != len(blob):
-        raise ValueError(f"the lengths add up to {sum(sizes)} bytes, the table holds {len(blob)}")
-    texts, pos = [], 0
-    for size in sizes:
-        texts.append(blob[pos:pos + size])
-        pos += size
-    return texts
-
-
-def one_text_per_line(raw: bytes, texts: list[bytes]) -> bytes:
-    """A compiled module's bytes as the scan reads them: its string table (the texts end to end) replaced by the
-    texts one per line, so a word joined to its neighbour is read on its own and two touching texts make no word.
-    Raises ValueError unless the table is in `raw` exactly once."""
-    blob = b"".join(texts)
-    if not blob:
-        return raw
-    count = raw.count(blob)
-    if count != 1:
-        raise ValueError(f"the string table is in the module {count} times, not once")
-    start = raw.index(blob)
-    return raw[:start] + b"\n" + b"\n".join(texts) + b"\n" + raw[start + len(blob):]
-
-
-def _compiled_scan_bytes(rel: str, raw: bytes, native_dir: Path) -> bytes:
-    """one_text_per_line of the compiled module at onedir-relative `rel` (_internal/backpost/<pkg path>/<mod>.<abi
-    tag>.pyd), its texts read from <native_dir>/c/backpost/<pkg path>/<mod>.c. Raises OSError or ValueError."""
-    parts = rel.split("/")
-    stem = parts[-1].split(".", 1)[0]
-    c_file = Path(native_dir) / "c" / Path(*parts[1:-1], f"{stem}.c")
-    if not c_file.is_file():
-        raise ValueError(f"no generated C file {c_file}")
-    return one_text_per_line(raw, cython_texts(c_file.read_text(encoding="utf-8")))
-
-
 def _scan_problems(onedir: Path, *, user: str | None = None, rules_path: Path | None = None) -> list[str]:
     """Scan what the built onedir ships: full public_scan_rules + build user name over _internal/backpost/** (all
-    files as bytes, binaries included; a compiled .pyd with its stored texts one per line, read with the generated C
-    under NATIVE_DIR: a .pyd whose texts cannot be split is one problem line and is still scanned as it is),
-    _internal/THIRD_PARTY_NOTICES.md, _internal/licenses/pystray/SOURCE.txt and
+    files as bytes, binaries included), _internal/THIRD_PARTY_NOTICES.md, _internal/licenses/pystray/SOURCE.txt and
     the unpacked backpost.* PYZ entries; build user name + owner_dev_path only over third-party files. In a tree
     without tools/public_copy.py and every PRIVATE_MARKS file (the public tree) it prints one line and scans nothing:
     the owner's scan rules are not there; _source_problems still checks the build user name. A tree that holds a
@@ -998,13 +993,8 @@ def _scan_problems(onedir: Path, *, user: str | None = None, rules_path: Path | 
             except OSError as exc:
                 problems.append(f"scan: {rel}: unreadable ({exc})")
                 continue
-            if rel_low.startswith("_internal/backpost/") and rel_low.endswith(".pyd"):
-                try:
-                    raw = _compiled_scan_bytes(rel, raw, NATIVE_DIR)
-                except (OSError, ValueError) as exc:  # a bad C file is a ValueError (UnicodeDecodeError too)
-                    problems.append(f"scan: {rel}: its stored texts cannot be read one per line ({exc})")
             if rel_low.startswith("_internal/backpost/") or rel_low in full_exact:
-                hits = pc.scan_text(rel, raw, full_rules, _compiled_source_excs(rel, excs))
+                hits = pc.scan_text(rel, raw, full_rules, excs)
             else:
                 hits = pc.scan_fast_regex(rel, raw, third_party_rules, excs)
             problems.extend(f"scan: {h.show()}" for h in hits)
@@ -1126,11 +1116,11 @@ def _ui_rule():
     return rule
 
 
-def ui_build() -> None:
+def ui_build(*, allow_npm_ci: bool | None = None) -> None:
     """Build the React bundle into backpost/static/ui before PyInstaller walks backpost/static, by the
-    one ui build rule (tools/ui_bundle_check.py ui_build_steps: `npm ci` when needed, typecheck, build). A failure,
-    or a build that leaves no bundle, stops the release."""
-    why = _ui_rule().ui_build_steps(UI_DIR)
+    one ui build rule (tools/ui_bundle_check.py ui_build_steps: `npm ci` when needed and allowed, typecheck, build).
+    A failure, or a build that leaves no bundle, stops the release."""
+    why = _ui_rule().ui_build_steps(UI_DIR, allow_npm_ci=allow_npm_ci)
     if why:
         raise SystemExit(f"ui build failed: {why}")
     missing = [name for name in ui_bundle_names() if not (ROOT / "backpost" / "static" / "ui" / name).is_file()]
@@ -1250,7 +1240,9 @@ def pack(ver: str, output: Path, run=subprocess.run, *, download_url: str | None
          website_src: Path | None = None, onedir: Path | None = None) -> Path:
     output.mkdir(parents=True, exist_ok=True)
     pack_dir = Path(onedir) if onedir is not None else ONEDIR
-    cmd = [vpk_exe(), "pack", "--packId", PACK_ID, "--packTitle", PACK_TITLE, "--packAuthors", PACK_AUTHORS,
+    # --skip-updates: without it vpk asks api.nuget.org for a newer vpk on each run, a network call the build needs
+    # no part of (a replica build runs with no network call)
+    cmd = [vpk_exe(), "--skip-updates", "pack", "--packId", PACK_ID, "--packTitle", PACK_TITLE, "--packAuthors", PACK_AUTHORS,
            "--packVersion", ver,
            "--packDir", str(pack_dir), "--mainExe", MAIN_EXE, "--icon", str(ICON), "--runtime", "win-x64",
            "--framework", "webview2",
@@ -1468,13 +1460,19 @@ def promote(staging, feed=FEED, *, copy=shutil.copyfile) -> list[str]:
     assets.win.json last; each copy is checked byte-equal (sha256) and printed as one line; then
     prune_feed(feed, FEED_KEEP). Refuses before any copy when staging lacks Setup, Portable, SHA256SUMS.txt or an
     index, when staging's indexes do not list every package it holds or list one it lacks, when the staging release
-    is not newer than the feed's newest full, or when the feed holds a package of the same name with other bytes.
+    is not newer than the feed's newest full, when the feed holds a package of the same name with other bytes, when
+    staging holds a task build (task_folder_refusal), or when a full package of staging holds another version than
+    its name, two full packages share a version, or staging's Setup or Portable holds another build than its newest
+    full package (downloads_refusal).
     After those checks and before the first copy, keep_previous copies the feed's Setup and Portable to versioned
     names beside them (the rollback installer). Returns the names copied, in order."""
     staging_dir, feed_dir = Path(staging), Path(feed)
     real_staging, real_feed = _folder(staging, "promote"), _folder(feed, "promote")
     if real_staging == real_feed:
         raise SystemExit(f"promote: refuse staging and feed are the same folder: {real_staging}")
+    refusal = task_folder_refusal(real_staging, "promote")
+    if refusal:
+        raise SystemExit(refusal)
     held = sorted(p.name for p in real_staging.iterdir() if p.is_file() and _PKG_RE.match(p.name))
     setup, portable = f"{PACK_ID}-win-Setup.exe", f"{PACK_ID}-win-Portable.zip"
     index = ("RELEASES", "releases.win.json", "assets.win.json")
@@ -1505,6 +1503,9 @@ def promote(staging, feed=FEED, *, copy=shutil.copyfile) -> list[str]:
     for name in held:
         if name in in_feed and _sha256(real_feed / name) != _sha256(real_staging / name):
             raise SystemExit(f"promote: refuse {name} is in the feed with other bytes")
+    refusal = downloads_refusal(real_staging, "promote")
+    if refusal:
+        raise SystemExit(refusal)
     new = sorted((n for n in held if n not in in_feed), key=lambda n: (_PKG_RE.match(n).group(2).lower() != "full", n))
     order = new + [setup, portable, SHA256SUMS, *index]
     for name in order:  # every derived path checked before the first copy
@@ -1539,9 +1540,12 @@ def github_stage(staging, out_dir, *, feed=FEED, onedir=ONEDIR, repo: str | None
     assets.win.json when present, and releases.win.json last; each copy is checked byte-equal (sha256). Runs nothing,
     uploads nothing. Refuses an out_dir inside the feed or the onedir, a staging without releases.win.json, a full
     package, a Setup, a Portable.zip or SHA256SUMS.txt, a SHA256SUMS.txt without the one right sha256 line of
-    Setup and of Portable.zip, and a version folder that already holds files. Refuses first while the feed
-    address is a placeholder (its upload line and the app's update feed would point nowhere), unless a valid
-    `repo` (`https://github.com/<owner>/<repo>`) is given for a test repository. Returns the names staged."""
+    Setup and of Portable.zip, a task build (task_folder_refusal: any package of the staging has a patch of
+    TASK_PATCH_MIN or more), a full package that holds another version than its name, two full packages of one
+    version, a Setup or Portable.zip that holds another build than the newest full package (downloads_refusal), and
+    a version folder that already holds files. Refuses first while the feed address is a placeholder (its upload
+    line and the app's update feed would point nowhere), unless a valid `repo` (`https://github.com/<owner>/<repo>`)
+    is given for a test repository. Returns the names staged."""
     target_repo = None
     if repo is not None:
         if str(ROOT) not in sys.path:
@@ -1556,6 +1560,9 @@ def github_stage(staging, out_dir, *, feed=FEED, onedir=ONEDIR, repo: str | None
         if feed_address:
             raise SystemExit(f"github-stage: refuse: {feed_address}")
     real_staging = _folder(staging, "github-stage")
+    refusal = task_folder_refusal(real_staging, "github-stage")
+    if refusal:
+        raise SystemExit(refusal)
     raw = str(out_dir if out_dir is not None else "").strip()
     if raw in ("", "."):
         raise SystemExit(f"github-stage: refuse empty output folder {out_dir!r}")
@@ -1581,6 +1588,9 @@ def github_stage(staging, out_dir, *, feed=FEED, onedir=ONEDIR, repo: str | None
         if listed.lower() != held:
             raise SystemExit(f"github-stage: refuse: {SHA256SUMS} lists {name} with sha256 {listed[:12]}, "
                              f"the file has {held[:12]}")
+    refusal = downloads_refusal(real_staging, "github-stage")
+    if refusal:
+        raise SystemExit(refusal)
     ver = max(with_full, key=_version_key)
     kinds = fulls[ver]
     names = [kinds["full"]] + ([kinds["delta"]] if "delta" in kinds else [])
@@ -1602,7 +1612,8 @@ def github_stage(staging, out_dir, *, feed=FEED, onedir=ONEDIR, repo: str | None
         print(f"github-stage: staged {name} ({target.stat().st_size} bytes, sha256 {want[:12]})", flush=True)
     notes = _child(dest, RELEASE_NOTES, "github-stage")
     notes.write_text(release_notes(ver, dest, names), encoding="utf-8", newline="\n")
-    print(f"github-stage: wrote {notes} (the draft release's text, with the SHA256 of each file)", flush=True)
+    print(f"github-stage: wrote {notes} (the draft release's text, with the SHA256 of each file uploaded as staged)",
+          flush=True)
     note = _child(dest, GITHUB_UPLOAD_NOTE, "github-stage")
     note.write_text(github_upload_command(dest, ver, repo=target_repo) + "\n", encoding="utf-8", newline="\n")
     print(f"github-stage: wrote {note} (nothing uploaded; the owner runs it)", flush=True)
@@ -1633,16 +1644,25 @@ def changelog_section(ver: str, changelog: Path | None = None) -> str | None:
     return None
 
 
+# `vpk upload github` writes its own RELEASES and releases.win.json (the staged copies' size and hash do not hold
+# on the release page) and uploads no assets.win.json: the notes give none of the three a row.
+UPLOAD_WRITES = ("RELEASES", "releases.win.json")
+NOT_UPLOADED = ("assets.win.json",)
+UPLOAD_WRITES_LINE = "The upload writes its own RELEASES and releases.win.json, so they have no row here."
+
+
 def release_notes(ver: str, folder: Path, names, changelog: Path | None = None) -> str:
     """The release text for a staged folder: the title, the CHANGELOG.md section of `ver` (else its
-    `[Unreleased]` section, else a pointer to CHANGELOG.md), then one table row per staged file: name, size in bytes,
-    SHA256 of the staged copy."""
+    `[Unreleased]` section, else a pointer to CHANGELOG.md), then one table row per staged file the upload puts on
+    GitHub as staged: name, size in bytes, SHA256 of the staged copy. RELEASES and releases.win.json (the upload
+    writes its own) and assets.win.json (not uploaded) get no row; one line names the two the upload writes."""
     folder = Path(folder)
     section = (changelog_section(ver, changelog) or changelog_section("Unreleased", changelog)
                or "See CHANGELOG.md for the changes in this release.")
-    rows = [f"| {name} | {(folder / name).stat().st_size} | `{_sha256(folder / name)}` |" for name in names]
+    rows = [f"| {name} | {(folder / name).stat().st_size} | `{_sha256(folder / name)}` |" for name in names
+            if name not in UPLOAD_WRITES + NOT_UPLOADED]
     return "\n".join([f"# {PACK_TITLE} {ver}", "", section, "", "## Files", "",
-                      "| File | Size (bytes) | SHA256 |", "|---|---:|---|", *rows, "",
+                      "| File | Size (bytes) | SHA256 |", "|---|---:|---|", *rows, "", UPLOAD_WRITES_LINE, "",
                       "Check a download in PowerShell: `Get-FileHash <file> -Algorithm SHA256`.", ""])
 
 
@@ -1804,22 +1824,46 @@ REPLICA_ROOT = DATA_DIR / "replica"
 GATE_EXIT = 3  # a release check refusal
 FAST_TESTS = ("-m", "pytest", "-q", "-m", "not slow")  # the fast tier, run by this Python (the repo .venv)
 FAST_TESTS_TIMEOUT = 3600
+# pytest reads these from the environment: options (-k, -o ...) and plugins that can leave tests out of the fast run
+PYTEST_ENV_OPTIONS = ("PYTEST_ADDOPTS", "PYTEST_PLUGINS")
+
+
+def fast_tests_env() -> dict:
+    """This process's environment for the fast run, without PYTEST_ENV_OPTIONS: the run is the whole fast tier."""
+    return {k: v for k, v in os.environ.items() if k.upper() not in PYTEST_ENV_OPTIONS}
+
+
+def pytest_temp_parent() -> Path:
+    """%LOCALAPPDATA%\\Temp, made when missing: the parent of the fast run's --basetemp folder. Without --basetemp
+    pytest puts its temp folders under TEMP. A task runner can set TEMP under %APPDATA%; there the replica Startup
+    guard (app_settings.startup_isolated) refuses the test sandbox, and a fast test fails."""
+    parent = Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local") / "Temp"
+    parent.mkdir(parents=True, exist_ok=True)
+    return parent
 
 
 def release_checks(root: Path = ROOT, run=subprocess.run) -> str | None:
     """The three checks a release needs, run on `root`: the fast tests
-    (`python -m pytest -q -m "not slow"`), then `npm run typecheck` and `npm run build` in ui/ (ui_build_steps, with
-    `npm ci` first when needed). None when all pass, else one refusal line that names the first check that failed.
-    `run` is subprocess.run or a fake with its signature."""
+    (`python -m pytest -q -m "not slow" --basetemp <folder>`; the folder is a new one under pytest_temp_parent,
+    removed after the run), then `npm run typecheck` and `npm run build` in ui/ (ui_build_steps, with `npm ci` first
+    when needed). None when all pass, else one refusal line that names the first check that failed. The fast
+    tests run with fast_tests_env, so they are the whole fast tier. `run` is subprocess.run or a fake with its
+    signature."""
     root = Path(root)
     print("release checks: fast tests, ui typecheck, ui build", flush=True)
     try:
-        res = run([sys.executable, *FAST_TESTS], cwd=root, capture_output=True, text=True, encoding="utf-8",
-                  errors="replace", timeout=FAST_TESTS_TIMEOUT)
+        # A folder still in use after the run (a child a test left running) is no reason to refuse the release:
+        # the cleanup error is let pass, and the line below names the folder left behind.
+        with tempfile.TemporaryDirectory(prefix="backpost-release-checks-", dir=pytest_temp_parent(),
+                                         ignore_cleanup_errors=True) as base:
+            res = run([sys.executable, *FAST_TESTS, "--basetemp", base], cwd=root, capture_output=True, text=True,
+                      encoding="utf-8", errors="replace", timeout=FAST_TESTS_TIMEOUT, env=fast_tests_env())
     except subprocess.TimeoutExpired:
         return f"release checks: refused: fast tests timed out after {FAST_TESTS_TIMEOUT} s"
     except OSError as exc:
         return f"release checks: refused: fast tests: {exc}"
+    if Path(base).exists():
+        print(f"release checks: could not remove the fast tests' temp folder {base}", flush=True)
     if res.returncode != 0:
         out = ((res.stdout or "") + (res.stderr or "")).strip().splitlines()
         return f"release checks: refused: fast tests exit {res.returncode}: {(out[-1] if out else 'no output')[-200:]}"
@@ -1879,6 +1923,10 @@ def msix_shadow_dirs(local_appdata: Path | None = None) -> list[Path]:
 
 def install(setup: Path, expected: str, start: bool = True) -> int:
     print(f"install: {setup} -> {expected}", flush=True)
+    refusal = setup_refusal(setup, expected)
+    if refusal:
+        print(refusal, flush=True)
+        return 1
     shadows = msix_shadow_dirs()
     for shadow in shadows:  # never delete or move it: owner data
         print(f"install: FAILED stale package-private copy {shadow} shadows {INSTALL_DIR}; move it out of the "
@@ -2184,7 +2232,8 @@ def process_in_job(pid: int) -> bool | None:
 
 def ship(release: int, *, staging=None, backup_dir=None, feed=FEED, deps: dict | None = None) -> int:
     """`--ship N`, release.md steps 3a to 5 in one command with the same
-    refusals, in this order: Rocket League running (exit 2); the release checks
+    refusals, in this order: a staging that holds a task build or whose Setup or Portable holds another build than
+    its newest full package (exit 1); Rocket League running (exit 2); the release checks
     (release_checks, exit 3); the owner database backup (step 3a, `backup: OK` or stop); promote (step 4); Rocket League checked again (exit 2,
     the app left alone); the owner's app closed by exact pid (the quit over the app's own pipe, else
     CloseMainWindow; then Stop-Process -Id); Rocket League checked a third time; install (step 5) with no relaunch; the
@@ -2195,7 +2244,7 @@ def ship(release: int, *, staging=None, backup_dir=None, feed=FEED, deps: dict |
     step and last `ship: OK release <N> <version>` or `ship: FAILED ...`. A stop after the close and before the
     install step ran (no Setup in the feed, an error) relaunches the owner's app as it was, unless Rocket League
     runs (then a line says it stays closed: no app start mid-match); after a failed install step a line says the
-    app is closed (the lead checks the install first). The close: pids still alive after Stop-Process
+    app is closed (the install is checked first). The close: pids still alive after Stop-Process
     (AppStillAlive: the app runs) stop with `ship: FAILED <text>; nothing installed`; any other close error (a
     PowerShell RuntimeError too) may come after the quit, so it stops with one `ship: FAILED close error <Type>:
     <text>; nothing installed; the app may be closed: start it with start_app_wmi() ...` line and no relaunch. Both
@@ -2264,6 +2313,10 @@ def _ship(release, *, staging, backup_dir, feed, deps, state) -> int:
     ver = _newest_version(staging)
     if not ver:
         say(f"ship: FAILED no full package in {staging}")
+        return 1
+    refusal = task_folder_refusal(staging, "ship") or downloads_refusal(staging, "ship")
+    if refusal:
+        say(refusal)
         return 1
     rl = rl_pids(d["procs"]())
     if rl:
@@ -2349,6 +2402,8 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--version", help="override the version (the v0.x.y tag at HEAD, else 0.1.<commit count>)")
     parser.add_argument("--no-pack", action="store_true", help="PyInstaller only, no Velopack package")
+    parser.add_argument("--no-npm-ci", action="store_true",
+                        help="refuse npm ci if ui/node_modules is missing or does not match package-lock.json")
     parser.add_argument("--output-dir", type=Path, default=FEED, help=f"Velopack feed folder (default {FEED})")
     parser.add_argument("--install", action="store_true", help="silently install the Setup just built")
     parser.add_argument("--install-only", nargs="?", const="", default=None, metavar="SETUP",
@@ -2381,7 +2436,7 @@ def main(argv=None) -> int:
             parser.error("--download-url cannot be used with --ship")
         if (args.promote is not None or args.install or args.install_only is not None or args.version
                 or args.backup_owner_db is not None or args.github_stage is not None or args.no_pack
-                or args.repo is not None):
+                or args.no_npm_ci or args.repo is not None):
             parser.error("--ship takes only --staging, --backup-dir and --output-dir")
         return ship(args.ship, staging=args.staging, backup_dir=args.backup_dir, feed=args.output_dir)
     if (args.staging is not None or args.backup_dir is not None) and args.ship is None:
@@ -2392,7 +2447,7 @@ def main(argv=None) -> int:
         if args.download_url is not None:
             parser.error("--download-url cannot be used with --github-stage")
         if (args.promote is not None or args.install or args.install_only is not None or args.version
-                or args.backup_owner_db is not None):
+                or args.backup_owner_db is not None or args.no_npm_ci):
             parser.error("--github-stage takes only STAGING OUT_DIR (and optional --repo)")
         if args.repo is not None:
             github_stage(*args.github_stage, repo=args.repo)
@@ -2404,16 +2459,17 @@ def main(argv=None) -> int:
             parser.error("--backup-owner-db needs --release N")
         if args.download_url is not None:
             parser.error("--download-url cannot be used with --backup-owner-db")
-        if args.promote is not None or args.install or args.install_only is not None or args.version:
+        if (args.promote is not None or args.install or args.install_only is not None or args.version
+                or args.no_npm_ci):
             parser.error("--backup-owner-db takes only --release")
         backup_owner_db(args.backup_owner_db, args.release)
         return 0
     if args.promote is not None:
         if args.download_url is not None:
             parser.error("--download-url cannot be used with --promote")
-        if args.install or args.install_only is not None or args.no_pack or args.version:
+        if args.install or args.install_only is not None or args.no_pack or args.no_npm_ci or args.version:
             parser.error("--promote takes only --output-dir")
-        refusal = release_checks()
+        refusal = task_folder_refusal(args.promote, "promote") or release_checks()
         if refusal:
             print(refusal, file=sys.stderr)
             return GATE_EXIT
@@ -2422,8 +2478,11 @@ def main(argv=None) -> int:
     if args.install_only is not None:
         if args.download_url is not None:
             parser.error("--download-url cannot be used with --install-only")
+        if args.no_npm_ci:
+            parser.error("--no-npm-ci cannot be used with --install-only")
         setup = Path(args.install_only) if args.install_only else newest_setup(args.output_dir)
-        refusal = release_checks()
+        # install() checks the Setup again against the feed's version, when --version is not given
+        refusal = setup_refusal(setup, args.version) or release_checks()
         if refusal:
             print(refusal, file=sys.stderr)
             return GATE_EXIT
@@ -2432,6 +2491,10 @@ def main(argv=None) -> int:
         parser.error("--install needs a package (drop --no-pack)")
     if args.no_pack and args.download_url is not None:
         parser.error("--download-url needs a package (drop --no-pack)")
+    refusal = None if args.no_pack else task_output_refusal(args.version, args.output_dir)
+    if refusal:  # before any step writes: a task build never packs into the feed or the shared staging
+        print(refusal, file=sys.stderr)
+        return 2
     dirty = dirty_tree()
     if dirty:  # release only from a committed tree
         print(f"refusing to build: {len(dirty)} uncommitted change(s)", file=sys.stderr)
@@ -2449,19 +2512,17 @@ def main(argv=None) -> int:
             print(line, file=sys.stderr)
         return 2
     if args.install:  # the release checks on this clean tree, before any build step
-        refusal = release_checks()
+        refusal = task_build_refusal(args.version or "", "install") or release_checks()
         if refusal:
             print(refusal, file=sys.stderr)
             return GATE_EXIT
     start = time.monotonic()
     ver = args.version or version()
     print(f"build: Backpost {ver}", flush=True)
-    built_native = native_build()
-    print(f"native modules: compiled {len(built_native)} modules", flush=True)
     info = write_build_info(ver, BUILD_INFO_DIR)
     print(f"build info: {info}", flush=True)
     write_version_files(ver, BUILD_INFO_DIR)
-    ui_build()  # the bundle is built, never committed; no release without it
+    ui_build(allow_npm_ci=False if args.no_npm_ci else None)  # the bundle is built, never committed; no release without it
     print("ui bundle: built (backpost/static/ui)", flush=True)
     build()
     built = time.monotonic()

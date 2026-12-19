@@ -41,12 +41,13 @@ export interface StatusInput {
   pill?: unknown;
   reason?: unknown;
   fault?: unknown;
+  why?: unknown;
 }
 
 /** Derive the pill's dot tone, label and hover text from Api.status(). The chip reads Off only
  * for the user's Off (hollow dot); watching with Rocket League closed reads On with the green dot; Starting
  * / Stopping (and pill "starting" before the process is read) show busy; live stats down or any other fault shows the
- * yellow dot with its label. */
+ * yellow dot with its label. Live stats down hovers the engine's own `why`. */
 export function tabStatus(s: StatusInput | null | undefined, label: string, statsProblem = false): TabStatus {
   if (s && s.off === true && s.state !== 'stopping') {
     return {ok: false, tone: 'user-off', why: WHY_USER_OFF, text: CHIP_OFF, small: ''};
@@ -55,7 +56,9 @@ export function tabStatus(s: StatusInput | null | undefined, label: string, stat
     return {ok: false, tone: 'busy', why: '', text: label, small: ''};
   }
   if (s && s.reason === 'no_live_stats') {
-    return {ok: false, tone: 'fault', why: '', text: label || NO_LIVE_STATS, small: ''};
+    // the hover line is the engine's own sentence (Api.status()["why"])
+    const why = typeof s.why === 'string' ? s.why : '';
+    return {ok: false, tone: 'fault', why, text: label || NO_LIVE_STATS, small: ''};
   }
   if (s && s.state === 'watching') {
     if (s.pill === 'starting') {

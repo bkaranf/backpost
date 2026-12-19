@@ -190,7 +190,7 @@ def test_seven_matches_fetch_six_then_the_late_one(tmp_path, monkeypatch, capsys
     assert runs()[0][1] == "ready", runs()
     assert len(focus.run_games(con, *con.execute("SELECT started_at, ended_at FROM rl_sessions").fetchone())) == 7
 
-    # Sequence 6, pinned (today's behaviour, for the lead): the app is signalled once, at the first watch poll after
+    # Sequence 6, pinned (today's behaviour): the app is signalled once, at the first watch poll after
     # the run went 'fetching' (Rocket League closed, close fetch owed), even before any game is parsed (the live-only
     # ledger matches count); never again. With 1 of 7 games the run is still 'fetching'; the page says "Downloading
     # replays" and shows the other six as live-only cards with the downloading note.

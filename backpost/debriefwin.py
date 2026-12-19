@@ -9,22 +9,23 @@ import queue
 import sys
 import threading
 import time
+from dataclasses import dataclass
+from functools import cached_property
 from pathlib import Path
 
 from backpost import brand
-from backpost.debrief_ui import LOBBY, PILL_ANALYSING, SCRIM, SHEET, lobby_place, pill_box, place
+from backpost.debrief_ui import LOBBY, PILL_ANALYSING, SHEET, lobby_place, pill_box, place
 from backpost.logutil import warn
 
 EXIT_QUIT, EXIT_EOF, EXIT_NO_SAFE_WINDOW = 0, 11, 20
 OPS = {"monitor", "payload", "pill", "sheet", "chords", "hide", "quit", "rl", "pill_timer", "lobby"}
-SURFACES = ("pill", "sheet", "scrim", "lobby")  # The lobby is the host's fourth window
+SURFACES = ("pill", "sheet", "lobby")  # The host's three windows; the lobby is the third
 EX_STYLE = 0x08000000 | 0x80 | 0x80000 | 0x20  # NOACTIVATE | TOOLWINDOW | LAYERED | TRANSPARENT
 LOBBY_FADE_MAX_MS, LOBBY_FADE_STEP_S = 1000, 0.016  # The lobby's close fade (op "lobby" with "fade_ms")
 
 
 # ---------- non-activating pywebview start (moved from the removed report window) ----------
 GWL_EXSTYLE, WS_EX_NOACTIVATE = -20, 0x08000000
-TOPMOST_LINE = "self.TopMost = window.on_top"
 _capture_allowed_logged = False  # The dev-switch line is printed once per process
 
 
@@ -33,32 +34,36 @@ def _block_activation_until_shown() -> bool:
     foreground for ~60 ms in a probe (refusing the activation in a WH_CBT hook still left no foreground window,
     and neither WS_EX_NOACTIVATE, WS_DISABLED nor SWP_NOACTIVATE in WM_WINDOWPOSCHANGING stopped it):
     - the MinimumSize setter: avoided with min_size=(0, 0), which leaves the property unchanged;
-    - the TopMost setter (SetWindowPos without SWP_NOACTIVATE): the form class is rebuilt from pywebview's own
-      source with that one assignment removed; topmost is applied in the show step instead;
+    - the TopMost setter (SetWindowPos without SWP_NOACTIVATE): intercepted on a BrowserForm subclass with a
+      no-op TopMost property so CLR Form.set_TopMost never runs; topmost is applied in the show step instead;
     - the start-up Show()/Hide() of a hidden window: skipped through _HiddenStartForm.
-    Returns False (and changes nothing) when pywebview's source is not the expected one or the rebuild fails;
-    main() then exits with EXIT_NO_SAFE_WINDOW instead of starting a window that could take the foreground."""
-    import inspect
-    import textwrap
-
+    Returns False (and changes nothing) when pywebview's BrowserForm is not the expected WinForms.Form subclass
+    or the patch fails; main() then exits with EXIT_NO_SAFE_WINDOW instead of starting a window that could take
+    the foreground."""
     from webview.platforms import winforms
 
-    try:
-        src = textwrap.dedent(inspect.getsource(winforms.BrowserView.BrowserForm))
-    except (OSError, TypeError) as exc:
-        warn("debrief", exc, "activation patch source")
+    base_cls = getattr(winforms.BrowserView, "BrowserForm", None)
+    form_base = getattr(getattr(winforms, "WinForms", None), "Form", None)
+    if not isinstance(base_cls, type) or not isinstance(form_base, type):
         return False
-    if src.count(TOPMOST_LINE) != 1 or not src.startswith("class BrowserForm(WinForms.Form):"):
+    if not issubclass(base_cls, form_base) or not hasattr(form_base, "TopMost"):
         return False
-    namespace: dict = {}
+    init_code = getattr(getattr(base_cls, "__init__", None), "__code__", None)
+    if init_code is None or "TopMost" not in init_code.co_names:
+        return False
     try:
-        exec(compile(src.replace(TOPMOST_LINE, "pass  # backpost.debriefwin: topmost is set in the show step"),
-                     winforms.__file__, "exec"), winforms.__dict__, namespace)
-        form_cls = namespace["BrowserForm"]
+        class _NoTopMostForm(base_cls):
+            @property
+            def TopMost(self):
+                return False
+
+            @TopMost.setter
+            def TopMost(self, value):
+                pass
     except Exception as exc:
         warn("debrief", exc, "activation patch")
         return False
-    winforms.BrowserView.BrowserForm = lambda window, cache_dir: _HiddenStartForm(form_cls(window, cache_dir))
+    winforms.BrowserView.BrowserForm = lambda window, cache_dir: _HiddenStartForm(_NoTopMostForm(window, cache_dir))
     return True
 
 
@@ -226,7 +231,7 @@ INPUT_KEYBOARD, VK_ESCAPE, KEYEVENTF_KEYUP = 1, 0x1B, 0x02
 MODIFIER_VKS = (0x10, 0x11, 0x12, 0x5B, 0x5C)  # Shift, Ctrl, Alt, left Win, right Win
 MODIFIER_WAIT_S = 1.0  # How long the host waits for them to be released before an Esc
 HANDBACK_WAIT_S = 0.3  # How long the host waits for its foreground hand-back to land
-REVEAL_SETTLE_S = 0.05  # Fixed wait after the paint flag, before alpha 255 (a probe: 0 of 50 black)
+REVEAL_SETTLE_S = 0.05  # Fixed wait after the paint flag, before reveal (a probe: 0 of 50 black)
 
 
 def _esc_press():
@@ -374,6 +379,12 @@ class _PageError(Exception):
     """A debrief page did not run a script or did not paint; the surface stays hidden, the host keeps running."""
 
 
+@dataclass
+class _Arrival:
+    rect: tuple[int, int, int, int]
+    alpha: int = 0
+
+
 class _Host:
     broken = frozenset()  # Surfaces whose page failed a script; replaced per instance, cleared by a good load
     unpainted = frozenset()  # Surfaces whose last reveal did not paint (logged once, retried, not broken)
@@ -421,7 +432,7 @@ class _Host:
     def create(self, webview):
         page = Path(__file__).parent / "static" / "debrief" / "debrief.html"
         dpi = self.u32.GetDpiForSystem() / 96 or 1
-        for name, box in (("pill", PILL_ANALYSING), ("sheet", SHEET), ("scrim", SCRIM), ("lobby", LOBBY)):
+        for name, box in (("pill", PILL_ANALYSING), ("sheet", SHEET), ("lobby", LOBBY)):
             x, y, width, height = (lobby_place if name == "lobby" else place)(box, self.monitor)
             window = webview.create_window(
                 f"{brand.NAME} debrief {name}", page.resolve().as_uri() + f"#surface={name}",
@@ -459,21 +470,20 @@ class _Host:
             return True
 
         self.u32.EnumChildWindows(hwnd, self.child_callback(child_style), 0)
-        if name != "scrim":
-            radius = round((8 if name == "sheet" else 12) * self.monitor[3] / 1080)  # Brand --r-pill / --r-card
-            region = self.gdi.CreateRoundRectRgn(0, 0, rect[2] + 1, rect[3] + 1, radius * 2, radius * 2)
-            if not region:
-                raise OSError("rounded region unavailable")
-            if not self.u32.SetWindowRgn(hwnd, region, True):
-                self.gdi.DeleteObject(region)
-                raise OSError("rounded region failed")
+        radius = round((8 if name == "sheet" else 12) * self.monitor[3] / 1080)  # Match the CSS corners at the monitor scale.
+        region = self.gdi.CreateRoundRectRgn(0, 0, rect[2] + 1, rect[3] + 1, radius * 2, radius * 2)
+        if not region:
+            raise OSError("rounded region unavailable")
+        if not self.u32.SetWindowRgn(hwnd, region, True):
+            self.gdi.DeleteObject(region)
+            raise OSError("rounded region failed")
         self.u32.SetWindowPos(hwnd, -1, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010 | 0x0200)
         if mouse:
             self.u32.EnableWindow(hwnd, True)
         return hwnd
 
     def _exclude_from_capture(self, hwnd):
-        """WDA_EXCLUDEFROMCAPTURE once per host window, so a screen capture never shows the pill, sheet or scrim;
+        """WDA_EXCLUDEFROMCAPTURE once per host window, so a screen capture never shows the pill, sheet or lobby;
         a failure logs one line. Dev switch for live-test recordings: BACKPOST_CAPTURE_OVERLAY=1 (read per call) skips
         it, so the overlay then also shows in a screen recording."""
         global _capture_allowed_logged
@@ -699,7 +709,6 @@ class _Host:
             self._resume_rl(self.rl_paused_now)
             self._hide("sheet")
             self._mouse(False)
-            self._hide("scrim")
             if "pill" not in self.broken:
                 self._show_or_log("pill")
 
@@ -822,7 +831,6 @@ class _Host:
             self._resume_rl(self.rl_paused_now)
             self._hide("sheet")
             self._mouse(False)
-            self._hide("scrim")
             if "pill" not in self.broken:
                 self._show_or_log("pill")
 
@@ -929,8 +937,7 @@ class _Host:
     def _rect(self, name):
         if name == "lobby":  # Never under scale 1, centred (debrief_ui.lobby_place)
             return lobby_place(getattr(self, "lobby_box", LOBBY), self.monitor)
-        box = {"pill": self.pill_box, "sheet": SHEET}.get(name, SCRIM)
-        return place(box, self.monitor)
+        return place(self.pill_box if name == "pill" else SHEET, self.monitor)
 
     def _card_rect(self, name, rect):
         """The pill window takes the shown card's height (the overlay host (ui/src/overlay-host.ts) backpost.card(), stage px), so the window is
@@ -955,9 +962,9 @@ class _Host:
 
     def _dark_backing(self, name):
         """The host form behind the transparent page is black, never WinForms' light default (SystemColors
-        Control), for the pill and the sheet; the scrim keeps its own. Once per window, on the form's thread."""
+        Control), for every host window. Once per window, on the form's thread."""
         backed = getattr(self, "backed", set())
-        if name == "scrim" or name in backed:
+        if name in backed:
             return
         self.backed = backed | {name}
         try:
@@ -973,24 +980,83 @@ class _Host:
         except Exception as exc:
             warn("debrief", exc, "dark backing")
 
+    @cached_property
+    def _arrivals(self) -> dict[str, _Arrival]:
+        return {}
+
+    def _arrival_curve(self, name):
+        # The page samples its motion tokens once, after the final paint. Missing motion
+        # support must not keep a usable report off screen.
+        try:
+            curve = self.windows[name].evaluate_js("window.__arrival()")
+        except Exception as exc:
+            warn("debrief", exc, "arrival timing", once="debriefwin-arrival")
+            return None
+        if (isinstance(curve, list) and 2 <= len(curve) <= 1001 and curve[0] == 0 and curve[-1] == 255
+                and all(type(a) is int and 0 <= a <= 255 for a in curve)):
+            return curve
+        return None
+
+    def _arrive(self, name, hwnd, rect, curve):
+        # Called under _lock. A hide, replacement or exit revokes this specific reveal
+        # under the same lock, even if the same HWND is already visible again at the next tick.
+        arrival = self._arrivals[name] = _Arrival(rect)
+        x, y = rect[:2]
+        rise = 4 * self.monitor[3] / 1080  # Stage pixels, like the window corners.
+
+        def animate():
+            start = time.perf_counter()
+            offset = 0
+            try:
+                while not self.stopped.is_set():
+                    with self._lock:
+                        if self.stopped.is_set() or self._arrivals.get(name) is not arrival:
+                            return
+                        elapsed = (time.perf_counter() - start) * 1000
+                        alpha = curve[min(round(elapsed), len(curve) - 1)]
+                        shift = round(rise * (1 - alpha / 255))
+                        if shift != offset:
+                            # SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE: keep the fitted
+                            # region and the existing keyboard and foreground owner.
+                            if not self.u32.SetWindowPos(hwnd, 0, x, y + shift, 0, 0, 0x15):
+                                raise OSError("surface movement failed")
+                            offset = shift
+                        if alpha != arrival.alpha:
+                            if not self.u32.SetLayeredWindowAttributes(hwnd, 0, alpha, 2):
+                                raise OSError("surface alpha unavailable")
+                            arrival.alpha = alpha
+                        if alpha == 255:
+                            del self._arrivals[name]
+                            return
+                    self.stopped.wait(min(.016, (len(curve) - 1 - elapsed) / 1000))
+            except Exception as exc:
+                warn("debrief", exc, "window arrival")
+                self.request_close(EXIT_NO_SAFE_WINDOW)
+
+        threading.Thread(target=animate, name=f"{name}-arrival", daemon=True).start()
+
     def _hide(self, name):
         with self._lock:
+            self._arrivals.pop(name, None)
             self.u32.ShowWindow(_hwnd(self.windows[name]), 0)
             self.visible.discard(name)
 
     def _fade_out(self, name, fade_ms, clock=time.monotonic):
-        """A shown window's alpha falls linearly from 255 to 0 over `fade_ms` (the same LWA_ALPHA call the reveal
+        """A shown window's alpha falls linearly to 0 over `fade_ms` (the same LWA_ALPHA call the reveal
         uses, so it works on the click-through layered window), then the window hides; a window not on screen, or no
         fade, hides at once. The next reveal sets the alpha again (0 until painted, then 255)."""
         if fade_ms > 0 and name in self.visible:
             hwnd, total = _hwnd(self.windows[name]), fade_ms / 1000
+            with self._lock:
+                arrival = self._arrivals.pop(name, None)
+                initial = arrival.alpha if arrival else 255
             end = clock() + total
             while not self.stopped.is_set():
                 left = end - clock()
                 if left <= 0:
                     break
                 with self._lock:
-                    self.u32.SetLayeredWindowAttributes(hwnd, 0, max(0, min(255, round(255 * left / total))), 2)
+                    self.u32.SetLayeredWindowAttributes(hwnd, 0, max(0, min(255, round(initial * left / total))), 2)
                 self.stopped.wait(min(LOBBY_FADE_STEP_S, left))
             with self._lock:
                 self.u32.SetLayeredWindowAttributes(hwnd, 0, 0, 2)
@@ -1015,8 +1081,6 @@ class _Host:
 
     def _overflow(self, name):
         """Guard: the overlay host (ui/src/overlay-host.ts) leaves "debrief: overflow <list>" when text still overflows after fit(); log it once."""
-        if name == "scrim":
-            return
         try:
             line = self.windows[name].evaluate_js(
                 "(() => { const l = window.__overflow || ''; window.__overflow = ''; return l; })()")
@@ -1055,6 +1119,15 @@ class _Host:
                     raise _PageError("surface did not paint in 3 s")
                 self.stopped.wait(.016)
 
+        if already_visible:
+            with self._lock:
+                active = self._arrivals.get(name)
+                if active and active.rect != rect:
+                    self._arrivals.pop(name)
+            if active and active.rect == rect:
+                # A lobby result can replace its loading text during the same arrival.
+                self._overflow(name)
+                return
         with self._lock:
             if self.stopped.is_set():
                 return
@@ -1078,6 +1151,7 @@ class _Host:
                 if not self.u32.SetWindowPos(hwnd, -1, *rect, 0x10 | 0x40):
                     raise OSError("surface placement failed")
             painted_after_placement()
+        curve = None if already_visible else self._arrival_curve(name)
         if not already_visible:
             self.stopped.wait(REVEAL_SETTLE_S)  # Outside the 3 s paint limit; a stopped host hides below
         with self._lock:
@@ -1089,7 +1163,9 @@ class _Host:
                 if not self.u32.SetWindowPos(hwnd, -1, *rect, 0x10 | 0x40):
                     raise OSError("surface placement failed")
             self._styles(name, rect)
-            if not self.u32.SetLayeredWindowAttributes(hwnd, 0, 255, 2):
+            if curve:
+                self._arrive(name, hwnd, rect, curve)
+            elif not self.u32.SetLayeredWindowAttributes(hwnd, 0, 255, 2):
                 raise OSError("surface alpha unavailable")
             self.visible.add(name)
         self._overflow(name)
@@ -1149,7 +1225,6 @@ class _Host:
             self._resume_rl(self.rl_paused_now)
             self._hide("sheet")
             self._mouse(False)
-            self._hide("scrim")
             if self._js("pill", "op", msg):
                 self._show_or_log("pill")
         elif kind == "sheet":
@@ -1159,7 +1234,6 @@ class _Host:
                 if not ok:  # Never an empty frame; the pill (if shown) stays, the failure is already logged
                     self._resume_owed_sheet_failed(msg)
                     return
-                self._hide("scrim")  # No grey dim; the scrim is never revealed
                 self.interactive = msg.get("interactive") is True  # applied by the reveal's style steps
                 fresh = "sheet" not in self.visible
                 if fresh and self.interactive:  # Open = focus (styles first, then the foreground)
@@ -1202,7 +1276,6 @@ class _Host:
                 self._resume_rl(msg.get("rl_paused", self.rl_paused_now))
                 self._hide("sheet")
                 self._mouse(False)
-                self._hide("scrim")
         elif kind == "hide":
             self._log_sheet_close("engine hide op")
             self.want_pill = False

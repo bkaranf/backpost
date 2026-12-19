@@ -64,7 +64,7 @@
     "definition": "Average car speed.",
     "unit": "uu/s", "higher_is_better": true,
     "playlists": {
-      "11": {"value": 1583.0, "source": "ballchasing.com SSL band median, 200 ranked 2v2 replays (site_baseline.json)", "url": "https://ballchasing.com", "read": "2026-11-26", "approximate": true},
+      "11": {"value": 1573.0, "source": "ballchasing.com SSL band median, 2864 ranked 2v2 replays (site_baseline.json)", "url": "https://ballchasing.com", "read": "2026-11-26", "approximate": true},
       "13": {"value": 1517.0, "source": "ballchasing population average, GC bucket, all seasons", "url": "https://ballchasing.com/population/average", "read": "2026-10-04", "approximate": true}
     }
   },
@@ -72,7 +72,7 @@
     "definition": "Percent of time at supersonic speed.",
     "unit": "%", "higher_is_better": true,
     "playlists": {
-      "11": {"value": 18.82, "source": "ballchasing.com SSL band median, 200 ranked 2v2 replays (site_baseline.json)", "url": "https://ballchasing.com", "read": "2026-11-26", "approximate": true},
+      "11": {"value": 18.09, "source": "ballchasing.com SSL band median, 2864 ranked 2v2 replays (site_baseline.json)", "url": "https://ballchasing.com", "read": "2026-11-26", "approximate": true},
       "13": {"value": 12.70, "source": "ballchasing population average, GC bucket, all seasons", "url": "https://ballchasing.com/population/average", "read": "2026-10-04", "approximate": true}
     }
   },
@@ -80,7 +80,7 @@
     "definition": "Percent of time behind the ball (between the ball and own goal).",
     "unit": "%", "higher_is_better": true,
     "playlists": {
-      "11": {"value": 74.97, "source": "ballchasing.com SSL band median, 200 ranked 2v2 replays (site_baseline.json)", "url": "https://ballchasing.com", "read": "2026-11-26", "approximate": true},
+      "11": {"value": 74.8, "source": "ballchasing.com SSL band median, 2864 ranked 2v2 replays (site_baseline.json)", "url": "https://ballchasing.com", "read": "2026-11-26", "approximate": true},
       "13": {"value": 71.25, "source": "ballchasing population average, GC bucket, all seasons", "url": "https://ballchasing.com/population/average", "read": "2026-10-04", "approximate": true}
     }
   },

@@ -25,16 +25,6 @@ def _fresh_launch_state():
     rl_launch._reset()
 
 
-def _manifests(tmp_path, app_name="Sugar"):
-    folder = tmp_path / "Manifests"
-    folder.mkdir(exist_ok=True)
-    (folder / "AAAA.item").write_text(json.dumps({
-        "AppName": app_name, "CatalogNamespace": "fakenamespace",
-        "CatalogItemId": "fakeitem", "InstallLocation": str(tmp_path)}), encoding="utf-8")
-    (folder / "broken.item").write_text("{not json", encoding="utf-8")
-    return folder
-
-
 # ---------------------------------------------------------------- mode_of
 @pytest.mark.parametrize("playlist, size, live, want", [
     (13, None, None, "3v3"), (11, 3, "other", "2v2"), (10, None, None, "1v1"),  # the playlist id first
@@ -77,8 +67,6 @@ def _api(tmp_path, sup=None):
 
 
 def test_status_fields_never_wait_on_the_process_list(tmp_path, monkeypatch):
-    monkeypatch.setattr(app, "EPIC_MANIFESTS", _manifests(tmp_path))
-    monkeypatch.setattr(app, "EPIC_INSTALLS", tmp_path / "missing.jsonl")
     calls = []
     release, returned = threading.Event(), threading.Event()
     now = [1000.0]
@@ -95,7 +83,7 @@ def test_status_fields_never_wait_on_the_process_list(tmp_path, monkeypatch):
     # status() came back while the process list was still held: it did not wait on it (order, not a time bound)
     assert not returned.is_set(), "status() waited on the process list"
     assert s["rl_running"] is None and "rl_starting" not in s
-    assert s["rl_install"] is True and not {"epic_install", "rl_store"} & set(s)  # one install key; no store key
+    assert not {"rl_install", "epic_install", "rl_store"} & set(s)  # no install or store keys
     release.set()
     assert returned.wait(10)
     end = time.monotonic() + 10
@@ -103,28 +91,6 @@ def test_status_fields_never_wait_on_the_process_list(tmp_path, monkeypatch):
         threading.Event().wait(0.02)  # condition poll with a 10 s limit; returns as soon as the cache holds True
     assert api.status()["rl_running"] is True
     assert len(calls) == 1  # one background refresh, the answer then cached for RUNNING_TTL_S
-    monkeypatch.setattr(app, "EPIC_MANIFESTS", tmp_path / "missing")
-    rl_launch._reset()
-    s = api.status()
-    assert s["rl_install"] is False
-    monkeypatch.setattr(app, "EPIC_INSTALLS", _installs_list(
-        tmp_path, {"artifactId": "Sugar", "dir": str(tmp_path / "rl")}))
-    rl_launch._reset()
-    assert api.status()["rl_install"] is True
-
-
-def test_install_reads_only_sugar_manifest(tmp_path, monkeypatch):
-    """rl_launch.install returns found True only for an Epic Sugar manifest and caches for INSTALL_TTL_S."""
-    now = [1000.0]
-    monkeypatch.setattr(rl_launch, "_clock", lambda: now[0])
-    other = tmp_path / "other"
-    other.mkdir()
-    assert rl_launch.install(_manifests(other, app_name="Fortnite")) == {"found": False}
-    # Cached within INSTALL_TTL_S even if a valid manifest folder is passed
-    assert rl_launch.install(_manifests(tmp_path, app_name="Sugar")) == {"found": False}
-    # Expires after INSTALL_TTL_S and reads the Sugar manifest (ignoring broken.item alongside it)
-    now[0] += rl_launch.INSTALL_TTL_S
-    assert rl_launch.install(_manifests(tmp_path, app_name="Sugar")) == {"found": True}
 
 
 def test_sugar_installs_reads_jsonl_and_warns_on_faults(tmp_path, monkeypatch):
@@ -190,105 +156,8 @@ def test_sugar_installs_reads_jsonl_and_warns_on_faults(tmp_path, monkeypatch):
     logutil.reset()
 
 
-def test_install_reads_both_manifests_and_install_list(tmp_path, monkeypatch):
-    """rl_launch.install answers found from the manifest folder, the install list, or both; faults never hide a hit."""
-    from backpost import logutil
-    missing_dir = tmp_path / "no-manifests"
-    missing_list = tmp_path / "no-installations.jsonl"
-    old_root = tmp_path / "old"
-    other_root = tmp_path / "other"
-    old_root.mkdir()
-    other_root.mkdir()
-    old_ok = _manifests(old_root, app_name="Sugar")
-    old_other = _manifests(other_root, app_name="Fortnite")
-    # Entry whose dir is missing, not a string, or does not exist still counts for rl_launch.install
-    new_ok = _installs_list(tmp_path, {"artifactId": "Sugar", "dir": str(tmp_path / "does-not-exist")})
-    sugar_no_dir = _installs_list(tmp_path, {"artifactId": "Sugar"}, name="no-dir.jsonl")
-    sugar_int_dir = _installs_list(tmp_path, {"artifactId": "Sugar", "dir": 123}, name="int-dir.jsonl")
-    broken_list = _installs_list(tmp_path, "{broken", "123", "[1]", name="broken.jsonl")
-    header_only = _installs_list(tmp_path, name="header-only.jsonl")
-    empty_file = tmp_path / "empty.jsonl"
-    empty_file.write_text("", encoding="utf-8")
-    other_games = _installs_list(
-        tmp_path, {"artifactId": "Fortnite", "dir": str(tmp_path / "fn")}, name="other.jsonl")
-    bad_bytes = tmp_path / "bad.jsonl"
-    bad_bytes.write_bytes(b"\xff\xfe\x00\x80")
-    bom_file = tmp_path / "bom.jsonl"
-    bom_file.write_bytes(
-        (json.dumps({"version": 1}) + "\n" + json.dumps({"artifactId": "Sugar", "dir": str(tmp_path / "rl")}) + "\n")
-        .encode("utf-8-sig"))
-
-    assert rl_launch.install(missing_dir, new_ok) == {"found": True}
-    rl_launch._reset()
-    assert rl_launch.install(missing_dir, sugar_no_dir) == {"found": True}
-    rl_launch._reset()
-    assert rl_launch.install(missing_dir, sugar_int_dir) == {"found": True}
-    rl_launch._reset()
-    assert rl_launch.install(missing_dir, bom_file) == {"found": True}
-    rl_launch._reset()
-    assert rl_launch.install(old_ok, missing_list) == {"found": True}
-    rl_launch._reset()
-    assert rl_launch.install(old_ok, new_ok) == {"found": True}
-    rl_launch._reset()
-    assert rl_launch.install(missing_dir, missing_list) == {"found": False}
-    rl_launch._reset()
-    assert rl_launch.install(old_ok, broken_list) == {"found": True}
-    rl_launch._reset()
-    assert rl_launch.install(old_ok, tmp_path) == {"found": True}  # unreadable list never hides old folder
-    rl_launch._reset()
-    assert rl_launch.install(old_ok, bad_bytes) == {"found": True}  # invalid UTF-8 never hides old folder
-    rl_launch._reset()
-    assert rl_launch.install(old_other, new_ok) == {"found": True}  # broken/other old folder never hides new list
-    rl_launch._reset()
-
-    # Broken/empty/header-only/other-only lists without old folder return False and never raise;
-    # missing file warns nothing, broken lists warn once (once="rl-launch-install-list")
-    logutil.reset()
-    seen = []
-    monkeypatch.setattr(logutil, "emit", seen.append)
-    for silent_list in (missing_list, header_only, empty_file, other_games):
-        rl_launch._reset()
-        assert rl_launch.install(missing_dir, silent_list) == {"found": False}
-    assert seen == []
-    for bad_list in (broken_list, tmp_path, bad_bytes):
-        rl_launch._reset()
-        assert rl_launch.install(missing_dir, bad_list) == {"found": False}
-    assert len(seen) == 1
-    logutil.reset()
-    rl_launch._reset()
-
-    # installations.jsonl.prev alone is never read
-    prev_dir = tmp_path / "prev_only"
-    prev_dir.mkdir()
-    _installs_list(prev_dir, {"artifactId": "Sugar", "dir": str(tmp_path / "rl")}, name="installations.jsonl.prev")
-    assert rl_launch.install(missing_dir, prev_dir / "installations.jsonl") == {"found": False}
 
 
-def test_install_caches_both_sources_and_reset_clears_it(tmp_path, monkeypatch):
-    """INSTALL_TTL_S caches rl_launch.install across both sources and _reset() clears the cache immediately."""
-    now = [2000.0]
-    monkeypatch.setattr(rl_launch, "_clock", lambda: now[0])
-    missing_dir = tmp_path / "no-manifests"
-    missing_list = tmp_path / "no-installations.jsonl"
-    new_list = _installs_list(tmp_path, {"artifactId": "Sugar", "dir": str(tmp_path / "rl")})
-    old_ok = _manifests(tmp_path, app_name="Sugar")
-
-    # False result from both sources stays cached until INSTALL_TTL_S elapses
-    assert rl_launch.install(missing_dir, missing_list) == {"found": False}
-    assert rl_launch.install(missing_dir, new_list) == {"found": False}
-    assert rl_launch.install(old_ok, missing_list) == {"found": False}
-    now[0] += rl_launch.INSTALL_TTL_S
-    assert rl_launch.install(missing_dir, new_list) == {"found": True}
-
-    # True result from the new list stays cached even if the list disappears, until TTL or _reset()
-    now[0] += rl_launch.INSTALL_TTL_S - 1.0
-    assert rl_launch.install(missing_dir, missing_list) == {"found": True}
-    rl_launch._reset()
-    assert rl_launch.install(missing_dir, missing_list) == {"found": False}
-
-    # _reset() also clears a cached False so the old folder is read immediately
-    rl_launch._reset()
-    assert rl_launch.install(old_ok, missing_list) == {"found": True}
 
 
 def test_launch_disabled_under_env_or_pytest(monkeypatch):

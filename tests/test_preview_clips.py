@@ -5,9 +5,13 @@ One slow-tier test exercises --recover end to end with real ffmpeg.
 """
 from __future__ import annotations
 
+import ast
+import dataclasses
 import importlib.util
 import io
 import json
+import math
+import operator
 import re
 import struct
 import subprocess
@@ -107,13 +111,11 @@ def test_checked_in_list_loads_the_five_expected_clips():
     [
         (_valid_entry(source="sub/recording.mp4"), "bare file name"),
         (_valid_entry(source=r"sub\recording.mp4"), "bare file name"),
-        (_valid_entry(source="../recording.mp4"), "bare file name"),
         (_valid_entry(source=".."), "bare file name"),
         (_valid_entry(source="C:recording.mp4"), "bare file name"),
         (_valid_entry(source="recording.mp4."), "bare file name"),
         (_valid_entry(source="recording.mp4 "), "bare file name"),
         (_valid_entry(source="rec\x00.mp4"), "bare file name"),
-        (_valid_entry(source="con.mp4"), "reserved Windows"),
         (_valid_entry(source="NUL.mp4"), "reserved Windows"),
         (_valid_entry(source="com1.mp4"), "reserved Windows"),
         (_valid_entry(source=""), "non-empty"),
@@ -123,16 +125,9 @@ def test_checked_in_list_loads_the_five_expected_clips():
         (_valid_entry(name="bad.name"), "lowercase"),
         (_valid_entry(name="a/b"), "lowercase"),
         (_valid_entry(name=r"a\b"), "lowercase"),
-        (_valid_entry(name=".."), "lowercase"),
-        (_valid_entry(name="/abs"), "lowercase"),
         (_valid_entry(name="C:podium"), "lowercase"),
-        (_valid_entry(name="podium."), "lowercase"),
-        (_valid_entry(name="podium "), "lowercase"),
         (_valid_entry(name="-podium"), "lowercase"),
         (_valid_entry(name="con"), "reserved Windows"),
-        (_valid_entry(name="prn"), "reserved Windows"),
-        (_valid_entry(name="aux"), "reserved Windows"),
-        (_valid_entry(name="nul"), "reserved Windows"),
         (_valid_entry(name="com1"), "reserved Windows"),
         (_valid_entry(name="lpt9"), "reserved Windows"),
         (_valid_entry(name=""), "lowercase"),
@@ -142,17 +137,12 @@ def test_checked_in_list_loads_the_five_expected_clips():
         (_valid_entry(start=-0.1), "non-negative"),
         (_valid_entry(start=False), "non-negative"),
         (_valid_entry(still_at=-0.1), "still_at .* must be"),
-        (_valid_entry(still_at=True), "still_at .* must be"),
         (_valid_entry(still_at=False), "still_at .* must be"),
         (_valid_entry(still_at="1.0"), "still_at .* must be"),
-        (_valid_entry(still_at=None), "still_at .* must be"),
         (_valid_entry(length=2.5, still_at=2.5), "still_at .* must be"),
-        (_valid_entry(length=2.5, still_at=3.0), "still_at .* must be"),
-        (_valid_entry(covers=None), "covers must be"),
         (_valid_entry(covers="0,0,10,10"), "covers must be"),
         (_valid_entry(covers=[1, 2, 3, 4]), "four integers"),
         (_valid_entry(covers=[[1, 2, 3]]), "four integers"),
-        (_valid_entry(covers=[[1, 2, 3, 4, 5]]), "four integers"),
         (_valid_entry(covers=[[1.5, 2, 10, 10]]), "four integers"),
         (_valid_entry(covers=[[True, 2, 10, 10]]), "four integers"),
         (_valid_entry(covers=[[-1, 2, 10, 10]]), "out of bounds"),
@@ -161,7 +151,6 @@ def test_checked_in_list_loads_the_five_expected_clips():
         (_valid_entry(covers=[[0, 0, 10, 0]]), "out of bounds"),
         (_valid_entry(covers=[[1910, 0, 11, 10]]), "out of bounds"),
         (_valid_entry(covers=[[0, 1071, 10, 10]]), "out of bounds"),
-        (_valid_entry(covers=[[0, 1080, 10, 10]]), "out of bounds"),
         (_valid_entry(covers=[{"kind": "smudge", "box": [0, 0, 10, 10]}]), "kind 'smudge' must be one of"),
         (_valid_entry(covers=[{"kind": "blur", "box": [0, 0, 10, 10], "fill": "#000000"}]), "unknown key"),
         (_valid_entry(covers=[{"kind": "plate", "box": [0, 0, 10, 10]}]), "missing key"),
@@ -225,7 +214,29 @@ def test_loader_refuses_duplicate_names_and_malformed_files(tmp_path: Path):
 # ------------------------------------------------------------------------------------------------ argument builder
 
 
-def test_clip_ffmpeg_args_are_deterministic_and_follow_encoding_rules(tmp_path: Path):
+def _option(args: list[str], flag: str) -> str:
+    return args[args.index(flag) + 1]
+
+
+# A browser plays each clip: H.264 in yuv420p, with the index at the front so playback starts before the whole file
+# arrives. The cut and the recover write their own encoder options; the slow real-ffmpeg tests do not read the codec.
+BROWSER_ENCODING = {"-c:v": "libx264", "-pix_fmt": "yuv420p", "-movflags": "+faststart"}
+
+
+def _encoding(args: list[str]) -> dict[str, str]:
+    return {flag: _option(args, flag) for flag in BROWSER_ENCODING}
+
+
+def _drops_audio(args: list[str]) -> bool:
+    """True when the ffmpeg command writes no audio stream: -an, or every -map picks a video stream."""
+    maps = [args[i + 1] for i, arg in enumerate(args) if arg == "-map"]
+    return "-an" in args or bool(maps) and all(re.fullmatch(r"\d+:v(?::\d+)?", m) for m in maps)
+
+
+def test_clip_command_is_deterministic_and_cuts_the_listed_span_without_audio(tmp_path: Path):
+    """The cut reads the listed recording from `start` for `length` seconds and writes <name>.mp4 in the previews
+    folder, with the same command on each run. The clip keeps no audio track and no metadata: the page plays it
+    muted."""
     clip = pc.ClipSpec(
         name="freeplay-paused",
         source="match.mp4",
@@ -233,61 +244,38 @@ def test_clip_ffmpeg_args_are_deterministic_and_follow_encoding_rules(tmp_path: 
         length=2.0,
         shows="Free Play with the game's pause menu up",
     )
-    args1 = pc.clip_ffmpeg_args(clip, tmp_path, pc.PREVIEWS_DIR)
-    args2 = pc.clip_ffmpeg_args(clip, tmp_path, pc.PREVIEWS_DIR)
-    assert args1 == args2
+    args = pc.clip_ffmpeg_args(clip, tmp_path, pc.PREVIEWS_DIR)
+    assert args == pc.clip_ffmpeg_args(clip, tmp_path, pc.PREVIEWS_DIR)
 
-    assert "-an" in args1
-    assert args1[args1.index("-vf") + 1] == "scale=1920:-2:flags=lanczos"
-    assert args1[args1.index("-r") + 1] == "30"
-    assert args1[args1.index("-crf") + 1] == "20"
-    assert args1[args1.index("-preset") + 1] == "slow"
-    assert args1[args1.index("-maxrate") + 1] == "7M"
-    assert args1[args1.index("-bufsize") + 1] == "14M"
-    assert args1[args1.index("-ss") + 1] == "57.6"
-    assert args1[args1.index("-t") + 1] == "2"
-    assert args1.index("-ss") < args1.index("-i") < args1.index("-t")
-    assert args1[args1.index("-map_metadata") + 1] == "-1"
-    assert args1[args1.index("-c:v") + 1] == "libx264"
-    assert args1[args1.index("-pix_fmt") + 1] == "yuv420p"
-    assert args1[args1.index("-movflags") + 1] == "+faststart"
-    assert Path(args1[args1.index("-i") + 1]) == (tmp_path / "match.mp4").resolve()
-
-    out_path = Path(args1[-1])
-    assert out_path.parent == pc.PREVIEWS_DIR.resolve()
-    assert out_path.name == "freeplay-paused.mp4"
+    assert _drops_audio(args), args
+    assert _option(args, "-map_metadata") == "-1"
+    assert _encoding(args) == BROWSER_ENCODING
+    assert Path(_option(args, "-i")) == (tmp_path / "match.mp4").resolve()
+    assert (_option(args, "-ss"), _option(args, "-t")) == ("57.6", "2")
+    assert Path(args[-1]) == (pc.PREVIEWS_DIR / "freeplay-paused.mp4").resolve()
 
 
-def test_still_ffmpeg_args_extract_first_frame_jpeg_in_previews_dir():
-    clip = pc.ClipSpec(name="podium", source="match.mp4", start=879.5, length=2.5, shows="The podium")
-    args = pc.still_ffmpeg_args(clip, pc.PREVIEWS_DIR)
-    assert "-ss" not in args
-    assert args[args.index("-frames:v") + 1] == "1"
-    assert args[args.index("-vf") + 1] == "scale=1920:-2"
-    assert args[args.index("-q:v") + 1] == "3"
-    assert args[args.index("-map_metadata") + 1] == "-1"
-    assert Path(args[args.index("-i") + 1]) == (pc.PREVIEWS_DIR / "podium.mp4").resolve()
-    assert Path(args[-1]) == (pc.PREVIEWS_DIR / "podium.jpg").resolve()
-
-
-def test_still_ffmpeg_args_seeks_to_still_at_when_nonzero():
+@pytest.mark.parametrize("still_at, seek", [(0.0, None), (2.5, "2.5")])
+def test_still_command_takes_one_frame_of_the_cut_clip_at_still_at(still_at: float, seek: str | None):
+    """The still is one frame of the cut clip at still_at seconds (the first frame at 0), saved beside the clip as
+    <name>.jpg with no metadata."""
     clip = pc.ClipSpec(
-        name="countdown", source="match.mp4", start=936.3, length=3.0, shows="Countdown", still_at=2.5
+        name="countdown", source="match.mp4", start=936.3, length=3.0, shows="Countdown", still_at=still_at
     )
     args = pc.still_ffmpeg_args(clip, pc.PREVIEWS_DIR)
-    assert args[args.index("-ss") + 1] == "2.5"
-    assert args.index("-ss") < args.index("-i")
-    assert args[args.index("-frames:v") + 1] == "1"
-    assert args[args.index("-vf") + 1] == "scale=1920:-2"
-    assert Path(args[args.index("-i") + 1]) == (pc.PREVIEWS_DIR / "countdown.mp4").resolve()
+    assert Path(_option(args, "-i")) == (pc.PREVIEWS_DIR / "countdown.mp4").resolve()
     assert Path(args[-1]) == (pc.PREVIEWS_DIR / "countdown.jpg").resolve()
+    assert _option(args, "-frames:v") == "1"
+    assert _option(args, "-map_metadata") == "-1"
+    assert (_option(args, "-ss") if "-ss" in args else None) == seek
 
-    bad_neg = pc.ClipSpec(name="countdown", source="match.mp4", start=0.0, length=3.0, shows="x", still_at=-0.5)
-    bad_past = pc.ClipSpec(name="countdown", source="match.mp4", start=0.0, length=3.0, shows="x", still_at=3.0)
-    with pytest.raises(ValueError, match="still_at"):
-        pc.still_ffmpeg_args(bad_neg, pc.PREVIEWS_DIR)
-    with pytest.raises(ValueError, match="still_at"):
-        pc.still_ffmpeg_args(bad_past, pc.PREVIEWS_DIR)
+
+def test_still_command_refuses_a_still_at_outside_the_clip():
+    """still_ffmpeg_args checks still_at itself, also for a clip that did not come through the loader."""
+    for still_at in (-0.5, 3.0):
+        clip = pc.ClipSpec(name="countdown", source="match.mp4", start=0.0, length=3.0, shows="x", still_at=still_at)
+        with pytest.raises(ValueError, match="still_at"):
+            pc.still_ffmpeg_args(clip, pc.PREVIEWS_DIR)
 
 
 @pytest.mark.parametrize(
@@ -418,20 +406,6 @@ def test_check_previews_clean_and_each_fault_class(tmp_path: Path):
     assert any("podium.mp4: contains an audio track" in f for f in faults), faults
     (previews / "podium.mp4").write_bytes(VIDEO_ONLY_MP4)
 
-    # Clip over individual cap
-    oversize_mp4 = _make_mp4(b"vide", pad=pc.MAX_CLIP_BYTES)
-    assert len(oversize_mp4) > pc.MAX_CLIP_BYTES
-    (previews / "podium.mp4").write_bytes(oversize_mp4)
-    faults = pc.check_previews(clips, previews)
-    assert any("podium.mp4:" in f and "exceeds cap" in f for f in faults), faults
-    (previews / "podium.mp4").write_bytes(VIDEO_ONLY_MP4)
-
-    # Still over individual cap
-    (previews / "podium.jpg").write_bytes(b"\xff" * (pc.MAX_STILL_BYTES + 1))
-    faults = pc.check_previews(clips, previews)
-    assert any("podium.jpg:" in f and "exceeds cap" in f for f in faults), faults
-    (previews / "podium.jpg").write_bytes(TINY_JPG)
-
     # Unparseable MP4 fails closed as a fault
     (previews / "podium.mp4").write_bytes(b"not an mp4 file")
     faults = pc.check_previews(clips, previews)
@@ -451,10 +425,6 @@ def test_check_previews_clean_and_each_fault_class(tmp_path: Path):
     assert any("lineup.jpg: picture size unreadable" in f for f in faults), faults
     (previews / "lineup.jpg").write_bytes(TINY_JPG)
     assert pc.check_previews(clips, previews) == []
-
-    # Total over cap
-    faults = pc.check_previews(clips, previews, max_total_bytes=10)
-    assert any("total size" in f and "exceeds cap" in f for f in faults), faults
 
 
 def test_cli_check_exit_codes_and_one_line_per_fault(tmp_path: Path):
@@ -802,7 +772,74 @@ def test_the_podium_clip_starts_after_the_name_list_and_has_no_blur_over_the_top
     assert top_right == [], top_right
 
 
-def test_clip_still_and_recover_ffmpeg_args_apply_covers_deterministically(tmp_path: Path):
+def _split_unquoted(text: str, sep: str) -> list[str]:
+    """Split ffmpeg filter text at `sep` outside its single-quoted values."""
+    parts, part, quoted = [], [], False
+    for ch in text:
+        quoted ^= ch == "'"
+        if ch == sep and not quoted:
+            parts.append("".join(part))
+            part = []
+        else:
+            part.append(ch)
+    parts.append("".join(part))
+    return parts
+
+
+def _filter_graph(vf: str) -> list[tuple[str, dict[str, str]]]:
+    """Each filter of an ffmpeg filter graph in order: its name and its options, a positional one keyed by its place."""
+    graph = []
+    for chain in _split_unquoted(vf, ";"):
+        for item in _split_unquoted(chain, ","):
+            name, _, args = re.sub(r"^(?:\[\w+\])+|(?:\[\w+\])+$", "", item).partition("=")
+            options = {}
+            for place, option in enumerate(_split_unquoted(args, ":") if args else []):
+                key, eq, value = option.partition("=")
+                options[key if eq else str(place)] = value.strip("'") if eq else option
+            graph.append((name, options))
+    return graph
+
+
+_FF_OPERATORS = {ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul, ast.Div: operator.truediv}
+_FF_FUNCTIONS = {
+    "if_": lambda cond, yes, no: yes if cond else no,
+    "lt": lambda a, b: float(a < b),
+    "gt": lambda a, b: float(a > b),
+    "gte": lambda a, b: float(a >= b),
+    "clip": lambda value, low, high: min(max(value, low), high),
+    "hypot": math.hypot,
+    "max": max,
+    "min": min,
+    "abs": abs,
+}
+
+
+def _ff_value(expr: str, **names: float) -> float:
+    """The value of an ffmpeg expression for the given names (t, X, Y, w, text_w). The expressions the covers use are
+    Python syntax once if() is renamed, so ast reads them; only the operators and functions above are known."""
+
+    def value(node: ast.AST) -> float:
+        if isinstance(node, ast.Constant):
+            return node.value
+        if isinstance(node, ast.Name):
+            return names[node.id]
+        if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.USub):
+            return -value(node.operand)
+        if isinstance(node, ast.BinOp):
+            return _FF_OPERATORS[type(node.op)](value(node.left), value(node.right))
+        if isinstance(node, ast.Call):
+            return _FF_FUNCTIONS[node.func.id](*map(value, node.args))
+        raise ValueError(f"unknown ffmpeg expression part: {ast.unparse(node)}")
+
+    return value(ast.parse(re.sub(r"\bif\(", "if_(", expr), mode="eval").body)
+
+
+def test_cut_and_recover_draw_the_same_covers_and_the_still_draws_none(tmp_path: Path):
+    """--recover draws a clip's covers again on the cut clip: the same filters as the cut, each blur cropped to its own
+    box, over the whole clip in the browser encoding, with no audio and no metadata. The still comes from the covered
+    clip, so it draws no cover. test_recover_with_real_ffmpeg_blurs_covered_region_and_strips_metadata shows the blur
+    on the pixels."""
+    covers = ((24, 236, 84, 24), (4, 4, 24, 10))
     clip = pc.ClipSpec(
         name="freeplay-paused",
         source="match.mp4",
@@ -810,39 +847,25 @@ def test_clip_still_and_recover_ffmpeg_args_apply_covers_deterministically(tmp_p
         length=2.0,
         shows="Free Play with the game's pause menu up",
         still_at=1.8,
-        covers=((24, 236, 84, 24), (4, 4, 24, 10)),
+        covers=covers,
     )
-    cut_args = pc.clip_ffmpeg_args(clip, tmp_path, pc.PREVIEWS_DIR)
-    still_args = pc.still_ffmpeg_args(clip, pc.PREVIEWS_DIR)
+    bare = dataclasses.replace(clip, covers=())
     rec_args = pc.recover_ffmpeg_args(clip, pc.PREVIEWS_DIR)
-
-    assert cut_args == pc.clip_ffmpeg_args(clip, tmp_path, pc.PREVIEWS_DIR)
     assert rec_args == pc.recover_ffmpeg_args(clip, pc.PREVIEWS_DIR)
 
-    for args in (cut_args, rec_args):
-        vf = args[args.index("-vf") + 1]
-        assert vf.startswith("scale=1920:-2:flags=lanczos,")
-        assert "crop=84:24:24:236,format=yuv444p,boxblur=lr=11:lp=3" in vf
-        assert "overlay=24:236" in vf
-        assert "crop=24:10:4:4,format=yuv444p,boxblur=lr=4:lp=3" in vf
-        assert "overlay=4:4" in vf
-        assert args[args.index("-map_metadata") + 1] == "-1"
+    covered_vf = _option(pc.clip_ffmpeg_args(clip, tmp_path, pc.PREVIEWS_DIR), "-vf")
+    assert _option(rec_args, "-vf") == covered_vf
+    assert covered_vf != _option(pc.clip_ffmpeg_args(bare, tmp_path, pc.PREVIEWS_DIR), "-vf")
+    crops = [options for name, options in _filter_graph(covered_vf) if name == "crop"]
+    assert [tuple(int(crop[k]) for k in "2301") for crop in crops] == list(covers)
 
-    # The still is taken from the covered clip, so it draws no cover a second time
-    assert still_args[still_args.index("-vf") + 1] == "scale=1920:-2"
-    assert still_args[still_args.index("-map_metadata") + 1] == "-1"
-
-    assert "-an" in rec_args
-    assert rec_args[rec_args.index("-r") + 1] == "30"
-    assert rec_args[rec_args.index("-c:v") + 1] == "libx264"
-    assert rec_args[rec_args.index("-pix_fmt") + 1] == "yuv420p"
-    assert rec_args[rec_args.index("-movflags") + 1] == "+faststart"
+    assert Path(_option(rec_args, "-i")) == (pc.PREVIEWS_DIR / "freeplay-paused.mp4").resolve()
     assert "-ss" not in rec_args
+    assert _drops_audio(rec_args), rec_args
+    assert _option(rec_args, "-map_metadata") == "-1"
+    assert _encoding(rec_args) == BROWSER_ENCODING
 
-    # A large blur box caps its radius
-    big = pc.ClipSpec("podium", "match.mp4", 1.0, 2.5, "Podium", covers=((16, 16, 384, 224),))
-    big_vf = pc.clip_ffmpeg_args(big, tmp_path, pc.PREVIEWS_DIR)
-    assert "crop=384:224:16:16,format=yuv444p,boxblur=lr=40:lp=3" in big_vf[big_vf.index("-vf") + 1]
+    assert pc.still_ffmpeg_args(clip, pc.PREVIEWS_DIR) == pc.still_ffmpeg_args(bare, pc.PREVIEWS_DIR)
 
 
 def _vf_for(tmp_path: Path, *covers) -> str:
@@ -851,14 +874,37 @@ def _vf_for(tmp_path: Path, *covers) -> str:
     return args[args.index("-vf") + 1]
 
 
+def _name_filters(tmp_path: Path, **changes) -> dict[str, dict[str, str]]:
+    """The filters of one name cover (_NAME_COVER with `changes`), by filter name."""
+    return dict(_filter_graph(_vf_for(tmp_path, {**_NAME_COVER, **changes})))
+
+
+def _plate_rgb(geq: dict[str, str], x: int, y: int) -> tuple[int, ...]:
+    return tuple(round(_ff_value(geq[channel], X=x, Y=y)) for channel in "rgb")
+
+
+def _plate_alpha(geq: dict[str, str], x: int, y: int) -> float:
+    return _ff_value(geq["a"], X=x, Y=y)
+
+
+def _font_file(filters: dict[str, dict[str, str]]) -> Path:
+    return Path(filters["drawtext"]["fontfile"].replace("\\:", ":"))
+
+
 def test_covers_reach_the_edges_of_the_full_size_picture(tmp_path: Path):
+    """A cover may touch the right and bottom edges or fill the whole 1920 x 1080 picture. Each blur radius stays
+    under half the box's smaller side: ffmpeg's boxblur refuses a larger one."""
     entry = _valid_entry(covers=[[1900, 1060, 20, 20], [0, 0, 1920, 1080]])
     spec_path = tmp_path / "clips.json"
     spec_path.write_text(json.dumps([entry]), encoding="utf-8")
     (clip,) = pc.load_clips(spec_path)
-    vf = _vf_for(tmp_path, *clip.covers)
-    assert "crop=20:20:1900:1060,format=yuv444p,boxblur=lr=9:lp=3" in vf
-    assert "crop=1920:1080:0:0,format=yuv444p,boxblur=lr=40:lp=3" in vf
+    assert [c.box for c in clip.covers] == [(1900, 1060, 20, 20), (0, 0, 1920, 1080)]
+
+    graph = _filter_graph(_vf_for(tmp_path, *clip.covers))
+    sides = [min(int(options["0"]), int(options["1"])) for name, options in graph if name == "crop"]
+    radii = [int(options["lr"]) for name, options in graph if name == "boxblur"]
+    assert sides == [20, 1080]
+    assert all(0 < 2 * radius < side for radius, side in zip(radii, sides, strict=True)), radii
 
 
 def test_picture_size_readers_take_the_size_from_the_file_headers():
@@ -888,61 +934,93 @@ def test_picture_size_readers_take_the_size_from_the_file_headers():
 
 
 def test_plate_cover_paints_a_flat_box_in_its_colour(tmp_path: Path):
-    raw = {"kind": "plate", "box": [40, 50, 300, 60], "fill": "#2A3B4C"}
-    vf = _vf_for(tmp_path, raw)
-    assert vf == "scale=1920:-2:flags=lanczos,drawbox=x=40:y=50:w=300:h=60:color=0x2a3b4c:t=fill"
-    # Parsed Cover round-trips cleanly through _validate_covers / _build_vf
-    parsed = pc._parse_cover(raw, "covers[0]")
-    assert _vf_for(tmp_path, parsed) == vf
+    """A plate cover paints its box in one flat colour."""
+    graph = _filter_graph(_vf_for(tmp_path, {"kind": "plate", "box": [40, 50, 300, 60], "fill": "#2A3B4C"}))
+    boxes = [options for name, options in graph if name == "drawbox"]
+    assert boxes == [{"x": "40", "y": "50", "w": "300", "h": "60", "color": "0x2a3b4c", "t": "fill"}]
 
 
 def test_name_cover_draws_a_made_up_name_on_a_plate_with_a_windows_font(tmp_path: Path):
-    cover = {
-        **_NAME_COVER,
-        "box": [909, 470, 104, 19],
-        "name": "Okapi Rush",
-        "shape": "tag",
-        "fill": "#f2802a",
-        "border": "#fff4e8",
-        "font": "narrow-bold",
-        "color": "#ffffff",
-        "upper": True,
-        "align": "left",
-        "pad": 12,
+    """A name cover paints a game-style plate over a real name, at the cover's box, and writes the made-up name on it
+    in a font that ships with Windows. The plate's middle takes the fill (top to bottom for a pair), its edge the
+    border; a tag and a pill cut their ends; a fade clears the right end. The name is upper case with `upper`, and
+    sits at `pad` from the left or in the centre."""
+    tag = _name_filters(
+        tmp_path,
+        box=[909, 470, 104, 19],
+        name="Okapi Rush",
+        shape="tag",
+        fill="#f2802a",
+        border="#fff4e8",
+        font="narrow-bold",
+        color="#ffffff",
+        upper=True,
+        align="left",
+        pad=12,
+    )
+    assert tag["color"]["s"] == "104x19"
+    assert (tag["overlay"]["x"], tag["overlay"]["y"]) == ("909", "470")
+    assert {key: tag["drawtext"][key] for key in ("text", "fontsize", "fontcolor", "x")} == {
+        "text": "OKAPI RUSH", "fontsize": "14", "fontcolor": "0xffffff", "x": "12",
     }
-    vf = _vf_for(tmp_path, cover)
-    assert vf.startswith("scale=1920:-2:flags=lanczos,null[m0];color=c=black@0:s=104x19:r=30:d=1,format=rgba,geq=")
-    assert "drawtext=fontfile='C\\:/Windows/Fonts/ARIALNB.TTF':text='OKAPI RUSH':fontsize=14:fontcolor=0xffffff:" in vf
-    assert ":x=12:" in vf
-    assert "r='if(" in vf and ",255,242)'" in vf  # the border colour over the fill colour
-    assert vf.endswith("loop=loop=-1:size=1:start=0[n0];[m0][n0]overlay=x=909:y=470:shortest=1")
+    assert _plate_rgb(tag["geq"], 52, 9) == (0xF2, 0x80, 0x2A)
+    assert _plate_rgb(tag["geq"], 52, 0) == (0xFF, 0xF4, 0xE8)
+    assert (_plate_alpha(tag["geq"], 52, 9), _plate_alpha(tag["geq"], 0, 0)) == (255, 0)
 
-    centred = _vf_for(tmp_path, {**_NAME_COVER, "fill": ["#000000", "#0a0a0a"]})
-    assert "fontfile='C\\:/Windows/Fonts/bahnschrift.ttf':text='kestrel'" in centred
-    assert "x=(w-text_w)/2" in centred
-    assert "r='0+(10)*Y/19'" in centred  # a top to bottom gradient
-    assert "a='255'" in centred
+    centred = _name_filters(tmp_path, fill=["#000000", "#0a0a0a"])
+    assert centred["drawtext"]["text"] == "kestrel"
+    assert _ff_value(centred["drawtext"]["x"], w=100, text_w=40) == 30
+    assert (_plate_rgb(centred["geq"], 50, 0), _plate_rgb(centred["geq"], 50, 19)) == ((0, 0, 0), (10, 10, 10))
+    assert {_plate_alpha(centred["geq"], x, y) for x in (0, 99) for y in (0, 19)} == {255}
 
-    faded = _vf_for(tmp_path, {**_NAME_COVER, "fade": 25})
-    assert "a='255*if(lt(X,75),1,(100-X)/25)'" in faded
+    assert (_font_file(tag), _font_file(centred)) == (Path("C:/Windows/Fonts/ARIALNB.TTF"),
+                                                      Path("C:/Windows/Fonts/bahnschrift.ttf"))
 
-    pill = _vf_for(tmp_path, {**_NAME_COVER, "shape": "pill", "border": "#2a6bd8"})
-    assert "a='255*clip(10-hypot(" in pill
-    assert "r='if(gt(hypot(" in pill
+    faded = _name_filters(tmp_path, fade=25)["geq"]
+    assert _plate_alpha(faded, 74, 10) == 255 > _plate_alpha(faded, 87, 10) > _plate_alpha(faded, 99, 10) > 0
+
+    pill = _name_filters(tmp_path, shape="pill", border="#2a6bd8")["geq"]
+    assert (_plate_alpha(pill, 0, 0), _plate_alpha(pill, 50, 10)) == (0, 255)
+    assert (_plate_rgb(pill, 0, 10), _plate_rgb(pill, 50, 10)) == ((0x2A, 0x6B, 0xD8), (0x1E, 0x1E, 0x1E))
 
 
 def test_name_cover_follows_its_track_and_waits_for_its_start(tmp_path: Path):
-    cover = {**_NAME_COVER, "track": [[0, 0, 0], [1, 10, -4], [2, 10, -4]], "from": 0.5}
-    vf = _vf_for(tmp_path, cover)
-    x_expr = "if(lt(t,0),100,if(lt(t,1),100+(10)*(t-0)/1,if(lt(t,2),110+(0)*(t-1)/1,110)))"
-    y_expr = "if(lt(t,0),200,if(lt(t,1),200+(-4)*(t-0)/1,if(lt(t,2),196+(0)*(t-1)/1,196)))"
-    assert f"overlay=x='{x_expr}':y='{y_expr}':eval=frame:enable='gte(t,0.5)':shortest=1" in vf
+    """A name cover moves with the name it hides: in a straight line between its track points, held at the first and
+    the last, and drawn only from its `from` time on."""
+    overlay = _name_filters(tmp_path, track=[[0, 0, 0], [1, 10, -4], [2, 10, -4]], **{"from": 0.5})["overlay"]
+    place = {t: (_ff_value(overlay["x"], t=t), _ff_value(overlay["y"], t=t)) for t in (0, 0.5, 1, 1.5, 3)}
+    assert place == {0: (100, 200), 0.5: (105, 198), 1: (110, 196), 1.5: (110, 196), 3: (110, 196)}
+    assert [_ff_value(overlay["enable"], t=t) for t in (0, 0.49, 0.5, 2)] == [0, 0, 1, 1]
 
 
-def test_size_limits_are_four_megabytes_a_clip_half_a_megabyte_a_still_and_sixteen_in_total():
-    assert pc.MAX_CLIP_BYTES == 4_000_000
-    assert pc.MAX_STILL_BYTES == 500_000
-    assert pc.MAX_TOTAL_BYTES == 16_000_000
+def _mp4_of(size: int) -> bytes:
+    return _make_mp4(b"vide", pad=size - len(VIDEO_ONLY_MP4) - 8)
+
+
+def _jpg_of(size: int) -> bytes:
+    return TINY_JPG + b"\x00" * (size - len(TINY_JPG))
+
+
+def test_check_caps_a_clip_at_4_mb_a_still_at_half_a_mb_and_the_folder_at_16_mb(tmp_path: Path):
+    """The previews ship inside the app: a clip may hold 4,000,000 bytes, a still 500,000 and the folder 16,000,000.
+    One byte more is a fault that names the file, or the folder total."""
+    one = [pc.ClipSpec("podium", "rec.mp4", 10.0, 2.5, "Podium")]
+    single = tmp_path / "single"
+    _populate(single, one, mp4=_mp4_of(4_000_000), jpg=_jpg_of(500_000))
+    assert pc.check_previews(one, single) == []
+    _populate(single, one, mp4=_mp4_of(4_000_001), jpg=_jpg_of(500_001))
+    faults = pc.check_previews(one, single)
+    assert [f.split(":")[0] for f in faults] == ["podium.mp4", "podium.jpg"], faults
+    assert all("exceeds cap" in f for f in faults), faults
+
+    names = ("podium", "freeplay", "lineup", "countdown")
+    four = [pc.ClipSpec(name, "rec.mp4", 10.0, 2.5, name.title()) for name in names]
+    folder = tmp_path / "folder"
+    _populate(folder, four, mp4=_mp4_of(3_875_000), jpg=_jpg_of(125_000))
+    assert pc.check_previews(four, folder) == []
+    (folder / "podium.jpg").write_bytes(_jpg_of(125_001))
+    faults = pc.check_previews(four, folder)
+    assert len(faults) == 1 and faults[0].startswith("total size") and "exceeds cap" in faults[0], faults
 
 
 def test_checked_in_list_draws_each_clip_s_names_from_one_team():

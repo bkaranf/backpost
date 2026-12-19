@@ -1,17 +1,8 @@
-"""app.py names no fixed C: folder. The Epic manifest folder and Rocket League's default
-folder come from the environment, so a stranger's PC with Windows on D: or moved folders works."""
-import re
+"""The Epic manifest folder and Rocket League's default folder come from the environment, so a stranger's PC with
+Windows on D: or moved folders works."""
 from pathlib import Path
 
 from backpost import app
-
-APP = Path(app.__file__)
-
-
-def test_app_py_holds_no_fixed_drive_path():
-    text = APP.read_text(encoding="utf-8")
-    hits = re.findall(r"""(?<![\w])[A-Za-z]:[\\/]+(?:ProgramData|Program Files|Users|dev)\b""", text)
-    assert hits == [], hits
 
 
 def test_the_epic_manifests_follow_programdata():

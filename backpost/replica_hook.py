@@ -8,9 +8,9 @@ Request: `POST /eval`, header `X-Replica-Token`, JSON body `{"script": "<js>", "
 Reply 200 with `{"ok": true, "value": <json>}` or `{"ok": false, "error": "<text>"}`; 403 for a missing or wrong
 token (the window never sees the script), 404 for any other path or method, 400 for any other body.
 
-The debrief host (backpost/debriefwin.py main) serves the same hook for its pill and sheet pages through
+The debrief host (backpost/debriefwin.py main) serves the same hook for its pill, sheet and lobby pages through
 `start_debrief` (only under BACKPOST_REPLICA=1; file `backpost-replica-hook-debrief.json`); its body names the page
-with `"surface": "pill" | "sheet" | "scrim"`.
+with `"surface": "pill" | "sheet" | "lobby"`.
 
 After a reply the hook ends its send side and reads off what the caller still sends until the caller closes
 (LINGER_S, LINGER_BYTES), then closes."""
@@ -296,7 +296,7 @@ def start(window, log, temp_dir=None, *, hook_file: str = HOOK_FILE, prefix: str
 
 
 def start_debrief(windows: dict, log, temp_dir=None) -> Hook | None:
-    """The debrief host's hook ({"pill", "sheet", "scrim"} windows) for the replica harness, which reads the
+    """The debrief host's hook ({"pill", "sheet", "lobby"} windows) for the replica harness, which reads the
     pages' drawn text through it. None (nothing opened, nothing logged) unless BACKPOST_REPLICA=1; a failed start is
     one log line and the host runs on."""
     if os.environ.get("BACKPOST_REPLICA") != "1":
