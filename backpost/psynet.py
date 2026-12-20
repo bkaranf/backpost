@@ -379,9 +379,9 @@ def _checked_ws_connection():
 
         class _CheckedConnection(ClientConnection):
             def __init__(self, sock, protocol, **kwargs):
-                if not protocol.ws_uri.secure:
+                if not protocol.uri.secure:
                     raise PsyNetError("WebSocket URL refused: non-wss redirect")
-                _check_public_host(protocol.ws_uri.host)
+                _check_public_host(protocol.uri.host)
                 try:
                     peer = sock.getpeername()
                 except OSError:

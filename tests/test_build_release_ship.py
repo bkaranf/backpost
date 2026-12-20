@@ -139,10 +139,12 @@ def test_ship_refusals_come_before_any_side_effect(br, staging, tmp_path, capsys
     assert br.ship(23, staging=empty, feed=tmp_path, deps=w.deps()) == 1 and w.log == []
 
 
-def test_ship_a_replica_standin_is_not_rocket_league(br, staging, tmp_path):
-    standin = _proc(br, 6, "RocketLeague.exe", br.REPLICA_ROOT / "sbx" / "game" / "RocketLeague.exe")
-    w = World(br, [[standin]])
-    assert br.ship(23, staging=staging, feed=tmp_path, deps=w.deps()) == 0
+def test_ship_refuses_a_rocket_league_under_the_replica_root(br, staging, tmp_path):
+    """A RocketLeague.exe under the replica root is still Rocket League: the ship refuses before any side effect."""
+    replica_rl = _proc(br, 6, "RocketLeague.exe", br.REPLICA_ROOT / "sbx" / "game" / "RocketLeague.exe")
+    w = World(br, [[replica_rl]])
+    assert br.ship(23, staging=staging, feed=tmp_path, deps=w.deps()) == 2
+    assert w.log == ["procs"]
 
 
 def test_a_task_build_never_ships(br, tmp_path, monkeypatch, capsys):
@@ -499,7 +501,7 @@ def test_pid_filters(br):
              _proc(br, 4, "RocketLeague.exe", br.REPLICA_ROOT / "s" / "RocketLeague.exe"),
              {"pid": 5, "name": "Backpost.exe", "path": None}]
     assert br.app_pids(procs) == [1]
-    assert br.rl_pids(procs) == [3]
+    assert br.rl_pids(procs) == [3, 4]  # the game at any path, pid 4 under the replica root included
 
 
 def test_close_app_closes_then_stops_by_exact_pid(br):

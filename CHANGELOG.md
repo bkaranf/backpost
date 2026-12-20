@@ -9,6 +9,11 @@ the release notes, with the SHA256 of each file.
 
 ## [Unreleased]
 
+## [0.2.4] - 2026-12-19
+
+### Fixed
+- Replay downloads and rank reads work again.
+
 ## [0.2.3] - 2026-12-18
 
 ### Added

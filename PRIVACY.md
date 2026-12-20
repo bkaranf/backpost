@@ -139,7 +139,9 @@ values from ballchasing.com, the rank thresholds from rlstats.net, and the rank 
 (`backpost/rank_distribution.json`) from Esports Tales and rlstats.net
 ([THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md), "Data credits"). The app does not contact these sites. The
 developer's own scripts that build these files call ballchasing.com with the developer's own token; they are not part
-of the installed app.
+of the installed app. One of them lists the replays that uploaders already seen in its stored data uploaded, through the
+site's uploader filter. It reads an uploader's account id from a stored site answer in memory for that call. The search
+adds only a hash of it to its database, state, log and report; the stored site answers still hold the whole id.
 
 The app window is Microsoft Edge WebView2, a part of Windows. Microsoft documents that WebView2 sends diagnostic data
 to Microsoft as the Windows setting "Diagnostic data" allows, sends crash data when a WebView2 process crashes, and

@@ -2090,10 +2090,9 @@ def _inside_norm(path, folder) -> bool:
         os.path.normcase(os.path.abspath(str(folder))).rstrip("\\/") + os.sep)
 
 
-def rl_pids(procs, replica_root: Path = REPLICA_ROOT) -> list[int]:
-    """Rocket League pids, the replica stand-ins (image under the replica root) aside."""
-    return sorted(int(p["pid"]) for p in procs if str(p.get("name", "")).lower() == RL_IMAGE.lower()
-                  and not _inside_norm(p.get("path"), replica_root))
+def rl_pids(procs) -> list[int]:
+    """Rocket League pids, every RocketLeague.exe whatever its path."""
+    return sorted(int(p["pid"]) for p in procs if str(p.get("name", "")).lower() == RL_IMAGE.lower())
 
 
 def app_pids(procs, install_dir: Path = INSTALL_DIR) -> list[int]:

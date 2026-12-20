@@ -7,7 +7,6 @@ import io
 import json
 import socket
 import threading
-import types
 
 import pytest
 
@@ -177,12 +176,13 @@ def test_match_history_checks_perconurlv2_fallback_and_cache(monkeypatch):
 
 
 def test_checked_ws_connection_refuses_non_public_peer_and_non_wss_redirect():
+    from websockets.client import ClientProtocol
     from websockets.uri import parse_uri
 
     conn_cls = psynet._checked_ws_connection()
-    public_proto = types.SimpleNamespace(ws_uri=parse_uri("wss://ws-us-east-1.rlpp.psynet.gg/ws"))
-    insecure_proto = types.SimpleNamespace(ws_uri=parse_uri("ws://ws-us-east-1.rlpp.psynet.gg/ws"))
-    local_proto = types.SimpleNamespace(ws_uri=parse_uri("wss://localhost/ws"))
+    public_proto = ClientProtocol(parse_uri("wss://ws-us-east-1.rlpp.psynet.gg/ws"))
+    insecure_proto = ClientProtocol(parse_uri("ws://ws-us-east-1.rlpp.psynet.gg/ws"))
+    local_proto = ClientProtocol(parse_uri("wss://localhost/ws"))
 
     # Real loopback TCP socket pair: peer is 127.0.0.1 -> refused before handshake.
     a, b = socket.socketpair()
@@ -219,11 +219,75 @@ def test_checked_ws_connection_refuses_non_public_peer_and_non_wss_redirect():
     entered = []
     orig_init = ws_client.ClientConnection.__init__
     try:
-        ws_client.ClientConnection.__init__ = lambda self, s, p, **kw: entered.append((s.getpeername(), p.ws_uri.host))
+        ws_client.ClientConnection.__init__ = lambda self, s, p, **kw: entered.append((s.getpeername(), p.uri.host))
         conn_cls(FakeSock(("52.1.2.3", 443)), public_proto)
     finally:
         ws_client.ClientConnection.__init__ = orig_init
     assert entered == [(("52.1.2.3", 443), "ws-us-east-1.rlpp.psynet.gg")]
+
+
+def test_rpc_connect_uses_real_websockets_protocol_uri_end_to_end(monkeypatch):
+    """Real websockets.sync.client.connect + ClientProtocol + _CheckedConnection over loopback."""
+    import websockets.sync.client as ws_client
+    from websockets.sync.server import serve as real_ws_serve
+
+    class _PublicPeerSocket:
+        def __init__(self, raw_sock, peer):
+            self._sock = raw_sock
+            self._peer = peer
+
+        def getpeername(self):
+            return self._peer
+
+        def __getattr__(self, name):
+            return getattr(self._sock, name)
+
+    def handler(ws):
+        for raw in ws:
+            headers, _body = psynet.parse_message(raw)
+            req_id = headers["PsyRequestID"]
+            service = headers["PsyService"]
+            payload = REAL_MATCH_RESULT if service.startswith("Matches/") else REAL_SKILLS_RESULT
+            ws.send(psynet.build_message({"PsyResponseID": req_id}, {"Result": payload}))
+
+    with real_ws_serve(handler, "127.0.0.1", 0) as srv:
+        port = srv.socket.getsockname()[1]
+        thread = threading.Thread(target=srv.serve_forever, daemon=True)
+        thread.start()
+        try:
+            # Unpatched websockets.sync.client.connect builds a real ClientProtocol and calls _CheckedConnection.
+            with pytest.raises(psynet.PsyNetError, match="non-wss"):
+                ws_client.connect(
+                    f"ws://127.0.0.1:{port}",
+                    open_timeout=5.0,
+                    proxy=None,
+                    create_connection=psynet._checked_ws_connection(),
+                )
+
+            # Full psynet.Rpc handshake and requests through real websockets connect/ClientProtocol/_CheckedConnection.
+            monkeypatch.setattr(
+                ws_client.reconnect,
+                "open_socket",
+                lambda self, deadline: _PublicPeerSocket(
+                    socket.create_connection(("127.0.0.1", port), timeout=5.0),
+                    ("52.1.2.3", 443),
+                ),
+            )
+            monkeypatch.setattr(ws_client.reconnect, "enable_tls", lambda self, sock, deadline: sock)
+
+            rpc = psynet.Rpc("wss://ws-us-east-1.rlpp.psynet.gg/ws", "tok", "sid", psynet.GAME_VERSION)
+            try:
+                assert isinstance(rpc.ws, ws_client.ClientConnection)
+                assert rpc.ws.protocol.uri.host == "ws-us-east-1.rlpp.psynet.gg"
+                got_matches = rpc.request("Matches/GetMatchHistory v1", {"PlayerID": "Epic|abc|0"}, timeout=5.0)
+                got_skills = rpc.request("Skills/GetPlayerSkill v1", {"PlayerID": "Epic|abc|0"}, timeout=5.0)
+                assert got_matches == REAL_MATCH_RESULT
+                assert got_skills == REAL_SKILLS_RESULT
+            finally:
+                rpc.close()
+        finally:
+            srv.shutdown()
+            thread.join(timeout=5)
 
 
 # ---------------------------------------------------------------- Bounded HTTP read and gzip output
