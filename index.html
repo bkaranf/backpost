@@ -9,6 +9,21 @@
   name="description"
   content="Post-match Rocket League stats for Windows. Match card, stats, stat highlights and trends. Numbers only."
 >
+<meta property="og:title" content="Backpost: post-match Rocket League stats for Windows">
+<meta
+  property="og:description"
+  content="Match cards, rank comparisons and trends for ranked 1v1, 2v2 and 3v3. Numbers only. Free for Windows 11 (Epic Games)."
+>
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://bkaranf.github.io/backpost/">
+<meta property="og:image" content="https://bkaranf.github.io/backpost/img/preview.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta
+  property="og:image:alt"
+  content="Backpost demo: a 3-1 win in Ranked 2v2, with boost, powerslides and time high in the air compared to usual and Champion stats."
+>
+<meta name="twitter:card" content="summary_large_image">
 <link rel="stylesheet" href="site.css">
 </head>
 <body>
@@ -55,14 +70,14 @@
       </p>
 
       <div class="dl">
-        <a class="btn" href="https://github.com/bkaranf/backpost/releases/download/v0.2.3/BackpostApp-win-Setup.exe" data-release="url">Download for Windows</a>
+        <a class="btn" href="https://github.com/bkaranf/backpost/releases/download/v0.2.4/BackpostApp-win-Setup.exe" data-release="url">Download for Windows</a>
         <p class="ver">
-          <b data-release="version">Version 0.2.3</b>
+          <b data-release="version">Version 0.2.4</b>
           <span>· public beta · BackpostApp-win-Setup.exe</span>
         </p>
         <p class="hash">
           SHA-256
-          <code data-release="sha256">dac0a5243c8724e2d47e454733b034f7d7ac6732827640845762a6977362cfeb</code>
+          <code data-release="sha256">befd92d5f5102001c8d78eaf08b6e1483367794dde2e8c16d3680194b8c446b3</code>
         </p>
         <pre class="cmd"><code>Get-FileHash .\BackpostApp-win-Setup.exe <span
           class="nowrap">-Algorithm SHA256</span></code></pre>
@@ -157,6 +172,39 @@
     <h2>After a match</h2>
     <p class="sub">The pictures show demo data with made-up players and matches.</p>
     <div class="screens">
+      <div class="post-game">
+        <figure>
+          <a class="shot" href="img/pill.png">
+            <img
+              src="img/pill.png"
+              width="720"
+              height="192"
+              loading="lazy"
+              alt="Post-match pill: a 3–1 win in 2v2, 39% of the match at 0 to 25 boost and the report shortcut"
+            >
+          </a>
+          <figcaption>
+            <b>Post-match pill.</b> Your score and one stat pop up for 10 seconds.
+          </figcaption>
+        </figure>
+
+        <figure>
+          <a class="shot" href="img/report.png">
+            <img
+              src="img/report.png"
+              width="720"
+              height="860"
+              loading="lazy"
+              alt="Report sheet for the same 3–1 win: 3 saves, boost, powerslides and time high in the air"
+            >
+          </a>
+          <figcaption>
+            <b>Report sheet.</b> By default, <code>Ctrl+Shift+F8</code> opens the sheet over the game.
+            It compares this match with your usual stats and a rank's typical values.
+          </figcaption>
+        </figure>
+      </div>
+
       <figure>
         <a class="shot" href="img/match.png">
           <picture>
@@ -278,7 +326,8 @@
             <b>What it keeps</b>
             <span>
               Settings, the database and logs, in <code>%LOCALAPPDATA%\Backpost\</code>. The database holds the names,
-              ids and stats of every player in your matches.
+              ids and stats of every player in your matches, plus saved Journal entries (mood, substances and hours of
+              sleep).
             </span>
           </li>
           <li>
@@ -336,7 +385,8 @@
           <li>
             <b>Backups, off by default</b>
             <span>
-              If OneDrive syncs your backup folder, OneDrive uploads your database to your own OneDrive account.
+              If OneDrive syncs your backup folder, OneDrive uploads your database, including saved Journal entries,
+              to your own OneDrive account.
             </span>
           </li>
         </ul>

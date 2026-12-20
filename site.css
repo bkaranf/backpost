@@ -401,6 +401,26 @@ h2 {
   gap: 48px;
 }
 
+.post-game {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  align-items: center;
+  gap: inherit;
+}
+
+.post-game .shot {
+  border: 0;
+  background: transparent;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+@media (max-width: 900px) {
+  .post-game {
+    grid-template-columns: 1fr;
+  }
+}
+
 .news {
   display: grid;
   grid-template-columns: 1fr 1fr;
