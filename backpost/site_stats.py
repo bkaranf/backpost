@@ -249,7 +249,8 @@ def write_for_game(con: sqlite3.Connection, game_id: int, frames: dict) -> int:
     key = stats_store.match_key_for_game(con, game_id)
     if row is None or not key:
         return 0
-    return stats_store.write_stats(con, key, rows(frames, row[0]), SOURCE, source_version(), played_at=row[1])
+    return stats_store.write_stats(con, key, rows(frames, row[0]), SOURCE, source_version(),
+                                   played_at=row[1], roster_game_id=game_id)
 
 
 def store(con: sqlite3.Connection, game_id: int, frames: dict) -> bool:
@@ -271,19 +272,15 @@ def store(con: sqlite3.Connection, game_id: int, frames: dict) -> bool:
 
 
 def has_current(con: sqlite3.Connection, game_id: int) -> bool:
-    """True when the game's match has 'site_aligned' rows of the current source_version."""
-    key = stats_store.match_key_for_game(con, game_id)
-    if not key:
-        return False
-    return con.execute("SELECT 1 FROM stat_values WHERE match_key = ? AND source = ? AND source_version = ? LIMIT 1",
-                       (key, SOURCE, source_version())).fetchone() is not None
+    """True when the game's account has current 'site_aligned' rows."""
+    return stats_store.has_current_for_game(con, game_id, SOURCE, source_version())
 
 
 # ---------- the backfill (tools/subtr_backfill.py --what aligned) ----------
 
 def backfill(con: sqlite3.Connection, *, limit: int | None = None, dry_run: bool = False,
              rl_up: Callable[[], bool], loader: Callable | None = None, out=print) -> dict:
-    """Write the 'site_aligned' rows of every stored game whose match lacks rows of the current source_version,
+    """Write the 'site_aligned' rows of every stored game whose account lacks current rows,
     oldest game first, one commit per game (resumable). `limit` caps the games parsed; `dry_run` lists them and
     parses nothing. Rocket League up (or unknown) before a game stops the run. Returns {todo, done, rows, current,
     missing, failed, stopped, seconds}."""

@@ -104,12 +104,13 @@ atexit.register(remove_made_temp)
 def playback_data_dir(repo):
     """BACKPOST_DATA_DIR when set, else data_dir from config.yaml in the owner's real data root for the
     checkout `repo` (never frozen.data_root: it honours the playback sandbox env); DEV_DATA_DIR when missing or
-    unreadable."""
+    unreadable. The lookup only reads: it runs at import, before LOCALAPPDATA points at the test sandbox, so a
+    restore of an unreadable settings.json from its .bak (frozen.real_data_root) would write the owner's file."""
     if os.environ.get("BACKPOST_DATA_DIR"):
         return Path(os.environ["BACKPOST_DATA_DIR"])
     from backpost import config, frozen
     try:
-        return Path(config.data_dir_at(frozen.real_data_root(Path(repo))) or DEV_DATA_DIR)
+        return Path(config.data_dir_at(frozen.real_data_root_readonly(Path(repo))) or DEV_DATA_DIR)
     except Exception as exc:  # any config fault: the default folder, said on stderr
         print(f"conftest: data_dir not read ({type(exc).__name__}: {exc}); {DEV_DATA_DIR}", file=sys.stderr)
         return Path(DEV_DATA_DIR)

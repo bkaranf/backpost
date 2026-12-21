@@ -26,13 +26,13 @@ Psyonix LLC; Epic Games is a trademark of Epic Games, Inc.
 - **Running programs and windows**: whether `RocketLeague.exe` runs, and which window is in front (so the windows
   over the game show only over the game, and the app does not jump in front of a full-screen app).
 - **Keyboard shortcuts**: the app registers system-wide shortcuts with Windows (`Ctrl+Shift+F8` toggles the report
-  sheet over the game, `Ctrl+Shift+R` opens the match in Backpost, `Ctrl+Shift+L` shows or hides the lobby; Settings
+  sheet over the game, `Ctrl+Shift+R` opens the match in Backpost, `Ctrl+Shift+L` shows or hides the pregame overlay; Settings
   changes them). Windows passes the app only these key presses. While the report is open but Windows did not give
   it the focus, the app also takes the Esc key, so Esc closes the report; the next Esc goes to the other apps again.
 - **Mouse buttons**, only when you bind Mouse 3, 4 or 5 to a shortcut in Settings: while Rocket League is in front,
   the app checks about 20 times a second whether that button is down (Windows' `GetAsyncKeyState`, no input hook).
   The poll reads no other button and no mouse movement.
-- **Controller buttons**, only when you pick one in Settings (all three are Off by default): the lobby's button during
+- **Controller buttons**, only when you pick one in Settings (all three are Off by default): the pregame overlay's button during
   a ranked match, the report sheet's button while a report can show after a match, and the button that opens the
   match in Backpost. They are read through Windows' XInput. Nothing is sent to the controller or the game.
 - **The last input device**: Backpost notes whether a controller or the keyboard and mouse was used last.
@@ -76,7 +76,7 @@ in the game or downloaded). Their stats come from the replay file only.
 ## What the app draws over the game
 
 With Settings, "In-game overlay" on, the app draws its own windows on top of the game: the result box after a
-match, the report, and the **Lobby** card at the start of a ranked match (reads only your database — no
+match, the report, and the **Pregame overlay** card at the start of a ranked match (reads only your database — no
 live ranks or MMR). They are ordinary Windows windows. The app does not inject code into the game and does not read or
 change the game's memory.
 
@@ -87,7 +87,7 @@ All of it is on your PC. The data folder is `%LOCALAPPDATA%\Backpost\data` unles
 | What | Where |
 |---|---|
 | Your settings: account ids, folders, shortcuts, switches | `config.yaml` (and its previous copy `config.yaml.bak`) in the data folder (`%LOCALAPPDATA%\Backpost\data\`) |
-| The database `backpost.db`: your matches, the names, platform ids and stats of **every player in those matches**, your rating history | the data folder |
+| The database `backpost.db`: your matches, the names, platform ids and stats of **every player in those matches**, your rating history, and saved Journal entries (mood, substances and hours of sleep for play sessions) | the data folder |
 | A copy of the database before an app update changes its format. Only the nightly backup deletes these copies: it keeps the newest 2 in the backup folder and deletes older ones there | `backups\` in the data folder, or the backup folder when backup is on |
 | Match reports | `reports\` in the data folder |
 | Recordings of the Stats API stream of your ranked matches (names, ids and live stats of every player), with a copy of the replay; off unless you turn it on; the newest 200 are kept | `live-streams\` in the data folder. Turn on: `live_record: true` in Settings, "Settings as text" |
@@ -114,10 +114,15 @@ reports to the backup folder each night at 03:00 (a Windows scheduled task named
 Backpost is **Off**). While Backpost is **On**, it also copies them after you close Rocket League, and at app start
 when the newest copy is more than a day old. It keeps the newest 3 copies.
 
+Backpost puts an empty marker file in each new backup folder. Cleanup also counts older unmarked copies with
+exactly the old layout: a dated folder with a non-empty `backpost.db` and a `reports` folder, or a pre-upgrade
+backup folder with only a non-empty `backpost.db`. A folder you make with that exact name and layout can also
+rotate out. Cleanup leaves other unmarked folders alone, including temporary folders ending in `.part`.
+
 The default folder is `OneDrive\BackpostBackup` in your user folder when OneDrive is present. Backpost requires an
 existing parent folder before turning backup on: on a PC without OneDrive, Settings asks you to enter an existing
-folder first. **If OneDrive syncs that folder, OneDrive uploads your database to your own OneDrive account.** OneDrive
-does that upload, not the app. Settings, "Backup folder" sets another folder.
+folder first. **If backup is on and a cloud service syncs the backup folder, the service uploads a copy of your database,
+including saved Journal entries.** The default folder is in OneDrive, so OneDrive does that upload, not the app. Settings, "Backup folder" sets another folder.
 
 ## Diagnostics
 
@@ -175,7 +180,7 @@ the risks.
 | `api.epicgames.dev` | The game's client id and secret, an exchange code, device code or refresh token | At sign-in; then, while Backpost is **On**, the app checks the stored sign-in about every 10 minutes and renews it when it is past half its life, also while Rocket League runs |
 | `api.rlpp.psynet.gg`, then the game server address it returns | Your Epic access token, Epic account id and display name, the game version and build values, with each request signed with the game's signing key; then requests for your match history and your ranks | Only while Rocket League is closed. While Backpost is **On**: about 30 s after it starts or is turned **On**, every 45 to 60 minutes, and after you close the game (with retries in the next few minutes). Also on **Download now**, while **On** or **Off** |
 | The replay download address PsyNet returns (HTTPS only) | A plain download request | Right after the match history, for each missing replay |
-| `raw.githubusercontent.com` | A plain download request for a public build table (`dank/rlapi`) | Only during a download, when the game has a version the app does not know; at most once in 6 hours |
+| `raw.githubusercontent.com` | A plain download request for a public build table (`dank/rlapi`) | Only during replay download, if Backpost does not recognize the game version. For the same version, Backpost waits at least 6 hours before an automatic retry. With **Download now**, you can retry after 60 seconds. |
 
 To stop all of this: Settings, **Replay download**, **Sign out**. That deletes `epic.tokens`. The app does not tell
 Epic; the tokens Epic issued then run out on their own.

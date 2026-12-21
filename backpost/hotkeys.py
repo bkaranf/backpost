@@ -12,7 +12,7 @@ from backpost import brand
 DEFAULTS = {"toggle": "ctrl+shift+f8", "report": "ctrl+shift+r", "lobby": "ctrl+shift+l"}
 CONFIG_KEYS = {"toggle": "overlay_hotkey_toggle", "report": "overlay_hotkey_report", "lobby": "overlay_hotkey_lobby"}
 WHAT = {"toggle": "shows or hides the report sheet", "report": f"opens the match in {brand.NAME}",
-        "lobby": "shows or hides the lobby"}
+        "lobby": "shows or hides the pregame overlay"}
 _MOD_ORDER = ("ctrl", "alt", "shift")
 _MOD_NAMES = {"ctrl": "ctrl", "control": "ctrl", "alt": "alt", "shift": "shift"}
 _WIN_NAMES = ("win", "meta", "os", "super", "windows")

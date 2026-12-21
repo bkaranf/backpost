@@ -233,7 +233,8 @@ def write_for_game(con: sqlite3.Connection, game_id: int, summary: dict | None =
     if summary is None:
         summary = loader(path)
     rows, report = rows_from_summed(summary, owner)
-    written = stats_store.write_stats(con, key, rows, SOURCE, source_version(), played_at=played_at)
+    written = stats_store.write_stats(con, key, rows, SOURCE, source_version(), played_at=played_at,
+                                      roster_game_id=game_id)
     skipped = ", ".join(f"{k} {n}" for k, n in sorted(report["skipped"].items())) or "none"
     print(f"subtr stats: game {game_id}: {written} rows ({report['owner_rows']} owner), {report['modules']} modules, "
           f"{len(report['failed'])} failed{' (' + ', '.join(report['failed']) + ')' if report['failed'] else ''}, "
@@ -244,12 +245,8 @@ def write_for_game(con: sqlite3.Connection, game_id: int, summary: dict | None =
 
 
 def has_current(con: sqlite3.Connection, game_id: int) -> bool:
-    """True when the game's match has 'subtr' rows of the current source_version."""
-    key = stats_store.match_key_for_game(con, game_id)
-    if not key:
-        return False
-    return con.execute("SELECT 1 FROM stat_values WHERE match_key = ? AND source = ? AND source_version = ? LIMIT 1",
-                       (key, SOURCE, source_version())).fetchone() is not None
+    """True when the game's account has current 'subtr' rows."""
+    return stats_store.has_current_for_game(con, game_id, SOURCE, source_version())
 
 
 # ---------- the child process (engine) ----------
@@ -528,7 +525,7 @@ def start(con: sqlite3.Connection, game_id: int) -> bool:
 
 def backfill(con: sqlite3.Connection, *, limit: int | None = None, dry_run: bool = False,
              rl_up: Callable[[], bool], loader: Callable[[str], dict] = summed, out=print) -> dict:
-    """Write the 'subtr' rows of every stored game whose match lacks rows of the current source_version, oldest
+    """Write the 'subtr' rows of every stored game whose account lacks current rows, oldest
     game first, one commit per game (resumable: a stopped run starts again where it was). `limit` caps the games
     parsed; `dry_run` lists them and parses nothing. Rocket League up (or unknown) before a game stops the run.
     Returns {todo, done, rows, current, missing, failed, stopped, seconds}."""

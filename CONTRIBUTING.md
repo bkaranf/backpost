@@ -26,22 +26,28 @@ cd ..
 
 ## Run from source
 
+Quit any running copy of Backpost from the tray. In PowerShell, run this command from the repository root:
+
+```powershell
+.\.venv\Scripts\python.exe -m tools.run_source "$env:LOCALAPPDATA\Backpost-Source"
 ```
-.venv\Scripts\python -m backpost app
-```
 
-This starts the app window and tray, which run the watcher. From source, the repository root is the data folder:
-the first start writes a default `config.yaml` there with no account, and Setup asks which player you are after
-your first match. `config.example.yaml` lists the keys you can set by hand. A run from source makes no update check
-and no Start with Windows shortcut.
+Use a new, writable folder outside the checkout. The launcher creates it if needed. Run the same command each
+time to reuse it. Do not point it at an installed app’s data or change the data folder in Settings.
 
-A run from source shares `%LOCALAPPDATA%\Backpost` with an installed Backpost: the Epic sign-in, the On/Off choice
-and the lock that keeps one app running. If you chose a data folder in the installed app, a run from source uses
-that folder, not the repository root.
+The launcher starts the window, tray and watcher. To check the first run, look for `config.yaml` and
+`backpost.db` in `Backpost-Source\data`. The watcher also writes its logs there under `logs`. The new configuration
+has no account and turns backups off. Setup asks which player you are after your first match.
+`config.example.yaml` lists the settings you can edit.
 
-`.gitignore` covers what a run from source writes into the repository folder: `config.yaml` with its `.bak` and
-`.damaged` copies, the database, the lock files, and the `reports`, `logs`, `live-streams`, `backups`, `releases`
-and `playback` folders. Never commit them, a `.replay` file or a diagnostics zip: they hold player names and ids.
+The launcher keeps settings and Epic sign-in state in `Backpost-Source\Local\Backpost`. It does not isolate the
+game or its replays. A source run makes no update check or Start with Windows shortcut.
+
+Use the launcher, not `python -m backpost app` alone. The latter can use an installed app’s settings or default
+to the checkout, where Backpost refuses to create a database. The launcher also lets the watcher import the
+source package from its separate working folder.
+
+Never commit the source data folder, a `.replay` file or a diagnostics zip. They can contain player names and ids.
 
 ## Check your changes
 
@@ -54,7 +60,7 @@ npm --prefix ui run build
 .venv\Scripts\python -m pytest -q -m "not slow"
 ```
 
-Then run the app from source (`.venv\Scripts\python -m backpost app`) to verify your change.
+Then follow [Run from source](#run-from-source) to verify your change.
 
 ## Build an installer
 

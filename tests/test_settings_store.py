@@ -311,6 +311,19 @@ def test_configured_root_restores_settings_from_a_good_bak(tmp_path, local, caps
     assert _names(local) == ["settings.json", "settings.json.bak"], "no temp file left"
 
 
+def test_readonly_root_names_a_good_bak_and_writes_nothing(tmp_path, local, capsys):
+    """The replica checks read the data root this way (tools/replica.py): the root a restore would give, no restore."""
+    chosen = _root(tmp_path, "chosen")
+    (local / "settings.json").write_bytes(_settings_bytes(chosen)[:-1])  # cut short by a power cut
+    (local / "settings.json.bak").write_bytes(_settings_bytes(chosen))
+    before = {p.name: p.read_bytes() for p in local.iterdir()}
+    capsys.readouterr()
+    assert Path(frozen.configured_root_readonly()).resolve() == chosen.resolve()
+    assert Path(frozen.real_data_root_readonly(tmp_path / "repo")).resolve() == chosen.resolve()
+    assert {p.name: p.read_bytes() for p in local.iterdir()} == before, "settings.json stays unreadable"
+    assert capsys.readouterr().out == "", "no restore line"
+
+
 def test_settings_problem_restores_first(tmp_path, local):
     """Design 7: "unreadable after the restore attempt of Design 6": the question itself tries the .bak."""
     settings_problem = _need(frozen, "settings_problem")
@@ -334,6 +347,8 @@ def test_unreadable_settings_without_a_usable_bak_is_a_problem(tmp_path, local, 
         (local / "settings.json.bak").write_bytes(bak)
     before = {p.name: p.read_bytes() for p in local.iterdir()}
     capsys.readouterr()
+    assert frozen.configured_root_readonly() is None
+    assert frozen.real_data_root_readonly(tmp_path / "repo") == frozen.default_root(tmp_path / "repo")
     assert frozen.configured_root() is None
     assert settings_problem() == PROBLEM
     assert SETTINGS_LINE not in capsys.readouterr().out

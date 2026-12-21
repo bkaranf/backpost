@@ -50,6 +50,15 @@ def match_key_for_game(con: sqlite3.Connection, game_id: int) -> str | None:
     return key or None
 
 
+def has_current_for_game(con: sqlite3.Connection, game_id: int, source: str, source_version: str) -> bool:
+    """A roster entry alone does not mean this account's own replay has been processed."""
+    key = match_key_for_game(con, game_id)
+    return bool(key) and con.execute(
+        "SELECT 1 FROM stat_values WHERE match_key = ? AND player = (SELECT player_id FROM games WHERE id = ?) "
+        "AND is_owner = 1 AND source = ? AND source_version = ? LIMIT 1",
+        (key, game_id, source, source_version)).fetchone() is not None
+
+
 def _stamp(played_at) -> str | None:
     """A stored stamp of any form (timeutil.parse_stored) as UTC ISO seconds, so text order is time order."""
     when = timeutil.parse_stored(played_at)
@@ -103,12 +112,14 @@ def delete_source(con: sqlite3.Connection, match, source: str) -> int:
 
 
 def write_stats(con: sqlite3.Connection, match, rows: Iterable[Mapping], source: str, source_version: str, *,
-                played_at=None) -> int:
+                played_at=None, roster_game_id: int | None = None) -> int:
     """Replace the rows of `source` for one match with `rows`, in one transaction (a savepoint: inside the caller's
     open transaction it commits with the caller; with none open, the release commits it). Each row is a mapping:
     player (str), key (str), value (int or float, finite), and optional is_owner (truthy), team (int), name (str).
     `played_at` is the match time (any stored stamp form; kept as UTC ISO). Every row is checked before any SQL:
-    a bad row raises StatValueError and nothing changes. Returns the rows written."""
+    a bad row raises StatValueError and nothing changes. Returns the rows written.
+    For a whole roster, pass `roster_game_id` to keep other accounts' own rows instead of the new replay's
+    view of those players. Team, match and other non-owner rows still come from the new replay."""
     key = match_key(match)
     if not key:
         raise StatValueError(f"match {match!r}: no match key")
@@ -116,10 +127,30 @@ def write_stats(con: sqlite3.Connection, match, rows: Iterable[Mapping], source:
     if not isinstance(source_version, str):
         raise StatValueError(f"source_version {source_version!r} is not a text")
     checked = _rows(rows, source, source_version, _stamp(played_at), timeutil.now_iso())
+    return _replace_stats(con, key, source, checked, roster_game_id=roster_game_id)
+
+
+def _replace_stats(con: sqlite3.Connection, key: str, source: str, checked: list[tuple], *,
+                   player: str | None = None, roster_game_id: int | None = None) -> int:
     con.execute("SAVEPOINT stat_values_write")
     try:
-        deleted = con.execute("DELETE FROM stat_values WHERE match_key = ? AND source = ?",
-                              (key, source)).rowcount
+        if player is not None:
+            # A game supplies one player's metrics, even when none remain.
+            deleted = con.execute("DELETE FROM stat_values WHERE match_key = ? AND player = ? AND source = ?",
+                                  (key, player, source)).rowcount
+        elif roster_game_id is not None:
+            deleted = con.execute(
+                "DELETE FROM stat_values WHERE match_key = ? AND source = ? "
+                "AND (is_owner = 0 OR player = (SELECT player_id FROM games WHERE id = ?))",
+                (key, source, roster_game_id)).rowcount
+            # Only other accounts remain. Exclude each entire player, even keys absent from their own replay.
+            kept = {r[0] for r in con.execute(
+                "SELECT DISTINCT player FROM stat_values WHERE match_key = ? AND source = ?", (key, source))}
+            if kept:
+                checked = [row for row in checked if row[0] not in kept]
+        else:
+            deleted = con.execute("DELETE FROM stat_values WHERE match_key = ? AND source = ?",
+                                  (key, source)).rowcount
         con.executemany("INSERT INTO stat_values (match_key, player, player_name, is_owner, team, stat_key, value, "
                         "source, source_version, played_at, written_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                         [(key, *row) for row in checked])
@@ -147,18 +178,29 @@ def replay_version() -> str:
     return f"backpost-metrics {METRICS_VERSION}; subtr-actor-py {parser}"
 
 
+def replay_metrics_match(con: sqlite3.Connection, key: str, player: str, values: Mapping) -> bool:
+    """Compare only this player's replay rows. A version change alone does not change a metric."""
+    from backpost.metrics import METRICS
+    expected = {(m, float(values[m]), 1) for m in METRICS if values.get(m) is not None}
+    existing = con.execute("SELECT stat_key, value, is_owner FROM stat_values "
+                           "WHERE match_key = ? AND player = ? AND source = ?", (key, player, REPLAY_SOURCE))
+    return {tuple(row) for row in existing} == expected
+
+
 def write_game_metrics(con: sqlite3.Connection, game_id: int, game: Mapping) -> int:
-    """The first writer: the owner's METRICS values of one stored game (the dict db.insert_game stored) as
-    replay rows of its match, is_owner = 1. A None metric is left out. No match key: nothing written, 0.
-    Runs inside the caller's transaction (write_stats' savepoint); returns the rows written."""
+    """Replace replay rows for one player in one match, omitting None metrics. Return the number of rows
+    written, or zero for unchanged metrics, a missing key or an empty set. Use the caller's transaction if open."""
     from backpost.metrics import METRICS
     key = match_key_for_game(con, game_id)
     player = game.get("player_id")
     if not key or not isinstance(player, str) or not player:
         return 0
+    if replay_metrics_match(con, key, player, game):
+        return 0
     rows = [{"player": player, "key": m, "value": float(game[m]), "is_owner": True}
             for m in METRICS if game.get(m) is not None]
-    return write_stats(con, key, rows, REPLAY_SOURCE, replay_version(), played_at=game.get("played_at"))
+    checked = _rows(rows, REPLAY_SOURCE, replay_version(), _stamp(game.get("played_at")), timeutil.now_iso())
+    return _replace_stats(con, key, REPLAY_SOURCE, checked, player=player)
 
 
 _COLUMNS = ("match_key", "player", "player_name", "is_owner", "team", "stat_key", "value", "source",

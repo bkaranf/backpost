@@ -302,7 +302,7 @@ color:var(--color-text-secondary);
 [data-ui-surface="match-view"] .mv-last .trend-n{white-space:nowrap}
 /* The Overview's table (.mv-tg): five fixed tracks, spread over the card. The live table
    (.mv-live-table) shares .mv-row and keeps its look */
-[data-ui-surface="match-view"] .mv-tg .mv-row{grid-template-columns:160px 88px minmax(120px,240px) 148px 124px;justify-content:space-between}
+[data-ui-surface="match-view"] .mv-tg .mv-row{grid-template-columns:160px 88px minmax(120px,240px) 148px 188px;justify-content:space-between}
 [data-ui-surface="match-view"] .mv-c{text-align:center}
 [data-ui-surface="match-view"] .mv-tg .mv-row-l{white-space:normal}
 [data-ui-surface="match-view"] .mv-tg .mv-row-v{text-align:center;white-space:nowrap}
@@ -310,8 +310,8 @@ color:var(--color-text-secondary);
 /* the rank cell: the median and the difference as two right-aligned figure columns, side by side under the header */
 [data-ui-surface="match-view"] .mv-tg .mv-row-ref{display:grid;grid-template-columns:56px 56px;column-gap:var(--spacing-2);justify-content:start;align-items:baseline}
 [data-ui-surface="match-view"] .mv-tg .mv-row-ref > *{text-align:right}
-/* Your usual: the sparkline in one 56 px track, the value right-aligned in one 60 px track */
-[data-ui-surface="match-view"] .mv-tg .mv-row-usual{white-space:nowrap;overflow-wrap:normal}
+/* Keep the trend and average together, with a separate track for the signed difference. */
+[data-ui-surface="match-view"] .mv-tg .mv-row-usual{display:grid;grid-template-columns:124px 56px;column-gap:var(--spacing-2);align-items:center;white-space:nowrap;overflow-wrap:normal}
 [data-ui-surface="match-view"] .mv-tg .mv-last{display:inline-grid;grid-template-columns:56px 60px;column-gap:var(--spacing-2);align-items:center;justify-content:end;max-width:none;vertical-align:middle}
 [data-ui-surface="match-view"] .mv-tg .mv-last .trend-n{text-align:right}
 

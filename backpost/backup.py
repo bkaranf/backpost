@@ -1,9 +1,9 @@
 """Copy the SQLite DB and the reports folder (old video folder excluded) to a stamped
 folder under default_dir() (config backup_dir overrides it) on Rocket League close and nightly
-from a Task Scheduler job; the 3 newest stamp folders are kept. Nothing here raises into its caller.
+from a Task Scheduler job; cleanup keeps the 3 newest complete backups. Nothing here raises into its caller.
 All of it only while enabled(cfg) (off for a new install; on for one that already has copies).
 A backup is written to <stamp>.part, checked and renamed; it is skipped when free
-space is below twice the source; only complete stamps count toward KEEP; every delete goes through _remove."""
+space is below twice the source. Only marked backups or exact legacy layouts qualify for cleanup."""
 from __future__ import annotations
 
 import calendar
@@ -198,10 +198,44 @@ def _rm_readonly(function, path, excinfo) -> None:
     raise excinfo
 
 
+def _managed(folder: Path) -> bool:
+    """After the name and path guards, accept a marked backup or an exact legacy layout. Check metadata
+    only: reading a cloud placeholder could download it. Unexpected siblings can mean a repurposed folder."""
+    marker = db.backup_marker(folder)
+    pre_schema = folder.name.startswith(db.SCHEMA_BACKUP_PREFIX)
+    marked = database = reports = False
+    try:
+        for child in folder.iterdir():
+            if child.name == marker.name:
+                info = child.lstat()
+                if not stat.S_ISREG(info.st_mode) or info.st_size != 0 or info.st_nlink != 1:
+                    return False
+                marked = True
+            elif child.name == DB_NAME:
+                info = child.lstat()
+                if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+                    return False
+                database = info.st_size > 0
+            elif child.name == "reports" and not pre_schema:
+                if not stat.S_ISDIR(child.lstat().st_mode) or os.path.isjunction(child):
+                    return False
+                reports = True
+            else:
+                return False
+        # Only a marker identifies an incomplete copy or a .part. Legacy regular copies need both entries.
+        if marked:
+            return True
+        if not database:
+            return False
+        return pre_schema or (reports and _parse_stamp(folder.name) is not None)
+    except OSError as exc:
+        _log(f"cleanup: ignoring unreadable folder {folder.name} ({_err_tag(exc)})")
+        return False
+
+
 def _remove(target: Path, folder: Path, verb: str) -> bool:
-    """The one place that deletes a backup folder. Refuses (one line, nothing
-    deleted) unless every guard holds; logs `<verb> <path>` before the delete and a failure after it; never
-    raises. True when the folder is gone."""
+    """Delete a regular backup or part only if its path and ownership still match after the scan.
+    Log `<verb> <path>` before deletion. Never raise. Return True when the folder is gone."""
     try:
         target, folder = Path(target), Path(folder)
         reason = None
@@ -219,6 +253,8 @@ def _remove(target: Path, folder: Path, verb: str) -> bool:
             reason = "it is a link or a junction"
         elif not folder.is_dir():
             reason = "it is not a folder"
+        elif not _managed(folder):
+            reason = "not a managed backup"
         if reason is not None:
             _log(f"{verb} refused {folder}: {reason}")
             return False
@@ -242,10 +278,9 @@ def _older_than_stale(name: str, now: datetime) -> bool:
 
 
 def _remove_stale_parts(target: Path, now: datetime) -> None:
-    """Design 8: `.part` folders more than 1 hour old are leftovers of a run that died; a younger one can belong
-    to a backup that runs at this moment and stays."""
+    """A recent part can belong to a running backup. An unmarked part may not be a backup at all."""
     for part in _children(target, PART_RE):
-        if _older_than_stale(part.name, now):
+        if _older_than_stale(part.name, now) and _managed(part):
             _remove(target, part, "remove")
 
 
@@ -260,15 +295,15 @@ def _future(name: str, now: datetime) -> bool:
 
 
 def _prune(target: Path, keep: int = KEEP, *, now: datetime | None = None) -> None:
-    """Design 9: remove every incomplete stamp (no database file) more than 1 hour old, then all but the `keep`
-    newest complete stamps. A younger incomplete stamp stays and does not count. Every delete goes through
-    _remove, which logs the path first. A stamp dated in the future (_future) is never removed here and does
-    not count; one line names how many there are."""
+    """Among managed copies only, remove incomplete stamps older than STALE and keep the newest `keep`
+    complete stamps. Ignore future stamps. Recheck ownership in _remove before deletion."""
     if not str(target).strip() or not target.is_dir():
         return
     now = now or datetime.now()
     complete, future = [], 0
     for stamp in _stamps(target):
+        if not _managed(stamp):
+            continue
         if _future(stamp.name, now):
             future += 1
         elif (stamp / DB_NAME).is_file():
@@ -333,6 +368,8 @@ def _remove_pre_schema(target: Path, folder: Path) -> bool:
             reason = "it is a link or a junction"
         elif not folder.is_dir():
             reason = "it is not a folder"
+        elif not _managed(folder):
+            reason = "not a managed backup"
         if reason is not None:
             _log(f"pre-schema remove refused {folder}: {reason}")
             return False
@@ -344,8 +381,8 @@ def _remove_pre_schema(target: Path, folder: Path) -> bool:
 
 
 def _prune_pre_schema(target: Path, stamp: Path, keep: int = KEEP_PRE_SCHEMA) -> int:
-    """After the nightly backup saved and checked `stamp`: keep the `keep` newest complete pre-schema copy
-    folders directly in `target` (ordered by parsed timestamp, then suffix) and remove each older one whose
+    """After the nightly backup saved and checked `stamp`, consider only managed pre-schema copies in `target`.
+    Keep the `keep` newest complete copies (ordered by parsed timestamp, then suffix) and remove each older one whose
     name timestamp is earlier than `stamp`'s. An empty or broken copy folder (no non-empty database file,
     checked via metadata only so cloud placeholders are never read) never counts toward the kept copies and
     is removed when earlier than `stamp`'s. Skips under playback or the replica sandbox, or when `target`
@@ -369,7 +406,7 @@ def _prune_pre_schema(target: Path, stamp: Path, keep: int = KEEP_PRE_SCHEMA) ->
             if child.parent != target or child.is_symlink() or os.path.isjunction(child) or not child.is_dir():
                 continue
             parsed = _parse_pre_schema(child.name)
-            if parsed is None:
+            if parsed is None or not _managed(child):
                 continue
             db_file = child / DB_NAME
             try:
@@ -477,7 +514,7 @@ def run(cfg, db_path, *, now: datetime | None = None, prune_pre_schema: bool = F
     `prune_pre_schema=True` (the nightly command only), cleans up older pre-schema copies beyond KEEP_PRE_SCHEMA
     once a stamp is saved, under the same RUN_LOCK. Returns the stamp folder, or None (one warning line) when
     the target's parent is missing, space is short, another backup of the same database runs (RUN_LOCK) or a
-    step fails; a failed run removes its own .part folder."""
+    step fails; a failed run only removes its own marked .part folder."""
     handle = None
     try:
         from backpost import lock
@@ -539,6 +576,7 @@ def _run(cfg, db_path, now: datetime | None) -> Path | None:
             return None
         work = target / (stamp.name + ".part")
         work.mkdir()  # raises when another run owns this .part: that folder is not ours to remove
+        db.backup_marker(work).touch(exist_ok=False)
         part = work
         _copy_db(src_db, part / DB_NAME)
         _copy_reports(src_db.parent / "reports", part / "reports")

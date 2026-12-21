@@ -178,14 +178,16 @@ def band_data_check(root=None, now: datetime | None = None) -> tuple[list[str], 
 
 def data_dir() -> Path:
     """BACKPOST_DATA_DIR, else data_dir from config.yaml in the owner's data root (settings.json's
-    folder, else this tool's checkout ROOT), else Config's default for ROOT. A dev tool that builds from another
-    tree passes the owner's folder in BACKPOST_DATA_DIR (tools/replica.py build)."""
+    folder, or the folder of a settings.json.bak that parses when settings.json does not, else this tool's checkout
+    ROOT), else Config's default for ROOT. A dev tool that builds from another tree passes the owner's folder in
+    BACKPOST_DATA_DIR (tools/replica.py build). It runs at import, also when tools/replica.py loads this tool, so it
+    writes nothing: settings.json stays as it is (frozen.real_data_root_readonly)."""
     if os.environ.get("BACKPOST_DATA_DIR"):
         return Path(os.environ["BACKPOST_DATA_DIR"])
     if str(ROOT) not in sys.path:
         sys.path.insert(0, str(ROOT))
     from backpost import config, frozen
-    return Path(config.data_dir_at(frozen.real_data_root(ROOT)) or frozen.default_root(ROOT))
+    return Path(config.data_dir_at(frozen.real_data_root_readonly(ROOT)) or frozen.default_root(ROOT))
 
 
 DATA_DIR = data_dir()

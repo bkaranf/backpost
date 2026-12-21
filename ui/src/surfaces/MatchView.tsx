@@ -216,7 +216,7 @@ function tableRows(d: MvDetail): MvTableRow[] {
 /** One table of the site stats, one reference (the rank of the "Compare with"
  * row, your own at the start), and your usual with the trend of its games. A stat a highlight tile shows stays out.
  * Five fixed columns, Stat (the short name), This match (centred), the bar (no header text), the
- * rank (the median, then the difference), Your usual (the sparkline at one x, then the value); the card's one key
+ * rank (the median, then the difference), Your usual (trend, average and difference); the card's one key
  * stands above the tiles. */
 function StatTable({t, rows}: {t: MvTable | null; rows: MvTableRow[]}): ReactElement | null {
   if (!t || rows.length === 0) {
@@ -269,6 +269,7 @@ function StatTable({t, rows}: {t: MvTable | null; rows: MvTableRow[]}): ReactEle
             </span>
             <span className="mv-row-usual" role="cell">
               <Usual row={row} />
+              {str(row.usual_text) ? <Diff text={row.usual_diff_text} side="usual" against="your usual" /> : null}
             </span>
           </div>
         );

@@ -314,77 +314,41 @@ def stat_cards(con, game, cfg=None, *, rows=None, references=None) -> list[dict]
     return cards
 
 
-def _usual_values(con: sqlite3.Connection, mks: list[str], this_mk: str | None) -> tuple[list[dict], dict]:
-    """(the owner's values of the last USUAL_LAST games of `mks` that have values, oldest first; the owner's values
-    of `this_mk`, {} without them). `mks` are the earlier games' match keys, oldest first; a key can repeat.
-
-    The read walks back from the newest key in batches that double from USUAL_LAST and stops once USUAL_LAST games
-    have values, so a dense history reads USUAL_LAST keys and a sparse one a few more batches; only a history with
-    fewer than USUAL_LAST games with values reads every key. A key's values do not depend on the other keys of its batch (owner_match_values reads each match
-    alone), so the games kept are the ones a read of every key keeps."""
-    from backpost import stat_views
-    by_mk: dict[str, dict | None] = {}
-    newest_first: list[dict] = []
-    end, size = len(mks), stat_views.USUAL_LAST
-    pending = [this_mk] if this_mk else []  # The current game rides in the first batch: one query fewer
-    while pending or (end > 0 and len(newest_first) < stat_views.USUAL_LAST):
-        batch = mks[max(0, end - size):end]
-        unread = [mk for mk in pending + batch if mk not in by_mk]
-        pending = []
-        if unread:
-            by_mk.update(dict.fromkeys(unread))
-            by_mk.update(stat_list.owner_match_values(con, unread))
-        for mk in reversed(batch):
-            if by_mk[mk]:
-                newest_first.append(by_mk[mk])
-                if len(newest_first) == stat_views.USUAL_LAST:
-                    break
-        end -= len(batch)
-        size *= 2
-    # Oldest first, as a read of every key gives them: the mean and the sd sum in this order, and a float sum in
-    # another order can differ in its last digit.
-    return newest_first[::-1], (by_mk.get(this_mk) or {}) if this_mk else {}
+def _usual_values(con: sqlite3.Connection, game: dict) -> tuple[dict[str, float], dict[str, list[float]]]:
+    """One read for the sheet's highlights and comparison rows. Each stat fills its own window, newest first."""
+    from backpost import highlights
+    site = highlights.match_values(con, game)
+    return site, highlights.own_values(con, game, site) if site else {}
 
 
-def sheet_moved(con: sqlite3.Connection, game: dict) -> dict | None:
-    """The sheet's two lists "Moved toward SSL" and "Moved away from SSL" — this game against the usual of the 20
-    earlier same-playlist games, largest move first, up to SHEET_MOVED_MAX (5) rows each; the rest (rows past the
-    first five and the stats that did not move) on one line "About the same as your usual". A list row carries the word
-    "Higher" or "Lower" (this game against SSL). A stat without an SSL median is in no list and not on that line.
-    1v1 has no SSL side at all: None (the sheet keeps its 13-stat block). With fewer than 10 earlier games, carries
-    "Your usual needs 10 games of <playlist>. You have N." """
-    from backpost import matches, stat_views, stats_store
+def sheet_moved(con: sqlite3.Connection, game: dict, *, values=None) -> dict | None:
+    """The sheet's two lists "Moved toward SSL" and "Moved away from SSL" — this game against the last 20 available
+    values per stat on this playlist, largest move first, up to SHEET_MOVED_MAX rows each. The rest appear on one
+    line "About the same as your usual". A stat without an SSL median is in no list and not on that line.
+    1v1 has no SSL side at all: None (the sheet keeps its 13-stat block)."""
+    from backpost import highlights, stat_views
     pid = game.get("playlist_id")
     tsize = game.get("team_size")
     if stat_list.is_solo(pid, tsize) or pid is None:
         return None
     mode = rank_benchmarks.PLAYLIST_LABELS.get(pid) or (f"{tsize}v{tsize}" if tsize else "match")
-    left_out = matches.average_out(con)
-    this_id = game.get("id")
-    this_when = try_local(game.get("played_at"))
-    this_mk = stats_store.match_key(game.get("match_guid")) or stats_store.match_key(game.get("game_key"))
-    player_id = game.get("player_id")
-    candidates = []
-    for gid, played, guid, gkey in con.execute(
-            "SELECT id, played_at, match_guid, game_key FROM games WHERE playlist_id IS ? AND player_id IS ?",
-            (pid, player_id)):
-        if gid == this_id or gid in left_out:
-            continue
-        when = try_local(played)
-        mk = stats_store.match_key(guid) or stats_store.match_key(gkey)
-        if when is None or not mk:
-            continue
-        if this_when is not None and (when, gid) >= (this_when, this_id or 0):
-            continue
-        candidates.append((when, gid, mk))
-    candidates.sort()
-    earlier, this_vals = _usual_values(con, [mk for _, _, mk in candidates], this_mk)
-    head = {"mode": mode, "n": len(earlier), "need": stat_views.USUAL_MIN,
+    this_vals, earlier = values if values is not None else _usual_values(con, game)
+    if not this_vals:
+        # The sheet can compare a replay before its aligned stats arrive. Highlights still require aligned rows.
+        from backpost import stats_store
+        mk = stats_store.match_key(game.get("match_guid")) or stats_store.match_key(game.get("game_key"))
+        if mk:
+            current, _ = stat_list.owner_match_read(con, mk, game.get("player_id"))
+            this_vals = {k: v for k, v in (current or {}).items() if k in stat_list.KEPT_SET}
+        earlier = highlights.own_values(con, game, this_vals or stat_list.KEPT)
+    # As in the match table, the heading counts the longest history; each row needs its own minimum.
+    n = max(map(len, earlier.values()), default=0)
+    head = {"mode": mode, "n": n, "need": stat_views.USUAL_MIN,
             "toward_label": "Moved toward SSL", "away_label": "Moved away from SSL",
             "same_label": "About the same as your usual"}
-    if len(earlier) < stat_views.USUAL_MIN:
+    if n < stat_views.USUAL_MIN:
         return {**head, "state": "thin",
-                "text": f"Your usual needs {stat_views.USUAL_MIN} games of {mode}. You have {len(earlier)}.",
+                "text": f"Your usual needs {stat_views.USUAL_MIN} games of {mode}. You have {n}.",
                 "toward": [], "away": [], "same": []}
     ssl_cell = stat_list.band_cell(pid, "ssl")
     toward, away, same = [], [], []
@@ -393,26 +357,25 @@ def sheet_moved(con: sqlite3.Connection, game: dict) -> dict | None:
         ssl_med = (ssl_cell.get(key) or {}).get("median")
         if val is None or ssl_med is None:
             continue
-        u_vals = [v[key] for v in earlier if key in v]
+        u_vals = earlier[key]
         if len(u_vals) < stat_views.USUAL_MIN:
             continue
         u_mean = stat_views._mean(u_vals)
         sd = stat_views._sd(u_vals, u_mean)
-        v_shown, u_shown = stat_views._mean_show(key, val), stat_views._mean_show(key, u_mean)
-        change = stat_views._mean_diff(key, v_shown, u_shown)
+        w = stat_list.SITE_STATS[key]
+        change = highlights.shown_diff(w, val, u_mean, mean=True)
         side = stat_views._change_side(val, u_mean, sd, ssl_med, change)
         if side not in ("toward", "away"):
             same.append({"key": key, "label": stat_list.full_name(key), "short": stat_list.short_name(key)})
             continue
         z = abs(val - u_mean) / sd
         scale = stat_views._scale(key)
-        pr = int(stat_views._w(key).get("precision") or 0)
         p = stat_views._precision(key, val, u_mean)
         row = {"key": key, "label": stat_list.full_name(key), "short": stat_list.short_name(key),
-               "unit": stat_views._w(key).get("unit") or "",
-               "value": v_shown, "value_text": stat_views._text(key, val, pr),
-               "usual": u_shown, "usual_text": stat_views._mean_text(key, u_mean),
-               "change": change, "change_text": stat_views._diff_text(key, change, pr),
+               "unit": w.get("unit") or "",
+               "value": highlights._shown(w, val), "value_text": highlights.number_text(w, val),
+               "usual": highlights._shown(w, u_mean, mean=True), "usual_text": highlights.number_text(w, u_mean, mean=True),
+               "change": change, "change_text": highlights.diff_text(w, change),
                "ssl": round(ssl_med * scale, 4), "ssl_text": stat_views._text(key, ssl_med, p),
                "ssl_word": stat_views._ssl_word(val, ssl_med), "z": round(z, 3), "side": side}
         (toward if side == "toward" else away).append(row)
@@ -617,19 +580,22 @@ def build(con, game_id, frames=None, cfg=None, *, derived=None) -> dict:
                         "hide": format_hotkey(getattr(cfg, "overlay_hotkey_toggle", "ctrl+shift+f8"))},
             "empty": model["empty"],  # The overlay's empty-state strings travel with the payload
             "text": model["text"]}  # And its report sentences
-    from backpost.matches import stat_highlights
-    data["highlights"] = stat_highlights(con, game)  # The match's stat highlights (None when not built)
     from backpost.stat_list import owner_summary
     try:  # The owner's stored stats through the registry; a failed read costs only the stats tiles
         data["stats"] = owner_summary(con, [game_id])
     except Exception as exc:
         warn("debrief", exc, "sheet stats read")
         data["stats"] = {"error": True}  # the sheet shows "Stats unavailable" in place of the tiles
-    try:  # The sheet's two lists (Moved toward SSL / Moved away from SSL)
-        data["moved"] = sheet_moved(con, game)
+    from backpost.matches import stat_highlights
+    values = None
+    try:
+        values = _usual_values(con, game)
+        data["moved"] = sheet_moved(con, game, values=values)
     except Exception as exc:
         warn("debrief", exc, "sheet moved read")
         data["moved"] = None
+    site, own = values or (None, None)
+    data["highlights"] = stat_highlights(con, game, site=site, own=own)
     data["voice"] = None  # The key stays null for the pages (empty until the UI stream)
     return _safe_strings(data)
 

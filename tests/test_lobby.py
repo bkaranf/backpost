@@ -831,7 +831,7 @@ def test_the_lobby_chord_is_edited_like_the_others(tmp_path, monkeypatch):
     assert "opens the match in Backpost" in clash["slots"]["lobby"]["reason"]
     clash = api.apply_bindings({"toggle": "ctrl+shift+l"})
     assert clash["ok"] is False and clash["slots"]["toggle"]["state"] == "refused"
-    assert "shows or hides the lobby" in clash["slots"]["toggle"]["reason"]
+    assert "shows or hides the pregame overlay" in clash["slots"]["toggle"]["reason"]
     ok = api.apply_bindings({"lobby": "alt+F9"})
     assert ok["ok"] is True and ok["slots"]["lobby"]["label"] == "Alt+F9"
     assert "overlay_hotkey_lobby: alt+f9" in cfg.read_text(encoding="utf-8")

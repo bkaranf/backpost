@@ -46,7 +46,7 @@ The main changes since 0.1.1. [CHANGELOG.md](CHANGELOG.md) lists the notable cha
 
 - **Ranked 1v1 rank bands:** Ranked 1v1 has rank-band comparisons. Most bands of 2v2 and 3v3 rest on a larger sample of replays, and a band under 500 replays shows its replay count.
 - **Progress:** the Rank chart marks the season start. The recent mean of a stat shows above its chart in larger type.
-- **Overlay:** the pill, the report sheet and the lobby fade in. With reduced motion on, they show at once. The pill and the sheet have a darker background.
+- **Overlay:** the pregame overlay, the pill and the report sheet fade in. With reduced motion on, they show at once. The pill and the sheet have a darker background.
 - **Live stats status:** the status chip and Session say when Rocket League runs without sending live stats. Session counts the replays it could not read.
 - **Speed:** the app starts sooner, and its pages load faster as match history grows.
 - **Backups:** the automatic database backup keeps its newest 3 copies.
@@ -60,7 +60,7 @@ Every feature is free, with no ads.
 - **Matches** — Full history across ranked `1v1`, `2v2`, and `3v3`: scoreboard, stat highlights, **Overview**, **Positioning and speed**, and **All stats** tabs.
 - **Progress** — Rank MMR, win rate, weekly game volume, and any stat over time plotted against the middle band of your target rank.
 - **Journal** — Optional local log of mood, sleep, and substances tied to your sessions so you can compare your win rate and MMR across entries. The open session works without signing in.
-- **In-game overlay** — Compact post-match pill (hides after 10 s), full match report sheet (`Ctrl+Shift+F8` toggles the report sheet; `Ctrl+Shift+R` opens the match in Backpost), and ranked match-start **Lobby** (`Ctrl+Shift+L`), plus controller or Mouse 3–5 bindings in Settings.
+- **In-game overlay** — A pregame overlay for ranked matches (`Ctrl+Shift+L`), a 10-second post-match pill, and a full report sheet (`Ctrl+Shift+F8`). `Ctrl+Shift+R` opens the match in Backpost. You can also assign controller buttons or Mouse 3–5 in Settings.
 
 ![Backpost walkthrough: Home to a match's Overview, Positioning and speed, and All stats tabs, then Progress](.github/media/backpost.gif)
 
@@ -73,27 +73,47 @@ Every feature is free, with no ads.
 | ![The Setup page](.github/media/setup.png) | ![The Settings page](.github/media/settings.png) |
 | **Setup** — Live Stats API checks, Replay source row, account status, and replay folder. | **Settings** — Replay download, overlay toggles, shortcuts, backups, and diagnostics. |
 
-| | |
-| :---: | :---: |
-| ![Pre-game lobby overlay over Rocket League](.github/media/lobby.png) | ![The match report over the game](.github/media/sheet.png) |
-| **Lobby** — Your stored W–L record with both teams and your session record before kickoff (`Ctrl+Shift+L` to toggle). | **Post-match report sheet** — Match highlights, rank-band comparisons, and goals over Rocket League (`Ctrl+Shift+F8` to toggle, `Ctrl+Shift+R` to open in Backpost). |
+<table>
+  <tr><th colspan="2">Before the match</th></tr>
+  <tr>
+    <td width="50%"><img src=".github/media/lobby.png" alt="Pregame overlay with both teams and your session record in Ranked 2v2"></td>
+    <td><strong>Pregame overlay</strong> — Your session record and your wins and losses with teammates and against opponents. <code>Ctrl+Shift+L</code> shows or hides the overlay.</td>
+  </tr>
+  <tr><th colspan="2">After the match</th></tr>
+  <tr>
+    <td align="center"><img src="website/img/pill.png" width="360" alt="Post-match pill showing a 3–1 win in 2v2, the boost stat and the report shortcut"></td>
+    <td><img src=".github/media/sheet.png" alt="Post-match report sheet over Rocket League"></td>
+  </tr>
+  <tr>
+    <td><strong>Post-match pill</strong> — Your score and one stat appear for 10 seconds.</td>
+    <td><strong>Post-match report sheet</strong> — Match highlights, rank-band comparisons, and goals. <code>Ctrl+Shift+R</code> opens the match in Backpost.</td>
+  </tr>
+</table>
 
-### Lobby (pre-game overlay)
+### Post-match pill and report sheet
 
-At the start of a ranked `1v1`, `2v2`, or `3v3` match, Backpost draws a compact, click-through **Lobby** card over Rocket League before kickoff:
+In this 3–1 win, you spent 39% of the match at 0 to 25 boost. That’s 7 percentage points above your usual.
+
+Press `Ctrl+Shift+F8` (the default shortcut) to expand the pill into the report sheet. Here, the sheet shows 3 saves. It compares boost, powerslides and time high in the air with your usual stats and the Champion median.
+
+![Expanded report sheet for the same win: 39% at 0 to 25 boost, 65 powerslides and 4% of the match high in the air](website/img/report.png)
+
+### Pregame overlay
+
+Before kickoff in a ranked `1v1`, `2v2`, or `3v3` match, Backpost shows a compact, click-through overlay in Rocket League:
 
 - **Your stored player history:** shows both Blue and Orange teams with your W–L record with teammates and against opponents (or `New` on a first meeting), backed by your stored games played with and against each player and last meeting, plus your current session's W–L record.
 - **Read from your database only:** reads strictly from your Backpost SQLite database (`backpost.db`, read-only) — no tracker sites and no live rank or MMR lookups while Rocket League runs.
-- **Kickoff auto-fade & controls:** fades out automatically before the kickoff countdown reaches `1` (toggleable in Settings → **Hide during the countdown**). Press `Ctrl+Shift+L` or a controller button (Settings → **Shortcuts**) to show or hide it anytime during a ranked match, or turn it off completely in Settings → **Lobby at match start**.
+- **Kickoff auto-fade & controls:** fades out automatically before the kickoff countdown reaches `1` (toggleable in Settings → **Hide during the countdown**). Press `Ctrl+Shift+L` or a controller button (Settings → **Shortcuts**) to show or hide it anytime during a ranked match, or turn it off completely in Settings → **Pregame overlay**.
 
 ### Session Journal
 
-Track how your ranked results line up with your play sessions — locally, with zero external sync:
+Track how your ranked results line up with your play sessions — entries stay in your local database unless backup is on and a cloud service syncs the backup folder:
 
 - **Three per-session fields:** before or during a Rocket League session, record **Mood** (5-step scale from *Very low* to *Very good*), **Substances** (`None` or your own custom list), and **Hours of sleep** (in half-hour steps). Entries tie to that play session rather than the calendar day.
 - **Subtle, optional in-game reminders:** if a session entry is incomplete, Backpost shows at most two brief in-game overlay notices per session — once at the menu when Rocket League starts and once after your first ranked match (no Windows toast notifications).
 - **One aggregated stats table:** once all three fields are saved, the **Journal** page groups your ranked games by mood, sleep group, and substance into one table showing **win rate**, **+/- MMR per game**, and **MMR gain across `2v2`, `3v3`, `1v1`, and total**, with thin sample tiers clearly marked.
-- **Local & independently toggleable:** all entries stay in your local SQLite database (`%LOCALAPPDATA%\Backpost\data\`). Both **Journal** and **Journal reminders** can be switched off independently in Settings without deleting stored entries.
+- **Stored with your database:** saved entries stay in your local SQLite database (`%LOCALAPPDATA%\Backpost\data\`). If backup is on and a cloud service syncs the backup folder, the service uploads a copy of your database, including saved Journal entries. Both **Journal** and **Journal reminders** can be switched off independently in Settings without deleting stored entries.
 
 ## Replay download
 
@@ -159,7 +179,7 @@ Rank-band comparisons use bundled data files that ship inside the app — Backpo
 
 ## Privacy
 
-Data leaves your PC in four cases: the update check goes to GitHub; the app window (Microsoft WebView2) sends diagnostic data to Microsoft by default; replay download, when you turn it on, talks to Epic's and Rocket League's servers and can fetch a public build table from GitHub; and OneDrive uploads your backups when the backup folder is in OneDrive. [PRIVACY.md](PRIVACY.md) lists what the app reads, what it stores, and what still runs while Backpost is **Off**.
+Data leaves your PC in four cases: the update check goes to GitHub; the app window (Microsoft WebView2) sends diagnostic data to Microsoft by default; replay download, when you turn it on, talks to Epic's and Rocket League's servers and can fetch a public build table from GitHub; and, when backup is on and a cloud service syncs the backup folder (OneDrive by default), that service uploads your backups. [PRIVACY.md](PRIVACY.md) lists what the app reads, what it stores, and what still runs while Backpost is **Off**.
 
 ## FAQ
 

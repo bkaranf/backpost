@@ -7,16 +7,13 @@
 //   the owner       "You", then this session's record ("Session 4W 2L"; "First game").
 // States: "loading" (the history is being read: "Reading"), "ready", "failed" ("No history"); every state keeps one
 // line per player, so the card does not change height. A team with no player yet says "Waiting for players".
-// A foot line names one option, then "hides the lobby". The option is the lobby's controller button when the
-// controller was used last ("L3 hides the lobby"), else the user's own lobby key as keycaps ("F9 hides the lobby"); an
-// option that is not set gives way to the other (KeyHint.tsx hintOption). The keys as the engine names them
-// (backpost/lobby.py payload, with `device`). The line is in every state, so the card keeps one height; with no key held
-// and no button, no line in any state; a device change never adds or removes it. The hint is text, not a control: the
+// The hint follows the last input device. An unset option falls back to the other one (KeyHint.tsx hintOption).
+// The engine supplies the keycap names and device. Only a missing binding on both devices removes the line,
+// so a change of device or loading state cannot change the card height.
+// The hint is text, not a control: the
 // window stays click-through and never takes the focus (backpost/debriefwin.py). Stats only, no advice words. Figtree,
 // the grey tokens, 14 px floor, tabular figures. React text only.
-// The hint is never cut and no keycap goes; with one option the longest line
-// ("Ctrl+Alt+Shift+F24 hides the lobby") fits whole. The page hears the commit (onCommit) only once the drawn faces are
-// loaded, so the host never paints a line in a stand-in face.
+// Wait for the drawn faces before reporting onCommit: a fallback font can overflow the one-line hint.
 import {useLayoutEffect, useRef, useState, type ReactElement} from 'react';
 import type {LobbyRecords} from '../bridge';
 import {num} from '../format';
@@ -61,7 +58,7 @@ export interface LobbyData {
   device?: string;
 }
 
-const HINT_WORDS = 'hides the lobby';
+const HINT_WORDS = 'hides the pregame overlay';
 
 /** The faces the card draws, read from the drawn nodes (the head, a row, "You", the hint line and a keycap), so they
  *  follow the CSS tokens: a commit reported before they load is drawn in a stand-in face. */

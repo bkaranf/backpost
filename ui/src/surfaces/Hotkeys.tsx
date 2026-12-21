@@ -65,7 +65,7 @@ export interface HotkeysProps {
 const LABELS: [HotkeyAction, string, PadKey][] = [
   ['toggle', 'Show or hide the report sheet over the game', 'sheet_pad'],
   ['report', `Open the match in ${APP_NAME}`, 'report_pad'],
-  ['lobby', 'Show or hide the lobby during a ranked match', 'lobby_pad'],
+  ['lobby', 'Show or hide the pregame overlay during a ranked match', 'lobby_pad'],
 ];
 const SLOTS: BindingSlot[] = ['toggle', 'report', 'lobby', 'sheet_pad', 'report_pad', 'lobby_pad'];
 const MODIFIER_KEYS: Record<string, string> = {Control: 'ctrl', Alt: 'alt', Shift: 'shift', Meta: 'win', OS: 'win'};

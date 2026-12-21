@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 from urllib.parse import urlparse
 
+from PIL import Image
 import pytest
 
 from backpost import app as bp_app
@@ -438,7 +439,10 @@ def _check_rulings(doc: Node) -> list[str]:
         for attr in ("alt", "aria-label", "title"):
             if el.attrs.get(attr):
                 chunks.append(" ".join(el.attrs[attr].split()))
-        if el.tag == "meta" and el.attrs.get("name", "").lower() == "description":
+        if el.tag == "meta" and (
+            el.attrs.get("name", "").lower() == "description"
+            or el.attrs.get("property") in {"og:title", "og:description", "og:image:alt"}
+        ):
             chunks.append(" ".join(el.attrs.get("content", "").split()))
     combined = "\n".join(chunks)
 
@@ -560,6 +564,31 @@ def test_no_script_or_inline_event_handlers(doc: Node) -> None:
 
 def test_no_network_assets_and_local_files_exist(doc: Node, css_text: str) -> None:
     assert _check_no_network_assets(doc, css_text) == []
+
+
+def test_shared_link_has_a_large_preview_from_the_site(doc: Node) -> None:
+    """The website's share preview must work for crawlers that read only the static head."""
+    head, = (el for el in doc.iter_elements() if el.tag == "head")
+    meta = [el.attrs for el in head.children if el.tag == "meta"]
+
+    def content(key: str, attr: str = "property") -> str:
+        values = [entry["content"].strip() for entry in meta if entry.get(attr) == key]
+        assert len(values) == 1 and values[0], (key, values)
+        return values[0]
+
+    site = "https://bkaranf.github.io/backpost/"
+    assert content("og:url") == site
+    assert content("og:type") == "website"
+    assert content("og:title") == next(el.text() for el in head.children if el.tag == "title")
+    assert content("og:description")
+    assert content("twitter:card", "name") == "summary_large_image"
+    image = content("og:image")
+    assert image.startswith(site)
+    with Image.open(_local_website_file(image.removeprefix(site))) as preview:
+        preview.load()
+        assert preview.format == "PNG"
+        assert preview.size == (1200, 630)
+        assert preview.size == (int(content("og:image:width")), int(content("og:image:height")))
 
 
 def test_external_anchor_links_are_explicitly_listed(doc: Node) -> None:
@@ -690,16 +719,6 @@ def test_facts_match_code_constants(doc: Node) -> None:
     assert bp_app.UPDATE_CHECK_INTERVAL_S % 3600 == 0
     assert f"every {update_hours} hours" in page_text, f"expected 'every {update_hours} hours' on page"
 
-    # Build-table interval, host and repo from backpost/psynet.py:72,74 (RLAPI_URL, RLAPI_HOLD_S = 6 * 3600).
-    rlapi_hours = psynet.RLAPI_HOLD_S // 3600
-    assert psynet.RLAPI_HOLD_S % 3600 == 0
-    assert f"once in {rlapi_hours} hours" in page_text, f"expected 'once in {rlapi_hours} hours' on page"
-    rlapi_parsed = urlparse(psynet.RLAPI_URL)
-    rlapi_host = rlapi_parsed.hostname
-    assert rlapi_host and rlapi_host in code_texts, f"expected build-table host {rlapi_host!r} in <code>"
-    rlapi_repo = "/".join(rlapi_parsed.path.strip("/").split("/")[:2])
-    assert rlapi_repo and rlapi_repo in code_texts, f"expected build-table repo {rlapi_repo!r} in <code>"
-
     # Stats API port from backpost/config.py:56 (Config.stats_port: int = 49124).
     stats_port = config.Config(player_ids=[]).stats_port
     found_ports = re.findall(r"\bport\s+(\d+)\b", page_text, re.I)
@@ -733,7 +752,53 @@ def test_facts_match_code_constants(doc: Node) -> None:
     assert "GPL-3.0" in " ".join(footers[0].text().split()), "the footer must name the GPL-3.0 licence"
 
 
+def test_build_table_retry_times_on_the_website_and_in_the_privacy_notice(doc: Node) -> None:
+    """The public notices must distinguish automatic retries from Settings' Download now for the same version."""
+    url = urlparse(psynet.RLAPI_URL)
+    host = url.hostname
+    assert host
+    repo = "/".join(url.path.strip("/").split("/")[:2])
+    [row] = [el for el in doc.iter_elements() if el.tag == "li" and host in el.text()]
+    code = {el.text().strip() for el in row.iter_elements() if el.tag == "code"}
+    assert {host, repo} <= code
+
+    notice = (ROOT / "PRIVACY.md").read_text(encoding="utf-8")
+    [line] = [line for line in notice.splitlines() if line.startswith(f"| `{host}` |")]
+    _, request, when = line.strip("|").split("|")
+    assert repo in request
+
+    hours, remainder = divmod(psynet.RLAPI_HOLD_S, 3600)
+    assert remainder == 0
+    for text in (" ".join(row.text().split()), when.replace("**", "")):
+        assert f"at least {hours} hours before an automatic retry" in text
+        assert f"With Download now, you can retry after {psynet.RLAPI_MANUAL_HOLD_S} seconds" in text
+
+
 # ---------------------------------------------------------------------------- 5. Page shape
+
+
+def test_screens_shows_the_pregame_overlay_then_the_pill_and_report(doc: Node) -> None:
+    """The requested match sequence follows the release news, with each picture under its own phase."""
+    sections = [el.attrs.get("id") for el in doc.iter_elements() if el.tag == "section"]
+    assert sections[:2] == ["new", "screens"]
+    gallery = next(el for el in doc.iter_elements() if el.attrs.get("id") == "screens")
+    items = [el for el in gallery.iter_elements() if el.tag in ("h2", "figure")]
+    assert items[0].text() == "Before the match"
+    assert items[2].text() == "After the match"
+    pictures = set()
+    for index, src, label in (
+        (1, "img/lobby.png", "Pregame overlay"),
+        (3, "img/pill.png", "Post-match pill"),
+        (4, "img/report.png", "Report sheet"),
+    ):
+        figure = items[index]
+        image = next(el for el in figure.iter_elements() if el.tag == "img")
+        caption = next(el for el in figure.iter_elements() if el.tag == "figcaption")
+        assert image.attrs["src"] == src
+        assert image.attrs["alt"].startswith(label)
+        assert caption.text().strip().startswith(label)
+        pictures.add(_local_website_file(src).read_bytes())
+    assert len(pictures) == 3
 
 
 def test_page_shape_and_accessibility(doc: Node) -> None:

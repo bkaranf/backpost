@@ -1,8 +1,6 @@
-/* The key hint of the overlay (KeyHint.tsx), one look on the pill's line 3 and the lobby's foot line. Every
-   selector ends inside a surface host. The row that holds the hint sets the row size 14/20 (the overlay floor) and the
-   muted colour; here: a keycap is 20 px high, the row size in 600 and the primary text colour, a 1 px ring in the border
-   colour on a faint fill, radius 4. The keycaps never shrink; the words shrink with an ellipsis. The class
-   names keep the pill's prefix (the pill's probe, tools/ui_pill.mjs, reads .pl-hint). */
+/* The pill can shorten the words with an ellipsis. The pregame overlay must show the full hint on one line,
+   so lobby.css overrides the ellipsis and tightens keycap padding, plus margins and letter spacing for three
+   or four keys. Keep the pill's prefix: tools/ui_pill.mjs reads .pl-hint. */
 [data-ui-surface] .pl-chord{flex:none;display:inline-flex;align-items:center}
 [data-ui-surface] .pl-chord > span{display:inline-flex;align-items:center}
 [data-ui-surface] .pl-plus{margin:0 2px;color:var(--color-text-secondary)}

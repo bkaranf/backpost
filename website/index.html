@@ -9,6 +9,21 @@
   name="description"
   content="Post-match Rocket League stats for Windows. Match card, stats, stat highlights and trends. Numbers only."
 >
+<meta property="og:title" content="Backpost: post-match Rocket League stats for Windows">
+<meta
+  property="og:description"
+  content="Match cards, rank comparisons and trends for ranked 1v1, 2v2 and 3v3. Numbers only. Free for Windows 11 (Epic Games)."
+>
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://bkaranf.github.io/backpost/">
+<meta property="og:image" content="https://bkaranf.github.io/backpost/img/preview.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta
+  property="og:image:alt"
+  content="Backpost demo: a 3-1 win in Ranked 2v2, with boost, powerslides and time high in the air compared to usual and Champion stats."
+>
+<meta name="twitter:card" content="summary_large_image">
 <link rel="stylesheet" href="site.css">
 </head>
 <body>
@@ -127,8 +142,8 @@
       <li>
         <b>Overlay</b>
         <span>
-          The pill, the report sheet and the lobby fade in. With reduced motion on, they show at once. The pill and
-          the sheet have a darker background.
+          The pregame overlay, the pill and the report sheet fade in. With reduced motion on, they show at once.
+          The pill and the sheet have a darker background.
         </span>
       </li>
       <li>
@@ -155,9 +170,60 @@
 
 <section id="screens">
   <div class="wrap">
-    <h2>After a match</h2>
+    <h2>Before the match</h2>
     <p class="sub">The pictures show demo data with made-up players and matches.</p>
+    <figure class="pregame">
+      <a class="shot" href="img/lobby.png">
+        <img
+          src="img/lobby.png"
+          width="776"
+          height="435"
+          loading="lazy"
+          alt="Pregame overlay: both teams in Ranked 2v2, your session record and past results with each player"
+        >
+      </a>
+      <figcaption>
+        <b>Pregame overlay</b>
+        Before kickoff, Backpost shows your session record and your wins and losses with teammates and against
+        opponents. It reads these records only from your local database.
+      </figcaption>
+    </figure>
+
+    <h2>After the match</h2>
     <div class="screens">
+      <div class="post-game">
+        <figure>
+          <a class="shot" href="img/pill.png">
+            <img
+              src="img/pill.png"
+              width="720"
+              height="192"
+              loading="lazy"
+              alt="Post-match pill: a 3–1 win in 2v2, 39% of the match at 0 to 25 boost and the report shortcut"
+            >
+          </a>
+          <figcaption>
+            <b>Post-match pill.</b> Your score and one stat pop up for 10 seconds.
+          </figcaption>
+        </figure>
+
+        <figure>
+          <a class="shot" href="img/report.png">
+            <img
+              src="img/report.png"
+              width="720"
+              height="860"
+              loading="lazy"
+              alt="Report sheet for the same 3–1 win: 3 saves, boost, powerslides and time high in the air"
+            >
+          </a>
+          <figcaption>
+            <b>Report sheet.</b> By default, <code>Ctrl+Shift+F8</code> opens the sheet over the game.
+            It compares this match with your usual stats and a rank's typical values.
+          </figcaption>
+        </figure>
+      </div>
+
       <figure>
         <a class="shot" href="img/match.png">
           <picture>
@@ -226,24 +292,6 @@
           your win rate and MMR.
         </figcaption>
       </figure>
-
-      <figure>
-        <a class="shot shot-lobby" href="img/lobby.png">
-          <picture>
-            <img
-              src="img/lobby.png"
-              width="776"
-              height="435"
-              loading="lazy"
-              alt="Lobby overlay: pre-game Ranked 2v2 card with your stored W-L record for both teams"
-            >
-          </picture>
-        </a>
-        <figcaption>
-          <b>Lobby.</b> Pre-game overlay before kickoff showing your stored W–L record with both teams and your
-          session record, read from your database only.
-        </figcaption>
-      </figure>
     </div>
   </div>
 </section>
@@ -279,7 +327,8 @@
             <b>What it keeps</b>
             <span>
               Settings, the database and logs, in <code>%LOCALAPPDATA%\Backpost\</code>. The database holds the names,
-              ids and stats of every player in your matches.
+              ids and stats of every player in your matches, plus saved Journal entries (mood, substances and hours of
+              sleep).
             </span>
           </li>
           <li>
@@ -303,7 +352,7 @@
       <div class="card">
         <h3>What leaves your PC</h3>
         <p class="lead">
-          The update check and WebView2 by default, plus optional replay download and OneDrive backups.
+          The update check and WebView2 by default, plus optional replay download and, when backup is on, uploads of backups from a cloud-synced folder.
         </p>
         <ul class="rows">
           <li>
@@ -322,8 +371,9 @@
           <li>
             <b>Build table during replay download</b>
             <span>
-              When the game has a version Backpost does not know, it fetches the public <code>dank/rlapi</code> build
-              table from <code>raw.githubusercontent.com</code>, at most once in 6 hours.
+              If Backpost does not recognize the game version, it can fetch the public <code>dank/rlapi</code> build
+              table from <code>raw.githubusercontent.com</code>. For the same version, Backpost waits at least 6 hours
+              before an automatic retry. With <strong>Download now</strong>, you can retry after 60 seconds.
             </span>
           </li>
           <li>
@@ -337,7 +387,8 @@
           <li>
             <b>Backups, off by default</b>
             <span>
-              If OneDrive syncs your backup folder, OneDrive uploads your database to your own OneDrive account.
+              If backup is on and a cloud service syncs the backup folder, the service uploads a copy of your database,
+              including saved Journal entries.
             </span>
           </li>
         </ul>

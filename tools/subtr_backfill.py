@@ -2,8 +2,8 @@
 version) and the Match page detail (match_detail, current DETAIL_VERSION: backpost/match_store.py).
 
 Runs at idle priority, refuses while Rocket League runs (or when the process list cannot be read: rl_up_real), stops
-before the next game when the game starts, and is resumable: a game whose match already has rows of the current source
-version (or a detail row of the current version) is skipped, and each game commits on its own. The path to the
+before the next game when the game starts, and is resumable: a pass skips a game with current rows for its own
+account (or a detail row of the current version), and each game commits on its own. The path to the
 database is required (no default). `--what` picks one pass (default both: subtr first, then detail); `--limit` caps
 each pass. `--what aligned` fills the site-rule stats (stat_values source 'site_aligned', backpost/site_stats.py) of
 every game without rows of the current version; `--what all` runs subtr, detail, then aligned.

@@ -745,7 +745,7 @@ def _playlist_data(con: sqlite3.Connection, pid: int) -> tuple:
           and not stat_list.is_solo(pid)):  # the shared loader drops the stats 1v1 hides (SOLO_HIDDEN)
         by_match = {g["key"]: g["values"] for g in stat_views.owner_games(con) if g["playlist_id"] == pid}
     else:
-        by_match = stat_list.owner_match_values(con, [r["key"] for r in analysed])
+        by_match = stat_list.player_values(con, [r["key"] for r in analysed], owner)
     data = (owner, every, readings, analysed, by_match)
     if cache_key is not None:
         with _LOCK:

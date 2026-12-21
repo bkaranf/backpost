@@ -919,6 +919,11 @@ SCHEMA_BACKUP_RE = re.compile(
     rf"^{re.escape(SCHEMA_BACKUP_PREFIX)}v\d+-v\d+-(\d{{8}}-\d{{6}})(?:-([2-9]))?\Z", re.ASCII)
 
 
+def backup_marker(folder: Path) -> Path:
+    """An empty file tied to the final folder name survives the rename from .part without a second write."""
+    return folder / f".backpost-backup-{folder.name.removesuffix('.part')}"
+
+
 def _schema_log(line: str) -> None:
     print(f"db: schema {line}", flush=True)
 
@@ -998,7 +1003,7 @@ def backup_before_migration(path: str | os.PathLike, root: str | os.PathLike, fr
     `.part` name, checked (quick_check and user_version == from_version) and renamed. Creates `root` (and its
     parents) when missing. Returns the folder. Any failure raises SchemaBackupFailed; a `.part` left by a failure
     is not removed (nothing here deletes). The name is no backup.py stamp, so backup._prune never removes it;
-    the nightly backup command removes older copies matching SCHEMA_BACKUP_RE beyond the newest two once a newer
+    the nightly backup command removes older marked or exact legacy copies beyond the newest two once a newer
     nightly backup passes its check. A name already taken in the same second (another connection's copy) gets a
     suffix -2 to -9."""
     stamp = (now or datetime.now()).strftime("%Y%m%d-%H%M%S")
@@ -1020,6 +1025,7 @@ def backup_before_migration(path: str | os.PathLike, root: str | os.PathLike, fr
                 continue
         else:
             raise FileExistsError(f"{base} and its suffixes -2 to -9 exist in {root}: {taken}")
+        backup_marker(part).touch(exist_ok=False)
         source = sqlite3.connect(f"{Path(path).resolve().as_uri()}?mode=ro", uri=True, timeout=30.0)
         try:
             dest = sqlite3.connect(str(part / brand.DB_NAME))

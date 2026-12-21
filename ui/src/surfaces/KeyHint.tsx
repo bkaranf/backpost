@@ -1,8 +1,8 @@
 // One key hint for the overlay surfaces: one option, then what it does. The option is the controller
 // button when the controller was used last, else the key (owner: "it should just use my last device used and
 // not show both options"). The key is drawn as keycaps joined by "+" ("Ctrl" "+" "Shift" "+" "F8"), the button as one
-// keycap ("View"). The pill's line 3 ("View opens the report"), the lobby's foot line ("F9 hides the lobby") and the
-// sheet's header (hintOption only) follow the one rule here (hintOption) and one look (keyhint.css).
+// keycap ("View"). The pill and pregame overlay share base styles, but lobby.css tightens spacing for three
+// or four keys to keep the full hint visible. The sheet header shares only the device selection rule.
 // The keys come already named, one entry per key (the pill: overlay-host.ts chordKeys; the lobby: the engine's
 // debrief.format_hotkey): this part formats nothing. The row that holds it is a flex row with the font and the muted
 // colour. Text only: no control, no focus (both windows are click-through).

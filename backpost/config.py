@@ -58,7 +58,7 @@ class Config:
     overlay: bool = True  # in-game post-game overlay
     overlay_hotkey_toggle: str = "ctrl+shift+f8"
     overlay_hotkey_report: str = "ctrl+shift+r"
-    overlay_hotkey_lobby: str = "ctrl+shift+l"  # Shows or hides the lobby during a ranked match
+    overlay_hotkey_lobby: str = "ctrl+shift+l"  # Shows or hides the pregame overlay during a ranked match
     lobby_overlay: bool = True  # Both teams over the game at the start of a ranked match
     # The lobby fades out in the kickoff countdown; off = it stays until the match ends
     lobby_hide_at_kickoff: bool = True

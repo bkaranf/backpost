@@ -120,7 +120,7 @@ export const PREVIEW_SPECS: Record<PreviewKey, PreviewSpec> = {
   // A band wider than 16:9 over the top right: the three far name tags, the ball and the card. At the same box height
   // the picture is wider, so the card's text draws larger.
   lobby_overlay: {
-    rowLabel: 'Lobby at match start',
+    rowLabel: 'Pregame overlay',
     column: 'left',
     options: [
       {

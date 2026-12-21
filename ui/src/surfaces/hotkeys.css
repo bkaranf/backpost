@@ -53,6 +53,14 @@ white-space:nowrap;
 overflow:hidden;
 text-overflow:ellipsis;
 }
+/* Two 18 px lines and the status fit the same height as the shortcut controls. */
+@media (width < 1200px){
+[data-ui-surface="settings"] [data-chord="lobby"] .hk-name{
+white-space:normal;
+text-wrap:balance;
+line-height:var(--lh-caption);
+}
+}
 [data-ui-surface="settings"] .hk-mark{
 display:inline-flex;
 align-items:center;

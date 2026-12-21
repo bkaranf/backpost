@@ -498,9 +498,9 @@ const states = {
       // The 13 kept stats in the SSL order, Supersonic (a highlight) left out: 12 rows and the head
       // one short line; the symbols beside the title hold the words (test_match_view_slow.py)
       '#m-this-game .mv-sect-hint': 'Against your usual (your last 20 2v2 games) and the Champion median.',
-      '#m-stat-table .mv-row:nth-child(2)': 'High in the air 12% 10% 11%',
+      '#m-stat-table .mv-row:nth-child(2)': 'High in the air 12% 10% 11% +1',
       // the checks read the text with each run of spaces as one plain space (the no-break space too)
-      '#m-stat-table .mv-row:nth-child(8)': 'Distance to mates 24.0 m 23.0 m 23.5 m',
+      '#m-stat-table .mv-row:nth-child(8)': 'Distance to mates 24.0 m 23.0 m 23.5 m +0.5 m',
       '#bench': null, '#bench-title': null,
       '#m-cmp': 'Compare with Bronze Silver Gold Platinum Diamond Champion Grand Champion SSL',
       '#m-bands [aria-selected="true"]': 'Champion',
@@ -510,6 +510,7 @@ const states = {
       '#m-tabs [data-tab="overview"]': {'aria-current': 'true'}, '#m-newer': {disabled: 'false'}, '#m-older': {disabled: 'false'},
       '#m-board': {'aria-label': 'Scoreboard; QuietComet was MVP'},
       '#m-stat-table .mv-row:nth-child(2)': {'data-key': 'movement.percent_high_air'},
+      '#m-stat-table .mv-row:nth-child(2) .mv-row-usual .st-diff': {'data-side': 'usual', 'aria-label': '1 above your usual'},
       '#ov-flow': {'data-points': '151', 'data-goals': '5', 'data-zero': '3'},
       '#m-bands [data-band="champion"]': {'aria-label': 'Champion, your rank', class: 'backpost-plain backpost-row pg-cmp-own', tabindex: '0'},
     },
@@ -526,14 +527,14 @@ const states = {
   overtime: {merge: {match: overtime}, expect: {'#m-result': 'Loss 3-4', '#m-meta': 'Sat 7 Nov', '.mv-flow .mv-axis': '5:00 4:00 3:00 2:00 1:00 0:00'}, count: {'#ov-pins > span': 7}},
   'ended-early': {
     merge: {match: early},
-    expect: {'#m-result': 'Abandoned 0-0', '#m-verdict-line': null, '#m-facts': null, '#m-highlights': 'No stat differed much from your usual.', '#m-stat-table .mv-row:nth-child(2)': 'Score 82 364 378'},
+    expect: {'#m-result': 'Abandoned 0-0', '#m-verdict-line': null, '#m-facts': null, '#m-highlights': 'No stat differed much from your usual.', '#m-stat-table .mv-row:nth-child(2)': 'Score 82 364 378 −296'},
     attr: {'#m-result > span:first-child': {class: 'mv-quiet'}},
     count: {'#ov-pins > span': 0},
   },
   'replay-pending': {
     merge: {match: pending},
     expect: {'#m-verdict-line': null, '#m-highlights': null, '#m-facts': null,
-      '#m-stat-table .mv-row:nth-child(6)': 'Low in the air 12% 10% 11%'},
+      '#m-stat-table .mv-row:nth-child(6)': 'Low in the air 12% 10% 11% +1'},
   },
   'no-replay': {
     merge: {match: noReplay},
@@ -573,7 +574,7 @@ const states = {
   },
   'no-rank': {
     merge: {match: noRank},
-    expect: {'#m-this-game .mv-sect-hint': 'Against your usual (your last 20 2v2 games).', '#m-stat-table .mv-row:nth-child(2)': 'Score 412 – 378', '#bench': null, '#bench-title': null},
+    expect: {'#m-this-game .mv-sect-hint': 'Against your usual (your last 20 2v2 games).', '#m-stat-table .mv-row:nth-child(2)': 'Score 412 – 378 +34', '#bench': null, '#bench-title': null},
     count: {'#m-bands': 0, '#m-cmp': 0, '.mv-band': 0, '#m-stat-table .mv-meter i': 0},
     // no rank numbers: Positioning has two columns, Speed no header and no difference
     steps: [{...tab('positioning'), then: {

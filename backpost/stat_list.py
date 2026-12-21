@@ -721,48 +721,40 @@ def owner_summary(con: sqlite3.Connection, game_ids) -> dict:
     playlist}, baseline_label, baseline_replays (_with_baseline)}. Read-only. Ids that are not whole numbers are
     left out; a failed read raises to the caller, whose read shows its error state."""
     valid = [gid for gid in (game_ids or []) if not isinstance(gid, bool) and isinstance(gid, int)]
-    info: dict[int, tuple[str | None, int | None, int | None]] = {}
+    info: dict[int, tuple[str, str | None, int | None, int | None]] = {}
     unique_ids = list(dict.fromkeys(valid))
     for i in range(0, len(unique_ids), 400):
         chunk = unique_ids[i:i + 400]
         marks = ",".join("?" * len(chunk))
-        for gid, guid, game_key, pid, tsize in con.execute(
-                f"SELECT id, match_guid, game_key, playlist_id, team_size FROM games WHERE id IN ({marks})", chunk):
-            mk = stats_store.match_key(guid) or stats_store.match_key(game_key) or None
-            info[gid] = (mk, pid, tsize)
-    keys, playlists, solo_keys = [], [], set()
-    seen_keys: set[str] = set()
-    for gid in valid:
-        mk, pid, tsize = info.get(gid, (None, None, None))
-        if mk and mk not in seen_keys:
-            seen_keys.add(mk)
-            keys.append(mk)
-            playlists.append(pid)
-            if is_solo(pid, tsize):
-                solo_keys.add(mk)
+        for gid, guid, game_key, player, pid, tsize in con.execute(
+                f"SELECT id, match_guid, game_key, player_id, playlist_id, team_size FROM games WHERE id IN ({marks})",
+                chunk):
+            mk = stats_store.match_key(guid) or stats_store.match_key(game_key)
+            if mk:
+                info[gid] = (mk, player, pid, tsize)
+    # Count a repeated game once, but keep both accounts when they played the same match.
+    selected = {}
+    for gid in unique_ids:
+        if gid in info:
+            mk, player, pid, tsize = info[gid]
+            selected.setdefault((mk, player), (pid, tsize))
+    keys = list(dict.fromkeys(mk for mk, _ in selected))
     by_match: dict[str, list[dict]] = {}
     for i in range(0, len(keys), 400):
         chunk = keys[i:i + 400]
         marks = ",".join("?" * len(chunk))
-        for mk, player, pname, owner, team, stat_key, value, source in con.execute(
-                f"SELECT match_key, player, player_name, is_owner, team, stat_key, value, source "
+        for mk, player, stat_key, value, source, owner in con.execute(
+                f"SELECT match_key, player, stat_key, value, source, is_owner "
                 f"FROM stat_values WHERE match_key IN ({marks}) AND (is_owner = 1 OR player = ?)",
                 (*chunk, stats_store.MATCH_PLAYER)):
-            by_match.setdefault(mk, []).append({
-                "player": player, "player_name": pname, "is_owner": owner, "team": team,
-                "stat_key": stat_key, "value": value, "source": source})
+            by_match.setdefault(mk, []).append(_row(player, stat_key, value, source, owner))
     sums: dict = {}
     counts: dict = {}
     games = 0
-    for key in keys:
-        rows = by_match.get(key) or []
-        values = site_values(rows)
-        # the owner's rows of one match share one player id; a second id (another account) is left out
-        players = sorted(p for p, m in _meta(rows).items() if m["owner"] and p in values)
-        if not players:
-            continue
-        mine = {k: v for k, v in values[players[0]].items() if k in KEPT_SET}  # Kept stats only
-        if key in solo_keys:
+    for (mk, player), (pid, tsize) in selected.items():
+        values = _owner_values(by_match.get(mk, []), player) or {}
+        mine = {k: v for k, v in values.items() if k in KEPT_SET}
+        if is_solo(pid, tsize):
             mine = {k: v for k, v in mine.items() if k not in SOLO_HIDDEN}
         if not mine:
             continue
@@ -775,7 +767,7 @@ def owner_summary(con: sqlite3.Connection, game_ids) -> dict:
            "stats": stats, "values": {k: round(sums[k] / counts[k], 4) for k in stats}, "counts": counts}
     pl_counts: dict = {}
     if stats:
-        for pid in playlists:
+        for pid, _ in selected.values():
             if pid is not None:
                 pl_counts[pid] = pl_counts.get(pid, 0) + 1
     return _with_baseline(out, con, max(pl_counts, key=lambda p: pl_counts[p]) if pl_counts else None)
@@ -807,25 +799,30 @@ def _taken(player, stat_key, owner) -> bool:
     return owner == 0 and stat_key == PLAY and player == stats_store.MATCH_PLAYER
 
 
-def _first_owner(mrows: list[dict]) -> dict | None:
-    """{site key: value} of the first owner id by name that gives a value in one match's rows; None without one."""
+def _owner_values(mrows: list[dict], player_id: str | None = None) -> dict | None:
+    """Use the game's account. Only a match without an account can take the first owner by name with values."""
     values = site_values(mrows)
+    if player_id is not None:
+        return values.get(player_id)
     owners = sorted({r["player"] for r in mrows if r["is_owner"] and r["player"] in values
                      and r["source"] in SOURCES})
     return values[owners[0]] if owners else None
 
 
-def owner_match_read(con: sqlite3.Connection, match_key: str) -> tuple[dict | None, frozenset]:
+def owner_match_read(con: sqlite3.Connection, match_key: str,
+                     player_id: str | None = None) -> tuple[dict | None, frozenset]:
     """One match of owner_match_values, read through the primary key: ({site key: the owner's value} or None, the
     sources of the owner's flagged rows of the match, any key). Read-only; a failed read raises."""
     rows, sources = [], set()
     for player, stat_key, value, source, owner in con.execute(_MATCH_ROWS, (match_key, PLAY,
                                                                             stats_store.MATCH_PLAYER)):
         if owner == 1:
+            if player_id is not None and player != player_id:
+                continue
             sources.add(source)
         if _taken(player, stat_key, owner):
             rows.append(_row(player, stat_key, value, source, owner))
-    return (_first_owner(rows) if rows else None), frozenset(sources)
+    return _owner_values(rows, player_id), frozenset(sources)
 
 
 # owner_aligned_reads: the match keys go in as one JSON list (one query for any number of matches); the rows of the
@@ -836,24 +833,30 @@ _ALIGNED_ROWS = (f"SELECT match_key, player, stat_key, value, source, is_owner F
                  f"OR (is_owner = 0 AND player = ? AND stat_key = ?))")
 
 
-def owner_aligned_reads(con: sqlite3.Connection, match_keys) -> dict[str, dict | None]:
-    """The owner's values of many matches in one query, for matches that hold the
-    owner's 'site_aligned' rows (site_stats.SOURCE): {match key: {site key: value} ({} without a value), or None when
-    the match holds no such row}. Per key the same answer as owner_match_read with its sources test (the reader of
-    highlights._aligned_values). Read-only; a failed read raises."""
-    ordered = list(dict.fromkeys(mk for mk in match_keys or () if isinstance(mk, str)))
-    if not ordered:
+def owner_aligned_reads(con: sqlite3.Connection, match_keys) -> dict[str | tuple[str, str | None], dict | None]:
+    """Read (match key, player id) pairs in one query. A bare match key keeps the match-only rule.
+    Each input key maps to the requested owner's values ({} without a value), or None without aligned rows."""
+    requested = {}
+    for key in match_keys or ():
+        if isinstance(key, str):
+            requested[key] = (key, None)
+        elif (isinstance(key, tuple) and len(key) == 2 and isinstance(key[0], str)
+              and (key[1] is None or isinstance(key[1], str))):
+            requested[key] = key
+    if not requested:
         return {}
+    ordered = list(dict.fromkeys(mk for mk, _ in requested.values()))
     rows: dict[str, list[dict]] = {}
-    aligned: set[str] = set()
+    aligned: set[tuple[str, str | None]] = set()
     for mk, player, stat_key, value, source, owner in con.execute(
             _ALIGNED_ROWS, (json.dumps(ordered), *_INPUT_KEYS, site_stats.SOURCE, stats_store.MATCH_PLAYER, PLAY)):
         if owner == 1 and source == site_stats.SOURCE:
-            aligned.add(mk)
+            aligned.add((mk, player))
+            aligned.add((mk, None))
         if _taken(player, stat_key, owner):
             rows.setdefault(mk, []).append(_row(player, stat_key, value, source, owner))
-    return {mk: ((_first_owner(rows[mk]) if rows.get(mk) else None) or {}) if mk in aligned else None
-            for mk in ordered}
+    return {key: (_owner_values(rows.get(mk, []), player) or {}) if (mk, player) in aligned else None
+            for key, (mk, player) in requested.items()}
 
 
 def owner_match_values(con: sqlite3.Connection, match_keys=None) -> dict[str, dict[str, float]]:
@@ -878,7 +881,7 @@ def owner_match_values(con: sqlite3.Connection, match_keys=None) -> dict[str, di
         for mk in ordered:
             mrows = rows.get(mk)
             if mrows:
-                values = _first_owner(mrows)
+                values = _owner_values(mrows)
                 if values is not None:
                     out[mk] = values
         return out
@@ -887,7 +890,7 @@ def owner_match_values(con: sqlite3.Connection, match_keys=None) -> dict[str, di
                                                                               stats_store.MATCH_PLAYER, PLAY)):
         rows.setdefault(mk, []).append(_row(player, stat_key, value, source, owner))
     for mk, mrows in rows.items():
-        values = _first_owner(mrows)
+        values = _owner_values(mrows)
         if values is not None:
             out[mk] = values
     return out
@@ -935,6 +938,13 @@ def owner_game_values(con: sqlite3.Connection, owners: dict) -> dict[str, dict[s
     return out
 
 
+def player_values(con: sqlite3.Connection, match_keys, player_id: str | None) -> dict[str, dict[str, float]]:
+    """Read a single account's history. Legacy game rows without a player id only have a match key."""
+    if player_id is None:
+        return owner_match_values(con, match_keys)
+    return owner_game_values(con, dict.fromkeys(match_keys, player_id))
+
+
 PICKER_WINDOW = 10
 PICKER_SERIES = 20
 
@@ -958,8 +968,9 @@ def _build_owner_stat_keys(con: sqlite3.Connection, pid: int | None, playlist_na
     solo = pid is not None and is_solo(pid)
     ordered_keys: list[str] | None = None
     if pid is not None:
-        ordered_keys = [g["key"] for g in progress._stat_games(con, pid, progress.owner_id(con))]
-        by_match = owner_match_values(con, ordered_keys) if ordered_keys else {}
+        owner = progress.owner_id(con)
+        ordered_keys = [g["key"] for g in progress._stat_games(con, pid, owner)]
+        by_match = player_values(con, ordered_keys, owner)
     else:
         by_match = owner_match_values(con)
         if by_match:
@@ -1054,7 +1065,7 @@ def match_stat_list(con: sqlite3.Connection, game_id, band: str | None = None) -
         gid = int(game_id)
     except (TypeError, ValueError):  # silent: a bad id from the page is refused with player text
         return {"ok": False, "error": "Unknown match."}
-    row = con.execute("SELECT playlist_id, team_size FROM games WHERE id = ?", (gid,)).fetchone()
+    row = con.execute("SELECT playlist_id, team_size, player_id FROM games WHERE id = ?", (gid,)).fetchone()
     if row is None:
         return {"ok": False, "error": f"Game {gid} not found."}
     solo = is_solo(row[0], row[1])
@@ -1080,7 +1091,11 @@ def match_stat_list(con: sqlite3.Connection, game_id, band: str | None = None) -
         values = {pid: ({k: v for k, v in vals.items() if k in TEAM_KEYS} if pid in TEAM_WORDS else vals)
                   for pid, vals in values.items() if pid != stats_store.MATCH_PLAYER}
     stats = {k: _entry(k) for k in sorted({k for v in values.values() for k in v})}
-    out = {"ok": True, "game_id": gid, "players": _players(_meta(rows), values), "groups": _groups(stats),
+    meta = _meta(rows)
+    if row[2] is not None:
+        for player, details in meta.items():
+            details["owner"] = player == row[2]
+    out = {"ok": True, "game_id": gid, "players": _players(meta, values), "groups": _groups(stats),
            "stats": stats, "values": values}
     base = band_baseline(con, row[0], band=band) if row[0] is not None and out["stats"] else None
     return _with_variance(_with_baseline(out, con, row[0], band=band, base=base), base=base)

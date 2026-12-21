@@ -43,6 +43,7 @@ def _make_copy(target: Path, from_v: int, to_v: int, when: datetime, *, suffix: 
         name = f"{name}-{suffix}"
     folder = target / name
     folder.mkdir(parents=True, exist_ok=True)
+    db.backup_marker(folder).touch()
     db_file = folder / brand.DB_NAME
     db_file.write_bytes(payload)
     if readonly:
@@ -130,6 +131,26 @@ def test_no_stamp_from_run_deletes_nothing(env, tmp_path, monkeypatch):
     monkeypatch.setattr(db, "quick_check", lambda path, **kw: "malformed")
     assert main_mod.run_backup() == 1
     assert all(c.is_dir() for c in copies)
+
+
+def test_nightly_rotates_only_marked_or_exact_legacy_pre_schema_copies(env):
+    """Old pre-migration copies rotate only with one non-empty database and no other entries."""
+    version = db.SCHEMA_VERSION
+    copies = [db.backup_before_migration(env.src, env.target, version, version + 1, now=NOW - timedelta(days=k))
+              for k in (5, 4, 3)]
+    old = env.target / f"pre-schema-v1-v2-{_stamp_text(NOW - timedelta(days=10))}"
+    recent = env.target / f"pre-schema-v2-v3-{_stamp_text(NOW - timedelta(days=1))}"
+    mixed = env.target / f"pre-schema-v3-v4-{_stamp_text(NOW - timedelta(days=9))}"
+    for folder in (old, recent, mixed):
+        folder.mkdir()
+        shutil.copyfile(env.src, folder / brand.DB_NAME)
+    (mixed / "reports").mkdir()
+    assert backup.run(_cfg(env.target), env.src, now=NOW, prune_pre_schema=True) == env.target / _stamp_text(NOW)
+    assert not old.exists() and not copies[0].exists() and not copies[1].exists()
+    assert all((p / brand.DB_NAME).is_file() for p in (recent, mixed, copies[2]))
+    assert not backup._remove_pre_schema(env.target, mixed)
+    assert (mixed / "reports").is_dir()
+    assert (mixed / brand.DB_NAME).read_bytes() == env.src.read_bytes()
 
 
 def test_copy_equal_or_newer_than_stamp_stays_although_third(env, capsys):
@@ -426,6 +447,7 @@ def test_empty_and_half_deleted_copies_never_push_out_good_copies_and_retry(env,
     c2 = _make_copy(env.target, 2, 3, NOW - timedelta(days=5))
     empty_newer = env.target / f"{db.SCHEMA_BACKUP_PREFIX}v3-v4-{_stamp_text(NOW - timedelta(days=1))}"
     empty_newer.mkdir()  # no backpost.db
+    db.backup_marker(empty_newer).touch()
     zero_newer = _make_copy(env.target, 4, 5, NOW - timedelta(hours=12), payload=b"")  # 0-byte backpost.db
 
     capsys.readouterr()
@@ -436,17 +458,16 @@ def test_empty_and_half_deleted_copies_never_push_out_good_copies_and_retry(env,
     assert not empty_newer.exists() and not zero_newer.exists()
     assert lines[-1] == "backup: removed 2 old pre-schema copies", lines
 
-    # Half-deleted copy (simulate night 1 deleting backpost.db then failing on a locked sibling file):
-    # next night retries and removes it even with only two good copies left.
+    # Only the marked remnant can be retried. An empty namesake might never have been a backup.
+    unmarked = env.target / f"{db.SCHEMA_BACKUP_PREFIX}v0-v1-{_stamp_text(NOW - timedelta(days=30))}"
+    unmarked.mkdir()
     c0 = _make_copy(env.target, 0, 1, NOW - timedelta(days=20))
-    locked = c0 / "locked.tmp"
-    locked.write_bytes(b"busy")
     real_rmtree = shutil.rmtree
 
     def half_fail_rmtree(path, *a, **kw):
         if Path(path) == c0:
             (c0 / brand.DB_NAME).unlink()
-            raise PermissionError("locked.tmp in use")
+            raise PermissionError("marker in use")
         return real_rmtree(path, *a, **kw)
 
     monkeypatch.setattr(shutil, "rmtree", half_fail_rmtree)
@@ -460,4 +481,5 @@ def test_empty_and_half_deleted_copies_never_push_out_good_copies_and_retry(env,
     assert backup.run(_cfg(env.target), env.src, now=NOW + timedelta(days=2), prune_pre_schema=True) is not None
     lines = _backup_lines(capsys)
     assert not c0.exists() and c1.is_dir() and c2.is_dir()
+    assert unmarked.is_dir() and not _names(unmarked)
     assert lines[-1] == "backup: removed 1 old pre-schema copy", lines

@@ -4,7 +4,7 @@
    tokens; the team colours only on the group's 3 px bar. Type: Figtree on the shared scale of tokens.css:
    the head in the body size 16/24, the rows in the row size 14/20 (14 px is the overlay floor), tabular figures. Flat, no shadow; the backing keeps the opacity setting. One line per player in every state, so the
    loading and ready cards have the same height. A long name is cut with an ellipsis; the value never wraps.
-   A foot line with the lobby key (and button) as keycaps and "hides the lobby" (keyhint.css: the pill's keycaps)
+   A foot line with the last device's shortcut (keyhint.css: the pill's keycaps)
    adds 28 px (the 8 px gap and one 20 px line); with no key held and no button there is no line: 192 and 148. */
 
 [data-ui-surface="lobby"][data-astryx-theme]{
@@ -73,10 +73,7 @@ color:var(--color-text-secondary);
 [data-ui-surface="lobby"] .lb-mu,
 [data-ui-surface="lobby"] .lb-empty{color:var(--color-text-secondary)}
 
-/* The foot line, as the pill's line 3: the keycaps, then the words in the row size and the muted colour; one
-   20 px line, never wrapped, gap 4 px (the pill's is 6). The words never shrink and never end in an ellipsis here (the
-   pill's do, keyhint.css). The line names one option (the key or the button), so its longest form,
-   "Ctrl+Alt+Shift+F24 hides the lobby", fits the 288 px line whole. */
+/* The window leaves 286 px for the shortcut and the full hint. Unlike the pill, this line cannot use an ellipsis. */
 [data-ui-surface="lobby"] .lb-hint{
 display:flex;
 align-items:center;
@@ -89,3 +86,11 @@ white-space:nowrap;
 overflow:hidden;
 }
 [data-ui-surface="lobby"] .lb-hint .pl-hint{flex:none;overflow:visible;text-overflow:clip}
+
+/* Three and four keys need closer spacing to keep every keycap and the words on one line at 14 px. */
+[data-ui-surface="lobby"] .lb-hint:has(.pl-chord > :nth-child(3)){letter-spacing:-.25px}
+[data-ui-surface="lobby"] .pl-chord:has(> :nth-child(3)) .pl-key{padding-inline:3px}
+[data-ui-surface="lobby"] .pl-chord:has(> :nth-child(3)) .pl-plus{margin-inline:1px}
+[data-ui-surface="lobby"] .lb-hint:has(.pl-chord > :nth-child(4)){letter-spacing:-.7px}
+[data-ui-surface="lobby"] .pl-chord:has(> :nth-child(4)) .pl-key{padding-inline:2px}
+[data-ui-surface="lobby"] .pl-chord:has(> :nth-child(4)) .pl-plus{margin-inline:0}

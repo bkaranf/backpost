@@ -92,6 +92,14 @@ def settings_state() -> tuple[str, Path | None]:
     return _settings_file_state(settings_path())
 
 
+def _usable_backup() -> tuple[Path, Path] | None:
+    """(settings.json.bak, its valid data root) when that file parses and names a valid root, else None.
+    Reads only; never raises."""
+    bak = settings_path().with_name(settings_path().name + ".bak")
+    bak_state, bak_root = _settings_file_state(bak)
+    return (bak, bak_root) if bak_state == "ok" and bak_root is not None else None
+
+
 def configured_root() -> Path | None:
     """settings.json's data_root when the file parses and the folder is valid; never raises.
     An unreadable settings.json (a power cut) is restored from a settings.json.bak that parses and
@@ -99,18 +107,28 @@ def configured_root() -> Path | None:
     state, root = settings_state()
     if state != "unreadable":
         return root
-    target = settings_path()
-    bak = target.with_name(target.name + ".bak")
-    bak_state, bak_root = _settings_file_state(bak)
-    if bak_state != "ok" or bak_root is None:
+    backup = _usable_backup()
+    if backup is None:
         return None
+    bak, bak_root = backup
     try:
-        fsutil.publish_copy(bak, target)  # flushed temp + replace: settings.json stays as it was on a failure
+        fsutil.publish_copy(bak, settings_path())  # flushed temp + replace: settings.json stays as it was on a failure
     except OSError as exc:
         warn("settings", exc, "restore from settings.json.bak")
         return None
     print(SETTINGS_RESTORED, flush=True)
     return bak_root
+
+
+def configured_root_readonly() -> Path | None:
+    """The root configured_root gives, with no restore: settings.json's valid data_root, or, when settings.json is
+    unreadable, the valid root of a settings.json.bak that parses. Writes nothing and prints nothing; never raises.
+    For tools that inspect the owner's install and must leave its files as they are (the replica checks)."""
+    state, root = settings_state()
+    if state != "unreadable":
+        return root
+    backup = _usable_backup()
+    return backup[1] if backup is not None else None
 
 
 def settings_problem() -> str | None:
@@ -151,6 +169,11 @@ def data_root(repo=REPO) -> Path:
 def real_data_root(repo=REPO) -> Path:
     """The owner's data root: settings.json's folder when valid, else the default (never BACKPOST_DATA_ROOT)."""
     return configured_root() or default_root(repo)
+
+
+def real_data_root_readonly(repo=REPO) -> Path:
+    """real_data_root without the settings.json restore (configured_root_readonly): writes nothing."""
+    return configured_root_readonly() or default_root(repo)
 
 
 def engine_python() -> str:

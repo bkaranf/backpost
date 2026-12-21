@@ -1,6 +1,6 @@
 """PRAGMA quick_check at engine start with a terminal
 `database_error` status that names the newest good backup, and atomic backups (<stamp>.part, check, rename;
-skipped when space is short; stale parts and incomplete stamps removed; only complete stamps count toward KEEP).
+skipped when space is short; only marked backups and exact legacy copies can be removed or count toward KEEP).
 
 Everything runs in tmp_path on databases made by db.connect: no real backup target, no sleep, no scheduler.
 Each test's docstring names the seams it reads."""
@@ -75,9 +75,10 @@ def _damage(path: Path) -> str:
 
 
 def _stamp(target: Path, when: datetime, template: Path | None) -> Path:
-    """A stamp folder; with a template it holds a copy of that database as backpost.db (a complete stamp)."""
+    """A marked backup, incomplete when the database is missing."""
     folder = target / _name(when)
     folder.mkdir(parents=True)
+    db.backup_marker(folder).touch()
     if template is not None:
         shutil.copyfile(template, folder / backup.DB_NAME)
     return folder
@@ -283,7 +284,10 @@ def test_immutable_check_and_backups_leave_no_sidecar_files(data, capsys):
     _damage(second / backup.DB_NAME)
     assert backup.newest_good(_cfg(data.target)) == first
     assert _sidecars(data.target) == [], "newest_good left a -wal or -shm file in a stamp"
-    assert _names(first) == sorted(["reports", backup.DB_NAME]) == _names(second)
+    for stamp in (first, second):
+        marker = stamp / f".backpost-backup-{stamp.name}"
+        assert _names(stamp) == sorted(["reports", backup.DB_NAME, marker.name])
+        assert marker.is_file() and marker.stat().st_size == 0
 
 
 # ---------------------------------------------------------------- _run
@@ -639,22 +643,81 @@ def test_backup_run_skips_when_space_is_short(data, monkeypatch, capsys):
         live.close()
 
 
+@pytest.mark.parametrize("name", ["20260101-120000", "20260101-120000.part", "pre-schema-v1-v2-20260101-120000"])
+def test_backup_preserves_unrelated_folders_in_a_shared_destination(data, name):
+    """A timestamp alone must not let regular, temporary or nightly cleanup delete unrelated folders."""
+    folder = data.target / name
+    photos = folder / "photos"
+    photos.mkdir(parents=True)
+    note = photos / "index.txt"
+    note.write_bytes(b"Family album")
+    assert backup.run(_cfg(data.target), data.src, now=NOW, prune_pre_schema=True) == data.target / _name(NOW)
+    assert note.read_bytes() == b"Family album"
+    assert _names(folder) == ["photos"]
+
+
+def test_backup_unmarked_copies_require_the_exact_legacy_layout(data):
+    """Old regular copies rotate only with the database, reports and no other entries. Recovery stays read-only."""
+    cfg = _cfg(data.target)
+    oldest = data.target / _name(NOW - timedelta(days=10))
+    mixed = data.target / _name(NOW - timedelta(days=9))
+    recent = data.target / _name(NOW - timedelta(hours=2))
+    db_only = data.target / _name(NOW - timedelta(hours=1))
+    for folder in (oldest, mixed, recent, db_only):
+        folder.mkdir(parents=True)
+        shutil.copyfile(data.src, folder / backup.DB_NAME)
+        if folder != db_only:
+            shutil.copytree(data.root / "reports" / "assets", folder / "reports")
+    (mixed / "photos").mkdir()
+    assert backup.newest_good(cfg, now=NOW) == db_only
+    saved = []
+    for days in range(backup.KEEP - 1, -1, -1):
+        when = NOW - timedelta(days=days)
+        saved.append(_name(when))
+        assert backup.run(cfg, data.src, now=when) == data.target / saved[-1]
+    assert _names(data.target) == sorted([mixed.name, recent.name, db_only.name] + saved[1:])
+    assert (mixed / "photos").is_dir() and _names(db_only) == [backup.DB_NAME]
+    for folder in (mixed, recent, db_only):
+        assert (folder / backup.DB_NAME).read_bytes() == data.src.read_bytes()
+
+
+def test_cleanup_refuses_an_invalid_marker_or_unrelated_contents(data, capsys):
+    """A partial copy can lose its marker, or a user can put other folders beside the database."""
+    lost, wrong, invalid, mixed = [_stamp(data.target, NOW - timedelta(days=k), None) for k in range(1, 5)]
+    db.backup_marker(lost).unlink()
+    (lost / "reports").mkdir()
+    db.backup_marker(wrong).rename(wrong / db.backup_marker(lost).name)
+    db.backup_marker(invalid).write_bytes(b"notes")
+    (mixed / "photos").mkdir()
+    capsys.readouterr()
+    for folder in (lost, wrong, invalid, mixed):
+        assert not backup._remove(data.target, folder, "prune")
+        lines = _backup_lines(capsys)
+        assert len(lines) == 1 and "refused" in lines[0] and str(folder) in lines[0]
+        assert folder.is_dir()
+    assert (mixed / "photos").is_dir()
+
+
 def test_backup_run_removes_stale_parts_only(data, capsys):
-    """Stale parts: at the start of run a `.part` folder whose stamp is 2 hours older than `now` is
-    removed (its path logged); one 10 minutes old stays untouched and is not logged."""
-    data.target.mkdir()
+    """Only an old part from our writer can go. An unmarked one with a database and a young one stay."""
     stale = data.target / (_name(NOW - timedelta(hours=2)) + ".part")
     young = data.target / (_name(NOW - timedelta(minutes=10)) + ".part")
     for part in (stale, young):
-        part.mkdir()
+        part.mkdir(parents=True)
+        db.backup_marker(part).touch()
         (part / backup.DB_NAME).write_bytes(b"half a copy")
+    foreign = data.target / (_name(NOW - timedelta(days=2)) + ".part")
+    foreign.mkdir()
+    (foreign / "reports").mkdir()
+    shutil.copyfile(data.src, foreign / backup.DB_NAME)
     capsys.readouterr()
     got = backup.run(_cfg(data.target), str(data.src), now=NOW)
     lines = _backup_lines(capsys)
     assert got == data.target / _name(NOW), got
     assert not stale.exists(), "a .part folder 2 hours old was left"
     assert (young / backup.DB_NAME).read_bytes() == b"half a copy", "a .part 10 minutes old was touched"
-    assert _names(data.target) == sorted([_name(NOW), young.name]), _names(data.target)
+    assert (foreign / backup.DB_NAME).read_bytes() == data.src.read_bytes()
+    assert _names(data.target) == sorted([_name(NOW), young.name, foreign.name]), _names(data.target)
     assert any(str(stale) in ln for ln in lines), ("the stale .part is logged before its delete", lines)
     assert not any(young.name in ln for ln in lines), lines
 
@@ -750,7 +813,7 @@ def test_backup_prune_counts_complete_stamps_only(data, tmp_path, monkeypatch, c
 
 def test_backup_relative_folder_still_prunes(data, tmp_path, monkeypatch, capsys):
     """A backup folder given relative to the data root. With KEEP + 1 complete old stamps
-    and one stale .part, run returns the new stamp as an absolute path, removes the stale .part, prunes down to
+    and one empty unmarked .part, run returns the new stamp as an absolute path, keeps the .part, prunes down to
     the KEEP newest complete stamps and logs no `refused` line; newest_good with the same config returns the newest
     good stamp as an absolute path. It is read against the database's folder, never the working folder (the
     nightly task has none of its own); enabled, run and newest_good name the same folder."""
@@ -768,11 +831,11 @@ def test_backup_relative_folder_still_prunes(data, tmp_path, monkeypatch, capsys
     lines = _backup_lines(capsys)
     assert got is not None and Path(got).resolve() == (data.target / _name(NOW)).resolve(), (got, lines)
     assert not [ln for ln in lines if "refused" in ln or "failed" in ln], lines
-    assert _names(data.target) == [p.name for p in earlier[2:]] + [_name(NOW)], (
+    assert _names(data.target) == [p.name for p in earlier[2:]] + [stale.name, _name(NOW)], (
         f"a relative backup folder was not pruned to {backup.KEEP}", _names(data.target), lines)
     assert Path(got).is_absolute(), ("run did not make the target absolute", got)
     assert sum("saved " in ln for ln in lines) == 1 and not [ln for ln in lines if "warning" in ln], lines
-    for gone in (stale, earlier[0], earlier[1]):  # each delete is logged with the absolute path
+    for gone in earlier[:2]:  # each delete is logged with the absolute path
         assert any(str(gone) in ln for ln in lines), ("a delete was not logged", gone, lines)
 
     good = backup.newest_good(cfg, root=data.root)

@@ -605,7 +605,7 @@ function liveCard(c: A): LiveCard {
 
 // ---- Session page: one Rocket League run, polled every 2 s while it plays or is analysed
 const SX: A = {id: null, seq: 0, timer: 0, asking: false, askedAt: 0, data: undefined, failed: false, last: undefined,
-  runs: null, statusReason: null, statusWhy: ''};
+  runs: null, bandsFlying: false, statusReason: null, statusWhy: ''};
 function sessionPlaylist(): string | null {
   const m = SX.data && SX.data.usual && typeof SX.data.usual.mode === 'string' ? SX.data.usual.mode : '';
   return m === '1v1' || m === '2v2' || m === '3v3' ? m : null;
@@ -701,13 +701,9 @@ function loadSession(): void {
       SX.data = d || null;
       SX.failed = false;
       drawSession();
-      const mode = d && d.usual && typeof d.usual.mode === 'string' ? d.usual.mode : '';
-      // The compare row's You tag needs the own rank, which only the progress answer names: asked (or read
-      // from a kept answer) while it is unknown, even when the session answer brings its own band rows
-      if (mode && mode !== '1v1' && ((!PG.bandsList[mode] && !Array.isArray(d?.usual?.bands)) || !(mode in PG.own))) {
-        ensureBands(mode);
-      }
     }
+    // A finished session can be unchanged when revisited after a promotion or demotion.
+    if (modeOf(d)) ensureSessionBands();
     pollSession(d);
   }).catch(() => {
     if (seq !== SX.seq) return;
@@ -909,7 +905,14 @@ function onFreshLatest(latest: A, hadKey: boolean): void {
   if (!hadKey) { warmProgress(); return; }
   const mode = latest ? String(latest.mode || latest.playlist || '') : '';
   const pm = /\b(1v1|2v2|3v3)\b/.exec(mode);
-  dropProgressCache(pm ? pm[1] : null);
+  const playlist = pm?.[1] ?? null;
+  dropProgressCache(playlist);
+  // A finished session has no poll of its own. Remove the old marker even from the held page.
+  const current = sessionPlaylist();
+  if (current && (!playlist || playlist === current)) {
+    drawSession();
+    ensureSessionBands();
+  }
 }
 function renderLatest(r: A): void {
   if (!r) return;
@@ -1902,7 +1905,7 @@ function onVisibility(): void {
 // trend) has at most one call in flight: a click while one waits only changes what the page wants; the answer to an
 // older wish is dropped and the newest wish is asked when it lands.
 // The page opens on 90 days, the range it shows selected (Progress.tsx DEFAULT_RANGE) and the engine's default.
-// `game` counts the new games seen while Progress shows (renderLatest); an answer to a call sent before the
+// `game` changes when any page sees a new game (renderLatest); an answer to a call sent before the
 // newest one is dropped and asked again, like one for a playlist or range the page left.
 // `bands` the rank band picked for each playlist (none: the default, the own rank), kept for the app's life as the
 // playlist and the range are; `own` the own rank's band each playlist's last answer named, so the compare row shows its
@@ -1932,6 +1935,7 @@ function takeProgressData(key: string, d: A): void {
   if (typeof d.playlist === 'string') {
     if ('own_band' in d) PG.own[d.playlist] = d.own_band || null;
     if (Array.isArray(d.bands)) PG.bandsList[d.playlist] = d.bands;
+    if (sessionPlaylist() === d.playlist) drawSession();
   }
 }
 function dropProgressCache(playlist?: string | null): void {
@@ -1939,6 +1943,8 @@ function dropProgressCache(playlist?: string | null): void {
   clearTimeout(PG.bgTimer);
   PG.bgTimer = 0;
   PG.bgQueue = [];
+  // Only the player's rank can change with a match. Keep the shipped band rows and the player's comparison.
+  if (playlist) delete PG.own[playlist]; else PG.own = {};
   if (!playlist) {
     PG.cache.clear();
     PT.lists.clear();
@@ -1953,17 +1959,21 @@ function dropProgressCache(playlist?: string | null): void {
   PT.lists.delete(playlist);
   if (PTC.for.startsWith(prefix)) { PTC.got.clear(); PTC.asking.clear(); }
 }
-function ensureBands(pl: string): void {
-  const known = (): boolean => !!PG.bandsList[pl] && pl in PG.own;
-  if (!bridgeUp() || known() || PG.flying || PG.bgFlying) return;
-  const key = pgKey(pl, '90d', null);
-  // Any kept answer of the playlist names the own rank and its band rows: no call
-  for (const [k, kept] of [...PG.cache]) if (k.startsWith(`${pl}|`)) takeProgressData(k, kept);
-  if (known()) { drawSession(); return; }
+function ensureSessionBands(): void {
+  const pl = sessionPlaylist();
+  if (!pl || pl === '1v1' || SH.page !== 'session' || pageHidden() || !bridgeUp()) return;
+  // Only Progress supplies the player's rank. A null rank is a valid answer, not a missing one.
+  if (pl in PG.own && (PG.bandsList[pl] || Array.isArray(SX.data.usual.bands))) return;
+  // Each reader checks again when it finishes, so a stale or unrelated read cannot block the marker.
+  if (PG.flying || PG.bgFlying || SX.bandsFlying) return;
   const game = PG.game;
+  SX.bandsFlying = true;
   ask('progress', pl, '90d').then(need).then((d: A) => {
-    if (PG.game === game && d && d.ok !== false) { takeProgressData(key, d); drawSession(); }
-  }).catch(() => {});
+    if (PG.game === game) takeProgressData(pgKey(pl, '90d', null), d);
+  }).catch(fault('ensureSessionBands')).finally(() => {
+    SX.bandsFlying = false;
+    if (PG.game !== game || sessionPlaylist() !== pl) ensureSessionBands();
+  });
 }
 // A click on a rank of the compare row: the own rank (null) clears the pick. The page asks again at once; the
 // pick shows at the click (the row reads PG.bands), never after the answer.
@@ -2028,7 +2038,7 @@ function runRangePrefetch(game: number): void {
         if (PG.game === game && d && d.ok !== false) takeProgressData(item.key, d);
         if (PG.busy && !PG.flying) { askProgress(); return; }
         if (PG.bgQueue.length) PG.bgTimer = setTimeout(() => { PG.bgTimer = 0; runRangePrefetch(game); }, 0);
-      }).catch(fault('runRangePrefetch'));
+      }).catch(fault('runRangePrefetch')).finally(ensureSessionBands);
     return;
   }
 }
@@ -2125,11 +2135,10 @@ function askProgress(): void {
     PG.busy = false;
     PG.bandLoad = false;
     if (!same) drawProgress();
-    if (sessionPlaylist() === d.playlist) drawSession();
     scheduleRangePrefetch(pl, range, band, game);
   };
   (band ? ask('progress', pl, range, band) : ask('progress', pl, range))
-    .then(need).then((d: A) => d || null, () => null).then(landed).catch(fault('askProgress'));
+    .then(need).then((d: A) => d || null, () => null).then(landed).catch(fault('askProgress')).finally(ensureSessionBands);
 }
 function warmProgress(): void {
   if (!bridgeUp() || PG.data !== undefined || PG.flying) return;

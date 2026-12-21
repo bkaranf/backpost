@@ -20,7 +20,7 @@ def test_data_dir_is_the_env_then_the_owner_config_then_the_default(monkeypatch,
     br = _build_release(monkeypatch, tmp_path)
     root = tmp_path / "owner-root"
     root.mkdir()
-    monkeypatch.setattr(frozen, "configured_root", lambda: root)
+    monkeypatch.setattr(frozen, "configured_root_readonly", lambda: root)
     monkeypatch.setenv("BACKPOST_DATA_DIR", str(tmp_path / "from-env"))
     assert br.data_dir() == tmp_path / "from-env"
     monkeypatch.delenv("BACKPOST_DATA_DIR")

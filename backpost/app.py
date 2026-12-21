@@ -1952,14 +1952,15 @@ def _session_stats(con, games, abandoned, end=None, now=None) -> dict:
 def _stats_card_fill(con, summary: dict, ids: list, end, now) -> dict | None:
     """The usual card's fill rule (_stats_fill) for the stats card: n, the games that hold an owner stat
     (owner_summary `games`), against m, the run's games that can hold stat rows (a games row with a match key, the
-    rows owner_summary reads; one per match key); None when all are in. `filling` (_filling): the run is open or ended
+    rows owner_summary reads; one per match and player); None when all are in. `filling` (_filling): the run is open or ended
     under STATS_FILL_S ago, so the rows may still come (the page keeps asking)."""
     import json
     from backpost import stats_store
     # stats_store.match_key_for_game of every id, in one read
-    rows = con.execute("SELECT match_guid, game_key FROM games WHERE id IN (SELECT value FROM json_each(?))",
+    rows = con.execute("SELECT match_guid, game_key, player_id FROM games WHERE id IN (SELECT value FROM json_each(?))",
                        (json.dumps([int(gid) for gid in ids]),)).fetchall() if ids else []
-    m = len({key for guid, game_key in rows if (key := stats_store.match_key(guid) or stats_store.match_key(game_key))})
+    m = len({(key, player) for guid, game_key, player in rows
+             if (key := stats_store.match_key(guid) or stats_store.match_key(game_key))})
     n = int(summary.get("games") or 0)
     if n >= m:
         return None

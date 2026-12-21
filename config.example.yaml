@@ -8,11 +8,11 @@ stats_port: 49124          # the WebPort of TAStatsAPI.ini
 overlay: true              # the result box after each match and the report over the game
 overlay_hotkey_toggle: ctrl+shift+f8  # show or hide the report sheet over the game
 overlay_hotkey_report: ctrl+shift+r   # open the match in Backpost
-overlay_hotkey_lobby: ctrl+shift+l    # show or hide the lobby (both teams) during a ranked match
+overlay_hotkey_lobby: ctrl+shift+l    # show or hide the pregame overlay during a ranked match
 lobby_overlay: true        # both teams with your record with each player, at the start of a ranked match
-lobby_hide_at_kickoff: true  # the lobby fades out during the kickoff countdown (the shortcut or the button shows it again)
-lobby_records: all_time    # With and Vs records on the lobby card: all_time, session or hidden
-lobby_pad: off             # the controller button for the lobby: off or a button named below
+lobby_hide_at_kickoff: true  # the pregame overlay fades during the kickoff countdown (the shortcut or button shows it again)
+lobby_records: all_time    # With and Vs records on the pregame overlay: all_time, session or hidden
+lobby_pad: off             # the controller button for the pregame overlay: off or a button named below
 sheet_pad: off             # the controller button that shows or hides the report sheet after a match
 # report_pad: off          # the controller button that opens the match in Backpost
 # The buttons: l3, r3, back, start, a, b, x, y, lb, rb, dpad_up, dpad_down, dpad_left, dpad_right

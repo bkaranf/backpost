@@ -5,7 +5,7 @@ of the band difference follows the stat's better side (band_good), data only.
 The candidates are the kept stats only (stat_list.KEPT, shown_keys).
 
 The candidates are the site-set keys a surface shows (stat_list.SHOWN, which holds no HIDDEN key and no 'backpost'
-detector key), with the owner's values as every surface reads them (stat_list.owner_match_values over stat_values),
+detector key), with the game's own account and values from stat_values,
 labels and display units from the stat registry (stat_list.SITE_STATS). A match without the owner's 'site_aligned'
 rows (site_stats.SOURCE) has no highlight: nothing is invented and nothing falls back to the old games columns.
 The comparison points:
@@ -221,10 +221,10 @@ def _when(text) -> float | None:
     return when.timestamp() if when is not None else None
 
 
-def _aligned_values(con: sqlite3.Connection, match_key: str) -> dict | None:
+def _aligned_values(con: sqlite3.Connection, match_key: str, player_id: str | None = None) -> dict | None:
     """The owner's values of one match (stat_list.owner_match_read: one read of that match) when it holds the owner's
     'site_aligned' rows: {site key: value} ({} for such a match without a value); None without those rows."""
-    values, sources = stat_list.owner_match_read(con, match_key)
+    values, sources = stat_list.owner_match_read(con, match_key, player_id)
     if site_stats.SOURCE not in sources:
         return None
     return values or {}
@@ -267,11 +267,11 @@ def _earlier_keys(con: sqlite3.Connection, game: dict, *, abandoned=None) -> lis
 
 def own_values(con: sqlite3.Connection, game: dict, keys, *, abandoned=None,
                earlier: list[str] | None = None,
-               reads: dict[str, dict | None] | None = None) -> dict[str, list[float]]:
+               reads: dict[tuple[str, str | None], dict | None] | None = None) -> dict[str, list[float]]:
     """{key: values} of the owner's last OWN_GAMES values per key before `game` on its playlist (newest first), from
     games with the owner's 'site_aligned' rows only (see _earlier_keys for the games). Reads stat_values in batches
     (stat_list.owner_aligned_reads) starting with OWN_GAMES keys, and stops once every key holds OWN_GAMES values.
-    An optional `reads` dict ({match_key: values | None}) is populated and shared across calls."""
+    An optional `reads` dict ({(match key, player id): values | None}) is populated and shared across calls."""
     keys = list(keys)
     if earlier is None:
         earlier = _earlier_keys(con, game, abandoned=abandoned)
@@ -279,6 +279,7 @@ def own_values(con: sqlite3.Connection, game: dict, keys, *, abandoned=None,
     if not earlier or not keys:
         return out
     open_keys = set(keys)
+    player = game.get("player_id")
     pos = 0
     batch_size = OWN_GAMES
     n = len(earlier)
@@ -287,17 +288,14 @@ def own_values(con: sqlite3.Connection, game: dict, keys, *, abandoned=None,
         chunk = earlier[pos:end]
         pos = end
         batch_size = OWN_GAMES * 2
-        missing = [mk for mk in chunk if reads is None or mk not in reads]
+        batch = reads if reads is not None else {}
+        missing = [(mk, player) for mk in chunk if (mk, player) not in batch]
         if missing:
-            fetched = stat_list.owner_aligned_reads(con, missing)
-            if reads is not None:
-                reads.update(fetched)
-        else:
-            fetched = {}
+            batch.update(stat_list.owner_aligned_reads(con, missing))
         for mk in chunk:
             if not open_keys:
                 break
-            values = reads.get(mk) if reads is not None else fetched.get(mk)
+            values = batch.get((mk, player))
             if values is None:
                 continue
             for k in keys:
@@ -333,7 +331,7 @@ def session_highlights(con: sqlite3.Connection, games: list[dict], *,
         return out
     earlier_by_gid: dict[int, list[str]] = {}
     own_mk_by_gid: dict[int, str | None] = {}
-    batch_keys: list[str] = []
+    batch_keys: list[tuple[str, str | None]] = []
     timeline = _timeline(con)
     for (pid, player), group in groups.items():
         if timeline is not None:
@@ -353,7 +351,7 @@ def session_highlights(con: sqlite3.Connection, games: list[dict], *,
             mk = stats_store.match_key(game.get("match_guid")) or stats_store.match_key(game.get("game_key"))
             own_mk_by_gid[gid] = mk
             if mk:
-                batch_keys.append(mk)
+                batch_keys.append((mk, player))
             at = _when(game.get("played_at"))
             if at is None:
                 earlier_by_gid[gid] = []
@@ -367,9 +365,9 @@ def session_highlights(con: sqlite3.Connection, games: list[dict], *,
                     seen.add(rmk)
                     ear.append(rmk)
             earlier_by_gid[gid] = ear
-            batch_keys.extend(ear[:OWN_GAMES])
+            batch_keys.extend((key, player) for key in ear[:OWN_GAMES])
     try:
-        reads: dict[str, dict | None] = stat_list.owner_aligned_reads(con, batch_keys) if batch_keys else {}
+        reads = stat_list.owner_aligned_reads(con, batch_keys)
     except sqlite3.OperationalError as exc:
         if stat_list.is_missing_table(exc):
             from backpost.logutil import warn
@@ -381,12 +379,12 @@ def session_highlights(con: sqlite3.Connection, games: list[dict], *,
         raise
     shown = set(shown_keys())
     bands: dict = {}
-    for group in groups.values():
+    for (_, player), group in groups.items():
         for game in group:
             gid = int(game["id"])
             try:
                 mk = own_mk_by_gid.get(gid)
-                got = reads.get(mk) if mk else None
+                got = reads.get((mk, player)) if mk else None
                 if not got:
                     out[gid] = []
                     continue
@@ -410,8 +408,11 @@ def match_values(con: sqlite3.Connection, game: dict) -> dict[str, float]:
     gid = game.get("id")
     if isinstance(gid, bool) or not isinstance(gid, int):
         return {}
-    mk = stats_store.match_key_for_game(con, gid)
-    got = _aligned_values(con, mk) if mk else None
+    row = con.execute("SELECT match_guid, game_key, player_id FROM games WHERE id = ?", (gid,)).fetchone()
+    if row is None:
+        return {}
+    mk = stats_store.match_key(row[0]) or stats_store.match_key(row[1])
+    got = _aligned_values(con, mk, row[2]) if mk else None
     if not got:
         return {}
     keys = shown_keys()
@@ -628,8 +629,8 @@ def match_highlights(con: sqlite3.Connection, game: dict, limit: int = LIMIT, *,
 
 def first_highlights(con: sqlite3.Connection, games: list[dict], abandoned=None) -> dict[int, dict | None]:
     """{game id: the game's first highlight (match_highlights with limit 1) or None} for many
-    games rows at once, the Matches list's row line. The same numbers as match_highlights of each game: each match's
-    owner values are read once (owner_match_read through _aligned_values) and each game's own values are its
+    games rows at once, the Matches list's row line. The same numbers as match_highlights of each game: each
+    match and player pair is read once and each game's own values are its
     earlier games of the same player and playlist (the _earlier_keys rule: newest first, abandoned games, games without
     a readable time or 'site_aligned' rows left out, one per match key, OWN_GAMES values per key). An abandoned game
     or a game without the owner's 'site_aligned' rows gets None.
@@ -650,19 +651,17 @@ def first_highlights(con: sqlite3.Connection, games: list[dict], abandoned=None)
         mk = stats_store.match_key(game.get("match_guid")) or stats_store.match_key(game.get("game_key"))
         groups.setdefault((game.get("playlist_id"), game.get("player_id")), []).append(
             (_when(game.get("played_at")), gid, mk, game))
-    reads = stat_list.owner_aligned_reads(con, [r[2] for rows in groups.values() for r in rows
+    reads = stat_list.owner_aligned_reads(con, [(r[2], player) for (_, player), rows in groups.items() for r in rows
                                                 if r[2] and r[1] not in abandoned])
-    read: dict[str, dict | None] = {
-        mk: None if got is None else {k: v for k, v in ((k, _num(v)) for k, v in got.items())
-                                      if k in keys and v is not None}
-        for mk, got in reads.items()}
+    read = {pair: {k: v for k, v in ((k, _num(v)) for k, v in got.items()) if k in keys and v is not None}
+            for pair, got in reads.items() if got}
     out: dict[int, dict | None] = {}
     bands: dict = {}
-    for rows in groups.values():
+    for (_, player), rows in groups.items():
         timed = sorted((r for r in rows if r[0] is not None), key=lambda r: (r[0], r[1]))
         history: dict[str, OrderedDict] = {k: OrderedDict() for k in keys}  # key -> {match key: value}, newest last
         for when, gid, mk, game in [r for r in rows if r[0] is None] + timed:
-            site = read.get(mk) if mk and gid not in abandoned else None
+            site = read.get((mk, player)) if mk and gid not in abandoned else None
             if site:
                 own = {k: list(islice(reversed(history[k].values()), OWN_GAMES)) if when is not None else []
                        for k in keys}
@@ -672,7 +671,7 @@ def first_highlights(con: sqlite3.Connection, games: list[dict], abandoned=None)
                 out[gid] = None
             if when is None or gid in left_out or not mk:
                 continue
-            for k, v in (read.get(mk) or {}).items():
+            for k, v in (site or {}).items():
                 held = history[k]
                 if mk in held:
                     held.move_to_end(mk)

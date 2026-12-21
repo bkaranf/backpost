@@ -2578,7 +2578,8 @@ def test_owner_stat_keys_cache_invalidation_and_slot_cap(tmp_path):
         after_owner = stat_list.owner_stat_keys(con, "2v2")
         con.set_trace_callback(None)
         assert any("FROM stat_values" in s for s in owner_sqls), owner_sqls
-        assert after_owner["stats"]["movement.percent_supersonic_speed"]["n"] == 2
+        # The game rows now belong to owner2, but only owner1 has stored stats for those matches.
+        assert after_owner["stats"] == {}
     finally:
         con.close()
         stat_list._OWNER_KEYS_CACHE.clear()

@@ -204,10 +204,7 @@ def _replay_stats_match(con: sqlite3.Connection, game_id: int, player_id: str, v
     key = stats_store.match_key_for_game(con, game_id)
     if not key or not isinstance(player_id, str) or not player_id:
         return True
-    expected = {(player_id, 1, m, float(values[m])) for m in METRICS if values.get(m) is not None}
-    existing = stats_store.match_stats(con, key, source=stats_store.REPLAY_SOURCE)
-    current = {(r["player"], r["is_owner"], r["stat_key"], r["value"]) for r in existing}
-    return len(existing) == len(expected) and current == expected
+    return stats_store.replay_metrics_match(con, key, player_id, values)
 
 
 def recompute_metrics(con, benches) -> int | None:
@@ -325,7 +322,7 @@ def run(cfg, con, limit: int = 30, folder: Path | None = None) -> tuple[int, int
         try:
             try:
                 stats_store.write_game_metrics(con, game_id, game)
-            except Exception as exc:  # the game is kept; write_stats' savepoint left no stat row and no bump
+            except Exception as exc:  # keep the game; the stat savepoint protects the rows and revision together
                 warn("backfill", exc, f"stat values {path.name}")
             db.mark_replay(con, path, "game", None, game_id)
             con.commit()

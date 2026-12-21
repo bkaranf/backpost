@@ -9,6 +9,32 @@ the release notes, with the SHA256 of each file.
 
 ## [Unreleased]
 
+## [0.2.7] - 2026-12-21
+
+### Added
+- Source launch: `tools/run_source.py` runs Backpost from a source clone with a data folder separate from an installed copy. CONTRIBUTING.md gives the command.
+
+### Changed
+- Settings, the shortcut list and the overlay hint now call the switch **Pregame overlay**, like its preview, the README, the privacy notice and the website. Your settings and shortcuts stay the same.
+- Match Overview shows your usual average and the difference from it beside the trend.
+
+### Fixed
+- Match Overview, highlights and the report use the same history: up to 20 earlier values per stat in the same playlist. For whole-number stats, averages below 10 keep one decimal when needed.
+- The report calculates both differences from the numbers it shows, including fractional values.
+- Backup cleanup removes only marked backups and older copies with the exact previous layout. Other folders are kept, including unmarked temporary `.part` folders.
+- Session refreshes the player's rank for the affected playlist after a new match, even when Session's results have not changed.
+- Each account's replay stats stay separate when two accounts' replays share a match. Reports, highlights and match stats use the game's account, Progress uses the account with the most stored games, and session summaries count both accounts.
+- Refreshing the roster from a replay keeps the other account's rows.
+- This version does not repair stats or backups that earlier versions wrote.
+
+### Documentation
+- The README, privacy notice and website explain when a cloud service uploads a database copy, including saved Journal entries: backup must be on and the service must sync the backup folder.
+- The privacy notice and website give the wait for another build table check for the same unknown game version: at least 6 hours automatically or 60 seconds with **Download now**.
+- Website: the gallery shows the pregame overlay before the post-match results, and a shared Backpost link shows a large preview.
+- README: the post-match pill sits beside the report sheet.
+
+0.2.5 and 0.2.6 were not released publicly.
+
 ## [0.2.4] - 2026-12-19
 
 ### Fixed
@@ -17,7 +43,7 @@ the release notes, with the SHA256 of each file.
 ## [0.2.3] - 2026-12-18
 
 ### Added
-- The pill, the sheet and the lobby fade in after they draw. With reduced motion on, they show at once.
+- The pill, the sheet and the pregame overlay fade in after they draw. With reduced motion on, they show at once.
 
 ### Changed
 - The Progress page shows the recent mean above the stat chart in larger, bold type.
@@ -95,7 +121,7 @@ The first public beta.
 ### Added
 - Post-game stats app for Windows (Epic Games version of Rocket League): match card, every player's stats, stat
   highlights, and trends after ranked 1v1, 2v2, and 3v3 matches.
-- In-game overlay: post-match result box, match report sheet, and ranked lobby view with your record with and against
+- In-game overlay: post-match result box, match report sheet, and ranked pregame overlay with your record with and against
   each player, controlled by keyboard shortcuts, mouse buttons or controller buttons that you choose in Settings.
 - Post-match pill notice (*"Replay not saved — save in-game for full stats"*) when a ranked match ends without a saved
   replay and replay download is off or expired.

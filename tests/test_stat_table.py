@@ -135,13 +135,12 @@ def test_match_detail_and_the_card_keys_carry_the_table(con, band_file, tmp_path
     assert matches.stat_table(con, _row(con, gid), matches.CARD_KEYS) is None  # no card rows
 
 
-def test_the_usual_of_a_small_count_reads_one_decimal(con, band_file):
-    """The "Your usual" of a small count (small pads stolen) reads one decimal (1.6, not a
-    rounded 2); the band median and the match value keep the registry precision; boost stolen stays whole."""
+@pytest.mark.parametrize("base, usual, difference", [(1, "1.6", "+0.4"), (9, "9.6", "+0.4"), (10, "11", "0")])
+def test_small_pads_use_the_same_mean_rule_as_other_counts(con, band_file, base, usual, difference):
     for i in range(10):
-        _game(con, i, {SAVES: 1.0 if i % 5 < 2 else 2.0, SCORE: 300.0 + i})  # saves mean 1.6, score mean 304.5
-    gid = _game(con, 20, {SAVES: 2.0, SCORE: 310.0})
+        _game(con, i, {SAVES: base + (i >= 4), SCORE: 300.0 + i})
+    gid = _game(con, 20, {SAVES: base + 1, SCORE: 310.0})
     rows = {r["key"]: r for r in matches.stat_table(con, _row(con, gid))["rows"]}
-    assert (rows[SAVES]["value_text"], rows[SAVES]["usual_text"], rows[SAVES]["usual_diff_text"]) == ("2", "1.6", "+0.4")
-    assert rows[SCORE]["usual_text"] in ("304", "305") and "." not in rows[SCORE]["usual_diff_text"], rows[SCORE]
-    assert matches.USUAL_ONE_DECIMAL == {"boost.count_stolen_small"}
+    pads = rows[SAVES]
+    assert (pads["value_text"], pads["usual_text"], pads["usual_diff_text"]) == (str(base + 1), usual, difference)
+    assert (rows[SCORE]["usual_text"], rows[SCORE]["usual_diff_text"]) == ("305", "+5")

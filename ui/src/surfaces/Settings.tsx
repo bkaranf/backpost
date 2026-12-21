@@ -516,7 +516,7 @@ interface CardsProps extends SettingsProps {
 
 /** The one hint of a row that is off because the row it depends on is off (the in-game overlay, or the lobby). */
 const OVERLAY_OFF_HINT = 'Off while the in-game overlay is off.';
-const LOBBY_OFF_HINT = 'Off while the lobby at match start is off.';
+const LOBBY_OFF_HINT = 'Off while the pregame overlay is off.';
 /** The hint of the Journal reminders row while the Journal is off (the same way as the overlay rows). */
 const JOURNAL_OFF_HINT = 'Off while the Journal is off.';
 
@@ -789,7 +789,7 @@ function OverlayCard({form, saves, onSave, preview}: CardsProps): ReactElement {
         <SwitchRow
           k="overlay"
           label="In-game overlay"
-          hint="Shows the report over the game after each match, and the lobby at the start of a ranked match."
+          hint="Shows the report after each match and the pregame overlay at the start of a ranked match."
           on={overlayOn}
           save={saves.overlay}
           preview={preview}
@@ -807,7 +807,7 @@ function OverlayCard({form, saves, onSave, preview}: CardsProps): ReactElement {
         />
         <SwitchRow
           k="lobby_overlay"
-          label="Lobby at match start"
+          label="Pregame overlay"
           hint={dependentHint('Shows both teams over the game when a ranked match starts, with your record with and against each player.', overlayOn)}
           on={lobbyOn}
           disabled={!overlayOn}

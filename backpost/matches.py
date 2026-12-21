@@ -1399,8 +1399,8 @@ def _rank_block(con, game, band: str | None = None) -> dict | None:
 
 
 # The match view's one stat table and the Home card's stat rows. One reference,
-# the own rank band's median of the stat site's computed stats (stat_list.band_baseline, the source of the highlights
-# too), no band picker; one own baseline, "your usual": the mean of your last highlights.OWN_GAMES games on the
+# the rank band's median of the stat site's computed stats (stat_list.band_baseline, the source of the highlights
+# too); one own baseline, "your usual": the mean of your last highlights.OWN_GAMES values per stat on the
 # playlist before this match (highlights.own_values, the highlight tiles' window). Only stats of the site set; boost
 # used per minute is not in it (stat_list.HIDDEN).
 # The match view's one table is the 13 kept stats, in KEPT order. The Home card keeps
@@ -1408,9 +1408,6 @@ def _rank_block(con, game, band: str | None = None) -> dict | None:
 # Supersonic stays only as a highlight), so CARD_KEYS holds no key and stat_table answers None for it.
 TABLE_KEYS = stat_list.KEPT
 CARD_KEYS: tuple[str, ...] = ()
-# The small counts whose usual (a mean of whole numbers) reads with one decimal: "2.1", never a rounded "2". Of
-# the kept stats only small pads stolen is such a count (powerslides run 30 to 100 a game)
-USUAL_ONE_DECIMAL = frozenset({"boost.count_stolen_small"})
 # The band names in full ("Grand Champion", never "Grand Champ" on the match view and the card)
 BAND_FULL = {"grand-champion": "Grand Champion"}
 
@@ -1437,7 +1434,7 @@ def stat_table(con, game, keys=TABLE_KEYS, *, abandoned=None, site=None, own=Non
     value_text, bar (0..1), band_median, band_text, band_tick, band_diff_text, side, usual, usual_text, usual_tick,
     usual_diff_text, usual_n, usual_series (the usual's games oldest first, this match last, stored units), usual_mean
     (stored units); better (stat_list.better_side of the playlist, "higher", "lower" or None)}; numbers in
-    display units at the registry precision (highlights.number_text). The table:
+    display units at the registry precision, with the mean rule for your usual (highlights.number_text). The table:
     {rows, band, band_label (in full), own_label (the own rank with its division, "Grand Champion I"), mode ("3v3"),
     scope (the usual's games: "3v3", or "Casual 3v3" off the ranked playlists), window (highlights.OWN_GAMES)}.
     No band fields without a band median; no usual fields under highlights.OWN_MIN_GAMES own values. None when the
@@ -1460,33 +1457,31 @@ def stat_table(con, game, keys=TABLE_KEYS, *, abandoned=None, site=None, own=Non
         earlier = own.get(key, [])
         usual = sum(earlier) / len(earlier) if len(earlier) >= highlights.OWN_MIN_GAMES else None
         median = medians.get(key)
-        shown = [x for x in (highlights._shown(w, value), highlights._shown(w, usual), highlights._shown(w, median))
-                 if x is not None]
-        top = 100.0 if w.get("unit") == "%" else max([abs(x) for x in shown] + [0]) * 1.2
+        shown = highlights._shown(w, value)
+        shown_usual = highlights._shown(w, usual, mean=True)
+        shown_median = highlights._shown(w, median)
+        top = 100.0 if w.get("unit") == "%" else max(abs(shown), abs(shown_usual or 0), abs(shown_median or 0)) * 1.2
 
-        def frac(x, w=w, top=top):
-            v = highlights._shown(w, x)
+        def frac(v, top=top):
             return None if v is None or top <= 0 else round(min(1.0, max(0.0, v / top)), 4)
 
         better = stat_list.better_side(playlist, key) if isinstance(playlist, int) else None
         row = {"key": key, "label": w["label"], "short": w["short"], "unit": w.get("unit") or "",
-               "value": highlights._shown(w, value), "value_text": highlights.number_text(w, value),
-               "bar": frac(value) or 0.0,
+               "value": shown, "value_text": highlights.number_text(w, value),
+               "bar": frac(shown) or 0.0,
                "band_median": None, "band_text": None, "band_tick": None, "band_diff_text": None, "side": None,
                "usual": None, "usual_text": None, "usual_tick": None, "usual_diff_text": None,
                "usual_n": len(earlier), "usual_series": None, "usual_mean": None,
                "better": better}
         if median is not None:
-            row.update(band_median=highlights._shown(w, median), band_text=highlights.number_text(w, median),
-                       band_tick=frac(median),
+            row.update(band_median=shown_median, band_text=highlights.number_text(w, median),
+                       band_tick=frac(shown_median),
                        band_diff_text=highlights.diff_text(w, highlights.shown_diff(w, value, median)),
                        side=stat_list.range_side(value, lo_map.get(key), hi_map.get(key), better, w))
         if usual is not None:
-            # the usual of a small count reads one decimal (2.1 shots, not 2)
-            wu = {**w, "precision": 1} if key in USUAL_ONE_DECIMAL else w
-            row.update(usual=highlights._shown(wu, usual), usual_text=highlights.number_text(wu, usual),
-                       usual_tick=frac(usual),
-                       usual_diff_text=highlights.diff_text(wu, highlights.shown_diff(wu, value, usual)),
+            diff = highlights.shown_diff(w, value, usual, mean=True)
+            row.update(usual=shown_usual, usual_text=highlights.number_text(w, usual, mean=True),
+                       usual_tick=frac(shown_usual), usual_diff_text=highlights.diff_text(w, diff),
                        usual_series=[round(v, 4) for v in reversed(earlier)] + [round(value, 4)],
                        usual_mean=round(usual, 4))
         rows.append(row)

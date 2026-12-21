@@ -49,9 +49,10 @@
     "#hotkeys-card h2": "Shortcuts",
     "#app-card h2": "App",
     "#help-card h2": "Help",
-    "[data-key=\"overlay\"] .st-text": "In-game overlay Shows the report over the game after each match, and the lobby at the start of a ranked match.",
+    "[data-key=\"overlay\"] .st-text": "In-game overlay Shows the report after each match and the pregame overlay at the start of a ranked match.",
     "[data-key=\"pause_rl_on_sheet\"] .st-name": "Pause Free Play when the report opens",
-    "[data-key=\"lobby_overlay\"] .st-text": "Lobby at match start Shows both teams over the game when a ranked match starts, with your record with and against each player.",
+    "[data-key=\"lobby_overlay\"] .st-name": "Pregame overlay",
+    "#hint-lobby_overlay": "Shows both teams over the game when a ranked match starts, with your record with and against each player.",
     "[data-key=\"lobby_hide_at_kickoff\"] .st-name": "Hide during the countdown",
     "[data-key=\"lobby_records\"] .st-text": "With and Vs records Counts ranked matches only.",
     "#f-lobby_records": "All time Session only Not displayed",
@@ -59,7 +60,7 @@
     "#hk-toggle": "Ctrl Shift F8",
     "[data-chord=\"report\"] .hk-name": "Open the match in Backpost",
     "#hk-report": "Ctrl Shift R",
-    "[data-chord=\"lobby\"] .hk-name": "Show or hide the lobby during a ranked match",
+    "[data-chord=\"lobby\"] .hk-name": "Show or hide the pregame overlay during a ranked match",
     "#hk-lobby-edit": "Change",
     "#hk-toggle-edit": "Change",
     "#hk-report-edit": "Change",
@@ -331,7 +332,7 @@
    "set": {"settings": "@base"},
    "merge": {"settings": {"form": {"overlay": true, "lobby_overlay": false, "lobby_records": "session"}}},
    "expect": {
-    "#hint-lobby_records": "Off while the lobby at match start is off."
+    "#hint-lobby_records": "Off while the pregame overlay is off."
    },
    "attr": {
     "#f-lobby_records": {"role": "radiogroup", "aria-disabled": "true"},
