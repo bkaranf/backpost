@@ -337,11 +337,6 @@ footer nav a {
   height: auto;
 }
 
-.shot-lobby {
-  max-width: 640px;
-  border-radius: 24px;
-}
-
 .crop {
   aspect-ratio: 784 / 460;
 }
@@ -401,13 +396,33 @@ h2 {
   gap: 48px;
 }
 
+.pregame,
 .post-game {
   display: grid;
   grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
   align-items: center;
-  gap: inherit;
+  gap: 48px;
 }
 
+.pregame {
+  margin: 32px 0 48px;
+}
+
+.pregame figcaption {
+  margin: 0;
+  max-width: 48ch;
+  font-size: var(--fs-body);
+  line-height: 24px;
+}
+
+.pregame b {
+  display: block;
+  margin-bottom: 8px;
+  font-size: var(--fs-title);
+  line-height: 28px;
+}
+
+.pregame .shot,
 .post-game .shot {
   border: 0;
   background: transparent;
@@ -416,8 +431,13 @@ h2 {
 }
 
 @media (max-width: 900px) {
+  .pregame,
   .post-game {
     grid-template-columns: 1fr;
+  }
+
+  .pregame {
+    gap: 12px;
   }
 }
 
@@ -715,10 +735,6 @@ footer p + p {
     top: auto;
   }
 
-  .shot-lobby {
-    border-radius: 14px;
-  }
-
   section {
     padding: 48px 0;
   }
@@ -735,7 +751,8 @@ footer p + p {
     grid-template-columns: 1fr;
   }
 
-  .screens {
+  .screens,
+  .post-game {
     gap: 32px;
   }
 

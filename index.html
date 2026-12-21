@@ -70,14 +70,14 @@
       </p>
 
       <div class="dl">
-        <a class="btn" href="https://github.com/bkaranf/backpost/releases/download/v0.2.4/BackpostApp-win-Setup.exe" data-release="url">Download for Windows</a>
+        <a class="btn" href="https://github.com/bkaranf/backpost/releases/download/v0.2.7/BackpostApp-win-Setup.exe" data-release="url">Download for Windows</a>
         <p class="ver">
-          <b data-release="version">Version 0.2.4</b>
+          <b data-release="version">Version 0.2.7</b>
           <span>· public beta · BackpostApp-win-Setup.exe</span>
         </p>
         <p class="hash">
           SHA-256
-          <code data-release="sha256">befd92d5f5102001c8d78eaf08b6e1483367794dde2e8c16d3680194b8c446b3</code>
+          <code data-release="sha256">6481690ec09b7c46c48244965d24a51463b4edabcb921aa944ac117f3bab3307</code>
         </p>
         <pre class="cmd"><code>Get-FileHash .\BackpostApp-win-Setup.exe <span
           class="nowrap">-Algorithm SHA256</span></code></pre>
@@ -141,8 +141,8 @@
       <li>
         <b>Overlay</b>
         <span>
-          The pill, the report sheet and the lobby fade in. With reduced motion on, they show at once. The pill and
-          the sheet have a darker background.
+          The pregame overlay, the pill and the report sheet fade in. With reduced motion on, they show at once.
+          The pill and the sheet have a darker background.
         </span>
       </li>
       <li>
@@ -169,8 +169,26 @@
 
 <section id="screens">
   <div class="wrap">
-    <h2>After a match</h2>
+    <h2>Before the match</h2>
     <p class="sub">The pictures show demo data with made-up players and matches.</p>
+    <figure class="pregame">
+      <a class="shot" href="img/lobby.png">
+        <img
+          src="img/lobby.png"
+          width="776"
+          height="435"
+          loading="lazy"
+          alt="Pregame overlay: both teams in Ranked 2v2, your session record and past results with each player"
+        >
+      </a>
+      <figcaption>
+        <b>Pregame overlay</b>
+        Before kickoff, Backpost shows your session record and your wins and losses with teammates and against
+        opponents. It reads these records only from your local database.
+      </figcaption>
+    </figure>
+
+    <h2>After the match</h2>
     <div class="screens">
       <div class="post-game">
         <figure>
@@ -273,24 +291,6 @@
           your win rate and MMR.
         </figcaption>
       </figure>
-
-      <figure>
-        <a class="shot shot-lobby" href="img/lobby.png">
-          <picture>
-            <img
-              src="img/lobby.png"
-              width="776"
-              height="435"
-              loading="lazy"
-              alt="Lobby overlay: pre-game Ranked 2v2 card with your stored W-L record for both teams"
-            >
-          </picture>
-        </a>
-        <figcaption>
-          <b>Lobby.</b> Pre-game overlay before kickoff showing your stored W–L record with both teams and your
-          session record, read from your database only.
-        </figcaption>
-      </figure>
     </div>
   </div>
 </section>
@@ -351,7 +351,7 @@
       <div class="card">
         <h3>What leaves your PC</h3>
         <p class="lead">
-          The update check and WebView2 by default, plus optional replay download and OneDrive backups.
+          The update check and WebView2 by default, plus optional replay download and, when backup is on, uploads of backups from a cloud-synced folder.
         </p>
         <ul class="rows">
           <li>
@@ -370,8 +370,9 @@
           <li>
             <b>Build table during replay download</b>
             <span>
-              When the game has a version Backpost does not know, it fetches the public <code>dank/rlapi</code> build
-              table from <code>raw.githubusercontent.com</code>, at most once in 6 hours.
+              If Backpost does not recognize the game version, it can fetch the public <code>dank/rlapi</code> build
+              table from <code>raw.githubusercontent.com</code>. For the same version, Backpost waits at least 6 hours
+              before an automatic retry. With <strong>Download now</strong>, you can retry after 60 seconds.
             </span>
           </li>
           <li>
@@ -385,8 +386,8 @@
           <li>
             <b>Backups, off by default</b>
             <span>
-              If OneDrive syncs your backup folder, OneDrive uploads your database, including saved Journal entries,
-              to your own OneDrive account.
+              If backup is on and a cloud service syncs the backup folder, the service uploads a copy of your database,
+              including saved Journal entries.
             </span>
           </li>
         </ul>
