@@ -3,36 +3,38 @@
 // and hands the surface one props object with window.backpostUi.update; the surface never polls, never calls the bridge
 // and never writes outside its host. Every string from data is React text.
 // The ids are the old page's ids (#s-title, #s-progress, #s-board, ...): the page checks read them.
-// States: not asked yet, no session, a load that failed, an error answer, playing now (a still note, no bar),
-// Rocket League closed and the report being built ("closing", downloading or analysing: a bar, the replay count
-// when known), a close that failed, signed out of Epic (Sign in), and ready: the record and the
-// rank chips and this session's matches, each with its first stat highlight (stats only, no Fix line and no
-// advice). Stats per game (#s-stats): the run's stored stats through the registry, the default set as tiles, then
-// Show all N stats (StatSummary.tsx). The board reads Stats per game, then the session's matches. "This
-// session and your usual" (#s-usual, StatViews.tsx) leads the board: the stats furthest from the owner's usual and any
-// new highest. The run is "this session"; "Previous session" / "Next session" text buttons beside the hero caption;
-// the bottom card "Most often above the median" left (it repeated the usual card's job against another band).
+// States: not asked yet, no session, a load that failed, an error answer, playing now (a still note, no bar), Rocket
+// League closed and the report being built ("closing", downloading or analysing: the match strip, one cell per match
+// with the real state of its replay; a moving bar while no match is known), a close that failed, signed out of Epic
+// (Sign in), and ready: the record and the rank chips and this session's matches, each with its first stat highlight
+// (stats only, no Fix line and no advice). Stats per match (#s-stats): the run's stored stats through the registry,
+// drawn as a per-game table with Show all N stats (PerGameTable.tsx; fill captions from StatSummary.tsx). The board
+// reads "This session and your usual" (#s-usual, StatViews.tsx) first: the stats furthest from the owner's usual and
+// any new highest, followed by Stats per match and the session's matches. The run is "this session"; "Previous session"
+// / "Next session" text buttons beside the hero caption.
 // Astryx: Card, Button. Hand-set (session.css): the type tokens, the judgement colours --pr / --dg (win, loss, MMR)
 // and the row grids; the control states are ui/src/states.css. Previous session / Next
 // session slide the session that comes in from the side of the button pressed (motion.ts enter); the first load shows
 // grey boxes after 200 ms (sessionLoading.ts). Numbers through format.ts.
 import {useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactElement} from 'react';
 import {Card} from '@astryxdesign/core/Card';
-import type {ProgressBand, SessionCard, SessionPage, SessionRank} from '../bridge';
+import type {MatchRow, SessionCard, SessionPage, SessionRank, SessionStrip, StripCell} from '../bridge';
 import {DASH, num, rowScore, scoreText} from '../format';
 import {gameLabel} from '../gameLabel';
 import {enter, type EnterKind, type MotionHandle} from '../motion';
 import {PerGameTable, type PerGameColumn, type PerGameRow} from '../parts/PerGameTable';
+import {matchRowName} from './rowWords';
 import {sessionClock} from '../shell/tabStatus';
 import {HighlightLine, highlightsOf} from './Highlight';
 import {Icon} from './icons';
 import {LostFacts, NO_RESULT, isLost, lostText} from './Lost';
-import {CompareRow, pickedRank} from '../parts/CompareRow';
+import {CompareRow, baseBand, compareNote, pickedRank} from '../parts/CompareRow';
+import {TargetRankBar, targetRankKey, targetRankLabel} from '../parts/TargetRankBar';
 import {STATS_UNAVAILABLE, statsFillText, statsFilling} from './StatSummary';
 import {SessionUsualCard} from './StatViews';
 import {signedNumber} from './change';
 import {useLoadingBoxes} from './sessionLoading';
-import {REPLAY, replaysReading} from '../shell/words';
+import {APP_NAME, REPLAY} from '../shell/words';
 import './session.css';
 
 const str = (value: unknown): string => (typeof value === 'string' ? value : '');
@@ -73,9 +75,11 @@ interface SessionGames {
   need?: number;
   games?: SessionGameHeader[];
   rows?: SessionGameRow[];
+  target?: {key?: string; label?: string} | null;
+  modes?: SessionGames[] | null;
 }
 
-type SessionPageExtra = SessionPage & {games?: SessionGames | null; unread_note?: string | null};
+type SessionPageExtra = SessionPage & {games?: SessionGames | null; unread_note?: string | null; missing_note?: string | null};
 
 export interface SessionProps {
   /** Undefined until the first answer; null when there is no session yet; `ok: false` with `error` when refused. */
@@ -90,14 +94,14 @@ export interface SessionProps {
   runs?: number[] | null;
   /** Opens another session (Previous session / Next session). */
   onOpen?(id: number): void;
-  /** The ranks of the session's playlist for the Compare with row. */
-  bands?: ProgressBand[];
   /** The picked rank key (null: default). */
   band?: string | null;
-  /** The player's own rank key for the session's playlist. */
-  ownBand?: string | null;
   /** Picks a rank in the Compare with row. */
-  onBand?(key: string | null): void;
+  onBand?(key: string | null, mode?: string): void;
+  /** Picks a whole target rank (persisted in config.yaml). */
+  onTargetRank?(rank: string): void;
+  /** Error message when saving the target rank failed. */
+  targetError?: string | null;
   /** App status reason from Api.status() (e.g. 'no_live_stats'). */
   statusReason?: string | null;
   /** App status sentence from Api.status(), shown while playing when statusReason is 'no_live_stats'. */
@@ -106,15 +110,15 @@ export interface SessionProps {
 
 const NO_SESSION_TITLE = 'No session yet';
 const NO_SESSION = 'Your session shows here when you close Rocket League.';
-const LOAD_FAILED = "Couldn't open this session. Backpost tries again.";
+const LOAD_FAILED = `This session didn't load. ${APP_NAME} tries again.`;
 const PLAYING_TEXT = 'All stats come when you close Rocket League.';
 const PLAYING_EMPTY = 'No matches finished yet. Each match you finish is listed here.';
 const LOADING = 'Loading the session';
 const GAMES_TITLE = "This session's matches";
-// From the close seen ("closing") to the run ready, the page says what happens to the replays, with the count.
-// The replay words of every surface (words.ts REPLAY): they download, then are read.
+const NEWEST_FIRST = 'Newest first';
+// The page's line from the close seen ("closing") while no match is known (words.ts REPLAY); the match strip has its
+// own words from the engine
 const DOWNLOADING = REPLAY.downloading;
-const reading = replaysReading;
 // A failed or stalled close with no engine text says what went wrong; never a bare "Working"
 const ERROR_TEXT = REPLAY.failed;
 // A live-only row with no note from the engine (matches.MISSING_NOTE)
@@ -198,6 +202,11 @@ function Steps({d, runs, onStep}: {d: SessionPage; runs?: number[] | null; onSte
   );
 }
 
+/** The engine's count, not the rows with stats: a stored game that is not joined to its match has a row, and a replay
+ * that could not be read may have none. */
+const replaysReadFor = ({replays}: SessionPage): string =>
+  replays ? `Replays read for ${num(replays.read, 0)} of ${num(replays.total, 0)} ${replays.total === 1 ? 'match' : 'matches'}` : '';
+
 function Hero({d, runs, onStep}: {d: SessionPage; runs?: number[] | null; onStep?: OnStep}): ReactElement {
   const matches = d.matches ?? 0;
   const wins = d.wins ?? 0;
@@ -207,10 +216,9 @@ function Hero({d, runs, onStep}: {d: SessionPage; runs?: number[] | null; onStep
   // the Matches span, "20:42 to 21:36"; a run without games falls back to its own clock (sessionClock, next to
   // the tab bar chip's localClock)
   const clock = sessionClock(d);
-  const games = matches ? plural(matches, 'game', 'games') : '';
+  const games = matches ? plural(matches, 'match', 'matches') : '';
   // the caption names what the title is (a plain stats name, no judgement); with no game yet the title says "Session"
   const caption = [matches ? 'Session' : '', day, clock, playing && games ? `${games} so far` : ''].filter(Boolean);
-  const analysed = (d.cards ?? []).filter(c => c.report_url).length;
   const ranks = d.mmr ?? [];
   const side = matches > 0 && (!playing || ranks.length > 0);
   return (
@@ -241,11 +249,9 @@ function Hero({d, runs, onStep}: {d: SessionPage; runs?: number[] | null; onStep
             <p className="sx-cap">
               <span>{games}</span>
               {/* The head counts the replays read, in those words; the stats cards count
-                  the games that hold stats ("Mean of N games", "Stats for K of M games so far"), so the two never
-                  read as two counts of one thing */}
-              <span id="s-replays">
-                Replays read for {num(analysed, 0)} of {num(matches, 0)} {matches === 1 ? 'match' : 'matches'}
-              </span>
+                  the matches that hold stats ("Average of N matches", "Stats for K of M matches so far"), so the two never
+                  read as two counts of one thing. While the strip shows it holds the count */}
+              {d.strip || !d.replays ? null : <span id="s-replays">{replaysReadFor(d)}</span>}
             </p>
           )}
           {ranks.length > 0 ? (
@@ -284,20 +290,10 @@ function Progress({
   const stalled = busy && !!progress?.stalled;
   // a close that failed, or a busy run with nothing coming in, gets the error look and no bar
   const bad = (failed && !busy) || stalled;
-  const total = !playing && progress?.total ? progress.total : 0;
-  const done = total ? Math.max(0, Math.min(total, Number(progress?.done) || 0)) : 0;
-  const moving = busy && !playing && !total && !stalled;
-  const bar = !playing && !bad;
+  const moving = busy && !playing && !stalled;
   const noLiveWhy = statusReason === 'no_live_stats' ? str(statusWhy).trim() : '';
-  // A busy closed run (closing, fetching, analysing) says what is built, with the count when the engine has one
-  const text = playing
-    ? noLiveWhy || PLAYING_TEXT
-    : stalled || !busy
-      ? progress?.text || (bad ? ERROR_TEXT : DOWNLOADING)
-      : total
-        ? reading(done, total)
-        : DOWNLOADING;
-  const tone = playing ? 'playing' : bad ? 'failed' : moving ? 'indeterminate' : 'working';
+  const text = playing ? noLiveWhy || PLAYING_TEXT : bad ? progress?.text || ERROR_TEXT : DOWNLOADING;
+  const tone = playing ? 'playing' : bad ? 'failed' : 'indeterminate';
   return (
     <Card
       className={`sx sx-progress ${tone}`}
@@ -320,32 +316,146 @@ function Progress({
           {PLAYING_EMPTY}
         </p>
       ) : null}
-      {bar && total ? (
-        <div className="sx-bar" role="progressbar" aria-valuemin={0} aria-valuemax={total} aria-valuenow={done} aria-label={text}>
-          <b id="s-progress-bar" style={{transform: `scaleX(${done / total})`}} />
+      {playing && d.waiting ? (
+        <div id="s-waiting" className="sx-waiting">
+          <p className="sx-waiting-count">{d.waiting.text}</p>
+          <p className="sx-hint">{d.waiting.note}</p>
         </div>
       ) : null}
-      {bar && !total ? (
+      {moving ? (
         <div className="sx-bar" aria-hidden="true">
           <b id="s-progress-bar" />
         </div>
+      ) : null}
+      {moving && progress?.again ? (
+        <p id="s-progress-again" className="sx-hint">
+          {progress.again}
+        </p>
       ) : null}
     </Card>
   );
 }
 
-// ---- this session's matches, newest first
+// ---- the match strip: one cell per match of the closing run, newest first (backpost/session_strip.py)
 
-/** Each card with its game number in time order; a lost match is listed with no number and counts for none. */
-function numbered(cards: SessionCard[]): [SessionCard, number | null][] {
-  let n = 0;
-  return cards.map(card => [card, isLost(card) ? null : ++n]);
+const RESULT_MARK: Record<string, [mark: string, tone: string]> = {Win: ['W', 'sx-w'], Loss: ['L', 'sx-l']};
+// In these the engine works on the match now, or its replay is read: the word is white
+const STRIP_LIT = ['downloading', 'reading', 'read'];
+
+/** The strip's columns: rows of at most five, as even as they go (10: 5 and 5, 12: 4, 4 and 4). `most` caps them in a
+ * narrow window. Each is a whole track list, so a width rule of session.css only names the one it takes. */
+const stripTracks = (n: number, most = 5): string =>
+  `repeat(${Math.min(most, Math.ceil(n / Math.ceil(n / 5)))}, minmax(0, 1fr))`;
+
+function Cell({c}: {c: StripCell}): ReactElement {
+  const [mark, tone] = RESULT_MARK[str(c.result)] ?? [DASH, 'sx-quiet'];
+  return (
+    <li className="sx-cell" data-state={c.state}>
+      <span className="sx-cell-bar" aria-hidden="true" />
+      <span className="sx-cell-match">
+        <span className="sx-cell-no">{c.n ?? DASH}</span>
+        {c.result ? (
+          <>
+            <span className={tone}>{mark}</span>
+            <span>{str(c.score)}</span>
+          </>
+        ) : null}
+      </span>
+      <span className="sx-word" data-lit={STRIP_LIT.includes(c.state) || undefined}>
+        {c.word}
+      </span>
+    </li>
+  );
 }
 
-/** The list's game number (numbered) of each card with a game id, by that id. */
+function Strip({strip}: {strip: SessionStrip}): ReactElement {
+  const n = strip.cells.length;
+  const tracks = {'--sx-cells': stripTracks(n), '--sx-cells-3': stripTracks(n, 3), '--sx-cells-2': stripTracks(n, 2)};
+  return (
+    <Card className="sx sx-strip" id="s-progress" padding={5} elevation="none" data-state="strip">
+      <div className="sx-top">
+        <h2 id="s-progress-h" className="sx-h">
+          {strip.head}
+        </h2>
+        <p className="sx-cap sx-top-cap">{NEWEST_FIRST}</p>
+      </div>
+      <div className="sx-strip-line">
+        <p
+          id="s-progress-text"
+          className="sx-strip-count"
+          role="progressbar"
+          aria-label="Replays read"
+          aria-valuemin={0}
+          aria-valuemax={strip.total}
+          aria-valuenow={strip.read}
+          aria-valuetext={strip.count}
+        >
+          {strip.count}
+        </p>
+        <p id="s-progress-time" className="sx-strip-time">
+          {strip.eta}
+        </p>
+      </div>
+      {strip.again ? (
+        <p id="s-progress-again" className="sx-again">
+          {strip.again}
+        </p>
+      ) : null}
+      <ol className="sx-cells" id="s-strip" reversed style={tracks as CSSProperties}>
+        {strip.cells.map((c, i) => (
+          <Cell c={c} key={c.match_guid ?? c.game_id ?? `cell-${i}`} />
+        ))}
+      </ol>
+    </Card>
+  );
+}
+
+/** The strip's changes for a screen reader: what happens now and the count, never the running time. The elements stand
+ * on the page before the close, so the first line is heard too; when the strip goes, the header's count is said once.
+ * That Rocket League can open again has its own element: in the first one it would be said again with each count. */
+function Live({d}: {d: SessionPage}): ReactElement {
+  const strip = d.strip ?? null;
+  const id = d.id ?? null;
+  const [followed, setFollowed] = useState<unknown>(null);
+  useEffect(() => {
+    if (strip) {
+      setFollowed(id);
+    }
+  }, [strip, id]);
+  const text = strip ? `${strip.head}. ${strip.count}` : followed !== null && followed === id && d.state === 'ready' ? replaysReadFor(d) : '';
+  return (
+    <>
+      <p id="s-live" className="sx-live" role="status">
+        {text}
+      </p>
+      <p id="s-live-again" className="sx-live" role="status">
+        {strip?.again}
+      </p>
+    </>
+  );
+}
+
+// ---- this session's matches, newest first
+
+/** Each card with its game number in time order, the number the match has in the strip too. A lost match, a match that is
+ * not counted, and the row of a second account in one match are listed with no number. The Matches list, the match page
+ * and the overlay agree while each match is stored for one account: they number a second account's row as its own match. */
+function numbered(cards: SessionCard[]): [SessionCard, number | null][] {
+  let n = 0;
+  return cards.map(card => [card, isLost(card) || card.counted === false || card.again ? null : ++n]);
+}
+
+/** The list's game number (numbered) of each card with a game id, by that id. A second account's row has its match's:
+ * the stats table has one column per match, and its game can be either row. */
 function gameNumbers(cards: SessionCard[]): Map<string, number> {
   const out = new Map<string, number>();
   for (const [card, no] of numbered(cards)) {
+    if (card.game_id != null && no != null) {
+      out.set(String(card.game_id), no);
+    }
+  }
+  for (const card of cards) {
+    const no = card.again ? out.get(String(card.again)) : undefined;
     if (card.game_id != null && no != null) {
       out.set(String(card.game_id), no);
     }
@@ -355,13 +465,29 @@ function gameNumbers(cards: SessionCard[]): Map<string, number> {
 
 const hasLive = (c: SessionCard): boolean => !c.replay && ((c.live_metrics ?? []).length > 0 || (c.goals_live ?? []).length > 0);
 
-function Game({card, no, onGame, onLive}: {card: SessionCard; no: number | null} & Pick<SessionProps, 'onGame' | 'onLive'>): ReactElement {
+const matchKey = (guid: unknown): string => str(guid).replace(/-/g, '').toUpperCase();
+
+/** The strip's cell of each match that is not read yet, by its match id: the row says the same word as its cell. */
+function stripCells(strip: SessionStrip | null | undefined): Map<string, StripCell> {
+  const waiting = (strip?.cells ?? []).filter(c => c.state !== 'read' && c.match_guid);
+  return new Map(waiting.map(c => [str(c.match_guid), c]));
+}
+
+function Game({
+  card,
+  no,
+  cell,
+  onGame,
+  onLive,
+}: {card: SessionCard; no: number | null; cell?: StripCell} & Pick<SessionProps, 'onGame' | 'onLive'>): ReactElement {
   // A lost match: no game number, the word "No result", its fact line and its facts at the cut below the row
   const lost = isLost(card);
-  const note = lost ? lostText(card) : str(card.note) || NO_REPLAY;
+  // While the run closes the note is the strip's word; a skipped replay keeps the note that says why
+  const note = lost ? lostText(card) : cell && cell.state !== 'skipped' ? cell.word : str(card.note) || NO_REPLAY;
+  const lit = !lost && !!cell && STRIP_LIT.includes(cell.state);
   // A replay row shows its first stat highlight (none: an empty cell); a live-only row its note
   const first = card.replay ? (highlightsOf(card.highlights) ?? [])[0] ?? null : null;
-  const mark = lost || card.result === 'Abandoned' ? '–' : card.result === 'Win' ? 'W' : 'L';
+  const mark = lost || card.result === 'Abandoned' ? '–' : card.result === 'Win' ? 'W' : card.result === 'Loss' ? 'L' : '–';
   const tone = mark === 'W' ? 'sx-w' : mark === 'L' ? 'sx-l' : 'sx-quiet';
   const score = rowScore(card.own, card.opp, card.score);
   const cells = (
@@ -379,14 +505,39 @@ function Game({card, no, onGame, onLive}: {card: SessionCard; no: number | null}
         <span>{gameLabel(card)}</span>
         {card.overtime ? <span>Overtime</span> : null}
       </span>
-      <span className={card.replay ? 'sx-game-head' : 'sx-game-head sx-game-note'}>{card.replay ? first ? <HighlightLine h={first} /> : null : note}</span>
+      <span className={card.replay && first ? 'sx-game-head' : 'sx-game-head sx-game-note'} data-lit={lit || undefined}>
+        {card.replay ? (
+          first ? (
+            <>
+              <HighlightLine h={first} />
+              {card.note ? <span className="sx-game-note">{card.note}</span> : null}
+            </>
+          ) : card.note ? (
+            card.note
+          ) : null
+        ) : (
+          note
+        )}
+      </span>
     </>
   );
+  const rowName = matchRowName({
+    ...card,
+    match_guid: card.match_guid ?? null,
+    played_at: '',
+    time: str(card.time),
+    playlist: str(card.playlist),
+    mode: str(card.mode),
+    score: str(card.score),
+    n: no,
+    highlight: first,
+  } as MatchRow, lost, card.replay ? str(card.note) : note);
   if (card.game_id) {
     const id = card.game_id;
     return (
       <li className="sx-game">
-        <button type="button" className="sx-game-row backpost-plain backpost-row" data-game={id} onClick={() => onGame(id)}>
+        <button type="button" className="sx-game-row backpost-plain backpost-row" data-game={id}
+          aria-label={rowName} onClick={() => onGame(id)}>
           {cells}
         </button>
       </li>
@@ -406,7 +557,8 @@ function Game({card, no, onGame, onLive}: {card: SessionCard; no: number | null}
     const guid = str(card.match_guid);
     return (
       <li className="sx-game">
-        <button type="button" className="sx-game-row backpost-plain backpost-row" data-live={guid} onClick={() => onLive(guid)}>
+        <button type="button" className="sx-game-row backpost-plain backpost-row" data-live={guid}
+          aria-label={rowName} onClick={() => onLive(guid)}>
           {cells}
         </button>
       </li>
@@ -430,48 +582,52 @@ function perGameFillText(d: SessionPage): string {
   const f = u?.fill;
   if (f && typeof f.n === 'number' && typeof f.m === 'number' && f.n < f.m) {
     const mode = str(u?.mode) ? `${str(u?.mode)} ` : '';
-    return `Stats for ${num(f.n, 0)} of ${num(f.m, 0)} ${mode}games${f.filling ? ' so far' : ''}`;
+    return `Stats for ${num(f.n, 0)} of ${num(f.m, 0)} ${mode}matches${f.filling ? ' so far' : ''}`;
   }
   return '';
 }
 
-/** Subtitle for Stats per game: omits "your usual" when fewer than `need` earlier games exist (no usual shown),
+/** Subtitle for Stats per match: omits "your usual" when fewer than `need` earlier matches exist (no usual shown),
  * and names the true count `n` otherwise (word for word at 20). */
 export function perGameSubtitle(earlier: number | null | undefined, need: number | null | undefined = 10): string {
-  const base = 'Each game of this session, and the session mean';
+  const base = 'Each match of this session, and the session average';
   const minGames = typeof need === 'number' && Number.isFinite(need) && need > 0 ? Math.floor(need) : 10;
   if (typeof earlier === 'number' && Number.isFinite(earlier)) {
     const n = Math.max(0, Math.floor(earlier));
     if (n >= minGames) {
-      const noun = n === 1 ? 'game' : 'games';
-      return `${base}, against your usual (your mean over the ${num(n, 0)} ${noun} before).`;
+      const noun = n === 1 ? 'match' : 'matches';
+      return `${base}, against your usual (your average over the ${num(n, 0)} ${noun} before).`;
     }
   }
   return `${base}.`;
 }
 
-function PerGameCard({d}: {d: SessionPage}): ReactElement | null {
-  const gamesData = (d as SessionPageExtra).games ?? null;
-  const headers = (gamesData?.games ?? []).filter(g => g && g.game_id != null);
-  const rows = (gamesData?.rows ?? []).filter(r => r && r.key);
-  const ready = headers.length > 0 && rows.length > 0;
-  const statsError = d.stats?.error === true;
-  const fillText = perGameFillText(d);
-  const filling = d.usual?.state === 'filling' || statsFilling(d.stats);
-  if (!ready && !filling && !statsError) {
-    return null;
-  }
-  const isSolo = str(gamesData?.mode) === '1v1';
-  const isThin = (gamesData?.n ?? 0) < (gamesData?.need ?? 10);
-  // Each column is headed with its game's number in this session's matches list (a match with no replay stats has
-  // no column but keeps its number there)
-  const numbers = gameNumbers(d.cards ?? []);
+function PerGameBlock({
+  gamesData,
+  cards,
+  tableId,
+  modeHeading,
+  keyId,
+}: {
+  gamesData: SessionGames;
+  cards: SessionPage['cards'];
+  tableId: string;
+  modeHeading?: string;
+  keyId: string;
+}): ReactElement | null {
+  const headers = (gamesData.games ?? []).filter(g => g && g.game_id != null);
+  const rows = (gamesData.rows ?? []).filter(r => r && r.key);
+  if (!headers.length || !rows.length) return null;
+  const isSolo = str(gamesData.mode) === '1v1';
+  const hasUsual = rows.some(r => Boolean(str(r.usual_text)));
+  const targetLabel = targetRankLabel(targetRankKey(gamesData.target?.key), gamesData.target?.label);
+  const numbers = gameNumbers(cards ?? []);
   const gameCols: PerGameColumn[] = headers.map(g => {
     const no = numbers.get(String(g.game_id));
     return {
       id: String(g.game_id),
       result: g.result === 'Win' || g.won === true ? 'W' : g.result === 'Loss' || g.won === false ? 'L' : null,
-      label: no != null ? `Game ${no}` : 'Game',
+      label: no != null ? `Match ${no}` : 'Match',
       score: g.own != null && g.opp != null ? scoreText(g.own, g.opp) : DASH,
     };
   });
@@ -480,11 +636,43 @@ function PerGameCard({d}: {d: SessionPage}): ReactElement | null {
     name: str(r.short) || r.label,
     cells: (r.cells ?? []).map(c => ({
       text: str(c?.text) || DASH,
-      side: !isSolo && !isThin && (c?.side === 'toward' || c?.side === 'away') ? c.side : null,
+      side: !isSolo && hasUsual && (c?.side === 'toward' || c?.side === 'away') ? c.side : null,
     })),
     mean: str(r.mean_text) || DASH,
-    usual: isThin ? DASH : str(r.usual_text) || DASH,
+    usual: str(r.usual_text) || DASH,
   }));
+  return (
+    <div className="sx-pg-mode" data-mode={str(gamesData.mode) || undefined}>
+      {modeHeading ? <h3 className="sx-h-sub">{modeHeading}</h3> : null}
+      <p className="sx-stats-sub">{perGameSubtitle(hasUsual ? gamesData.n : null, gamesData.need)}</p>
+      <PerGameTable
+        id={tableId}
+        mode={modeHeading && str(gamesData.mode)}
+        games={gameCols}
+        rows={tableRows}
+        showUsual={hasUsual}
+      />
+      {hasUsual && !isSolo ? (
+        <p className="pgt-key" id={keyId}>
+          <span className="pgt-key-toward">Green:</span> moved the way {targetLabel} sits, against your usual.{' '}
+          <span className="pgt-key-away">Red:</span> moved the other way. No tint: about the same as your usual.
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+function PerGameCard({d}: {d: SessionPage}): ReactElement | null {
+  const gamesData = (d as SessionPageExtra).games ?? null;
+  const modeBlocks = (gamesData?.modes ?? []).filter(m => m && m.games?.length && m.rows?.length);
+  const ready =
+    modeBlocks.length > 0 || Boolean(gamesData?.games?.length && gamesData?.rows?.length);
+  const statsError = d.stats?.error === true;
+  const fillText = perGameFillText(d);
+  const filling = d.usual?.state === 'filling' || statsFilling(d.stats);
+  if (!ready && !filling && !statsError) {
+    return null;
+  }
   return (
     <Card
       className="sx sx-stats"
@@ -494,7 +682,7 @@ function PerGameCard({d}: {d: SessionPage}): ReactElement | null {
       data-state={filling ? 'filling' : undefined}
     >
       <div className="sx-top">
-        <h2 className="sx-h">Stats per game</h2>
+        <h2 className="sx-h">Stats per match</h2>
         {fillText ? (
           <p className="sx-cap sx-top-cap" id="s-stats-cap" role="status">
             {fillText}
@@ -502,16 +690,20 @@ function PerGameCard({d}: {d: SessionPage}): ReactElement | null {
         ) : null}
       </div>
       {ready ? (
-        <>
-          <p className="sx-stats-sub">{perGameSubtitle(gamesData?.n, gamesData?.need)}</p>
-          <PerGameTable id="s-per-game" games={gameCols} rows={tableRows} />
-          {!isThin && !isSolo ? (
-            <p className="pgt-key" id="s-stats-key">
-              <span className="pgt-key-toward">Green:</span> on the side where SSL sits, against your usual.{' '}
-              <span className="pgt-key-away">Red:</span> on the other side. No tint: about the same as your usual.
-            </p>
-          ) : null}
-        </>
+        modeBlocks.length > 1 ? (
+          modeBlocks.map((mb, i) => (
+            <PerGameBlock
+              key={str(mb.mode) || i}
+              gamesData={mb}
+              cards={d.cards}
+              tableId={i === 0 ? 's-per-game' : `s-per-game-${str(mb.mode) || i}`}
+              modeHeading={`${str(mb.mode)}, per match`}
+              keyId={i === 0 ? 's-stats-key' : `s-stats-key-${str(mb.mode) || i}`}
+            />
+          ))
+        ) : gamesData ? (
+          <PerGameBlock gamesData={gamesData} cards={d.cards} tableId="s-per-game" keyId="s-stats-key" />
+        ) : null
       ) : statsError ? (
         <p className="sx-error" id="s-stats-error" data-state="failed" role="status">
           <Icon name="problem" />
@@ -524,64 +716,148 @@ function PerGameCard({d}: {d: SessionPage}): ReactElement | null {
 
 function Board({
   d,
-  bands,
   band,
-  ownBand,
   onBand,
+  onTargetRank,
+  targetError,
   onGame,
   onLive,
 }: {d: SessionPage} & Pick<
   SessionProps,
-  'bands' | 'band' | 'ownBand' | 'onBand' | 'onGame' | 'onLive'
+  'band' | 'onBand' | 'onTargetRank' | 'targetError' | 'onGame' | 'onLive'
 >): ReactElement | null {
   const cards = d.cards ?? [];
+  const waiting = stripCells(d.strip);
   const gamesData = (d as SessionPageExtra).games ?? null;
   const hasGames = Boolean(gamesData?.games?.length && gamesData?.rows?.length);
   const showStats = hasGames || d.usual?.state === 'filling' || statsFilling(d.stats) || d.stats?.error === true;
-  const bandRows = (bands ?? []).filter(r => r && r.key);
+  const usualModes = (d.usual?.modes ?? []).filter(m => m && m.mode);
+  const isMixed = usualModes.length > 1;
+  const own = d.usual?.own_band ?? null;
+  const bandRows = (d.usual?.bands ?? []).filter(r => r && r.key);
   const hasBandNumbers = bandRows.some(r => r.numbers);
   const mode = str(d.usual?.mode) || str(gamesData?.mode);
   const isSolo = mode === '1v1';
-  const showCompare = !isSolo && hasBandNumbers && Boolean(d.usual);
+  const showCompare = !isMixed && !isSolo && hasBandNumbers && Boolean(d.usual);
   const drawnBand = str(d.usual?.band?.key);
-  // the dot: the rank picked (at the click), else the rank the ledger compares against (the answer's band), else
-  // the own rank
-  const drawnOn = drawnBand && bandRows.some(r => r.key === drawnBand && r.numbers) ? drawnBand : null;
-  const bandOn = band && bandRows.some(r => r.key === band) ? band : null;
-  const picked = bandOn ?? drawnOn ?? pickedRank(bandRows, band, ownBand, null);
+  // the dot: the rank picked, else the own rank, both at the click; with neither, the rank the ledger compares against
+  const lobbies = d.usual?.lobbies ?? null;
+  const picked = pickedRank(bandRows, band, own, lobbies)
+    ?? pickedRank(bandRows, drawnBand || null, null, lobbies);
   const activeRank = !isSolo ? drawnBand || picked : null;
   if (!d.usual && cards.length === 0 && !showStats && !showCompare) {
     return null;
   }
-  const boardStyle = activeRank ? ({'--band-colour': `var(--rank-${activeRank})`} as CSSProperties) : undefined;
+  const activeColour = baseBand(activeRank);
+  const boardStyle = activeColour ? ({'--band-colour': `var(--rank-${activeColour})`} as CSSProperties) : undefined;
+  const note = showCompare ? compareNote(bandRows, picked, mode || '2v2', '', lobbies) : '';
+  const targetKey = targetRankKey(d.target?.key ?? d.usual?.target?.key);
+  const targetLabel = targetRankLabel(targetKey, d.target?.label ?? d.usual?.target?.label);
+  const mixedHasTeam = isMixed && usualModes.some(mu => str(mu.mode) !== '1v1');
   return (
     <div id="s-board" className="sx-board" style={boardStyle}>
-      {showCompare ? (
-        <div className="pg-cmp sx-cmp" id="s-cmp">
-          <span className="pg-cmp-l" id="s-cmp-l">
-            Compare with
-          </span>
-          <CompareRow
-            rows={bandRows}
-            playlist={mode || '2v2'}
-            picked={picked}
-            own={ownBand ?? null}
-            onPick={key => onBand?.(key)}
-            idPrefix="s"
-          />
-        </div>
-      ) : null}
-      {d.usual ? <SessionUsualCard u={d.usual} /> : null}
+      {isMixed ? (
+        <>
+          {mixedHasTeam && onTargetRank ? (
+            <TargetRankBar
+              targetKey={targetKey}
+              targetLabel={targetLabel}
+              onPick={onTargetRank}
+              error={targetError}
+              idPrefix="s-target"
+            />
+          ) : null}
+          {usualModes.map((mu, i) => {
+            const mMode = str(mu.mode);
+            const mSolo = mMode === '1v1';
+            const mOwn = mu.own_band ?? null;
+            const mBandRows = (mu.bands ?? []).filter(r => r && r.key);
+            const mHasBandNumbers = mBandRows.some(r => r.numbers);
+            const mDrawnBand = str(mu.band?.key);
+            const mLobbies = mu.lobbies ?? null;
+            const mPicked = pickedRank(mBandRows, mDrawnBand || null, mOwn, mLobbies);
+            const mColour = baseBand(!mSolo ? mDrawnBand || mPicked : null);
+            const mStyle = mColour ? ({'--band-colour': `var(--rank-${mColour})`} as CSSProperties) : undefined;
+            const mNote = !mSolo && mHasBandNumbers ? compareNote(mBandRows, mPicked, mMode, '', mLobbies) : '';
+            const prefix = i === 0 ? 's' : `s-${mMode}`;
+            const usualId = i === 0 ? 's-usual' : `s-usual-${mMode}`;
+            return (
+              <div className="sx-mode-group" key={mMode || i} data-mode={mMode} style={mStyle}>
+                {!mSolo && mHasBandNumbers ? (
+                  <div className="pg-cmp sx-cmp" id={`${prefix}-cmp`}>
+                    <span className="pg-cmp-l" id={`${prefix}-cmp-l`}>
+                      Compare {mMode} with
+                    </span>
+                    <CompareRow
+                      rows={mBandRows}
+                      playlist={mMode}
+                      picked={mPicked}
+                      own={mOwn}
+                      onPick={key => onBand?.(key, mMode)}
+                      idPrefix={prefix}
+                      lobbies={mLobbies}
+                    />
+                    {mNote ? (
+                      <p className="pg-cmp-note" id={`${prefix}-cmp-note`}>
+                        {mNote}
+                      </p>
+                    ) : null}
+                  </div>
+                ) : null}
+                <SessionUsualCard
+                  u={mu}
+                  idPrefix={usualId}
+                  modeHeading={`${mMode} against your usual`}
+                />
+              </div>
+            );
+          })}
+        </>
+      ) : (
+        <>
+          {showCompare ? (
+            <div className="pg-cmp sx-cmp" id="s-cmp">
+              <span className="pg-cmp-l" id="s-cmp-l">
+                Compare with
+              </span>
+              <CompareRow
+                rows={bandRows}
+                playlist={mode || '2v2'}
+                picked={picked}
+                own={own}
+                onPick={key => onBand?.(key)}
+                idPrefix="s"
+                lobbies={lobbies}
+              />
+              {note ? (
+                <p className="pg-cmp-note" id="s-cmp-note">
+                  {note}
+                </p>
+              ) : null}
+            </div>
+          ) : null}
+          {d.usual ? <SessionUsualCard u={d.usual} onTargetRank={onTargetRank} targetError={targetError} /> : null}
+        </>
+      )}
       {showStats ? <PerGameCard d={d} /> : null}
       {cards.length > 0 ? (
         <Card className="sx sx-games" id="s-matches" padding={5} elevation="none">
           <div className="sx-top">
             <h2 className="sx-h">{GAMES_TITLE}</h2>
-            <p className="sx-cap sx-top-cap">Newest first</p>
+            <p className="sx-cap sx-top-cap">{NEWEST_FIRST}</p>
           </div>
           <ol className="sx-game-list" reversed>
             {numbered(cards)
-              .map(([card, no], i) => <Game card={card} no={no} onGame={onGame} onLive={onLive} key={card.game_id ?? `live-${card.match_guid ?? i}`} />)
+              .map(([card, no], i) => (
+                <Game
+                  card={card}
+                  no={no}
+                  cell={waiting.get(matchKey(card.match_guid))}
+                  onGame={onGame}
+                  onLive={onLive}
+                  key={card.game_id ?? `live-${card.match_guid ?? i}`}
+                />
+              ))
               .reverse()}
           </ol>
         </Card>
@@ -616,11 +892,13 @@ export function Session(props: SessionProps): ReactElement {
   // the first move at once. A step whose answer fails, or another session shown first, ends the wait: a later open of
   // that session from elsewhere (Home, a retry) does not slide.
   const pending = useRef<{to: number; kind: EnterKind} | null>(null);
+  const stepFocus = useRef<'prev' | 'next' | null>(null);
   const moving = useRef<MotionHandle | null>(null);
   const onStep: OnStep | undefined = onOpen ? (id, kind) => {
     moving.current?.cancel();
     moving.current = null;
     pending.current = {to: id, kind};
+    stepFocus.current = kind === 'side-left' ? 'prev' : 'next';
     onOpen(id);
   } : undefined;
   const shownId = d && typeof d.id === 'number' ? d.id : null;
@@ -631,14 +909,25 @@ export function Session(props: SessionProps): ReactElement {
     }
     if (failed || (shownId !== null && shownId !== next.to)) {
       pending.current = null;
+      stepFocus.current = null;
       return;
     }
     if (shownId !== next.to) {
       return;
     }
     pending.current = null;
+    const dir = stepFocus.current;
+    stepFocus.current = null;
     moving.current?.cancel();
     moving.current = enter(page, next.kind);
+    if (dir && page) {
+      const active = document.activeElement;
+      if (!active || active === document.body || !page.contains(active)) {
+        const primary = dir === 'prev' ? '#s-prev' : '#s-next';
+        const fallback = dir === 'prev' ? '#s-next' : '#s-prev';
+        (page.querySelector<HTMLButtonElement>(primary) ?? page.querySelector<HTMLButtonElement>(fallback))?.focus({preventScroll: true});
+      }
+    }
   }, [shownId, page, failed]);
   useEffect(() => () => moving.current?.cancel(), []);
   return (
@@ -655,20 +944,22 @@ export function Session(props: SessionProps): ReactElement {
       {boxes ? null : d ? (
         <>
           <Hero d={d} runs={props.runs} onStep={onStep} />
-          <Progress d={d} statusReason={props.statusReason} statusWhy={props.statusWhy} />
+          <Live d={d} />
+          {d.strip ? <Strip strip={d.strip} /> : <Progress d={d} statusReason={props.statusReason} statusWhy={props.statusWhy} />}
           {d.history_note ? (
             <p id="s-note" className="sx-note">
               {d.history_note}
             </p>
           ) : null}
           {d.unread_note ? <p id="s-unread" className="sx-note">{d.unread_note}</p> : null}
+          {d.missing_note ? <p id="s-missing" className="sx-note">{d.missing_note}</p> : null}
           <Board
             key={String(d.id ?? '')}
             d={d}
-            bands={props.bands}
             band={props.band}
-            ownBand={props.ownBand}
             onBand={props.onBand}
+            onTargetRank={props.onTargetRank}
+            targetError={props.targetError}
             onGame={props.onGame}
             onLive={props.onLive}
           />

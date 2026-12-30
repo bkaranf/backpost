@@ -67,10 +67,10 @@ def test_no_bar_text_carries_a_raw_engine_line(words):
     by = dict(zip([f"{s}|{ln}" for s, ln in LINES], got))
     assert by["crashed|Traceback (most recent call last):"] == "Matches you play now are not counted. Press Restart."
     assert by[f"locked|Backpost is already running ({USER_ROOT}\\backpost.lock is locked)"] == \
-        "Close the other Backpost, then Retry."
+        "Close the other Backpost, then Try again."
     # A config error is a mistake in the settings text, also when its line names a key whose Settings
     # row left (player_ids, demos_dir): the bar names no removed row
-    text_problem = "Your settings text has a problem. Fix it in Settings, then Retry."
+    text_problem = "There is a mistake in your settings file. Fix it in Settings, then Try again."
     assert by["config_error|config.yaml: could not parse line 3"] == text_problem
     assert by["config_error|config.yaml: player_ids must be a list"] == text_problem
     assert by[f"config_error|config.yaml: demos_dir must be a folder ({USER_ROOT}\\demos)"] == text_problem
@@ -84,9 +84,9 @@ def test_no_bar_text_carries_a_raw_engine_line(words):
 
 
 def test_the_config_error_sentence_on_settings_names_fix_settings(words):
-    problem = "Your settings text has a problem. Fix it in Settings, then Retry."
-    assert words["pages"] == ["Press Fix settings, then Retry.", "Press Retry.", problem, problem,
-                              "Close the other Backpost, then Retry.", FALLBACK]
+    problem = "There is a mistake in your settings file. Fix it in Settings, then Try again."
+    assert words["pages"] == ["Press Fix settings, then Try again.", "Press Try again.", problem, problem,
+                              "Close the other Backpost, then Try again.", FALLBACK]
 
 
 def test_unknown_message_reads_the_fallback(words):

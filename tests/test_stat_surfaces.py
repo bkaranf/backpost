@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 import pytest
-from backpost import app, brand, db, progress, stat_list, stats_store
+from backpost import app, brand, db, progress, site_stats, stat_list, stats_store
 from backpost.metrics import METRICS
 from conftest import SAMPLE
 
@@ -43,6 +43,9 @@ def _game(con, n, *, playlist=11, days_ago=1.0, won=1, guid=None):
                duration_s=300.0, won=won, own_score=3, opp_score=1, active_seconds=290.0, match_guid=guid,
                game_key=f"guid:{guid}|{OWNER}#{n}")
     gid = db.insert_game(con, row)
+    stats_store.write_stats(con, stats_store.match_key_for_game(con, gid),
+                            [{"player": stats_store.MATCH_PLAYER, "key": stat_list.PLAY, "value": 300.0}],
+                            site_stats.SOURCE, "v1")
     con.commit()
     return gid
 
@@ -83,7 +86,7 @@ def test_owner_summary_one_game_and_the_mean_of_a_run(tmp_path):
     assert one["games"] == 1
     assert one["default"] == [SMALL, STOLEN], "DEFAULT_KEYS order, held keys only"
     assert one["values"] == {SMALL: 1.0, STOLEN: 200.0}
-    assert one["stats"][SMALL]["label"] == "Small pads stolen"
+    assert one["stats"][SMALL]["label"] == "Small pads stolen per 5 min"
     assert [g["key"] for g in one["groups"]] == ["boost"]
     run = stat_list.owner_summary(con, [a, b, c, a, "x", None])  # c holds nothing; a twice and bad ids count once
     assert run["games"] == 2
@@ -126,7 +129,7 @@ def test_session_stats_read_failure_costs_only_the_stats(tmp_path, monkeypatch, 
 
 # --- the mean counts the games that hold the stat; the card waits for its stat rows -------------------------
 # owner_summary's `games` (N) counts the games that hold any stat, `counts` (K) the games that hold each one, and a
-# value is the mean over those K games: a tile whose K is under N says "Mean of K of N games" (StatSummary.tsx). The
+# value is the average over those K matches: a tile whose K is under N says "Average of K of N matches" (StatSummary.tsx). The
 # Session answer's `stats` (also Home's Last session) carries `fill` {n, m, filling} while fewer games hold stat rows
 # than can hold them (the usual card's rule, app._stats_fill): the page keeps asking while `filling`.
 
@@ -247,18 +250,18 @@ def test_thin_band_cell_under_50_gives_no_value(tmp_path, monkeypatch):
     page = progress.progress(con, "3v3", "all", now=NOW)
     assert "stats" not in page and "reference_label" not in page
     assert progress.rank_bands(con, 13, SLIDES) is None
-    # 49 replays: hidden; exactly 50: shown, with its count (the Session card's band above reads the same cells)
+    # 49 replays: hidden; exactly 50: shown, with its count (Session reads the same cells)
     assert stat_list.band_cell(11, "champion") == {}
     from backpost import rank_benchmarks
-    monkeypatch.setattr(rank_benchmarks, "band_above", lambda con, pl, player_id=None: "grand-champion")
-    above, cell = stat_views._band_above(con, "2v2")
-    assert above["key"] == "grand-champion" and above["n_replays"] == 50 and cell[SLIDES]["median"] == 3.0
+    monkeypatch.setattr(rank_benchmarks, "current_rank", lambda con, pl, player_id=None: (1500, 19, 1))
+    own, cell = stat_views._picked_band(con, "2v2")
+    assert own["key"] == "grand-champion" and own["n_replays"] == 50 and cell[SLIDES]["median"] == 3.0
     con.close()
 
 
 def test_thin_band_cells_in_the_shipped_file():
-    """The shipped file is the grown pull s20261126t208 (1v1 from s20261127t216): no cell under THIN_REPLAYS, and
-    exactly five cells under MARK_REPLAYS."""
+    """The shipped file is the grown pull s20261126t208 (1v1 from s20261127t216): no cell under THIN_REPLAYS,
+    29 exact steps (only 3v3 grand-champion-3 left out under 500 games), and the expected GC I numbers."""
     from backpost import rank_benchmarks
     data = stat_list.baseline_data(stat_list.BASELINE_FILE)
     assert data["pull_id"] == "s20261126t208" and data["pull_ids"] == {"10": "s20261127t216"}
@@ -266,7 +269,21 @@ def test_thin_band_cells_in_the_shipped_file():
     assert counts and min(counts.values()) >= rank_benchmarks.THIN_REPLAYS, sorted(counts.items(), key=lambda i: i[1])
     marked = {k: n for k, n in counts.items() if n < stat_list.MARK_REPLAYS}
     assert marked == {("10", "bronze"): 200, ("11", "bronze"): 433,
-                      ("13", "bronze"): 186, ("13", "silver"): 462, ("13", "ssl"): 237}, marked
+                      ("13", "bronze"): 186, ("13", "silver"): 462,
+                      ("13", "ssl"): 237}, marked
+    steps = {(pl, band): n for (pl, band), n in counts.items() if band in rank_benchmarks.STEP_ORDER}
+    assert len(steps) == 29
+    assert ("13", "grand-champion-3") not in steps
+    assert steps[("13", "platinum-1")] == 966
+    assert steps[("11", "grand-champion-1")] == 1861
+    assert steps[("13", "grand-champion-1")] == 1886
+    gc1_2v2 = data["playlists"]["11"]["grand-champion-1"]["stats"]
+    gc1_3v3 = data["playlists"]["13"]["grand-champion-1"]["stats"]
+    assert gc1_2v2["boost.amount_stolen"]["n"] == 4796
+    assert gc1_3v3["boost.amount_stolen"]["n"] == 5367
+    assert round(gc1_2v2["boost.amount_stolen"]["median"]) == 452
+    assert round(gc1_2v2["positioning.avg_distance_to_ball_no_possession"]["median"] * 0.01, 1) == 25.2
+    assert round(gc1_3v3["boost.amount_stolen"]["median"]) == 430
 
 
 # --- Home and the Session rows read the stored overtime ------------------------------------------------------
@@ -337,7 +354,7 @@ def test_stat_trend_per_playlist_and_range_with_the_rolling_mean(tmp_path):
     con.execute("INSERT INTO matches (match_guid, game_id, outcome) VALUES (?, ?, 'abandoned')", ("ABANDONED", ids[-1]))
     con.commit()
     got = progress.stat_trend(con, "2v2", "all", SLIDES, now=NOW)
-    assert got["ok"] and got["key"] == SLIDES and got["info"]["label"] == "Powerslides"
+    assert got["ok"] and got["key"] == SLIDES and got["info"]["label"] == "Powerslides per 5 min"
     assert got["n"] == 24 and got["total"] == 24, "the abandoned game and the 3v3 game stay out"
     values = [p[1] for p in got["points"]]
     assert values == [float(v) for v in range(1, 25)]
@@ -359,8 +376,8 @@ def test_stat_trend_per_playlist_and_range_with_the_rolling_mean(tmp_path):
     assert hidden["n"] == 0 and hidden["bands"] is None, "a key with no site key draws nothing"
     odd = progress.stat_trend(con, "9v9", "weird", SLIDES, now=NOW)
     assert odd["playlist"] == "2v2" and odd["range"] == progress.DEFAULT_RANGE
-    # the own band's middle half of the shipped baseline (no rank reading: Champion), in the display unit
-    cell = stat_list.band_cell(11, "champion")[SLIDES]
+    # the own band's 10-game-mean middle half of the shipped baseline (no rank reading: Champion), in the display unit
+    cell = stat_list.band_cell(11, "champion", averages=True)[SLIDES]
     assert got["bands"] == [{"label": "Champion middle half", "rank": "Champion", "lo": cell["p25"], "hi": cell["p75"]}]
     assert json.dumps(got)
     con.close()
@@ -376,22 +393,29 @@ def test_stat_trend_prefers_the_replay_source(tmp_path):
     con.close()
 
 
+def _queue(con, n, when, mmr, *, playlist=11, before_party=None):
+    """One run of the game: its log opens 5 minutes before the queue start at `when`, and the match starts 2 minutes
+    after it. The log gives raw values: 20 times the raw value plus 100 is the MMR the game shows."""
+    raw, opened = (mmr - 100) / 20, when - timedelta(minutes=5)
+    con.execute("INSERT INTO launchlog_queues (log_key, line_no, playlist, log_file, log_seconds, queued_at, regions, "
+                "playlists, mmr_raw, mmr_shown, pre_divide_mmr, read_at) VALUES (?, 420, ?, 'Launch.log', 300.0, ?, "
+                "'USE1', ?, ?, ?, ?, ?)",
+                (opened.astimezone().replace(tzinfo=None).isoformat(timespec="seconds"), playlist, when.isoformat(),
+                 str(playlist), raw, mmr, raw if before_party is None else (before_party - 100) / 20, NOW.isoformat()))
+    db.insert_match(con, f"{n:08X}FA4E00000000000000000099", (when + timedelta(minutes=8)).isoformat(), "2v2", playlist,
+                    3, 1, 1, "win", "rules", OWNER, started_at=(when + timedelta(minutes=2)).isoformat())
+    con.commit()
+
+
 def test_one_mmr_number_the_launch_log_feeds_the_rank_line(tmp_path):
     """The Progress answer holds one MMR: no `mmr_log` ("MMR at queue")
     block; the Launch.log queue readings stay stored and feed the Rank line, its newest value and its change."""
     con = db.connect(tmp_path / brand.DB_NAME)
     for i in range(6):
         _game(con, i + 1, days_ago=5 - i)
-    for i, (when, mmr) in enumerate([(NOW - timedelta(days=200), 1100.4), (NOW - timedelta(days=3), 1300.2),
-                                     (NOW - timedelta(days=1), 1323.6)]):
-        con.execute("INSERT INTO launchlog_queues (log_key, line_no, playlist, log_file, log_seconds, queued_at, "
-                    "regions, playlists, mmr_raw, mmr_shown, raw_line, read_at) VALUES (?, ?, 11, 'Launch.log', 1.0, "
-                    "?, 'USE1', '11', ?, ?, 'x', ?)",
-                    ("k", i, when.isoformat(), (mmr - 100) / 20, mmr, NOW.isoformat()))
-    con.execute("INSERT INTO launchlog_queues (log_key, line_no, playlist, log_file, log_seconds, queued_at, regions, "
-                "playlists, mmr_raw, mmr_shown, raw_line, read_at) VALUES ('k', 9, 13, 'Launch.log', 1.0, ?, 'USE1', "
-                "'13', 60, 1300, 'x', ?)", (NOW.isoformat(), NOW.isoformat()))
-    con.commit()
+    for i, (days, mmr) in enumerate([(200, 1100.4), (3, 1300.2), (1, 1323.6)]):
+        _queue(con, i, NOW - timedelta(days=days), mmr)
+    _queue(con, 9, NOW - timedelta(hours=1), 1300, playlist=13)
     page = progress.progress(con, "2v2", "30d", now=NOW)
     assert "mmr_log" not in page and "mmr_log" not in progress.empty("2v2", "30d")
     got = page["rank"]
@@ -404,6 +428,20 @@ def test_one_mmr_number_the_launch_log_feeds_the_rank_line(tmp_path):
     assert progress.rank_bands(con, 11, "mmr") is None
     # the stored readings stay: the app only stops drawing the card
     assert con.execute("SELECT COUNT(*) FROM launchlog_queues").fetchone()[0] == 4
+    con.close()
+
+
+def test_a_party_leaders_mmr_stays_off_the_rank_line(tmp_path):
+    """The launch log gives the party leader's MMR and does not say who leads. A party's row (its pre-divide value
+    differs) is not on the Rank line and moves neither its value nor its change; a solo queue's row is."""
+    con = db.connect(tmp_path / brand.DB_NAME)
+    for i in range(6):
+        _game(con, i + 1, days_ago=5 - i)
+    for i, (days, mmr, before_party) in enumerate([(4, 1300, 1300), (2, 1320, 1320), (1, 2000, 3220)]):
+        _queue(con, i, NOW - timedelta(days=days), mmr, before_party=before_party)
+    rank = progress.progress(con, "2v2", "30d", now=NOW)["rank"]
+    assert [v for _, v in rank["series"]] == [1300, 1320]
+    assert (rank["value"], rank["delta"], rank["readings"]) == (1320, 20, 2)
     con.close()
 
 

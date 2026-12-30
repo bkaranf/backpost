@@ -5,7 +5,8 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from backpost import db, highlights, progress, rank_benchmarks, site_stats, stat_list, stats_store
+import helpers_band_file as band_file
+from backpost import db, highlights, progress, site_stats, stat_list, stats_store
 
 OWNER = "Epic:rdr" + "0" * 29  # made-up ids (no real Epic id in a test file)
 SECOND = "Epic:rdr" + "a" * 29  # a second account of the owner: sorts after OWNER
@@ -24,7 +25,7 @@ def _backup_root(tmp_path, monkeypatch):
 
 @pytest.fixture
 def con(tmp_path, monkeypatch):
-    monkeypatch.setattr(rank_benchmarks, "current_band", lambda con, pl, player_id=None: "champion")
+    band_file.own_rank(monkeypatch)
     path = tmp_path / "empty_baseline.json"
     path.write_text('{"playlists": {}}', encoding="utf-8")
     monkeypatch.setattr(stat_list, "BASELINE_FILE", path)
@@ -59,7 +60,7 @@ def _stats(con, gid, values, *, source=site_stats.SOURCE, player=OWNER, owner=Tr
 
 
 def _play(con, gid, seconds=300.0):
-    """The match row's play time (source site_aligned): feeds the per-minute and percent forms."""
+    """The match row's play time (source site_aligned): feeds the per-minute, per-five-minute and percent stats."""
     _stats(con, gid, {stat_list.PLAY: seconds}, player=stats_store.MATCH_PLAYER, owner=False)
 
 
@@ -179,6 +180,7 @@ def test_own_baseline_reads_back_past_games_without_the_key(con):
 
 def test_match_values_need_the_owners_aligned_rows(con):
     gid = _game(con, 1)
+    _play(con, gid)
     _stats(con, gid, {"boost.small_pads_stolen": 3.0}, source="subtr")
     game = {"id": gid}
     assert highlights.match_values(con, game) == {}

@@ -7,7 +7,8 @@ from __future__ import annotations
 from pathlib import Path
 
 from backpost import brand
-from backpost import benchmarks, db, focus, rank_benchmarks, report, report_fmt, report_html, stat_list
+from backpost import (benchmarks, db, focus, lobby_baseline, rank_benchmarks, report, report_fmt,
+                      stat_list)
 from backpost.debrief_ui import GC_REF_LABEL, known_goals
 from backpost.guids import safe_guid
 from backpost.game_clock import goal_clock_label
@@ -36,18 +37,22 @@ def _report_url(game, reports_dir=None) -> str:
 
 def latest_game_id(db_path, *, timeout: float = READ_TIMEOUT_S) -> int | None:
     """The one "latest match" rule
-    for Home's latest card, the tray and the overlay chord: the stored game played last (played_at DESC,
-    id DESC; ids are not in play order), read-only. None without a database file or a game; raises on a
+    for Home's latest card, the tray and the overlay chord: the stored game played last by instant
+    (timeutil.instant_key(played_at), id), read-only. None without a database file or a game; raises on a
     database read error."""
+    from backpost import timeutil
     path = Path(db_path)
     if not path.is_file():
         return None
     con = db.connect_readonly(path, timeout=timeout)  # Never migrates; an old schema version is named once
     try:
-        row = con.execute("SELECT id FROM games ORDER BY played_at DESC, id DESC LIMIT 1").fetchone()
+        rows = con.execute("SELECT id, played_at FROM games").fetchall()
     finally:
         con.close()
-    return int(row[0]) if row else None
+    if not rows:
+        return None
+    best = max(rows, key=lambda r: (timeutil.instant_key(r[1]), int(r[0])))
+    return int(best[0])
 
 
 # The team size of each fixed-size playlist (report.PLAYLIST_NAMES ids). Private matches and tournaments vary.
@@ -95,7 +100,8 @@ ABANDONED_LINE = "Match abandoned"
 
 def abandoned_ids(con) -> set[int]:
     """Games whose live-ledger row (matches.game_id or the same MatchGuid) has outcome 'abandoned'
-    (a true abandon; a forfeit is a win or loss by score); empty without a ledger."""
+    (the owner left, the game cancelled the match, or its end was not seen; a forfeit is a win or a loss); empty
+    without a ledger."""
     try:
         rows = con.execute("SELECT game_id, match_guid FROM matches WHERE outcome = 'abandoned'").fetchall()
         if not rows:
@@ -193,13 +199,15 @@ def _label_sessions(groups: list[dict]) -> None:
 
 
 def _own_refs(con):
-    """{playlist: own band reference or None} (benchmarks.own_reference), filled on demand."""
+    """get(playlist, player_id, band=None): the own band reference of the account that played the match, or None
+    (benchmarks.own_reference), read once per playlist, account and band."""
     cache: dict = {}
 
-    def get(playlist):
-        if playlist not in cache:
-            cache[playlist] = benchmarks.own_reference(con, playlist)
-        return cache[playlist]
+    def get(playlist, player_id=None, band=None):
+        key = (playlist, player_id, band)
+        if key not in cache:
+            cache[key] = benchmarks.own_reference(con, playlist, band=band, player_id=player_id)
+        return cache[key]
     return get
 
 
@@ -325,6 +333,9 @@ def live_card(reports_dir, match_guid, band=None, *, judged=False) -> dict:
     rows = [r for r in rows if kept_metric(r.get("metric"))]  # The kept stats only (the counts are no stat)
     goals = [g for g in data.get("goals_live") or [] if isinstance(g, dict)]
     card = {"live_metrics": rows, "goals_live": goals}
+    result = data.get("result")
+    if isinstance(result, dict) and result.get("owner_team") in (0, 1):  # The colour of the goals' For and Against
+        card["team"] = TEAM[result["owner_team"]]
     if isinstance(data.get("overtime"), bool):  # The live client's overtime flag (the "· OT" marker)
         card["overtime"] = bool(data["overtime"])
     if isinstance(data.get("result"), dict) and data["result"].get("ended_early") is True:
@@ -434,32 +445,31 @@ def run_state(con, when) -> str | None:
     return found[1] if found else None
 
 
-def _owed_keys(con) -> set[str]:
-    """The FETCH_OWED_KEY marks (replay_fetch): runs whose replays are still owed after a failed close fetch. One
-    read; empty when there is none or it cannot be read."""
-    from backpost.replay_fetch import FETCH_OWED_KEY
+def _owed_marks(con) -> dict:
+    """The marks of the runs with a replay that can still come (replay_fetch.owed_marks). One read; empty when there is
+    none or they cannot be read."""
+    from backpost import replay_fetch
     if con is None:
-        return set()
-    prefix = FETCH_OWED_KEY.format("")
+        return {}
     try:
-        return {str(k) for k, in con.execute("SELECT key FROM meta WHERE substr(key, 1, ?) = ?",
-                                              (len(prefix), prefix))}
+        return replay_fetch.owed_marks(con)
     except Exception as exc:
         warn("matches", exc, "replay mark read")
-        return set()
+        return {}
 
 
-def _fetch_owed(con, when) -> bool:
-    """True when the run holding a live match's end still owes its replays: its close fetch failed and no good
-    fetch or age dropped the mark (replay_fetch.FETCH_OWED_KEY)."""
-    from backpost.replay_fetch import FETCH_OWED_KEY
+def _fetch_owed(con, m: dict, marks: dict | None = None) -> bool:
+    """True when the replay of a live match can still come: the mark of the run that holds its end names it
+    (replay_fetch.FETCH_OWED_KEY). `marks`: _owed_marks, when the caller read them once for its page."""
+    when = m.get("ended_at")
     if con is None or when is None:
         return False
-    keys = _owed_keys(con)  # The marks first: with none (the usual case) the runs are not read again
-    if not keys:
+    marks = _owed_marks(con) if marks is None else marks
+    if not marks:  # The usual case: the runs are not read again
         return False
     found = _run_at(con, when)
-    return found is not None and FETCH_OWED_KEY.format(found[0]) in keys
+    mark = marks.get(found[0]) if found is not None else None
+    return mark is not None and mark.holds(m.get("match_guid"))
 
 
 _NO_STATE = object()
@@ -477,10 +487,8 @@ def _is_not_counted_playlist(playlist_id) -> bool:
 
 
 def _last_fetch_game_updated(con, data_dir=None) -> bool:
-    """True when the last replay download status (<data_dir>/logs/replay-fetch.json, as Settings reads it)
-    ended on psynet.GameUpdated. Read-only, never stored; False when absent or unreadable."""
-    import json
-    from backpost import psynet, replay_fetch
+    """replay_fetch.game_update_stands for `data_dir`, or for the folder of the database `con`; False with neither."""
+    from backpost import replay_fetch
     root = Path(data_dir) if data_dir else None
     if root is None and con is not None:
         try:
@@ -492,19 +500,7 @@ def _last_fetch_game_updated(con, data_dir=None) -> bool:
             root = Path(fname).parent
     if root is None:
         return False
-    path = root / "logs" / replay_fetch.STATUS_NAME
-    if not path.is_file():
-        return False
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except Exception as exc:
-        warn("matches", exc, "fetch status read", once="matches-fetch-status")
-        return False
-    if not isinstance(data, dict):
-        return False
-    err = data.get("error")
-    prefix = psynet.UPDATE_MESSAGE.split("{}", 1)[0]
-    return isinstance(err, str) and err.startswith(prefix)
+    return replay_fetch.game_update_stands(root)
 
 
 class LocalReplays:
@@ -581,9 +577,9 @@ def live_note(con, m: dict, state=_NO_STATE, owed: bool | None = None, *,
     says NOT_COUNTED_NOTE at read time; else a skipped replay says why ('Skipped: Ended early (2:01)',
     skipped_note); else by the run's state: playing and fetching -> LIVE_NOTE ("Replay coming"), or MISSING_NOTE
     when `replays` (LocalReplays, the pill's evidence) shows no saved replay with replay download not on, analysing ->
-    ANALYSING_NOTE, ready whose replays are still owed after a failed close fetch (_fetch_owed, or `owed` when the
-    caller read the marks once for its page) -> LIVE_NOTE only when replay download is 'on' and the last fetch
-    did not end on GameUpdated (else MISSING_NOTE), other ready / error / no run -> MISSING_NOTE."""
+    ANALYSING_NOTE, ready while its own replay can still come after the close (_fetch_owed, or `owed` when the
+    caller read the marks once for its page) -> LIVE_NOTE only when replay download is 'on' and no fetch ended on
+    GameUpdated since PsyNet last answered one (else MISSING_NOTE), other ready / error / no run -> MISSING_NOTE."""
     if _is_not_counted_playlist(m.get("playlist_id")):
         return NOT_COUNTED_NOTE
     reason = _skip_reason(con, m.get("match_guid"))
@@ -595,7 +591,7 @@ def live_note(con, m: dict, state=_NO_STATE, owed: bool | None = None, *,
         return MISSING_NOTE if replays is not None and replays.unsaved(m, download_state) else LIVE_NOTE
     if state == "analysing":
         return ANALYSING_NOTE
-    if state == "ready" and (_fetch_owed(con, m.get("ended_at")) if owed is None else owed):
+    if state == "ready" and (_fetch_owed(con, m) if owed is None else owed):
         if download_state is None:
             from backpost import app_settings
             download_state = app_settings.replay_download_state()
@@ -708,7 +704,8 @@ def live_fields(m: dict, reports_dir, note=None, band=None) -> dict:
             "time": clock_text(end), "weekday": f"{end:%a}", "date": f"{end:%Y-%m-%d}",
             "playlist_id": m["playlist_id"], "playlist": _live_playlist(m["playlist_id"], m.get("mode")),
             "mode": mode_of(m["playlist_id"], None, m.get("mode")),  # Never "other"
-            "result": "Win" if m["won"] else "Loss", "won": bool(m["won"]),
+            "result": "Draw" if m["won"] is None else ("Win" if m["won"] else "Loss"),
+            "won": None if m["won"] is None else bool(m["won"]),
             "own": own, "opp": opp, "score": report_fmt.score_text(own, opp), "report_url": None,
             "live_metrics": [], "goals_live": None, **card}
 
@@ -773,6 +770,19 @@ def session_span(games: list[dict], live: list[dict], lost: list[dict] = ()) -> 
     if start is None or end is None:
         return ""
     return span_text(start, end)
+
+
+def _mode_spans(s: dict) -> dict[str, str]:
+    """The span of each playlist size's own matches in a group, for its heading while the page's filter hides the
+    others; {} when one size holds them all (the group's own span says it)."""
+    games = [(game_mode(g), g) for g in s["games"]]
+    live, lost = ([(mode_of(m["playlist_id"], None, m.get("mode")), m) for m in s.get(key, [])]
+                  for key in ("live", "lost"))
+    modes = {mode for mode, _ in games + live + lost}
+    if len(modes) < 2:
+        return {}
+    return {mode: session_span(*([m for own, m in part if own == mode] for part in (games, live, lost)))
+            for mode in modes if mode}
 
 
 def _placed_sessions(con, games: list[dict]) -> list[dict]:
@@ -918,18 +928,31 @@ def _games_by_ids(con, game_ids: list[int]) -> dict[int, dict]:
     return out
 
 
+def _live_row_dict(con, reports_dir, data_dir, s: dict, m: dict, numbers: dict, own_ref,
+                   owed: bool | None, dl_state: str | None, game_updated: bool | None, replays: LocalReplays,
+                   kickoff: dict | None = None) -> dict:
+    """One live-only row of match_list and live_match. live_note reads each of `owed`, `dl_state` and `game_updated`
+    that is None; match_list reads them once for its page."""
+    note = live_note(con, m, s.get("run_state"), owed, download_state=dl_state,
+                     game_updated=game_updated, data_dir=data_dir, replays=replays)
+    band = own_ref(m["playlist_id"], m["player_id"], kickoff["band"] if kickoff else None)
+    row = live_fields(m, reports_dir, note, band)
+    return {**row, "played_at": m["ended_at"].isoformat(timespec="minutes"),
+            "n": numbers.get(("live", m["match_guid"])), "highlight": None}
+
+
 def match_list(con, reports_dir, cfg=None, *, before=None, limit: int | None = None) -> dict:
     """{ok, sessions (newest first; rows newest first, n = game number in the session by time), has_more,
     next_cursor, summary}; with rank rows, bands = the own band per playlist ({playlist_id, mode, label}).
     When `before` or `limit` is given, returns whole sessions only (never cutting a session in two): newest first
-    when `before` is None, else sessions strictly older than `before`; `next_cursor` is the oldest returned
-    session's ISO start time when `has_more` is True, else None. Highlights and full row data are loaded and
+    when `before` is None, else sessions strictly older than `before`; `next_cursor` is the opaque
+    `<ts_us>|<kind>|<ident>` cursor of the oldest returned session when `has_more` is True, else None. Highlights and full row data are loaded and
     computed only for the sessions of the requested page. A replay row's stat is `highlight` (its first stat
     highlight, kept stats only, or None); no points, no goals-shots-saves-assists. A session is a Rocket League
     run (as match_detail); its live-only rows are counted in its W-L and numbered with its games only when their
     playlist is in cfg.playlists (else n None); an abandoned game reads 'Abandoned', is left out of the W-L and its
-    row's note is ABANDONED_LINE (no highlight).
-    Matches outside every run sit in day groups with "session": False (no W-L, no numbers). Summaries holds the
+    row's note is ABANDONED_LINE (no highlight). `run_id` is the run's id, the one Api.session takes.
+    Matches outside every run sit in day groups with "session": False (no W-L, numbers or run_id). Summaries holds the
     strip of each filter (strip_summaries); summary is its "all" strip, None with no ranked game (included on
     first-page and unpaged reads)."""
     paged = before is not None or limit is not None
@@ -984,23 +1007,24 @@ def match_list(con, reports_dir, cfg=None, *, before=None, limit: int | None = N
         page_games = light_games
         # The row's stat is its first stat highlight (kept stats only), one owner read for the list
         firsts = _first_highlights(con, page_games, abandoned)
-    own_labels: dict = {}  # The own rank name per playlist (rank_benchmarks.own_label), read once
+    own_labels: dict = {}  # The own rank name per playlist and account (None with no rank reading), read once
 
-    def band_label(playlist):
-        if playlist not in own_labels:
+    def band_label(playlist, player_id):
+        key = (playlist, player_id)
+        if key not in own_labels:
             try:
-                own_labels[playlist] = rank_benchmarks.own_label(con, playlist)
+                own_labels[key] = rank_benchmarks.known_own_label(con, playlist, player_id)
             except Exception as exc:
                 warn("matches", exc, "band label")
-                own_labels[playlist] = None
-        return own_labels[playlist]
+                own_labels[key] = None
+        return own_labels[key]
     from backpost import app_settings
-    from backpost.replay_fetch import FETCH_OWED_KEY
     data_dir = getattr(cfg, "data_dir", None)
-    owed_keys: set[str] | None = None
+    owed_marks: dict | None = None
     dl_state: str | None = None
     game_updated: bool | None = None
     replays = LocalReplays(con, cfg)  # The replay folder listed at most once for the page
+    ko_map = rank_benchmarks.kickoff_ranks(con, page_games + [m for s in page_groups for m in s["live"]])
     sessions = []
     for s in page_groups:
         timed, results = [], []
@@ -1009,9 +1033,10 @@ def match_list(con, reports_dir, cfg=None, *, before=None, limit: int | None = N
             when = try_local(game["played_at"])
             result = _result(game, abandoned)
             results.append(result)
+            ko = ko_map.get(rank_benchmarks.kickoff_key(game["playlist_id"], game["player_id"], game.get("match_guid")))
             row = {
                 "replay": True, "match_guid": game.get("match_guid"),
-                "game_id": game["id"], "played_at": when.isoformat(timespec="minutes"), "time": clock_text(when),
+                "game_id": game["id"], "played_at": when.isoformat(timespec="minutes") if when else "", "time": clock_text(when) if when else "",
                 "n": numbers.get(("game", game["id"])), "playlist": _playlist(game),
                 "playlist_id": game["playlist_id"], "mode": game_mode(game),
                 "result": result, "own": game["own_score"], "opp": game["opp_score"],
@@ -1019,7 +1044,7 @@ def match_list(con, reports_dir, cfg=None, *, before=None, limit: int | None = N
                 "highlight": firsts.get(game["id"]),  # The first stat highlight, or None
                 "report_url": _report_url(game, reports_dir),
                 "overtime": list_overtime(game, reports_dir),  # The row's "· OT" marker (stored)
-                "band_label": band_label(game["playlist_id"])}  # The row's band chip
+                "band_label": ko["label"] if ko else band_label(game["playlist_id"], game["player_id"])}  # The row's band chip
             if result == ABANDONED:  # No stat highlight: the line says why
                 row["note"] = ABANDONED_LINE
             elif game["id"] in short:  # Read, out of the averages: its highlight stays, the line says so once
@@ -1030,28 +1055,24 @@ def match_list(con, reports_dir, cfg=None, *, before=None, limit: int | None = N
                 row["length_s"] = int(game["length_s"])
             timed.append((when.timestamp() if when else 0.0, 0, row))
         run_st = s.get("run_state")
-        owed = None  # A 'ready' run's mark, from the one read of the page (no read per match)
-        if s["live"] and run_st == "ready" and s.get("run_id") is not None:
-            if owed_keys is None:
-                owed_keys = _owed_keys(con)
-            owed = FETCH_OWED_KEY.format(s["run_id"]) in owed_keys
-            if owed:
+        mark = None  # A 'ready' run's mark, from the one read of the page (no read per match)
+        if s["live"] and run_st == "ready":
+            if owed_marks is None:
+                owed_marks = _owed_marks(con)
+            mark = owed_marks.get(s["run_id"])
+            if mark is not None:
                 if dl_state is None:
                     dl_state = app_settings.replay_download_state()
                 if game_updated is None and dl_state == "on":
                     game_updated = _last_fetch_game_updated(con, data_dir)
         for m in s["live"]:
-            if run_st is None:
-                note = live_note(con, m, data_dir=data_dir, replays=replays)
-            else:
-                note = live_note(con, m, run_st, owed, download_state=dl_state,
-                                 game_updated=game_updated, data_dir=data_dir, replays=replays)
-            row = live_fields(m, reports_dir, note, own_ref(m["playlist_id"]))
+            row = _live_row_dict(con, reports_dir, data_dir, s, m, numbers, own_ref,
+                                 mark is not None and mark.holds(m["match_guid"]), dl_state, game_updated, replays,
+                                 kickoff=ko_map.get(rank_benchmarks.kickoff_key(m["playlist_id"], m.get("player_id"),
+                                                                                m.get("match_guid"))))
             if m["playlist_id"] in tracked:  # Outside cfg.playlists: listed, never counted
                 results.append(row["result"])
-            timed.append((m["ended_at"].timestamp(), 1, {
-                **row, "played_at": m["ended_at"].isoformat(timespec="minutes"),
-                "n": numbers.get(("live", m["match_guid"])), "highlight": None}))
+            timed.append((m["ended_at"].timestamp(), 1, row))
         for m in s.get("lost", []):  # A lost match: in no W-L count, no game number
             row = lost_fields(m)
             timed.append((m["ended_at"].timestamp(), 1, {
@@ -1063,9 +1084,12 @@ def match_list(con, reports_dir, cfg=None, *, before=None, limit: int | None = N
         lost_count = len(s.get("lost", []))
         counted_count = len(results) if s["session"] else len(rows)
         span = session_span(s["games"], s["live"], s.get("lost", []))
+        spans = _mode_spans(s)
         sessions.append({"label": s["label"], "count": counted_count, "wins": wins, "losses": losses,
                          "abandoned": abandoned_count, "lost": lost_count,
-                         "span": span, "rows": rows, "session": s["session"]})
+                         "span": span, "rows": rows, "session": s["session"],
+                         **({"spans": spans} if spans else {}),
+                         **({"run_id": s["run_id"]} if s["session"] else {})})
     out: dict = {"ok": True, "sessions": sessions, "has_more": has_more, "next_cursor": next_cursor}
     if before is None:
         from backpost.debrief import EMPTY, TEXT
@@ -1074,8 +1098,7 @@ def match_list(con, reports_dir, cfg=None, *, before=None, limit: int | None = N
         # One summary per filter; "summary" (the "all" one, None with no ranked game) stays for the page
         out.update({"summaries": strips,
                     "summary": strips["all"] if strips["all"]["games"] else None,
-                    "empty": dict(EMPTY), "text": dict(TEXT),  # The report sentences ride along
-                    "app_voice": {}})  # The voiced copy left; the key stays (the app controller keeps its own words)
+                    "empty": dict(EMPTY), "text": dict(TEXT)})  # The report sentences ride along
         # The own band per ranked playlist (3v3, 2v2, 1v1, then the others); its name only, no score median
         bands = []
         for playlist in sorted({g["playlist_id"] for g in light_games}, key=lambda p: (p not in (13, 11, 10), -p)):
@@ -1087,6 +1110,43 @@ def match_list(con, reports_dir, cfg=None, *, before=None, limit: int | None = N
         if bands:
             out["bands"] = bands
     return out
+
+
+def live_match(con, reports_dir: Path, cfg, guid: str) -> dict:
+    """Look up a single live-only match by normalized GUID across the whole history (for opening older live matches
+    directly from Session when page 1 of Matches does not hold them). Returns {ok, game_id} if the replay has already
+    been read, or {ok, row, session} for a live-only match."""
+    from backpost.live import normalize_guid
+    key = normalize_guid(guid)
+    if not key:
+        return {"ok": False, "error": "This match wasn't found."}
+    try:
+        hit = con.execute(
+            "SELECT id FROM games WHERE UPPER(REPLACE(COALESCE(match_guid, ''), '-', '')) = ? LIMIT 1",
+            (key,),
+        ).fetchone()
+    except Exception as exc:
+        warn("matches", exc, "live match game lookup")
+        hit = None
+    if hit is not None:
+        return {"ok": True, "game_id": int(hit[0])}
+    games = _rows(con, "SELECT * FROM games ORDER BY played_at, id")
+    grouped = _placed_sessions(con, games)
+    tracked = tracked_playlists(cfg)
+    data_dir = getattr(cfg, "data_dir", None)
+    replays = LocalReplays(con, cfg)
+    own_ref = _own_refs(con)
+
+    for s in grouped:
+        numbers = _numbered(s, tracked)
+        for m in s["live"]:
+            if normalize_guid(m.get("match_guid", "")) != key:
+                continue
+            ko = rank_benchmarks.kickoff_rank(con, m["playlist_id"], m.get("player_id"), m.get("match_guid"))
+            row = _live_row_dict(con, reports_dir, data_dir, s, m, numbers, own_ref, None, None, None, replays,
+                                 kickoff=ko)
+            return {"ok": True, "row": row, "session": str(s.get("label") or "")}
+    return {"ok": False, "error": "This match wasn't found."}
 
 
 def _first_highlights(con, games: list[dict], abandoned) -> dict:
@@ -1116,11 +1176,11 @@ def _first_highlights_page(con, games: list[dict], abandoned) -> dict:
 
 
 def strip_label(count: int) -> str:
-    """The label of a strip of `count` ranked games: "Last 10 ranked games", "Last 7 ranked games", "Last ranked
-    game"; zero games keep the full label (the strip shows its empty squares)."""
+    """The label of a strip of `count` ranked matches: "Last 10 ranked matches", "Last 7 ranked matches", "Last ranked
+    match"; zero matches keep the full label (the strip shows its empty squares)."""
     if count == 1:
-        return "Last ranked game"
-    return f"Last {count or LIST_SUMMARY_GAMES} ranked games"
+        return "Last ranked match"
+    return f"Last {count or LIST_SUMMARY_GAMES} ranked matches"
 
 
 def _ranked_mode(playlist_id) -> str | None:
@@ -1133,9 +1193,9 @@ def _ranked_mode(playlist_id) -> str | None:
 
 
 def left_early_unread(con) -> list[dict]:
-    """The matches left early (ledger outcome 'abandoned' with no end_reason: the abandon rule, not a lost
-    live link) whose replay is not read yet, as {match_guid, ended_at, playlist_id}, oldest first; the strip draws
-    each as a dash. [] without a ledger or its column (one line)."""
+    """The matches that the owner left early or that the game cancelled (ledger outcome 'abandoned' with no
+    end_reason, so not a lost live link) whose replay is not read yet, as {match_guid, ended_at, playlist_id}, oldest
+    first; the strip draws each as a dash. [] without a ledger or its column (one line)."""
     try:
         found = con.execute(
             "SELECT match_guid, ended_at, playlist FROM matches "
@@ -1156,9 +1216,10 @@ def left_early_unread(con) -> list[dict]:
 
 def strip_summaries(games, abandoned=frozenset(), live=(), lost=()) -> dict:
     """The strip above the list for each filter, {"all", "1v1", "2v2", "3v3": _summary}. Only the three
-    ranked playlists count, whatever cfg.playlists admits. A game left early (abandoned; in `lost`: a lost live match
-    or a left-early match with no replay read, left_early_unread) is ABANDONED, a grey dash in no W-L count; a
-    live-only match counts from its live record, a dash with no known result. Games by played_at, live matches by ended_at (as _numbered)."""
+    ranked playlists count, whatever cfg.playlists admits. A game left early or cancelled (abandoned; in `lost`:
+    a lost live match, or such a match with no replay read, left_early_unread) is ABANDONED, a grey dash in no W-L
+    count; a live-only match counts from its live record, a dash with no known result. Games by played_at, live
+    matches by ended_at (as _numbered)."""
     timed = []
     for game in games:
         mode = _ranked_mode(game.get("playlist_id"))
@@ -1240,8 +1301,8 @@ def played_text(con, game, looked=None) -> str | None:
     formatted by debrief.played_length as the sheet's meta.length. None without a stored detail (an older-version row
     returned as pending still carries its length_s): never the replay header's TotalSecondsPlayed (it runs on after
     0:00 until the ball lands, up to 11 s over the clock) and never the site's play time (the time base of the
-    per-minute and percent stats). `looked` is the caller's match_store.lookup answer (state, detail), so match_detail
-    reads the row once. Read-only; never parses."""
+    per-minute, per-five-minute and percent stats). `looked` is the caller's match_store.lookup answer (state, detail),
+    so match_detail reads the row once. Read-only; never parses."""
     from backpost import debrief, match_store
     _state, detail = looked if looked is not None else match_store.lookup(con, game)
     return debrief.played_length((detail or {}).get("length_s"))
@@ -1249,9 +1310,10 @@ def played_text(con, game, looked=None) -> str | None:
 
 # The replay stats Home's last-game section shows, in this order. Controllable habits first (behind the ball
 # and empty boost predict wins; supersonic and speed predict rank); goals, score, shots and saves follow the result and
-# are never shown as a stat to improve. Boost collected and stolen stay neutral (no verdict), as everywhere.
+# are never shown as a stat to improve. Boost collected stays neutral (no verdict), as everywhere. Boost stolen is
+# not in it: the games column holds the whole game's total, and the stat is per five minutes (stat_list.PER_FIVE_KEYS).
 INSIGHT_METRICS = ("percent_behind_ball", "percent_zero_boost", "percent_supersonic_speed", "avg_speed",
-                   "percent_defensive_half", "bcpm", "amount_stolen")
+                   "percent_defensive_half", "bcpm")
 _LOWER_IS_BETTER = {"percent_zero_boost", "percent_defensive_half"}  # Without a GC benchmark row to say it
 WINS_MIN = 20  # Own wins needed before "your wins average" is shown
 # The stat-site key of each stat tile (the games column a tile reads: Home's insight tiles above and the sheet and
@@ -1267,7 +1329,7 @@ def tile_key(metric) -> str | None:
 
 
 def stat_highlights(con, game, *, abandoned=None, site=None, own=None, band: str | None = None,
-                    left_out=None) -> list[dict] | None:
+                    left_out=None, player_ids=None) -> list[dict] | None:
     """The match's stat highlights (highlights.match_highlights), [] for an abandoned match, None when they
     cannot be built (logged). The usual it is measured against leaves out `left_out` (else average_out: abandoned
     and short games); a short game keeps its own highlights."""
@@ -1277,7 +1339,8 @@ def stat_highlights(con, game, *, abandoned=None, site=None, own=None, band: str
         if game.get("id") is not None and int(game["id"]) in ab:
             return []
         out = average_out(con, ab) if left_out is None else left_out
-        return highlights.match_highlights(con, dict(game), abandoned=out, site=site, own=own, band=band)
+        return highlights.match_highlights(con, dict(game), abandoned=out, site=site, own=own, band=band,
+                                           player_ids=player_ids)
     except Exception as exc:
         warn("matches", exc, "stat highlights", once="matches-highlights")
         return None
@@ -1296,8 +1359,10 @@ def home_insights(con, game) -> dict:
     from backpost import report_fmt
     game = dict(game)
     playlist = game.get("playlist_id")
+    kickoff = rank_benchmarks.kickoff_rank(con, playlist, game.get("player_id"), game.get("match_guid"))
+    ko_band = kickoff["band"] if kickoff else None
     try:
-        band = benchmarks.own_reference(con, playlist)
+        band = benchmarks.own_reference(con, playlist, band=ko_band, player_id=game.get("player_id"))
     except Exception as exc:  # no band table or thresholds: the GC avg
         warn("matches", exc, "own rank band")
         band = None
@@ -1360,41 +1425,82 @@ def home_insights(con, game) -> dict:
                       "wins_text": None if wins_avg is None else report.fmt(m, wins_avg, True), "wins_n": wins_n})
     ref_label = band["label"] if band else (GC_REF_LABEL if ref_kind == "gc" else None)
     return {"ref_label": ref_label, "ref_kind": ref_kind, "mode": game_mode(game), "stats": stats,
-            "highlights": stat_highlights(con, game, abandoned=ab, left_out=left_out)}
+            "highlights": stat_highlights(con, game, abandoned=ab, left_out=left_out, band=ko_band)}
 
 
-def _rank_block(con, game, band: str | None = None) -> dict | None:
+def _picked_band(con, game, band, player_ids=None) -> str | None:
+    """The page's pick when the rank row has numbers for it: a rank key, or the lobbies with enough matches; else None
+    (the row's own rank)."""
+    if rank_benchmarks.is_valid_band(band) or lobby_baseline.picked(con, band, game["playlist_id"], game["player_id"],
+                                                                    player_ids=player_ids):
+        return band
+    return None
+
+
+def _rank_block(con, game, band: str | None = None, kickoff: dict | None = None, *, player_ids=None,
+                abandoned=None) -> dict | None:
     """The Overview band selector. One band source for every surface, the stat site's computed stats
-    (stat_list.band_baseline, as Home, Session and Progress); rank_benchmarks gives only the band choice
-    (current_band) and the names. Every band of the playlist in that file (`available`: {band, label, values: {games
-    column: median}}), the own band (`own`, `own_label`), the used band (`used`, `used_label`, `reference`,
-    `reference_label`, `current`, `current_label`, `default`), and `picker` (the 8 ranks with `own` and `used` flags).
-    None when band_baseline has none (casual, 1v1, a band the file lacks): the Overview then shows no band block."""
-    playlist = game["playlist_id"]
-    own_base = stat_list.band_baseline(con, playlist)
-    if own_base is None:
-        return None
-    own = own_base["band"]
-    picked = band if isinstance(band, str) and band in rank_benchmarks.BAND_ORDER else None
-    used_base = stat_list.band_baseline(con, playlist, band=picked) if picked else own_base
+    (stat_list.band_baseline, single games). The own rank is that of the game's account: the rank as the match started
+    (`kickoff`, rank_benchmarks.kickoff_rank), else its last reading. When neither exists, own and own_label are None
+    and no picker item carries own=True. Gold..Grand Champion in 2v2 and 3v3 include step pills (I, II, III).
+    `lobbies`: the row's one more choice (lobby_baseline.choice, less `player_ids`, the accounts ticked in Setup;
+    `abandoned`: abandoned_ids, when the caller has read it); while it is the pick, no rank is `used`. None when
+    band_baseline has none (casual, a playlist or band the file lacks)."""
+    playlist, player_id = game["playlist_id"], game["player_id"]
+    own_raw = kickoff["band"] if kickoff else rank_benchmarks.own_rank_key(con, playlist, player_id)
+    own = stat_list.resolve_band(playlist, own_raw) if own_raw else None
+    own_base_key = rank_benchmarks.base_band(own)
+    picked = _picked_band(con, game, band, player_ids)
+    default_key = own or "champion"
+    used_base = stat_list.band_baseline(con, playlist, band=picked or default_key, player_id=player_id,
+                                        player_ids=player_ids)
+    if used_base is None and picked is not None:
+        used_base = stat_list.band_baseline(con, playlist, band=default_key, player_id=player_id)
     if used_base is None:
-        used_base = own_base
+        return None
     used = used_base["band"]
+    used_base_key = rank_benchmarks.base_band(used)
     # The medians of the kept stats' games columns only (kept_metric)
     available = [{"band": b, "label": rank_benchmarks.LABELS[b], "values": values}
                  for b in rank_benchmarks.BAND_ORDER
                  if (values := {m: v for m, v in (benchmarks.band_values(playlist, b) or {}).items()
                                 if kept_metric(m)})]
-    picker = [{"band": b, "label": band_name(b), "own": b == own, "used": b == used}
-              for b in rank_benchmarks.BAND_ORDER]
-    detected = db._last_mmr_row(con, "entered_at", playlist, None)  # Newest by instant
+    picker = []
+    for b in rank_benchmarks.BAND_ORDER:
+        n = stat_list.band_replays(playlist, b)
+        item: dict = {
+            "band": b, "label": band_name(b),
+            "own": own_base_key is not None and b == own_base_key,
+            "used": b == used_base_key,
+            "replays": n if n is not None and n < stat_list.MARK_REPLAYS else None,
+            "dates": stat_list.band_dates(playlist, b),
+        }
+        if playlist in rank_benchmarks.STEP_PLAYLISTS and b in rank_benchmarks.STEP_PARENTS:
+            steps = []
+            for s in rank_benchmarks.STEPS_OF[b]:
+                if not stat_list.band_cell(playlist, s):
+                    continue
+                sn = stat_list.band_replays(playlist, s)
+                steps.append({
+                    "band": s, "step": rank_benchmarks.band_step(s), "label": band_name(s),
+                    "own": own is not None and s == own, "used": s == used,
+                    "replays": sn if sn is not None and sn < stat_list.MARK_REPLAYS else None,
+                    "dates": stat_list.band_dates(playlist, s),
+                })
+            if steps:
+                item["steps"] = steps
+        picker.append(item)
+    detected = None if kickoff else rank_benchmarks.rank_read_at(con, playlist, player_id)
+    own_label = kickoff["label"] if kickoff else rank_benchmarks.known_own_label(con, playlist, player_id)
     return {"available": available, "default": [used],
-            "own": own, "own_label": rank_benchmarks.own_label(con, playlist),
+            "own": own, "own_label": own_label,
             "used": used, "used_label": band_name(used), "picker": picker,
             "reference": used, "reference_label": used_base["label"],
             "current": used, "current_label": used_base["label"],
-            "detected_at": focus.shown(detected[0]) if detected else None,
+            "replays": used_base["replays"], "dates": used_base.get("dates"),
+            "detected_at": focus.shown(detected) if detected else None,
             "playlist_label": used_base["mode"],
+            "lobbies": lobby_baseline.choice(con, playlist, player_id, player_ids=player_ids, abandoned=abandoned),
             "updated_at": (stat_list.baseline_data() or {}).get("built_at")}
 
 
@@ -1408,34 +1514,35 @@ def _rank_block(con, game, band: str | None = None) -> dict | None:
 # Supersonic stays only as a highlight), so CARD_KEYS holds no key and stat_table answers None for it.
 TABLE_KEYS = stat_list.KEPT
 CARD_KEYS: tuple[str, ...] = ()
-# The band names in full ("Grand Champion", never "Grand Champ" on the match view and the card)
-BAND_FULL = {"grand-champion": "Grand Champion"}
 
 
 def band_name(band) -> str | None:
-    """A band's name in full ("Grand Champion", "Champion"); None for None."""
-    if band is None:
-        return None
-    return BAND_FULL.get(band) or rank_benchmarks.LABELS.get(band, str(band))
+    """A band or exact step's name in full ('Grand Champion', 'Champion I', 'Grand Champion II'), or the lobbies'
+    name; None for None."""
+    if band == lobby_baseline.KEY:
+        return lobby_baseline.LABEL
+    return rank_benchmarks.band_label(band, full=True)
 
 
 def _table_value(site: dict, game: dict, key: str) -> float | None:
-    """The match's value of one site key: the owner's 'site_aligned' value, else the games column of that key."""
+    """The match's value of one site key: the owner's 'site_aligned' value, else the games column of that key. A
+    per-five-minute stat has no column value (report.shown_value)."""
     from backpost import highlights
     if site.get(key) is not None:
         return site[key]
     column = next((m for m, k in stat_list.REPLAY_KEYS.items() if k == key), None)
-    return highlights._num(game.get(column)) if column else None
+    return highlights._num(report.shown_value(game, column)) if column else None
 
 
 def stat_table(con, game, keys=TABLE_KEYS, *, abandoned=None, site=None, own=None,
-               band: str | None = None) -> dict | None:
+               band: str | None = None, kickoff: dict | None = None, player_ids=None) -> dict | None:
     """One row per key of `keys` the match holds, in that order: {key, label (full name), short, unit, value,
     value_text, bar (0..1), band_median, band_text, band_tick, band_diff_text, side, usual, usual_text, usual_tick,
     usual_diff_text, usual_n, usual_series (the usual's games oldest first, this match last, stored units), usual_mean
     (stored units); better (stat_list.better_side of the playlist, "higher", "lower" or None)}; numbers in
     display units at the registry precision, with the mean rule for your usual (highlights.number_text). The table:
-    {rows, band, band_label (in full), own_label (the own rank with its division, "Grand Champion I"), mode ("3v3"),
+    {rows, band, band_label (in full), own_label (the own rank with its division, "Grand Champion I", from `kickoff` as
+    in _rank_block), rank_known (an own rank exists), mode ("3v3"),
     scope (the usual's games: "3v3", or "Casual 3v3" off the ranked playlists), window (highlights.OWN_GAMES)}.
     No band fields without a band median; no usual fields under highlights.OWN_MIN_GAMES own values. None when the
     match holds none of the keys."""
@@ -1448,7 +1555,7 @@ def stat_table(con, game, keys=TABLE_KEYS, *, abandoned=None, site=None, own=Non
     if own is None or not all(k in own for k in values):  # The usual leaves out every game out of the averages
         own = highlights.own_values(con, game, list(values), abandoned=average_out(con, abandoned))
     playlist = game.get("playlist_id")
-    base = stat_list.band_baseline(con, playlist, band=band)
+    base = stat_list.band_baseline(con, playlist, band=band, player_id=game.get("player_id"), player_ids=player_ids)
     medians = (base or {}).get("values", {})
     lo_map, hi_map = (base or {}).get("lo", {}), (base or {}).get("hi", {})
     rows = []
@@ -1488,11 +1595,13 @@ def stat_table(con, game, keys=TABLE_KEYS, *, abandoned=None, site=None, own=Non
     mode = game_mode(game)
     band = base["band"] if base and medians else None
     try:
-        own_label = rank_benchmarks.own_label(con, playlist) if band else None
+        own_label = (None if not band else kickoff["label"] if kickoff
+                     else rank_benchmarks.known_own_label(con, playlist, game.get("player_id")))
     except Exception as exc:  # no rank table: the band name alone
         warn("matches", exc, "own rank label", once="matches-table-own-label")
         own_label = None
     return {"rows": rows, "band": band, "band_label": band_name(band), "own_label": own_label,
+            "rank_known": bool(kickoff or base.get("rank_known")) if base else False,
             "mode": base["mode"] if base else mode,
             "scope": base["mode"] if base else playlist_label(playlist, mode),
             "window": highlights.OWN_GAMES}
@@ -1664,16 +1773,16 @@ def _positioning_players_and_teams(con, game: dict, detail: dict | None, detail_
     return {"players": pos_players, "teams": pos_teams, "you_only": False, "you_only_reason": None}
 
 
-def _match_session_info(con, game: dict, when, tracked) -> tuple[str | None, int | None, int | None, list[dict]]:
-    """(session_label, session_game, session_games, run_games_rows) for one opened match without loading every game
-    or placing every session. Places only the target session (and any same-day sessions needed to disambiguate
-    its label)."""
+def _match_session_info(con, game: dict, when, tracked) -> tuple[str | None, int | None, int | None, list[dict], list[dict]]:
+    """(session_label, session_game, session_games, run_games_rows, run_live_rows) for one opened match without
+    loading every game or placing every session. Places only the target session (and any same-day sessions needed to
+    disambiguate its label)."""
     import sqlite3
     from datetime import timedelta
     windows = focus.session_windows(con)
     run = focus.run_holding(windows, when)
     if run is None:
-        return None, None, None, []
+        return None, None, None, [], []
     run_games_rows = [g for g in focus.run_games(con, run["started_at"], run["ended_at"])
                       if focus.run_holding(windows, try_local(g["played_at"])) is run]
     day_lo = min(run["start"], when) - timedelta(days=1)
@@ -1762,9 +1871,10 @@ def _match_session_info(con, game: dict, when, tracked) -> tuple[str | None, int
     _label_sessions([s for s in grouped if s["session"] and s["at"] is not None])
     target = runs_map.get(run["id"])
     if target is None:
-        return None, None, None, run_games_rows
+        return None, None, None, run_games_rows, []
     numbers = _numbered(target, tracked)
-    return target.get("label"), numbers.get(("game", game["id"])), len(numbers), run_games_rows
+    counted_live = [m for m in target.get("live", []) if m.get("playlist_id") in tracked]
+    return target.get("label"), numbers.get(("game", game["id"])), len(numbers), run_games_rows, counted_live
 
 
 def _match_neighbors(con, game: dict, when) -> tuple[int | None, int | None]:
@@ -1846,29 +1956,30 @@ def match_detail(con, game_id, reports_dir, cfg=None, band: str | None = None) -
     replay header: match_store.roster_without_detail). The frame-derived parts come from the stored detail
     (match_store, written when the pipeline processed the game); `detail_state` says "ready", "pending" (no detail of
     the current version yet: one rebuild is queued; a readable older row still supplies its old detail in the meantime)
-    or "unavailable" (no replay file with no readable older detail, or the parser could not read its frames: the
-    header's roster only, match_store.header_detail)."""
+    or "unavailable" (no replay file with no readable older detail, a file that is not shown to hold this match, or
+    frames that the parser could not read: the header's roster only, match_store.header_detail)."""
     from backpost import debrief, live, match_store
 
     found = _rows(con, "SELECT * FROM games WHERE id = ?", (int(game_id),))
     if not found:
-        return {"ok": False, "error": f"Game {game_id} not found."}
+        return {"ok": False, "error": "This match wasn't found."}
     game = found[0]
     detail_state, detail = match_store.lookup(con, game)
     if detail_state == match_store.PENDING:
         match_store.request(con, game["id"])
     # the report's players: the stored roster; without a detail, the stored subtr rows or the replay HEADER (never
-    # the frames), plus the live stream's overtime
+    # the frames), plus the live stream's overtime when no full frame detail already holds it
     players = match_store.players(detail) if detail is not None else match_store.roster_without_detail(con, game)
-    guid = (detail or {}).get("match_guid") or game.get("match_guid")
-    _live, live_ot = report._live_players(con, live.normalize_guid(guid) if guid else None)
     overtime, length_s, series, marks, goal_rows, cells, speed = False, None, [], [], [], [], {}
     if detail is not None:
         overtime, length_s = detail["overtime"], detail["length_s"]
         series, marks, goal_rows = detail["boost"], detail["marks"], detail["goals"]
         # The Positioning heat cells and the Speed split (report_data._heat_and_speed at pipeline time)
         cells, speed = detail["cells"], detail["speed"]
-    overtime = overtime or live_ot
+    if detail is None or detail.get("frames") is False:
+        guid = (detail or {}).get("match_guid") or game.get("match_guid")
+        _live, live_ot = report._live_players(con, live.normalize_guid(guid) if guid else None)
+        overtime = overtime or live_ot
     owner, own_team, mvp, team_score = report._scoreboard_facts(game, players, game["player_id"])
     if stat_list.is_solo(game.get("playlist_id"), game.get("team_size")):
         mvp = None  # Rocket League gives no MVP in 1v1 (the scoreboard tag and its label follow)
@@ -1883,10 +1994,10 @@ def match_detail(con, game_id, reports_dir, cfg=None, band: str | None = None) -
         finish = "you were MVP" if mvp is owner else f"you finished {report.ordinal(rank)} of {len(players)} on score"
     tracked = tracked_playlists(cfg)
     # Numbered as the list numbers it, placing only the run that holds this match
-    label, number, count, run_games_rows = _match_session_info(con, game, when, tracked)
+    label, number, count, run_games_rows, run_live_rows = _match_session_info(con, game, when, tracked)
     abandoned = abandoned_ids(con)
-    # The run's games (outside every run, no session line)
-    session = report.session_line(run_games_rows, game["id"], abandoned)
+    # The run's games and tracked live-only matches (outside every run, no session line)
+    session = report.session_line(run_games_rows, game["id"], abandoned, live=run_live_rows)
     older, newer = _match_neighbors(con, game, when)
     hero = {"result": _result(game, abandoned), "score": report_fmt.score_text(game["own_score"], game["opp_score"]),
             "own": game["own_score"], "opp": game["opp_score"],
@@ -1947,29 +2058,14 @@ def match_detail(con, game_id, reports_dir, cfg=None, band: str | None = None) -
     # The band rows: each games column of the site set with a band median, your value, the bar and per band the
     # median, its tick and the gap of the two values as shown (no GC average, no judging word, no tally)
     benches = report._benchmarks(con)
-    picked = band if isinstance(band, str) and band in rank_benchmarks.BAND_ORDER else None
-    rank = _rank_block(con, game, band=picked)
+    kickoff = rank_benchmarks.kickoff_rank(con, game["playlist_id"], game["player_id"], game.get("match_guid"))
+    ticked = getattr(cfg, "player_ids", None)
+    rank = _rank_block(con, game, band=band, kickoff=kickoff, player_ids=ticked, abandoned=abandoned)
     used_band = rank["used"] if rank else None
-    benchmarks = []
-    for m in report.METRICS if rank else ():
-        if not kept_metric(m):  # The kept stats only
-            continue
-        value = report.shown_value(game, m)
-        medians = {b["band"]: b["values"][m] for b in rank["available"] if b["values"].get(m) is not None}
-        if value is None or not medians:
-            continue
-        value = float(value)
-        shown = report.fmt(m, value)
-        scale = report_html.meter_axis(m, [value] + list(medians.values()))  # Score steps, counts grow
-        benchmarks.append({"metric": m, "label": report.LABELS[m], "value": shown,
-                           "bar": report._meter_frac(m, value, scale),
-                           "bands": {b: {"text": report.fmt(m, median, True),
-                                         "tick": report._meter_frac(m, median, scale),
-                                         "gap_text": report.shown_gap(m, shown, report.fmt(m, median, True))}
-                                     for b, median in medians.items()}})
     # The Boost / Positioning / Speed tabs from the helpers run once above
     tabs = report.tab_model(con, game, series, marks, cells, speed, benches,
-                            report._own_ref(con, cfg, game["playlist_id"], band=used_band))
+                            report._own_ref(con, cfg, game["playlist_id"], band=used_band,
+                                            player_id=game["player_id"]), abandoned=abandoned)
     tabs["positioning"].update(
         _positioning_players_and_teams(con, game, detail, detail_state, owner, own_team, own_known, cells)
     )
@@ -1985,8 +2081,6 @@ def match_detail(con, game_id, reports_dir, cfg=None, band: str | None = None) -
                                       for p in members]})
     # The overlay's model fields under the app's keys (not its "This game" rows, which no app page draws any more;
     # the match view's stats are the one table, stat_table)
-    # "priority" None, "voice" None and "app_voice" {} (the keys stay for the
-    # pages, empty until the UI stream)
     from backpost import highlights
     try:
         site = highlights.match_values(con, game)
@@ -1999,16 +2093,17 @@ def match_detail(con, game_id, reports_dir, cfg=None, band: str | None = None) -
         site, own, left_out = None, None, None
     return {"ok": True, "game_id": game["id"], "hero": hero,
             "highlights": stat_highlights(con, game, abandoned=abandoned, site=site, own=own, band=used_band,
-                                          left_out=left_out),
-            "priority": None,
+                                          left_out=left_out, player_ids=ticked),
             "verdict": model["verdict"],
             "empty": model["empty"], "text": model["text"],
             "goals": every,
-            "flow": flow, "benchmarks": benchmarks,
-            "table": stat_table(con, game, abandoned=abandoned, site=site, own=own, band=used_band), **tabs,
+            "flow": flow,
+            "table": stat_table(con, game, abandoned=abandoned, site=site, own=own, band=used_band, kickoff=kickoff,
+                                player_ids=ticked),
+            **tabs,
             "scoreboard": {"teams": teams, "mvp": mvp.name if mvp else None},
-            "report_url": _report_url(game, reports_dir), "rank": rank,
-            "voice": None, "app_voice": {}, "detail_state": detail_state,
+            "report_url": _report_url(game, reports_dir), "rank": rank, "kickoff": kickoff,
+            "detail_state": detail_state,
             "detail_reason": detail_reason(detail_state, game)}
 
 
@@ -2018,7 +2113,7 @@ DETAIL_REASONS = {"no_file": "The replay file is not on this PC.",
 
 def detail_reason(state, game) -> str | None:
     """Why a match has no frame detail (match_store.lookup said UNAVAILABLE), in words for the match page: no
-    replay file on this PC, or a file whose frames the parser could not read. None for READY and PENDING."""
+    replay file on this PC, or a file that gave no frames of this match. None for READY and PENDING."""
     from backpost import match_store
     if state != match_store.UNAVAILABLE:
         return None

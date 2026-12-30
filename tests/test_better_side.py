@@ -61,7 +61,7 @@ def test_fixed_core_better_side_on_missing_and_sparse_playlists(tmp_path):
         assert stat_list.better_side(13, key) == "higher"
         assert stat_list.better_side(10, key) == "higher"
         assert stat_list.better_side(1, key) is None
-    assert stat_list.better_sides(1) == {k: None for k in stat_list.listed_keys()}
+    assert {k: stat_list.better_side(1, k) for k in stat_list.listed_keys()} == {k: None for k in stat_list.listed_keys()}
 
     sparse = tmp_path / "sparse.json"
     sparse.write_text(json.dumps({"playlists": {"11": {"champion": {"stats": {"core.shots": {"median": 3, "p25": 2,

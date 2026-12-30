@@ -342,12 +342,12 @@ def test_find_install_and_checks_handle_every_install_list_state(tmp_path, monke
     got_bom = app_settings.run_checks(cfg_file, docs, none, (), steam=on_steam, installs_file=bom_list)
     assert [ch.name for ch in got_bom] == list(app_settings.CHECK_NAMES)
 
-    # An OSError from Path.is_dir() on an unreachable install dir never raises in find_install / check_stats_api
-    real_is_dir = Path.is_dir
+    # An OSError from stat on an unreachable install dir never raises in find_install / check_stats_api
+    real_stat = Path.stat
     locked = tmp_path / "locked-rl"
     locked_list = _installs(tmp_path, {"artifactId": "Sugar", "dir": str(locked)}, name="locked.jsonl")
-    monkeypatch.setattr(Path, "is_dir", lambda self: (_ for _ in ()).throw(PermissionError("denied"))
-                        if self == locked else real_is_dir(self))
+    monkeypatch.setattr(Path, "stat", lambda self, *a, **k: (_ for _ in ()).throw(PermissionError("denied"))
+                        if self == locked else real_stat(self, *a, **k))
     assert app_settings.find_install(none, (), installs_file=locked_list) is None
     assert app_settings.check_stats_api(cfg, docs, none, (), installs_file=locked_list).level == "problem"
 
@@ -402,3 +402,24 @@ def test_a_steam_id_is_never_offered_as_the_user(tmp_path):
     assert roster.platform_of("Epic:00000000000000000000000000000001") == "Epic"
     assert roster.platform_of("Steam:76561190000000001") == "" and not roster._usable("Steam:76561190000000001")
     assert not roster._usable("PS4:abc")
+
+
+def test_reg_value_missing_key_is_silent_but_other_oserror_warns(monkeypatch, capsys):
+    """A missing Steam registry key returns None without warning; another OSError still warns."""
+    _stub_winreg(monkeypatch, {})
+    capsys.readouterr()
+    assert steam.steam_root() is None
+    assert capsys.readouterr().out == ""
+
+    fake = types.ModuleType("winreg")
+    fake.HKEY_CURRENT_USER, fake.HKEY_LOCAL_MACHINE = "HKCU", "HKLM"
+
+    def deny(*_a):
+        raise PermissionError(5, "Access denied")
+
+    fake.OpenKey, fake.QueryValueEx = deny, deny
+    monkeypatch.setitem(sys.modules, "winreg", fake)
+    monkeypatch.delenv(steam.DISABLE_ENV, raising=False)
+    capsys.readouterr()
+    assert steam.steam_root() is None
+    assert "steam:" in capsys.readouterr().out

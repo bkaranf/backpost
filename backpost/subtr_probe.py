@@ -53,7 +53,7 @@ def main(argv=None) -> int:
     con = db.connect(args.db)
     run = None
     try:
-        result = pipeline.process_game(cfg, con, Path(args.replay), outputs=False, media=False)
+        result = pipeline.process_game(cfg, con, Path(args.replay), outputs=False)
         out.update(game_id=result.game_id, qualifying=result.qualifying, reason=result.reason)
         out["finished"] = replay_stats.wait(args.timeout)
         out["killed_pid"] = None if out["finished"] else replay_stats.stop_child()

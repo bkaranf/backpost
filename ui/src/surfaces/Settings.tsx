@@ -4,18 +4,17 @@
 // window.backpostUi.update("settings", props); the surface never calls the bridge and never writes outside its host. Every
 // string from data (paths, the engine's messages, the version) is React text.
 // Two columns from 1200 px, one below: left Replay download, Overlay, then
-// Shortcuts (half the page, no wide card); right App, then Help. Under 1200 px the DOM order: Replay download,
-// Overlay, Shortcuts, App, Help. Help holds the Restore row (Setup's old Undo) while the checks say a restore is
-// possible.
+// Shortcuts (half the page, no wide card); right App, Files and folders, then Help. Under 1200 px the DOM order:
+// Replay download, Overlay, Shortcuts, App, Files and folders, Help. Help holds the Restore row (Setup's old Undo)
+// while the checks say a restore is possible.
 // The two columns always end level; the last card of the shorter column stretches and
 // its blocks share the extra height (settings.css). No Live match stats, opacity, Rank medians, Advanced
 // tab or restart bar: the engine restarts by itself after a save, finds the account and the replay folder by
 // itself, and the settings as text open in the player's own editor (Help, "Open").
-// A switch or a button choice saves on the click and shows the sent value at once; its disabled look comes only after
-// SAVE_LOOK_MS of saving; a failed save puts it back and says why under its row. A text field shows
-// a Save button once it differs from what is saved. Every change says "Saving", then "Saved", or why it failed, on
-// its own row.
-// Astryx: Card, Button. Hand-set (settings.css): the switch, the button choice, the text fields, the rows.
+// A switch, dropdown or button choice saves on the click and shows the sent value at once; its disabled look comes
+// only after SAVE_LOOK_MS of saving; a failed save puts it back and says why under its row. Every change says
+// "Saving", then "Saved", or why it failed, on its own row.
+// Astryx: Card, Button. Hand-set (settings.css): the switch, the button choice, the display size menu, the rows.
 // The ids are the old page's where the control is the same (overlay-card, hotkeys-card, app-card, f-<key>, data-root,
 // change-root, root-msg, startup, startup-note, copy-diagnostics, diagnostics-note, diagnostics-msg, config-note,
 // settings-error-bar, settings-error, settings-error-fix, settings-wait, err-<key>, saved-<key>).
@@ -32,7 +31,7 @@ import {
   type ReactElement,
   type ReactNode,
 } from 'react';
-import {flushSync} from 'react-dom';
+import {createPortal, flushSync} from 'react-dom';
 import {Button} from '@astryxdesign/core/Button';
 import {Card} from '@astryxdesign/core/Card';
 import {
@@ -40,17 +39,22 @@ import {
   type BindingSlot,
   type DiskState,
   type LobbyRecords,
+  type ReplayDownloadChoice,
   type ReplayDownloadState,
+  type ReplayShare,
   type ReplaysDetail,
+  type RestoreCopy,
   type SettingsForm,
   type SettingsReply,
   type StartupReply,
 } from '../bridge';
+import {focusMoved} from '../focusKeep';
 import {useDelayedBusy} from '../loading';
 import {
   PREVIEW_SPECS,
   SettingPreviewPanel,
   isPreviewKey,
+  noCopiesText,
   useReducedMotion,
   type PreviewCut,
   type PreviewKey,
@@ -58,6 +62,7 @@ import {
 import {Spinner} from '../parts/Spinner';
 import {ToneIcon} from './Home';
 import {Hotkeys, type CaptureState, type HotkeyAction, type HotkeysEdit} from './Hotkeys';
+import {Restore, type BackupRestoreState} from './Restore';
 import type {Note} from './Setup';
 import {APP_NAME, DOWNLOAD} from '../shell/words';
 import './settings.css';
@@ -68,6 +73,12 @@ export interface SaveState {
   text: string;
   value?: unknown;
   n: number;
+}
+
+export interface ShareQuestion {
+  asking: boolean;
+  key: string;
+  pageNote: Note | null;
 }
 
 export interface SettingsProps {
@@ -86,7 +97,7 @@ export interface SettingsProps {
   rootNote: Note | null;
   /** Api.startup; null until read. */
   startup: StartupReply | null;
-  /** The Shortcuts card's pending changes, refusals, Apply in flight and its outcome (controller.ts HK). */
+  /** The Shortcuts card's immediate-save state, Undo values and refusals (shortcuts.ts HK). */
   hotkeys: HotkeysEdit;
   /** Help's Restore row. `shown` while the checks say a restore is possible (and while its call
    * runs or its outcome shows); `busy` while Api.stats_api_undo runs; `note` its answer. */
@@ -97,21 +108,29 @@ export interface SettingsProps {
   diagnostics: {busy: boolean; note: Note | null};
   /** A Check for updates call in flight, then its reply as a note line. */
   updates?: {busy: boolean; note: Note | null};
-  /** A recorded chord or mouse button for an action's key slot: pending until Apply. */
+  /** A recorded chord or mouse button for an action's key slot: saved immediately. */
   onHotkey(action: HotkeyAction, chord: string): void;
-  /** Clear (null) or Reset (the default) of one slot: pending until Apply. */
+  /** Clear (null) or Reset (the default) of one slot: saved immediately. */
   onHotkeySet(slot: BindingSlot, value: string | null): void;
-  /** "Reset all to defaults": every slot off its default becomes pending; nothing is sent. */
+  /** Undo the last change of one slot: restores the earlier value immediately. */
+  onHotkeyUndo(slot: BindingSlot): void;
+  /** "Reset all to defaults": saves every slot off its default immediately. */
   onHotkeysReset(): void;
-  /** Apply: the pending slots in one Api.apply_bindings call. */
-  onHotkeysApply(): void;
   /** Help's Restore (Api.stats_api_undo). */
   onRestore(): void;
   onCapture?(action: HotkeyAction, slot: 'mouse' | 'pad'): void;
   onCaptureCancel?(): void;
   onSave(key: string, value: unknown): void;
   onStartup(on: boolean): void;
+  onOpenRoot?(): void;
   onChangeRoot(): void;
+  onChooseBackupFolder?(): void;
+  /** The switch while no folder is chosen: the folder window, which also turns backup on. */
+  onTurnOnBackup?(): void;
+  onChooseReplayFolder?(): void;
+  onChooseReplayDownloadFolder?(): void;
+  /** Replay download's wrong-account warning "Change" link: opens Setup's account tick list. */
+  onChangeAccount?(): void;
   onRetry(): void;
   onCopyDiagnostics(): void;
   /** Help's "Report a bug" (Api.open_issues). */
@@ -138,26 +157,49 @@ export interface SettingsProps {
   /** The browser sign-in. `open` while the steps show; `text` the code field; `busy` while Done runs; `filled`
    * when the field came from the clipboard; `fallback` after Epic refused the browser way (the other way leads). */
   browser?: {open: boolean; text: string; busy: boolean; filled: boolean; fallback: boolean};
+  /** Epic's page did not open in a browser: the open form offers its address and a new try. */
+  epicUnopened?: boolean;
+  /** A sign-out runs, until the account is read again. */
+  signingOut?: boolean;
   /** Download now: the last download in words ("Last download 18:42: 3 replays"; empty before the first), a download
    * in flight, the outcome. */
   fetch?: {last: string; busy: boolean; note: Note | null};
   onSignIn?(): void;
   onSignOut?(): void;
+  /** Opens Epic's page of the open form again. */
   onOpenPage?(): void;
+  onCopyAddress?(): void;
   onCancel?(): void;
   /** The device-code sign-in ("Other way to sign in"). */
   onSignInOther?(): void;
-  onBrowserOpen?(): void;
   onCodeText?(text: string): void;
   onCodeDone?(): void;
   onBrowserCancel?(): void;
   onFetch?(): void;
+  /** Share ranked replays: its question under the row, the key as typed, and the upload page that did not open. */
+  share?: ShareQuestion;
+  onShareAsk?(open: boolean): void;
+  onShareKey?(text: string): void;
+  /** "Share my replays": the one way to turn sharing on. */
+  onShareOn?(): void;
+  onShareOff?(): void;
+  onSharePage?(): void;
   /** The not-affiliated line's "Third-party notices" (Api.open_notices). */
   onOpenNotices(): void;
   /** Retry Api.replays_status after Replay download failed to load. */
   onRetryReplays?(): void;
   /** Per-row failure notes for Help open actions (support, issues, logs, notices). */
   helpNotes?: Partial<Record<'support' | 'issues' | 'logs' | 'notices', Note>>;
+  /** Separate Restore a backup page state and handlers (restore.ts BR). */
+  backupRestore?: BackupRestoreState;
+  onOpenBackupRestore?(): void;
+  onCloseBackupRestore?(): void;
+  onRetryBackupRestore?(): void;
+  onPickBackupCopy?(copy: RestoreCopy): void;
+  onCancelBackupCopy?(): void;
+  onConfirmBackupRestore?(): void;
+  onUndoBackupRestore?(): void;
+  onLookInFolder?(): void;
 }
 
 const str = (value: unknown): string => (typeof value === 'string' ? value : '');
@@ -166,7 +208,8 @@ const str = (value: unknown): string => (typeof value === 'string' ? value : '')
 export const SAVE_LOOK_MS = 300;
 
 /** The save of a switch or a choice. `saving` from the click on; `locked` (the disabled look) only
- * once the save has run for SAVE_LOOK_MS, so a quick save never dims the control. */
+ * once the save has run for SAVE_LOOK_MS, so a quick save never dims the control. A locked control takes
+ * `aria-disabled`: with the real `disabled` the browser drops the keyboard focus. */
 function useSaveLook(save: SaveState | undefined): {saving: boolean; locked: boolean} {
   const saving = save?.state === 'saving';
   const slow = useDelayedBusy(saving, SAVE_LOOK_MS, 0);
@@ -175,15 +218,52 @@ function useSaveLook(save: SaveState | undefined): {saving: boolean; locked: boo
 
 // ---- the state of one change
 
-/** "Saving" or "Saved" (or the engine's after-match sentence), on the name's line: neither the hint nor the control
- * moves. */
-function SaveMark({k, save}: {k: string; save: SaveState | undefined}): ReactElement | null {
+interface MarkPlacement {
+  sig: string;
+  place: 'inline' | 'corner' | 'band' | 'hint' | 'callout';
+  top?: number;
+  right?: number;
+  left?: number;
+}
+
+/** "Saving", "Saved", or a longer save notice: inline beside the name when it fits, or mounted out of flow
+ * (top-right, divider band, hint line, or bottom bar in .st) when wrapping would move lower controls. */
+function SaveMark({
+  k,
+  save,
+  markRef,
+  placed,
+  measuring,
+}: {
+  k: string;
+  save: SaveState | undefined;
+  markRef?: {current: HTMLSpanElement | null};
+  placed?: MarkPlacement | null;
+  measuring?: boolean;
+}): ReactElement | null {
   if (!save || save.state === 'failed') {
     return null;
   }
   const saving = save.state === 'saving';
+  const floating = placed && placed.place !== 'inline';
+  const style: CSSProperties | undefined = floating
+    ? {
+        ...(placed.top !== undefined ? {top: `${placed.top}px`} : {}),
+        ...(placed.right !== undefined ? {right: `${placed.right}px`} : {}),
+        ...(placed.left !== undefined ? {left: `${placed.left}px`} : {}),
+      }
+    : undefined;
   return (
-    <span id={`saved-${k}`} className={`st-mark hm-${saving ? 'off' : 'ok'}`} data-state={save.state} role="status">
+    <span
+      ref={markRef}
+      id={`saved-${k}`}
+      className={`st-mark hm-${saving ? 'off' : 'ok'}`}
+      data-state={save.state}
+      data-measure={measuring ? 'corner' : undefined}
+      data-place={floating ? placed.place : undefined}
+      style={style}
+      role="status"
+    >
       {saving ? <Spinner /> : <ToneIcon tone="ok" />}
       <span>{saving ? 'Saving…' : save.text || 'Saved'}</span>
     </span>
@@ -218,7 +298,7 @@ interface PreviewBind {
   activeKey: PreviewKey | null;
   onRowEnter(key: PreviewKey, event: PointerEvent<HTMLDivElement>): void;
   onRowLeave(key: PreviewKey, event: PointerEvent<HTMLDivElement>): void;
-  onRowFocus(key: PreviewKey): void;
+  onRowFocus(key: PreviewKey, event: FocusEvent<HTMLDivElement>): void;
   onRowBlur(key: PreviewKey, event: FocusEvent<HTMLDivElement>): void;
 }
 
@@ -243,47 +323,359 @@ interface RowProps {
   children: ReactNode;
 }
 
+interface Box {
+  left: number;
+  right: number;
+  top: number;
+  bottom: number;
+}
+
+function boxesOverlap(a: Box, b: Box, padX = 0, padY = 0): boolean {
+  return a.left < b.right + padX && a.right > b.left - padX && a.top < b.bottom + padY && a.bottom > b.top - padY;
+}
+
+function textLineBoxes(el: HTMLElement): Box[] {
+  const range = document.createRange();
+  range.selectNodeContents(el);
+  const lines = [...range.getClientRects()].filter(r => r.width > 0.5 && r.height > 0.5);
+  return lines.length > 0 ? lines : [el.getBoundingClientRect()];
+}
+
+/** Keeps transient SaveMark messages out of flow whenever they would wrap below the name so lower controls stay
+ * still without altering resting heights. Short marks use spare top-right or divider space; longer notices (such as
+ * earlier backup copies) use the row's hint line when one line fits inside the hint height, or a bottom floating bar. */
+function useRowMarkPlacement(
+  rowRef: {current: HTMLDivElement | null},
+  markRef: {current: HTMLSpanElement | null},
+  save: SaveState | undefined,
+): MarkPlacement | null {
+  const saveState = save && save.state !== 'failed' ? save.state : null;
+  const saveText = saveState === 'saving' ? 'Saving…' : save?.text || 'Saved';
+  const saveNum = save?.n ?? 0;
+  const [measureTick, setMeasureTick] = useState(0);
+  const [placed, setPlaced] = useState<MarkPlacement | null>(null);
+  // Key placement by save.n as well as state/text/size so widening while idle never reuses a prior save's coordinates.
+  const sig = saveState ? `${saveNum}:${saveState}:${saveText}:${measureTick}` : '';
+  const activePlaced = placed && placed.sig === sig ? placed : null;
+  const activePlaceRef = useRef<MarkPlacement['place'] | null>(null);
+  activePlaceRef.current = activePlaced?.place ?? null;
+
+  useLayoutEffect(() => {
+    if (!saveState) {
+      setPlaced(null);
+      return;
+    }
+    const row = rowRef.current;
+    if (!row) return;
+    let lastW = Math.round(row.getBoundingClientRect().width);
+    let lastH = Math.round(row.getBoundingClientRect().height);
+    const onResize = (): void => {
+      const r = row.getBoundingClientRect();
+      const nextW = Math.round(r.width);
+      const nextH = Math.round(r.height);
+      const widthChanged = nextW !== lastW;
+      const heightChanged = nextH !== lastH;
+      if (!widthChanged && !heightChanged) return;
+      lastW = nextW;
+      lastH = nextH;
+      // Ignore self-induced height growth from an inline-wrapping notice; remeasure height changes for floating marks.
+      if (widthChanged || activePlaceRef.current !== 'inline') {
+        setMeasureTick(t => t + 1);
+      }
+    };
+    const ro = typeof ResizeObserver === 'function' ? new ResizeObserver(onResize) : null;
+    ro?.observe(row);
+    window.addEventListener('resize', onResize);
+    let alive = true;
+    const fonts = typeof document !== 'undefined' ? document.fonts : null;
+    if (fonts && fonts.status !== 'loaded') {
+      fonts.ready.then(() => {
+        if (alive) setMeasureTick(t => t + 1);
+      });
+    }
+    return () => {
+      alive = false;
+      ro?.disconnect();
+      window.removeEventListener('resize', onResize);
+    };
+  }, [saveState]);
+
+  useLayoutEffect(() => {
+    if (!saveState || activePlaced !== null) return;
+    const row = rowRef.current;
+    const el = markRef.current;
+    if (!row || !el) return;
+    const name = row.querySelector<HTMLElement>(':scope > .st-text > .st-top > .st-name, :scope > .st-top > .st-name');
+    if (!name) return;
+
+    const scroller = scrollParentOf(row);
+    const prevScroll = scroller ? scroller.scrollTop : null;
+    try {
+      const nameRect = name.getBoundingClientRect();
+      const mr = el.getBoundingClientRect();
+      if (nameRect.height <= 0 || mr.height <= 0) return;
+
+      const rr = row.getBoundingClientRect();
+      const cs = getComputedStyle(row);
+      const padL = parseFloat(cs.paddingLeft) || 0;
+      const padR = parseFloat(cs.paddingRight) || 0;
+      const borderT = parseFloat(cs.borderTopWidth) || 0;
+      const w = mr.width;
+      const h = mr.height;
+      const textBox = row.querySelector<HTMLElement>(':scope > .st-text');
+      const availRight = textBox ? textBox.getBoundingClientRect().right : rr.right - padR;
+      const topGap = name.parentElement ? parseFloat(getComputedStyle(name.parentElement).columnGap) || 12 : 12;
+      // Keep marks inline whenever they fit beside the name inside its resting column without wrapping.
+      if (nameRect.right + topGap + w <= availRight - 0.5) {
+        setPlaced({sig, place: 'inline'});
+        return;
+      }
+
+      const hintEl = row.querySelector<HTMLElement>(':scope > .st-text > .st-hint, :scope > .st-hint');
+      const hr = hintEl?.getBoundingClientRect() ?? null;
+      const cr = row.querySelector<HTMLElement>(':scope > .st-ctl, :scope > .st-entry')?.getBoundingClientRect() ?? null;
+      if (w > 280) {
+        if (hr && hr.height > 0.5) {
+          const hintAvailW = Math.floor(Math.max(0, (textBox ? textBox.getBoundingClientRect().right : rr.right - padR) - hr.left));
+          if (w <= hintAvailW - 0.5 && h <= hr.height + 0.5) {
+            setPlaced({
+              sig,
+              place: 'hint',
+              top: Math.round(hr.top - rr.top - borderT),
+              left: Math.round(hr.left - rr.left),
+            });
+            return;
+          }
+        }
+        setPlaced({sig, place: 'callout'});
+        return;
+      }
+
+      const nameLines = textLineBoxes(name);
+      const firstLine = nameLines[0];
+      const minRight = padR > 4 ? Math.max(4, padR - 12) : padR;
+
+      const tryCorner = (rightOffset: number): MarkPlacement | null => {
+        const x1 = rr.right - rightOffset;
+        const x0 = x1 - w;
+        let y0 = firstLine.top - rr.top + (firstLine.bottom - firstLine.top - h) / 2;
+        if (cr && x1 > cr.left - 4) {
+          y0 = Math.min(y0, cr.top - rr.top - h - 2);
+        }
+        y0 = Math.max(borderT + (borderT > 0 ? 2 : 0), y0);
+        const cand: Box = {left: x0, right: x1, top: rr.top + y0, bottom: rr.top + y0 + h};
+        const insideRow = x0 >= rr.left + Math.min(padL, 4) && x1 <= rr.right - minRight + 0.5;
+        const clearName = !nameLines.some(line => boxesOverlap(cand, line, 8, 1));
+        const clearHint = !hr || !boxesOverlap(cand, hr, 8, 1);
+        const clearCtl = !cr || !boxesOverlap(cand, cr, 8, 1);
+        if (insideRow && clearName && clearHint && clearCtl) {
+          return {sig, place: 'corner', top: Math.round(y0 - borderT), right: Math.round(rightOffset)};
+        }
+        return null;
+      };
+
+      const tryAfterLastLine = (): MarkPlacement | null => {
+        if (nameLines.length < 2) return null;
+        const lastLine = nameLines[nameLines.length - 1];
+        const x0 = lastLine.right + 12;
+        const x1 = x0 + w;
+        const y0 = lastLine.top - rr.top + (lastLine.bottom - lastLine.top - h) / 2;
+        const cand: Box = {left: x0, right: x1, top: rr.top + y0, bottom: rr.top + y0 + h};
+        const insideRow = x1 <= rr.right - minRight + 0.5;
+        const clearName = !nameLines.some(line => boxesOverlap(cand, line, 8, 1));
+        const clearHint = !hr || !boxesOverlap(cand, hr, 8, 1);
+        const clearCtl = !cr || !boxesOverlap(cand, cr, 8, 1);
+        if (insideRow && clearName && clearHint && clearCtl) {
+          return {sig, place: 'corner', top: Math.round(y0 - borderT), right: Math.round(rr.right - x1)};
+        }
+        return null;
+      };
+
+      const tryDividerBand = (): MarkPlacement | null => {
+        const card = row.closest<HTMLElement>('.st-card');
+        const cardRect = card ? card.getBoundingClientRect() : rr;
+        const cLeft = cardRect.left + 8;
+        const cRight = cardRect.right - 8;
+        const bandW = w + (borderT > 0 ? 12 : 0);
+        if (bandW > cRight - cLeft + 0.5) return null;
+        // Keep the right edge inside .st-row (never negative right, which would expand .st-row.scrollWidth),
+        // borrowing spare card left padding on inset cards such as Replay download at 360 CSS px.
+        const maxRight = Math.min(rr.right, cRight);
+        const prefRight = Math.min(rr.right - (borderT > 0 ? padR : minRight), cRight);
+        const x1 = prefRight - bandW >= cLeft - 0.5 ? prefRight : maxRight;
+        const x0 = x1 - bandW;
+        if (x0 < cLeft - 0.5) return null;
+        const rightOffset = rr.right - x1;
+        const prevRow = row.previousElementSibling instanceof HTMLElement ? row.previousElementSibling : null;
+        const cardH = !prevRow ? card?.querySelector<HTMLElement>(':scope > h2') ?? null : null;
+        const h2Lines = cardH ? textLineBoxes(cardH) : [];
+        let y0 = borderT > 0 ? -Math.round(h / 2) : -h - 1;
+        if (borderT === 0 && h2Lines.length > 0) {
+          const h2Bot = Math.max(...h2Lines.map(b => b.bottom));
+          const gapMid = (h2Bot + firstLine.top - h) / 2 - rr.top;
+          if (rr.top + gapMid >= h2Bot - 0.5 && rr.top + gapMid + h <= firstLine.top + 0.5) {
+            y0 = gapMid;
+          }
+        }
+        const cand: Box = {left: x0, right: x1, top: rr.top + y0, bottom: rr.top + y0 + h};
+        const clearName = !nameLines.some(line => boxesOverlap(cand, line, 6, borderT > 0 ? 1 : 0));
+        const clearHint = !hr || !boxesOverlap(cand, hr, 6, 1);
+        const clearCtl = !cr || !boxesOverlap(cand, cr, 6, 1);
+        if (!clearName || !clearHint || !clearCtl) return null;
+        if (prevRow) {
+          const prevBoxes = [...prevRow.querySelectorAll<HTMLElement>(':scope > .st-text, :scope > .st-ctl, :scope > .st-top, :scope > .st-hint, :scope > .st-entry')]
+            .map(node => node.getBoundingClientRect())
+            .filter(r => r.width > 0 && r.height > 0);
+          if (prevBoxes.some(b => boxesOverlap(cand, b, 4, 1))) return null;
+        } else if (h2Lines.some(b => boxesOverlap(cand, b, 6, 0))) {
+          return null;
+        }
+        return {sig, place: borderT > 0 ? 'band' : 'corner', top: Math.round(y0 - borderT), right: Math.round(rightOffset)};
+      };
+
+      const nextPlaced =
+        tryCorner(padR) ??
+        (minRight < padR ? tryCorner(minRight) : null) ??
+        tryAfterLastLine() ??
+        tryDividerBand();
+      setPlaced(nextPlaced ?? {sig, place: 'inline', top: 0, right: 0});
+    } finally {
+      if (scroller && prevScroll !== null && scroller.scrollTop !== prevScroll) {
+        scroller.scrollTop = prevScroll;
+      }
+    }
+  }, [saveState, sig, activePlaced]);
+
+  return activePlaced;
+}
+
+/** Portals a callout bar into .st so card overflow:clip never clips it. Rendered beside the row element (not inside it)
+ * so pointer and focus events on the bar do not bubble through React's fiber tree to the row's preview handlers. */
+function CalloutSaveMark({
+  k,
+  save,
+  placed,
+  rowRef,
+}: {
+  k: string;
+  save: SaveState | undefined;
+  placed: MarkPlacement | null;
+  rowRef: {current: HTMLDivElement | null};
+}): ReactElement | null {
+  if (placed?.place !== 'callout') return null;
+  const st = rowRef.current?.closest<HTMLElement>('.st') ?? null;
+  return st ? createPortal(<SaveMark k={k} save={save} placed={placed} />, st) : null;
+}
+
+/** A folder path row with shared SaveMark placement (Replay folder and Backup folder). */
+function FieldRow({
+  id,
+  k,
+  label,
+  hint,
+  save,
+  dataOff,
+  preview,
+  children,
+}: {
+  id?: string;
+  k: string;
+  label: string;
+  hint: ReactNode;
+  save: SaveState | undefined;
+  dataOff?: string;
+  preview?: PreviewBind;
+  children: ReactNode;
+}): ReactElement {
+  const rowRef = useRef<HTMLDivElement | null>(null);
+  const markRef = useRef<HTMLSpanElement | null>(null);
+  const activePlaced = useRowMarkPlacement(rowRef, markRef, save);
+  const floating = activePlaced !== null && activePlaced.place !== 'inline';
+  const rowMark = floating && activePlaced.place !== 'callout' ? activePlaced : null;
+  const pvKey = preview && isPreviewKey(k) ? k : null;
+  const active = pvKey !== null && preview?.activeKey === pvKey;
+  const cls = pvKey ? (active ? 'st-row st-field has-pv is-pv-active' : 'st-row st-field has-pv') : 'st-row st-field';
+  return (
+    <>
+      <div
+        ref={rowRef}
+        id={id}
+        className={cls}
+        data-key={k}
+        data-save={save?.state ?? 'idle'}
+        data-hint-masked={activePlaced?.place === 'hint' ? 'true' : undefined}
+        data-off={dataOff}
+        onPointerEnter={pvKey ? event => preview!.onRowEnter(pvKey, event) : undefined}
+        onPointerLeave={pvKey ? event => preview!.onRowLeave(pvKey, event) : undefined}
+        onFocusCapture={pvKey ? event => preview!.onRowFocus(pvKey, event) : undefined}
+        onBlurCapture={pvKey ? event => preview!.onRowBlur(pvKey, event) : undefined}
+      >
+        <span className="st-top">
+          <span className="st-name" id={`lbl-${k}`}>{label}</span>
+          {floating ? null : <SaveMark k={k} save={save} markRef={markRef} measuring={activePlaced === null} />}
+        </span>
+        <span className="st-hint" id={`hint-${k}`}>{hint}</span>
+        {children}
+        {rowMark ? <SaveMark k={k} save={save} placed={rowMark} /> : null}
+        <SaveError k={k} save={save} />
+      </div>
+      <CalloutSaveMark k={k} save={save} placed={activePlaced} rowRef={rowRef} />
+    </>
+  );
+}
+
 /** A setting on one line: its name and what it does on the left, the control on the right. */
 function Row({
   k, label, hint, hintId, hintClass, hintRole, htmlFor, labelId, save, after, preview, children,
 }: RowProps): ReactElement {
+  const rowRef = useRef<HTMLDivElement | null>(null);
+  const markRef = useRef<HTMLSpanElement | null>(null);
+  const activePlaced = useRowMarkPlacement(rowRef, markRef, save);
+  const floating = activePlaced !== null && activePlaced.place !== 'inline';
+  const rowMark = floating && activePlaced.place !== 'callout' ? activePlaced : null;
+
   const pvKey = preview && isPreviewKey(k) ? k : null;
   const active = pvKey !== null && preview?.activeKey === pvKey;
   const cls = pvKey ? (active ? 'st-row has-pv is-pv-active' : 'st-row has-pv') : 'st-row';
   return (
-    <div
-      className={cls}
-      data-key={k}
-      data-save={save?.state ?? 'idle'}
-      onPointerEnter={pvKey ? event => preview!.onRowEnter(pvKey, event) : undefined}
-      onPointerLeave={pvKey ? event => preview!.onRowLeave(pvKey, event) : undefined}
-      onFocusCapture={pvKey ? () => preview!.onRowFocus(pvKey) : undefined}
-      onBlurCapture={pvKey ? event => preview!.onRowBlur(pvKey, event) : undefined}
-    >
-      <div className="st-text">
-        {/* the state of a change sits on the name's line, so neither the hint nor the control moves */}
-        <span className="st-top">
-          {htmlFor ? (
-            <label className="st-name" id={labelId ?? `lbl-${k}`} htmlFor={htmlFor}>
-              {label}
-            </label>
-          ) : (
-            <span className="st-name" id={labelId ?? `lbl-${k}`}>
-              {label}
-            </span>
-          )}
-          <SaveMark k={k} save={save} />
-        </span>
-        {hint ? (
-          <span className={hintClass ? `st-hint ${hintClass}` : 'st-hint'} id={hintId ?? `hint-${k}`} role={hintRole}>
-            {hint}
+    <>
+      <div
+        ref={rowRef}
+        className={cls}
+        data-key={k}
+        data-save={save?.state ?? 'idle'}
+        data-hint-masked={activePlaced?.place === 'hint' ? 'true' : undefined}
+        onPointerEnter={pvKey ? event => preview!.onRowEnter(pvKey, event) : undefined}
+        onPointerLeave={pvKey ? event => preview!.onRowLeave(pvKey, event) : undefined}
+        onFocusCapture={pvKey ? event => preview!.onRowFocus(pvKey, event) : undefined}
+        onBlurCapture={pvKey ? event => preview!.onRowBlur(pvKey, event) : undefined}
+      >
+        <div className="st-text">
+          <span className="st-top">
+            {htmlFor ? (
+              <label className="st-name" id={labelId ?? `lbl-${k}`} htmlFor={htmlFor}>
+                {label}
+              </label>
+            ) : (
+              <span className="st-name" id={labelId ?? `lbl-${k}`}>
+                {label}
+              </span>
+            )}
+            {floating ? null : <SaveMark k={k} save={save} markRef={markRef} measuring={activePlaced === null} />}
           </span>
-        ) : null}
+          {hint ? (
+            <span className={hintClass ? `st-hint ${hintClass}` : 'st-hint'} id={hintId ?? `hint-${k}`} role={hintRole}>
+              {hint}
+            </span>
+          ) : null}
+        </div>
+        <div className="st-ctl">{children}</div>
+        {rowMark ? <SaveMark k={k} save={save} placed={rowMark} /> : null}
+        <SaveError k={k} save={save} />
+        {after}
       </div>
-      <div className="st-ctl">{children}</div>
-      <SaveError k={k} save={save} />
-      {after}
-    </div>
+      <CalloutSaveMark k={k} save={save} placed={activePlaced} rowRef={rowRef} />
+    </>
   );
 }
 
@@ -308,10 +700,11 @@ function Switch({id, on, off, save, describedBy, onChange}: SwitchProps): ReactE
       id={id}
       className="st-switch"
       checked={saving ? save?.value === true : on}
-      disabled={off === true || locked}
+      disabled={off === true}
+      aria-disabled={locked || undefined}
       aria-describedby={describedBy}
       onChange={event => {
-        if (!saving) {
+        if (!saving && !locked) {
           onChange(event.currentTarget.checked);
         }
       }}
@@ -341,24 +734,45 @@ function SwitchRow({k, label, hint, on, disabled, save, preview, onSave}: Switch
 const LOBBY_RECORDS_OPTIONS: readonly [LobbyRecords, string][] = [
   ['all_time', 'All time'],
   ['session', 'Session only'],
-  ['hidden', 'Not displayed'],
+  ['hidden', 'Off'],
 ];
+
+const REPLAY_DOWNLOAD_OPTIONS: readonly [ReplayDownloadChoice, string][] = [
+  ['game', "Game's folder"],
+  ['backpost', 'Backpost folder'],
+  ['custom', 'Another folder'],
+];
+
+type DisplayScaleValue = 'auto' | number;
+
+const DISPLAY_SCALES: readonly DisplayScaleValue[] =
+  ['auto', 50, 60, 70, 80, 90, 100, 110, 120, 130, 140, 150, 160, 170, 180, 190, 200];
+
+function displayScaleLabel(value: DisplayScaleValue): string {
+  return value === 'auto' ? 'Auto-size' : `${value}%`;
+}
 
 interface RadioGroupRowProps<T extends string> {
   k: string;
   label: string;
   hint?: ReactNode;
+  hintClass?: string;
+  hintRole?: string;
   value: T;
   options: readonly [T, string][];
+  /** Option values that still invoke onSave when clicked while already selected, and take only keyboard focus on
+   * arrow keys, Home, or End until pressed (e.g. Another folder). */
+  allowSame?: readonly T[];
   disabled?: boolean;
   save: SaveState | undefined;
   preview?: PreviewBind;
   onSave(key: string, value: T): void;
 }
 
-/** A radio group choice on one row: arrow keys move the choice (roving tabindex), saves on change like a switch. */
+/** A radio group choice on one row: arrow keys move the choice (roving tabindex; options in allowSame take only focus
+ * until pressed), saves on change like a switch. */
 function RadioGroupRow<T extends string>({
-  k, label, hint, value, options, disabled, save, preview, onSave,
+  k, label, hint, hintClass, hintRole, value, options, allowSame, disabled, save, preview, onSave,
 }: RadioGroupRowProps<T>): ReactElement {
   const {saving, locked} = useSaveLook(save);
   const shown = (saving && typeof save?.value === 'string' && options.some(([v]) => v === save.value)
@@ -366,12 +780,11 @@ function RadioGroupRow<T extends string>({
     : value) as T;
   const isDisabled = disabled === true || locked;
   const pick = (next: T): void => {
-    if (!saving && !isDisabled && next !== shown) {
+    if (!saving && !isDisabled && (next !== shown || allowSame?.includes(next))) {
       onSave(k, next);
     }
   };
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
-    if (isDisabled) return;
     const radios = [...event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="radio"]')];
     const at = radios.indexOf(document.activeElement as HTMLButtonElement);
     const next = {
@@ -379,15 +792,18 @@ function RadioGroupRow<T extends string>({
     }[event.key];
     if (at < 0 || next === undefined) return;
     event.preventDefault();
+    if (saving || isDisabled) return;
     const index = (next + radios.length) % radios.length;
     const option = options[index];
     if (option) {
-      pick(option[0]);
+      if (!allowSame?.includes(option[0])) {
+        pick(option[0]);
+      }
       radios[index]?.focus();
     }
   };
   return (
-    <Row k={k} label={label} hint={hint} save={save} preview={preview}>
+    <Row k={k} label={label} hint={hint} hintClass={hintClass} hintRole={hintRole} save={save} preview={preview}>
       <div
         id={`f-${k}`}
         className="st-seg"
@@ -407,8 +823,9 @@ function RadioGroupRow<T extends string>({
               className="backpost-plain backpost-row"
               data-value={optValue}
               aria-checked={checked}
-              disabled={isDisabled}
-              tabIndex={isDisabled ? -1 : checked ? 0 : -1}
+              disabled={disabled === true}
+              aria-disabled={locked || undefined}
+              tabIndex={checked && disabled !== true ? 0 : -1}
               onClick={() => pick(optValue)}
             >
               {optLabel}
@@ -420,90 +837,103 @@ function RadioGroupRow<T extends string>({
   );
 }
 
-interface FieldProps {
-  k: string;
-  label: string;
-  hint?: ReactNode;
-  /** What is saved now, as the field shows it. */
-  saved: string;
-  placeholder?: string;
+/** Display size: a button that opens the list of every size. */
+function DisplayScaleRow({value, save, onSave}: {
+  value: DisplayScaleValue;
   save: SaveState | undefined;
-  /** The typed text as the value the engine takes. */
-  parse(text: string): unknown;
-  onSave(key: string, value: unknown): void;
-}
+  onSave(key: string, next: DisplayScaleValue): void;
+}): ReactElement {
+  const {saving, locked} = useSaveLook(save);
+  const [open, setOpen] = useState(false);
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const btnRef = useRef<HTMLButtonElement>(null);
+  const shown = saving ? save?.value as DisplayScaleValue : value;
 
-/** A text field: what is typed stays a draft until Save (or Enter), and stays in the box when the save fails. */
-function Field({k, label, hint, saved, placeholder, save, parse, onSave}: FieldProps): ReactElement {
-  const id = `f-${k}`;
-  const [draft, setDraft] = useState<string | null>(null);
-  const [edited, setEdited] = useState(0);
-  const savedAt = save?.state === 'saved' ? save.n : 0;
+  // The focus goes to the size in use, which also scrolls it into the list's view
   useEffect(() => {
-    if (savedAt) {
-      setDraft(null);
-    }
-  }, [savedAt]);
-  const value = draft ?? saved;
-  const saving = save?.state === 'saving';
-  const dirty = draft !== null && draft !== saved;
-  const failed = save?.state === 'failed' && edited !== save.n;
-  const commit = (): void => {
-    if (dirty && !saving) {
-      onSave(k, parse(value));
-    }
+    if (open) wrapRef.current?.querySelector<HTMLElement>('[role="option"][aria-selected="true"]')?.focus();
+  }, [open]);
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (event: globalThis.PointerEvent): void => {
+      if (wrapRef.current && !wrapRef.current.contains(event.target as Node)) {
+        setOpen(false);
+      }
+    };
+    const onKey = (event: globalThis.KeyboardEvent): void => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        setOpen(false);
+        btnRef.current?.focus();
+      }
+    };
+    document.addEventListener('pointerdown', onDown, true);
+    window.addEventListener('keydown', onKey, true);
+    // A hidden page stays mounted: an open list there would take the next page's first Escape
+    const page = wrapRef.current?.closest('.page');
+    const hidden = new MutationObserver(() => setOpen(false));
+    if (page) hidden.observe(page, {attributes: true, attributeFilter: ['hidden']});
+    return () => {
+      document.removeEventListener('pointerdown', onDown, true);
+      window.removeEventListener('keydown', onKey, true);
+      hidden.disconnect();
+    };
+  }, [open]);
+
+  const choose = (next: DisplayScaleValue): void => {
+    setOpen(false);
+    btnRef.current?.focus();
+    if (!saving && next !== shown) onSave('display_scale', next);
   };
-  const onKeyDown = (event: KeyboardEvent<HTMLInputElement>): void => {
-    if (event.key === 'Enter') {
-      event.preventDefault();
-      commit();
-    }
+
+  const onListKeyDown = (event: KeyboardEvent<HTMLUListElement>): void => {
+    if (event.key === 'Tab') { setOpen(false); return; }
+    const items = [...event.currentTarget.querySelectorAll<HTMLElement>('[role="option"]')];
+    const at = items.indexOf(document.activeElement as HTMLElement);
+    const next = {ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: items.length - 1}[event.key];
+    if (next === undefined) return;
+    event.preventDefault();
+    items[(next + items.length) % items.length]?.focus();
   };
-  const describedBy = [failed ? `err-${k}` : '', hint ? `hint-${k}` : ''].filter(Boolean).join(' ') || undefined;
+
   return (
-    <>
-      <span className="st-top">
-        <label className="st-name" htmlFor={id}>
-          {label}
-        </label>
-        {dirty || saving ? null : <SaveMark k={k} save={save} />}
-      </span>
-      {hint ? (
-        <span className="st-hint" id={`hint-${k}`}>
-          {hint}
-        </span>
-      ) : null}
-      <div className="st-entry">
-        <input
-          id={id}
-          className="st-input"
-          type="text"
-          spellCheck={false}
-          autoComplete="off"
-          placeholder={placeholder}
-          value={value}
-          aria-invalid={failed || undefined}
-          aria-describedby={describedBy}
-          onChange={event => {
-            setDraft(event.currentTarget.value);
-            setEdited(save?.n ?? 0);  // typing takes the last failure off the field
+    <Row
+      k="display_scale"
+      label="Display size"
+      hint="Makes this window larger or smaller. Auto-size fits your screen."
+      save={save}
+    >
+      <div className="st-sizes" ref={wrapRef}>
+        <Button
+          ref={btnRef}
+          id="f-display_scale"
+          variant="secondary"
+          label={displayScaleLabel(shown)}
+          aria-disabled={locked || undefined}
+          aria-haspopup="listbox"
+          aria-expanded={open}
+          aria-controls={open ? 'display-scale-list' : undefined}
+          aria-describedby="hint-display_scale"
+          onClick={() => { if (!locked) setOpen(was => !was); }}
+          onKeyDown={event => {
+            if (event.key === 'ArrowDown') { event.preventDefault(); if (!locked) setOpen(true); }
           }}
-          onKeyDown={onKeyDown}
         />
-        {dirty || saving ? (
-          <Button
-            id={`save-${k}`}
-            variant="primary"
-            label={saving ? 'Saving…' : 'Save'}
-            icon={saving ? <Spinner /> : undefined}
-            isDisabled={saving}
-            aria-busy={saving}
-            onClick={commit}
-          />
+        {open ? (
+          <ul id="display-scale-list" className="st-sizes-list" role="listbox" aria-labelledby="lbl-display_scale"
+            onKeyDown={onListKeyDown}>
+            {DISPLAY_SCALES.map(size => (
+              <li key={size} role="presentation">
+                <button type="button" role="option" className="st-size backpost-plain backpost-row"
+                  aria-selected={size === shown} data-value={size} onClick={() => choose(size)}>
+                  {displayScaleLabel(size)}
+                </button>
+              </li>
+            ))}
+          </ul>
         ) : null}
       </div>
-      <SaveError k={k} save={save} hidden={!failed} />
-    </>
+    </Row>
   );
 }
 
@@ -529,6 +959,118 @@ function dependentHint(own: string, overlayOn: boolean, lobbyOn = true): string 
 const EMPTY_SIGN_IN = {busy: false, code: null as string | null};
 const EMPTY_BROWSER = {open: false, text: '', busy: false, filled: false, fallback: false};
 const EMPTY_FETCH = {last: '', busy: false, note: null as Note | null};
+const SIGNING_OUT_HINT = 'Replay downloads stop.';
+const UNOPENED = "Epic's page did not open.";
+
+const focusFirst = (...ids: string[]): void => {
+  ids.map(id => document.getElementById(id)).find(el => el !== null)?.focus();
+};
+
+const SHARE_FACTS: readonly [string, string][] = [
+  ['What leaves this PC', 'Each new ranked replay, whole. It holds the names and account ids of everyone in the match, not only yours.'],
+  ['Who keeps it', `ballchasing.com, a site that ${APP_NAME} does not run. Anyone can watch, download and copy your replay there.`],
+  ['Taking it back', 'You can delete a replay on ballchasing.com. Copies that other people made stay.'],
+];
+
+/** Share ranked replays, the last row of the Replay download card. Its switch only opens the question; the switch stays
+ * off until the engine has saved the yes. */
+function ShareRow({status, page}: {status: ReplayShare; page: SettingsProps}): ReactElement {
+  const isOn = status.state !== 'off';
+  const asking = !isOn && (page.share?.asking ?? false);
+  const key = asking ? (page.share?.key ?? '') : '';
+  const pageNote = asking ? (page.share?.pageNote ?? null) : null;
+  const rawSave = page.saves.replay_share;
+  const save = rawSave?.state === 'failed' && rawSave.value === isOn ? undefined : rawSave;
+  const {saving, locked} = useSaveLook(save);
+  const failed = asking && save?.state === 'failed';
+  const prev = useRef({asking, failed});
+  useEffect(() => {
+    const p = prev.current;
+    if (!p.asking && asking) {
+      document.getElementById('share-question')?.focus({preventScroll: true});
+      document.getElementById('share-ask')?.scrollIntoView({block: 'nearest'});
+    } else if (p.asking && !asking) {
+      if (!focusMoved(document)) document.getElementById('f-replay_share')?.focus();
+    } else if (!p.failed && failed) {
+      document.getElementById('share-key')?.focus();
+    }
+    prev.current = {asking, failed};
+  }, [asking, failed]);
+  const tone = status.state === 'limit' ? 'st-hint-warn' : status.state === 'refused' ? 'st-hint-bad' : undefined;
+  return (
+    <Row
+      k="replay_share"
+      label="Share ranked replays"
+      hint={status.text}
+      hintClass={tone}
+      hintRole={tone ? 'status' : undefined}
+      htmlFor="f-replay_share"
+      save={failed ? undefined : save}
+      after={asking ? (
+        <div id="share-ask" className="st-ask" role="group" aria-labelledby="share-question">
+          <h3 id="share-question" className="st-ask-h" tabIndex={-1}>Make your ranked replays public?</h3>
+          <dl className="st-ask-facts">
+            {SHARE_FACTS.map(([name, text]) => (
+              <div key={name}>
+                <dt className="st-name">{name}</dt>
+                <dd>{text}</dd>
+              </div>
+            ))}
+          </dl>
+          <div className="st-ask-key">
+            <label className="st-name" htmlFor="share-key">Your ballchasing.com upload key</label>
+            <span id="share-key-hint" className="st-hint">
+              Sign in there once with a free Steam account. The upload page shows your key.
+            </span>
+            <button type="button" id="share-page" className="backpost-plain st-link" onClick={page.onSharePage}>
+              Open the upload page
+            </button>
+            {pageNote ? <NoteLine id="share-page-note" note={pageNote} /> : null}
+            <input
+              id="share-key"
+              className="st-input"
+              type="password"
+              placeholder="Paste your key"
+              autoComplete="off"
+              spellCheck={false}
+              value={key}
+              disabled={locked}
+              aria-invalid={failed || undefined}
+              aria-describedby={failed ? 'share-key-hint err-replay_share' : 'share-key-hint'}
+              onChange={event => page.onShareKey?.(event.target.value)}
+            />
+            <SaveError k="replay_share" save={failed ? save : undefined} />
+          </div>
+          <div className="st-ask-actions">
+            <Button
+              id="share-keep"
+              variant="secondary"
+              label="Keep them on this PC"
+              isDisabled={locked}
+              onClick={() => page.onShareAsk?.(false)}
+            />
+            <Button
+              id="share-yes"
+              variant="primary"
+              label="Share my replays"
+              isDisabled={locked}
+              aria-busy={saving}
+              onClick={page.onShareOn}
+            />
+          </div>
+        </div>
+      ) : null}
+    >
+      <Switch
+        id="f-replay_share"
+        on={isOn}
+        save={asking ? undefined : save}
+        describedBy="hint-replay_share"
+        onChange={on => (on ? page.onShareAsk?.(!asking) : page.onShareOff?.())}
+      />
+    </Row>
+  );
+}
 
 /** Replay download: the first card on Settings. Off by default; signs in with Epic to download replays. */
 function ReplayDownloadCard(props: SettingsProps): ReactElement {
@@ -542,11 +1084,17 @@ function ReplayDownloadCard(props: SettingsProps): ReactElement {
   const name = str(replays?.name) || 'Epic';
   const warning = str(replays?.account_warning);
   const signedIn = state === 'on';
+  const signingOut = props.signingOut === true;
+  const [codeShown, setCodeShown] = useState(false);
+  // Spaces count as empty: the clipboard fills such a field (codeFieldWaits in shell/controller.ts)
+  const codeEmpty = !browser.text.trim();
+  const shareRow = replays?.share ? <ShareRow status={replays.share} page={props} /> : null;
 
-  const prev = useRef<{open: boolean; code: string | null; state: ReplayDownloadState | null}>({
+  const prev = useRef<{open: boolean; code: string | null; state: ReplayDownloadState | null; signingOut: boolean}>({
     open: browser.open,
     code: signIn.code,
     state,
+    signingOut,
   });
   const epicBusy = epicShapes || loading;
   const retried = useRef(false);
@@ -554,6 +1102,7 @@ function ReplayDownloadCard(props: SettingsProps): ReactElement {
   useEffect(() => {
     if (!retried.current || epicBusy) return;
     retried.current = false;
+    if (focusMoved(document)) return;
     if (replays === null) document.getElementById('epic-retry')?.focus();
     else (document.querySelector<HTMLElement>('#epic-card button')
       ?? document.querySelector<HTMLElement>('#epic-card h2'))?.focus();
@@ -564,23 +1113,51 @@ function ReplayDownloadCard(props: SettingsProps): ReactElement {
     props.onRetryReplays?.();
   };
   useEffect(() => {
+    if (codeEmpty) setCodeShown(false);
+  }, [codeEmpty]);
+  useEffect(() => {
     const p = prev.current;
     if (!p.open && browser.open) {
       document.getElementById('epic-paste')?.focus();
     } else if (p.code === null && signIn.code !== null) {
-      document.getElementById('epic-open')?.focus();
+      focusFirst('epic-open', 'epic-open-retry');
     } else if ((p.state === 'off' || p.state === 'expired') && state === 'on') {
       document.getElementById('epic-sign-out')?.focus();
-    } else if (p.state === 'on' && state === 'off') {
+    } else if ((p.state === 'on' || p.state === 'expired') && state === 'off') {
       document.getElementById('epic-sign-in')?.focus();
+    } else if (p.signingOut && !signingOut) {
+      document.getElementById('epic-sign-out')?.focus();
     } else if (
       (p.open && !browser.open && signIn.code === null && state !== 'on') ||
       (p.code !== null && signIn.code === null && state !== 'on')
     ) {
       document.getElementById('epic-sign-in')?.focus();
     }
-    prev.current = {open: browser.open, code: signIn.code, state};
-  }, [browser.open, signIn.code, state]);
+    if (p.state !== null && state === null && document.activeElement === document.body) focusFirst('epic-retry');
+    prev.current = {open: browser.open, code: signIn.code, state, signingOut};
+  }, [browser.open, signIn.code, state, signingOut]);
+  // The pressed button goes when the page opens, or does not open: its replacement takes the focus it leaves
+  useEffect(() => {
+    if (document.activeElement === document.body) focusFirst('epic-open-retry', 'epic-browser-open', 'epic-open');
+  }, [props.epicUnopened]);
+
+  const signOut = (
+    <Button
+      id="epic-sign-out"
+      variant="secondary"
+      label={signingOut ? 'Signing out…' : 'Sign out'}
+      icon={signingOut ? <Spinner /> : undefined}
+      isDisabled={signingOut || browser.busy}
+      aria-busy={signingOut}
+      onClick={props.onSignOut}
+    />
+  );
+  const unopenedButtons = (
+    <>
+      <Button id="epic-copy-address" variant="secondary" label="Copy address" onClick={props.onCopyAddress} />
+      <Button id="epic-open-retry" variant="secondary" label="Try again" onClick={props.onOpenPage} />
+    </>
+  );
 
   return (
     <Card className="st-card" id="epic-card" padding={5} elevation="none" data-state={state ?? undefined}>
@@ -606,7 +1183,7 @@ function ReplayDownloadCard(props: SettingsProps): ReactElement {
       ) : replays === null ? (
         <div className="st-rd" role="alert">
           <p id="epic-wait" className="st-lead" data-state="failed">
-            Couldn't read the Epic sign-in.
+            {"The Epic sign-in didn't load."}
           </p>
           {props.onRetryReplays ? (
             <Button id="epic-retry" variant="secondary" label="Try again" onClick={handleRetryReplays} />
@@ -634,12 +1211,36 @@ function ReplayDownloadCard(props: SettingsProps): ReactElement {
                 k="epic"
                 label={`Signed in as ${name}`}
                 labelId="epic-status"
-                hint={warning || `${APP_NAME} uses this account to download your replays.`}
-                hintId={warning ? 'epic-warning' : 'epic-hint'}
-                hintClass={warning ? 'st-hint-warn' : undefined}
-                hintRole={warning ? 'status' : undefined}
+                hint={
+                  signingOut ? (
+                    SIGNING_OUT_HINT
+                  ) : warning ? (
+                    <>
+                      {warning}
+                      {props.onChangeAccount ? (
+                        <>
+                          {' '}
+                          <button
+                            type="button"
+                            id="epic-account-change"
+                            className="backpost-plain st-link"
+                            aria-label="Change your account"
+                            onClick={props.onChangeAccount}
+                          >
+                            Change
+                          </button>
+                        </>
+                      ) : null}
+                    </>
+                  ) : (
+                    `${APP_NAME} uses this account to download your replays.`
+                  )
+                }
+                hintId={warning && !signingOut ? 'epic-warning' : 'epic-hint'}
+                hintClass={warning && !signingOut ? 'st-hint-warn' : undefined}
+                hintRole={warning || signingOut ? 'status' : undefined}
               >
-                <Button id="epic-sign-out" variant="secondary" label="Sign out" onClick={props.onSignOut} />
+                {signOut}
               </Row>
               <Row
                 k="download"
@@ -653,22 +1254,71 @@ function ReplayDownloadCard(props: SettingsProps): ReactElement {
                   variant="secondary"
                   label={fetch.busy ? DOWNLOAD.running : DOWNLOAD.now}
                   icon={fetch.busy ? <Spinner /> : undefined}
-                  isDisabled={fetch.busy}
+                  isDisabled={fetch.busy || signingOut}
                   aria-busy={fetch.busy}
                   onClick={props.onFetch}
                 />
               </Row>
+              {props.settings?.form ? (() => {
+                const saveFolder = props.saves.replay_download_folder;
+                const dlInfo = props.settings.replay_download_info ?? null;
+                const customPath = str(dlInfo?.path || props.settings.form.replay_download_dir);
+                const customMissing = customPath !== '' && dlInfo?.exists === false;
+                const savedChoice: ReplayDownloadChoice =
+                  customPath ? 'custom' : props.settings.form.replay_download_folder === 'backpost' ? 'backpost' : 'game';
+                const shownChoice: ReplayDownloadChoice =
+                  saveFolder?.state === 'saving' && (saveFolder.value === 'game' || saveFolder.value === 'backpost')
+                    ? saveFolder.value
+                    : savedChoice;
+                const hint =
+                  shownChoice === 'custom'
+                    ? customMissing
+                      ? `${customPath} is not there now. ${APP_NAME} saves new replays in its own folder until it is back.`
+                      : `These replays go to ${customPath}. They do not show in Rocket League. Replays you already have stay where they are.`
+                    : shownChoice === 'backpost'
+                      ? 'These replays do not show in Rocket League. Replays you already have stay where they are.'
+                      : 'These replays also show in Rocket League. If a cloud service syncs that folder, it copies them too. Replays you already have stay where they are.';
+                return (
+                  <RadioGroupRow
+                    k="replay_download_folder"
+                    label="Save downloaded replays in"
+                    hint={hint}
+                    hintClass={shownChoice === 'custom' && customMissing ? 'st-hint-warn' : undefined}
+                    hintRole={shownChoice === 'custom' && customMissing ? 'status' : undefined}
+                    value={savedChoice}
+                    options={REPLAY_DOWNLOAD_OPTIONS}
+                    allowSame={['custom']}
+                    save={saveFolder}
+                    onSave={(key, next) => {
+                      if (next === 'custom') {
+                        props.onChooseReplayDownloadFolder?.();
+                      } else {
+                        props.onSave(key, next);
+                      }
+                    }}
+                  />
+                );
+              })() : null}
+              {shareRow}
             </div>
           ) : (
             <div className="st-rows">
-              <Row k="epic" label={`Signed in as ${name} (expired)`} labelId="epic-status">
+              <Row
+                k="epic"
+                label={`Sign-in expired (${name})`}
+                labelId="epic-status"
+                hint={signingOut ? SIGNING_OUT_HINT : undefined}
+                hintId="epic-hint"
+                hintRole="status"
+              >
                 <Button
                   id="epic-sign-in"
                   variant="primary"
                   label="Sign in again"
-                  isDisabled={signIn.busy || browser.busy}
+                  isDisabled={signIn.busy || browser.busy || signingOut}
                   onClick={props.onSignIn}
                 />
+                {signOut}
               </Row>
             </div>
           )}
@@ -678,13 +1328,22 @@ function ReplayDownloadCard(props: SettingsProps): ReactElement {
               <ol className="st-step-list">
                 <li className="st-step">
                   <span className="st-step-n">1</span>
-                  <span className="st-step-text">Sign in on the Epic page that opened in your browser.</span>
-                  <Button
-                    id="epic-browser-open"
-                    variant="secondary"
-                    label="Open page again"
-                    onClick={props.onBrowserOpen}
-                  />
+                  {props.epicUnopened ? (
+                    <>
+                      <span id="epic-unopened" className="st-step-text" role="alert">{UNOPENED}</span>
+                      {unopenedButtons}
+                    </>
+                  ) : (
+                    <>
+                      <span className="st-step-text">Sign in on the Epic page that opened in your browser.</span>
+                      <Button
+                        id="epic-browser-open"
+                        variant="secondary"
+                        label="Open page again"
+                        onClick={props.onOpenPage}
+                      />
+                    </>
+                  )}
                 </li>
                 <li className="st-step">
                   <span className="st-step-n">2</span>
@@ -696,27 +1355,36 @@ function ReplayDownloadCard(props: SettingsProps): ReactElement {
                 </li>
               </ol>
               <div className="st-entry">
-                <input
-                  id="epic-paste"
-                  className="st-input"
-                  type="text"
-                  aria-label="The text from the Epic page"
-                  placeholder="Paste the text here"
-                  autoComplete="off"
-                  spellCheck={false}
-                  value={browser.text}
-                  disabled={browser.busy}
-                  onChange={event => props.onCodeText?.(event.target.value)}
-                  onKeyDown={event => {
-                    if (event.key === 'Enter') props.onCodeDone?.();
-                  }}
-                />
+                <div className="st-code-field">
+                  <input
+                    id="epic-paste"
+                    className="st-input"
+                    type={codeShown ? 'text' : 'password'}
+                    aria-label="The text from the Epic page"
+                    placeholder="Paste the text here"
+                    autoComplete="off"
+                    spellCheck={false}
+                    value={browser.text}
+                    disabled={browser.busy}
+                    onChange={event => props.onCodeText?.(event.target.value)}
+                    onKeyDown={event => {
+                      if (event.key === 'Enter') props.onCodeDone?.();
+                    }}
+                  />
+                  <Button
+                    id="epic-paste-show"
+                    variant="secondary"
+                    label={codeShown ? 'Hide' : 'Show'}
+                    isDisabled={codeEmpty}
+                    onClick={() => setCodeShown(shown => !shown)}
+                  />
+                </div>
                 <Button
                   id="epic-paste-done"
                   variant="primary"
                   label={browser.busy ? 'Signing in…' : 'Done'}
                   icon={browser.busy ? <Spinner /> : undefined}
-                  isDisabled={browser.busy || !browser.text.trim()}
+                  isDisabled={browser.busy || codeEmpty}
                   aria-busy={browser.busy}
                   onClick={props.onCodeDone}
                 />
@@ -740,15 +1408,21 @@ function ReplayDownloadCard(props: SettingsProps): ReactElement {
             <div id="epic-code-row" className="st-row">
               <div className="st-text">
                 <span className="st-name">Enter this code on the Epic page</span>
-                <span id="epic-code-hint" className="st-hint">
-                  Opened in your browser. Waiting for you to approve…
-                </span>
+                {props.epicUnopened ? (
+                  <span id="epic-unopened" className="st-hint" role="alert">{UNOPENED}</span>
+                ) : (
+                  <span id="epic-code-hint" className="st-hint">
+                    Opened in your browser. Waiting for you to approve…
+                  </span>
+                )}
               </div>
               <div className="st-ctl">
                 <b id="epic-code" className="st-code-val">
                   {signIn.code}
                 </b>
-                <Button id="epic-open" variant="secondary" label="Open page" onClick={props.onOpenPage} />
+                {props.epicUnopened ? unopenedButtons : (
+                  <Button id="epic-open" variant="secondary" label="Open page" onClick={props.onOpenPage} />
+                )}
                 <Button id="epic-cancel" variant="secondary" label="Cancel" onClick={props.onCancel} />
               </div>
             </div>
@@ -767,6 +1441,7 @@ function ReplayDownloadCard(props: SettingsProps): ReactElement {
               />
             </div>
           ) : null}
+          {shareRow && !signedIn ? <div className="st-share">{shareRow}</div> : null}
         </>
       )}
     </Card>
@@ -789,7 +1464,7 @@ function OverlayCard({form, saves, onSave, preview}: CardsProps): ReactElement {
         <SwitchRow
           k="overlay"
           label="In-game overlay"
-          hint="Shows the report after each match and the pregame overlay at the start of a ranked match."
+          hint="Shows the report after each ranked match and the pregame overlay at the start of a ranked match. Not in recordings or streams."
           on={overlayOn}
           save={saves.overlay}
           preview={preview}
@@ -798,7 +1473,7 @@ function OverlayCard({form, saves, onSave, preview}: CardsProps): ReactElement {
         <SwitchRow
           k="pause_rl_on_sheet"
           label="Pause Free Play when the report opens"
-          hint={dependentHint('Presses Esc once in Rocket League so its menu takes your clicks, and once more when you close the report. Off: no key goes to the game.', overlayOn)}
+          hint={dependentHint('Presses Esc when the report opens and when it closes.', overlayOn)}
           on={overlayOn && form.pause_rl_on_sheet === true}
           disabled={!overlayOn}
           save={saves.pause_rl_on_sheet}
@@ -818,7 +1493,7 @@ function OverlayCard({form, saves, onSave, preview}: CardsProps): ReactElement {
         <SwitchRow
           k="lobby_hide_at_kickoff"
           label="Hide during the countdown"
-          hint={dependentHint('Fades out when the kickoff countdown starts and is gone before 1. Off: it stays until the match ends. The shortcut or the controller button shows or hides it.', overlayOn, lobbySaved)}
+          hint={dependentHint('Fades out when the kickoff countdown starts.', overlayOn, lobbySaved)}
           on={lobbyOn && form.lobby_hide_at_kickoff !== false}
           disabled={!lobbyOn}
           save={saves.lobby_hide_at_kickoff}
@@ -828,7 +1503,7 @@ function OverlayCard({form, saves, onSave, preview}: CardsProps): ReactElement {
         <RadioGroupRow
           k="lobby_records"
           label="With and Vs records"
-          hint={dependentHint('Counts ranked matches only.', overlayOn, lobbySaved)}
+          hint={dependentHint('Your wins with and against each player, in ranked matches watched live.', overlayOn, lobbySaved)}
           value={recordsSaved}
           options={LOBBY_RECORDS_OPTIONS}
           disabled={!lobbyOn}
@@ -842,7 +1517,7 @@ function OverlayCard({form, saves, onSave, preview}: CardsProps): ReactElement {
 }
 
 /** The Shortcuts card, under Overlay: two slots per action (key or mouse button, and
- * controller button), changes pending until Apply. It reads Api.settings `slots` and `defaults` only. */
+ * controller button), saved immediately with Undo. It reads Api.settings `slots` and `defaults` only. */
 function ShortcutsCard(props: CardsProps): ReactElement {
   const {form, settings, hotkeys, capture, onCapture, onCaptureCancel} = props;
   const overlayOn = form.overlay === true;
@@ -862,8 +1537,8 @@ function ShortcutsCard(props: CardsProps): ReactElement {
         capture={capture ?? null}
         onBind={props.onHotkey}
         onSet={props.onHotkeySet}
+        onUndo={props.onHotkeyUndo}
         onResetAll={props.onHotkeysReset}
-        onApply={props.onHotkeysApply}
         onCapture={onCapture}
         onCaptureCancel={onCaptureCancel}
       />
@@ -871,21 +1546,38 @@ function ShortcutsCard(props: CardsProps): ReactElement {
   );
 }
 
+function diskTitle(disk: DiskState): string {
+  const drive = str(disk.drive);
+  const role = str(disk.role);
+  if (drive) return `Low disk space on ${drive}${role ? ` (${role})` : ''}`;
+  return 'Low disk space';
+}
+
 function diskLine(disk: DiskState): string {
   const gb = Math.max(0, Math.floor(Number(disk.free_gb) || 0));
   return `${str(disk.drive) || 'The drive'} has ${gb < 1 ? 'under 1' : gb} GB free. Free up space on it.`;
 }
 
-function FolderRow({dataFolder, rootNote, onChangeRoot}: Pick<SettingsProps, 'dataFolder' | 'rootNote' | 'onChangeRoot'>): ReactElement {
+function FolderRow({
+  dataFolder,
+  rootNote,
+  onOpenRoot,
+  onChangeRoot,
+}: Pick<SettingsProps, 'dataFolder' | 'rootNote' | 'onOpenRoot' | 'onChangeRoot'>): ReactElement {
   return (
     <div className="st-row st-field" data-key="root">
       <span className="st-name">Data folder</span>
-      <span className="st-hint">Your settings, matches and reports are saved here.</span>
+      <span className="st-hint">
+        Your settings, matches and reports are saved here. To move them: quit {APP_NAME}, copy the folder, then choose the copy.
+      </span>
       <div className="st-entry">
         <span id="data-root" className="st-path">
           {dataFolder ?? '–'}
         </span>
-        <Button id="change-root" variant="secondary" label="Change" onClick={onChangeRoot} />
+        <div className="st-entry-btns">
+          {onOpenRoot ? <Button id="open-root" variant="secondary" label="Open" aria-label="Open data folder" onClick={onOpenRoot} /> : null}
+          <Button id="change-root" variant="secondary" label="Change" aria-label="Change data folder" onClick={onChangeRoot} />
+        </div>
       </div>
       {rootNote?.text ? <NoteLine id="root-msg" note={rootNote} /> : null}
     </div>
@@ -893,94 +1585,43 @@ function FolderRow({dataFolder, rootNote, onChangeRoot}: Pick<SettingsProps, 'da
 }
 
 function AppCard(props: CardsProps): ReactElement {
-  const {saves, startup} = props;
-  const note = startup && !startup.available ? `Works in the installed ${APP_NAME} only.` : str(startup?.message);
+  const {form, saves, startup, preview, onSave} = props;
+  const note = str(startup?.note);
+  const absent = startup !== null && !startup.available;
+  const journalSave = saves.journal_enabled;
+  const journalOn = journalSave?.state === 'saving' ? journalSave.value === true : form.journal_enabled !== false;
   return (
     <Card className="st-card" id="app-card" padding={5} elevation="none">
       <h2 className="st-h sh">App</h2>
       <div className="st-rows">
-        <FolderRow dataFolder={props.dataFolder} rootNote={props.rootNote} onChangeRoot={props.onChangeRoot} />
-        <Row k="startup" label="Start with Windows" hint={note || undefined} hintId="startup-note" htmlFor="startup" save={saves.startup}>
-          <Switch
-            id="startup"
-            on={startup?.enabled === true}
-            off={!startup || !startup.available}
-            save={saves.startup}
-            describedBy={note ? 'startup-note' : undefined}
-            onChange={props.onStartup}
-          />
+        <DisplayScaleRow value={form.display_scale ?? 'auto'} save={saves.display_scale} onSave={onSave} />
+        <Row
+          k="startup"
+          label="Start with Windows"
+          hint={note || undefined}
+          hintId="startup-note"
+          htmlFor={absent ? undefined : 'startup'}
+          save={saves.startup}
+        >
+          {absent ? null : (
+            <Switch
+              id="startup"
+              on={startup?.enabled === true}
+              off={!startup}
+              save={saves.startup}
+              describedBy={note ? 'startup-note' : undefined}
+              onChange={props.onStartup}
+            />
+          )}
         </Row>
-      </div>
-    </Card>
-  );
-}
-
-function BackupJournalCard(props: CardsProps): ReactElement {
-  const {form, saves, onSave, preview} = props;
-  // The folder the engine uses when the field is empty (OneDrive\BackpostBackup), as the
-  // engine resolved it; no folder name is written here
-  const backup = str(props.settings?.default_backup);
-  // Backup is off for a new user (the switch shows the engine's value); while off (or while a save
-  // turns it off) the folder field takes no input, except while a backup_dir error is shown (e.g. non-OneDrive PC)
-  // so the player can type an existing folder and enable Backup cleanly.
-  const backupSave = saves.backup;
-  const backupDirErr = saves.backup_dir?.state === 'failed';
-  const backupOn = backupSave?.state === 'saving' ? backupSave.value === true : form.backup === true;
-  const backupFieldEnabled = backupOn || backupDirErr;
-  const backupDirActive = preview.activeKey === 'backup_dir';
-  // The Journal switch; while a save of it is on its way, the value being saved (as backupOn). Off: the
-  // reminders row is drawn off and disabled; its saved value shows again with the Journal on.
-  const journalSave = saves.journal_enabled;
-  const journalOn = journalSave?.state === 'saving' ? journalSave.value === true : form.journal_enabled !== false;
-  return (
-    <Card className="st-card" id="backup-card" padding={5} elevation="none">
-      <h2 className="st-h sh">Backup and Journal</h2>
-      <div className="st-rows">
         <SwitchRow
-          k="backup"
-          label="Back up every night"
-          hint="A copy of your matches and reports goes to the backup folder each night and after you close Rocket League. Off: no copy, no scheduled task."
-          on={form.backup === true}
-          save={backupSave}
-          preview={preview}
+          k="show_session_on_close"
+          label="Show the session when Rocket League closes"
+          hint="Brings this window to the front after you play. Off: it stays where it is."
+          on={form.show_session_on_close !== false}
+          save={saves.show_session_on_close}
           onSave={onSave}
         />
-        <div
-          className={backupDirActive ? 'st-row st-field has-pv is-pv-active' : 'st-row st-field has-pv'}
-          data-key="backup_dir"
-          data-save={saves.backup_dir?.state ?? 'idle'}
-          onPointerEnter={event => preview.onRowEnter('backup_dir', event)}
-          onPointerLeave={event => preview.onRowLeave('backup_dir', event)}
-          onFocusCapture={() => preview.onRowFocus('backup_dir')}
-          onBlurCapture={event => preview.onRowBlur('backup_dir', event)}
-        >
-          <fieldset
-            id="backup-folder"
-            className="st-field"
-            disabled={!backupFieldEnabled}
-            data-off={!backupFieldEnabled}
-          >
-            <Field
-              k="backup_dir"
-              label="Backup folder"
-              hint={`Leave empty for ${backup || 'the default folder'}.`}
-              saved={str(form.backup_dir)}
-              placeholder={backup || 'default'}
-              save={saves.backup_dir}
-              parse={text => text.trim()}
-              onSave={onSave}
-            />
-          </fieldset>
-        </div>
-        {props.disk?.low === true ? (
-          <div id="st-disk" className="st-row st-warn hm-warn" data-tone="warn" role="status">
-            <ToneIcon tone="warn" />
-            <div className="st-text">
-              <span className="st-name">Low disk space</span>
-              <span className="st-hint">{diskLine(props.disk)}</span>
-            </div>
-          </div>
-        ) : null}
         <SwitchRow
           k="journal_enabled"
           label="Journal"
@@ -1005,16 +1646,167 @@ function BackupJournalCard(props: CardsProps): ReactElement {
   );
 }
 
+function lastCopyText(info: SettingsReply['backup_info'], backupOn: boolean): string {
+  const newest = info?.copies?.[0];
+  if (newest && newest.time) {
+    const when = newest.time.replace(/^(Today|Yesterday)\b/, word => word.toLowerCase());
+    return newest.size ? `Last copy ${when}, ${newest.size}` : `Last copy ${when}`;
+  }
+  return backupOn ? 'No copies yet' : '';
+}
+
+function FilesFoldersCard(props: CardsProps): ReactElement {
+  const {form, saves, onSave, preview} = props;
+  const info = props.settings?.backup_info ?? null;
+  const folder = str(info?.folder);
+  const backupSave = saves.backup;
+  const backupOn = backupSave?.state === 'saving' ? backupSave.value === true : form.backup === true;
+  const lastCopy = lastCopyText(info, backupOn);
+  const rf = props.settings?.replay_folder ?? null;
+  const replayMissing = rf !== null && !rf.exists;
+  const ownMissing = replayMissing && rf.configured;
+  const copyCount = info?.total_copies ?? info?.copies?.length ?? 0;
+  const newestCopy = info?.newest_day_time || info?.copies?.[0]?.time || '';
+  const restoreHint =
+    copyCount === 0
+      ? `${noCopiesText(info?.other_copies)}.`
+      : newestCopy
+        ? `${copyCount === 1 ? '1 copy' : `${copyCount} copies`}. The newest is from ${newestCopy}.`
+        : copyCount === 1
+          ? '1 copy.'
+          : `${copyCount} copies.`;
+  return (
+    <Card className="st-card" id="backup-card" padding={5} elevation="none">
+      <h2 className="st-h sh">Files and folders</h2>
+      <div className="st-rows">
+        {props.disk?.low === true ? (
+          <div id="st-disk" className="st-row st-warn hm-warn" data-tone="warn" role="status">
+            <ToneIcon tone="warn" />
+            <div className="st-text">
+              <span className="st-name">{diskTitle(props.disk)}</span>
+              <span className="st-hint">{diskLine(props.disk)}</span>
+            </div>
+          </div>
+        ) : null}
+        <FolderRow
+          dataFolder={props.dataFolder}
+          rootNote={props.rootNote}
+          onOpenRoot={props.onOpenRoot}
+          onChangeRoot={props.onChangeRoot}
+        />
+        <FieldRow
+          k="demos_dir"
+          label="Replay folder"
+          hint={
+            ownMissing
+              ? 'The folder you chose was not found.'
+              : replayMissing
+                ? `${APP_NAME} looks for Rocket League's replay folder in Documents.`
+                : `${APP_NAME} reads your replays here.`
+          }
+          save={saves.demos_dir}
+        >
+          <div className="st-entry">
+            <span
+              id="replay-folder"
+              className={replayMissing ? 'st-path st-path-warn' : 'st-path'}
+              data-missing={replayMissing ? 'true' : undefined}
+            >
+              {replayMissing && !ownMissing ? 'Replay folder not found' : (str(rf?.path) || '–')}
+            </span>
+            <Button
+              id="choose-replay-folder"
+              variant="secondary"
+              label="Choose…"
+              aria-label="Choose replay folder"
+              onClick={props.onChooseReplayFolder}
+            />
+          </div>
+        </FieldRow>
+        <SwitchRow
+          k="backup"
+          label="Back up every night"
+          hint={
+            <>
+              A copy of your matches, Journal entries, reports and settings goes to the backup folder each night and after you close Rocket League.
+              {lastCopy ? <span id="backup-last-copy" className="st-subhint">{lastCopy}</span> : null}
+            </>
+          }
+          on={form.backup === true}
+          save={backupSave}
+          preview={preview}
+          onSave={(key, value) => (value === true && !folder ? props.onTurnOnBackup?.() : onSave(key, value))}
+        />
+        <FieldRow
+          id="backup-folder"
+          k="backup_dir"
+          label="Backup folder"
+          hint={str(info?.line)}
+          save={saves.backup_dir}
+          dataOff={String(folder !== '' && !backupOn)}
+          preview={preview}
+        >
+          <div className="st-entry">
+            <span
+              id="backup-dir-path"
+              className={info?.warn ? 'st-path st-path-warn' : 'st-path'}
+              data-unset={folder ? undefined : 'true'}
+            >
+              {folder || 'Not chosen'}
+            </span>
+            <Button
+              id="choose-backup-folder"
+              variant="secondary"
+              label="Choose…"
+              aria-label="Choose backup folder"
+              onClick={props.onChooseBackupFolder}
+            />
+          </div>
+        </FieldRow>
+        <Row k="backup_restore" label="Restore a backup" hint={restoreHint}>
+          <Button
+            id="backup-restore-open"
+            variant="secondary"
+            label="Choose a copy"
+            aria-describedby="hint-backup_restore"
+            onClick={props.onOpenBackupRestore}
+          />
+        </Row>
+      </div>
+    </Card>
+  );
+}
+
 /** The quiet Support Backpost link (only while the engine has a support address: Api.settings `support`), Copy
  * diagnostics (the zip stays on the PC until the player sends it), the settings as text
  * in the player's editor, the Restore row, the version line and the not-affiliated line (README.md)
  * with the third-party notices. */
-function HelpCard({settings, diagnostics, updates, fileNote, helpNotes, restore, onCopyDiagnostics, onOpenIssues, onOpenSupport, onOpenLogs, onCheckUpdates, onOpenSettingsFile, onOpenNotices, onRestore}: SettingsProps): ReactElement {
+function HelpCard({
+  settings,
+  diagnostics,
+  updates,
+  fileNote,
+  helpNotes,
+  restore,
+  whatsNewOpen,
+  onToggleWhatsNew,
+  onCopyDiagnostics,
+  onOpenIssues,
+  onOpenSupport,
+  onOpenLogs,
+  onCheckUpdates,
+  onOpenSettingsFile,
+  onOpenNotices,
+  onRestore,
+}: SettingsProps & {whatsNewOpen: boolean; onToggleWhatsNew: () => void}): ReactElement {
   const busy = diagnostics.busy;
   const updBusy = updates?.busy === true;
   // after a restore the button stays, off (nothing is left to restore); a refusal gives it back
   const restored = restore.note?.ok === true;
   const version = str(settings?.version);
+  const whatsNew = settings?.whats_new ?? null;
+  const whatsNewItems = Array.isArray(whatsNew?.items) ? whatsNew.items.filter(Boolean) : [];
+  const whatsNewVersion = str(whatsNew?.version) || version;
   const opened = fileNote?.from === 'help' ? fileNote.note : null;
   return (
     <Card className="st-card" id="help-card" padding={5} elevation="none">
@@ -1093,14 +1885,14 @@ function HelpCard({settings, diagnostics, updates, fileNote, helpNotes, restore,
             onClick={onCheckUpdates}
           />
         </Row>
-        <Row k="config" label="Settings as text" hint={`Every setting ${APP_NAME} reads, one per line, shortcuts included.`} hintId="config-note"
+        <Row k="config" label="Settings as text" hint="The settings that you changed, one per line." hintId="config-note"
           after={opened ? <NoteLine id="config-msg" note={opened} /> : null}>
-          <Button id="open-settings-file" variant="secondary" label="Open" aria-describedby="config-note" onClick={() => onOpenSettingsFile('help')} />
+          <Button id="open-settings-file" variant="secondary" label="Open" aria-label="Open settings as text" aria-describedby="config-note" onClick={() => onOpenSettingsFile('help')} />
         </Row>
         {restore.shown ? (
           <Row
             k="stats_restore"
-            label="Restore Rocket League original live-stats file"
+            label="Restore Rocket League's original live stats file"
             labelId="lbl-stats-restore"
             hint={`Puts the file back as it was before ${APP_NAME} turned on live match stats. They are off until you press Turn on in Setup.`}
             hintId="stats-restore-note"
@@ -1110,6 +1902,7 @@ function HelpCard({settings, diagnostics, updates, fileNote, helpNotes, restore,
               id="stats-restore"
               variant="secondary"
               label={restore.busy ? 'Restoring…' : 'Restore'}
+              aria-label="Restore Rocket League original live-stats file"
               icon={restore.busy ? <Spinner /> : undefined}
               isDisabled={restore.busy || restored}
               aria-busy={restore.busy}
@@ -1123,7 +1916,32 @@ function HelpCard({settings, diagnostics, updates, fileNote, helpNotes, restore,
         {version ? (
           <p id="version-line">
             {APP_NAME} release {version}. Updates install by themselves when Rocket League and this window are closed.
+            {whatsNewItems.length > 0 ? (
+              <>
+                {' '}
+                <button
+                  type="button"
+                  id="whats-new-toggle"
+                  className="backpost-plain st-link"
+                  aria-expanded={whatsNewOpen}
+                  aria-controls="whats-new-panel"
+                  onClick={onToggleWhatsNew}
+                >
+                  What is new
+                </button>
+              </>
+            ) : null}
           </p>
+        ) : null}
+        {whatsNewOpen && whatsNewItems.length > 0 ? (
+          <div id="whats-new-panel" className="st-whats-new">
+            <p className="st-whats-new-h">New in {whatsNewVersion}</p>
+            <ul className="st-whats-new-list">
+              {whatsNewItems.map((item, i) => (
+                <li key={i}>{item}</li>
+              ))}
+            </ul>
+          </div>
         ) : null}
         <p id="not-affiliated">
           {APP_NAME} is not affiliated with or endorsed by Psyonix or Epic Games.{' '}
@@ -1160,7 +1978,7 @@ function SkeletonCard({rows}: {rows: number}): ReactElement {
 }
 
 /** While the first settings answer is on its way: nothing for 200 ms, then the shapes of the six cards
- * (useDelayedBusy): Replay download 1, Overlay 5 and Shortcuts 3 at the left, App 2, Backup and Journal 4 and Help 5 at the right. */
+ * (useDelayedBusy): Replay download 1, Overlay 5 and Shortcuts 3 at the left, App 5, Files and folders 5 and Help 5 at the right. */
 function Loading({shown}: {shown: boolean}): ReactElement {
   return (
     <div id="settings-wait" className="st-cols st-paired" data-state="loading" role="status" aria-busy="true" aria-label="Loading your settings">
@@ -1172,8 +1990,8 @@ function Loading({shown}: {shown: boolean}): ReactElement {
             <SkeletonCard rows={3} />
           </div>
           <div className="st-col">
-            <SkeletonCard rows={2} />
-            <SkeletonCard rows={4} />
+            <SkeletonCard rows={5} />
+            <SkeletonCard rows={5} />
             <SkeletonCard rows={5} />
           </div>
         </>
@@ -1199,94 +2017,114 @@ const CARD_PARTNER: Readonly<Record<string, string>> = {
   'help-card': 'hotkeys-card',
 };
 
+function measureTopHeights(cols: HTMLElement): Map<string, number> {
+  const next = new Map<string, number>();
+  for (const row of cols.querySelectorAll<HTMLElement>('.st-row[data-key]')) {
+    const key = row.dataset.key;
+    const top = row.querySelector<HTMLElement>(':scope > .st-text > .st-top, :scope > .st-top');
+    if (!key || !top) continue;
+    next.set(key, Math.round(top.getBoundingClientRect().height));
+  }
+  return next;
+}
+
 /** Whole-pixel row stretch for paired cards in 2-column mode: clears old inline sizes, lets CSS grid stretch each
  * row's pair to the taller card, then distributes extra height in whole pixels via min-height among the shorter
  * card's rows with any remainder pixels given to the last rows, so every divider and card edge lands on a whole pixel
  * while dynamic local content (e.g. hotkey recording help) can still grow without clipping. */
 function settleCards(cols: HTMLElement): void {
-  const cards = [...cols.querySelectorAll<HTMLElement>('.st-card')];
-  for (const card of cards) {
-    const box = card.querySelector<HTMLElement>(':scope > .st-rows') ?? card.querySelector<HTMLElement>('.hk-rows');
-    if (!box) continue;
-    box.style.flex = '';
-    if (box.classList.contains('hk-rows')) {
-      const hk = card.querySelector<HTMLElement>('.hk');
-      const grid = card.querySelector<HTMLElement>('.hk-grid');
-      if (hk) hk.style.flex = '';
-      if (grid) grid.style.flex = '';
-    }
-    for (const r of [...box.children] as HTMLElement[]) {
-      r.style.flex = '';
-      r.style.height = '';
-      r.style.minHeight = '';
-      r.style.alignContent = '';
-    }
-  }
-  const two = getComputedStyle(cols).gridTemplateColumns.trim().split(/\s+/).length === 2;
-  if (!two) return;
-  for (const card of cards) {
-    const box = card.querySelector<HTMLElement>(':scope > .st-rows') ?? card.querySelector<HTMLElement>('.hk-rows');
-    if (!box) continue;
-    const rows = ([...box.children] as HTMLElement[]).filter(r => r.getClientRects().length > 0);
-    if (rows.length === 0) continue;
-    const cardRect = card.getBoundingClientRect();
-    if (cardRect.height <= 0) continue;
-    const cs = getComputedStyle(card);
-    const cardH = Math.round(cardRect.height);
-    const padV =
-      parseFloat(cs.paddingTop) +
-      parseFloat(cs.paddingBottom) +
-      parseFloat(cs.borderTopWidth) +
-      parseFloat(cs.borderBottomWidth);
-    const cardGap = parseFloat(cs.rowGap) || 16;
-    const isHk = box.classList.contains('hk-rows');
-    const hk = isHk ? card.querySelector<HTMLElement>('.hk') : null;
-    const grid = isHk ? card.querySelector<HTMLElement>('.hk-grid') : null;
-    box.style.flex = 'none';
-    if (hk) hk.style.flex = 'none';
-    if (grid) grid.style.flex = 'none';
-    rows.forEach(r => {
-      r.style.flex = 'none';
-    });
-    const natRaw = rows.map(r => r.getBoundingClientRect().height);
-    const nat = natRaw.map(h => Math.ceil(h - 0.01));
-    let otherH = 0;
-    if (isHk && hk) {
-      const h2 = card.querySelector<HTMLElement>(':scope > h2');
-      const head = card.querySelector<HTMLElement>('.hk-head');
-      const foot = card.querySelector<HTMLElement>('.hk-foot');
-      const hkGap = parseFloat(getComputedStyle(hk).rowGap) || 12;
-      otherH =
-        (h2 ? Math.round(h2.getBoundingClientRect().height) : 0) +
-        cardGap +
-        (head ? Math.round(head.getBoundingClientRect().height) : 0) +
-        (foot ? Math.round(foot.getBoundingClientRect().height) + hkGap : 0);
-    } else {
-      const kids = ([...card.children] as HTMLElement[]).filter(c => c.getClientRects().length > 0);
-      otherH =
-        kids.filter(c => c !== box).reduce((sum, c) => sum + Math.round(c.getBoundingClientRect().height), 0) +
-        cardGap * Math.max(0, kids.length - 1);
-    }
-    const avail = Math.round(cardH - padV - otherH);
-    const sumNat = nat.reduce((a, b) => a + b, 0);
-    const extra = Math.max(0, avail - sumNat);
-    const anyFrac = natRaw.some(h => Math.abs(h - Math.round(h)) > 0.01);
-    if (extra === 0 && !anyFrac) {
+  // Preserve scrollTop across the transient clear-and-measure pass so layout reads never pull the scrolled viewport.
+  const scroller = scrollParentOf(cols);
+  const prevScroll = scroller ? scroller.scrollTop : null;
+  try {
+    const cards = [...cols.querySelectorAll<HTMLElement>('.st-card')];
+    for (const card of cards) {
+      const box = card.querySelector<HTMLElement>(':scope > .st-rows') ?? card.querySelector<HTMLElement>('.hk-rows');
+      if (!box) continue;
       box.style.flex = '';
-      if (hk) hk.style.flex = '';
-      if (grid) grid.style.flex = '';
-      rows.forEach(r => {
+      if (box.classList.contains('hk-rows')) {
+        const hk = card.querySelector<HTMLElement>('.hk');
+        const grid = card.querySelector<HTMLElement>('.hk-grid');
+        if (hk) hk.style.flex = '';
+        if (grid) grid.style.flex = '';
+      }
+      for (const r of [...box.children] as HTMLElement[]) {
         r.style.flex = '';
-      });
-      continue;
+        r.style.height = '';
+        r.style.minHeight = '';
+        r.style.alignContent = '';
+      }
     }
-    const base = Math.floor(extra / rows.length);
-    const rem = extra - base * rows.length;
-    rows.forEach((r, i) => {
-      const add = base + (i >= rows.length - rem ? 1 : 0);
-      r.style.minHeight = `${nat[i]! + add}px`;
-      r.style.alignContent = 'center';
-    });
+    const two = getComputedStyle(cols).gridTemplateColumns.trim().split(/\s+/).length === 2;
+    if (!two) return;
+    for (const card of cards) {
+      const box = card.querySelector<HTMLElement>(':scope > .st-rows') ?? card.querySelector<HTMLElement>('.hk-rows');
+      if (!box) continue;
+      const rows = ([...box.children] as HTMLElement[]).filter(r => r.getClientRects().length > 0);
+      if (rows.length === 0) continue;
+      const cardRect = card.getBoundingClientRect();
+      if (cardRect.height <= 0) continue;
+      const cs = getComputedStyle(card);
+      const cardH = Math.round(cardRect.height);
+      const padV =
+        parseFloat(cs.paddingTop) +
+        parseFloat(cs.paddingBottom) +
+        parseFloat(cs.borderTopWidth) +
+        parseFloat(cs.borderBottomWidth);
+      const cardGap = parseFloat(cs.rowGap) || 16;
+      const isHk = box.classList.contains('hk-rows');
+      const hk = isHk ? card.querySelector<HTMLElement>('.hk') : null;
+      const grid = isHk ? card.querySelector<HTMLElement>('.hk-grid') : null;
+      box.style.flex = 'none';
+      if (hk) hk.style.flex = 'none';
+      if (grid) grid.style.flex = 'none';
+      rows.forEach(r => {
+        r.style.flex = 'none';
+      });
+      const natRaw = rows.map(r => r.getBoundingClientRect().height);
+      const nat = natRaw.map(h => Math.ceil(h - 0.01));
+      let otherH = 0;
+      if (isHk && hk) {
+        const h2 = card.querySelector<HTMLElement>(':scope > h2');
+        const head = card.querySelector<HTMLElement>('.hk-head');
+        const foot = card.querySelector<HTMLElement>('.hk-foot');
+        const hkGap = parseFloat(getComputedStyle(hk).rowGap) || 12;
+        otherH =
+          (h2 ? Math.round(h2.getBoundingClientRect().height) : 0) +
+          cardGap +
+          (head ? Math.round(head.getBoundingClientRect().height) : 0) +
+          (foot ? Math.round(foot.getBoundingClientRect().height) + hkGap : 0);
+      } else {
+        const kids = ([...card.children] as HTMLElement[]).filter(c => c.getClientRects().length > 0);
+        otherH =
+          kids.filter(c => c !== box).reduce((sum, c) => sum + Math.round(c.getBoundingClientRect().height), 0) +
+          cardGap * Math.max(0, kids.length - 1);
+      }
+      const avail = Math.round(cardH - padV - otherH);
+      const sumNat = nat.reduce((a, b) => a + b, 0);
+      const extra = Math.max(0, avail - sumNat);
+      const anyFrac = natRaw.some(h => Math.abs(h - Math.round(h)) > 0.01);
+      if (extra === 0 && !anyFrac) {
+        box.style.flex = '';
+        if (hk) hk.style.flex = '';
+        if (grid) grid.style.flex = '';
+        rows.forEach(r => {
+          r.style.flex = '';
+        });
+        continue;
+      }
+      const base = Math.floor(extra / rows.length);
+      const rem = extra - base * rows.length;
+      rows.forEach((r, i) => {
+        const add = base + (i >= rows.length - rem ? 1 : 0);
+        r.style.minHeight = `${nat[i]! + add}px`;
+        r.style.alignContent = 'center';
+      });
+    }
+  } finally {
+    if (scroller && prevScroll !== null && scroller.scrollTop !== prevScroll) {
+      scroller.scrollTop = prevScroll;
+    }
   }
 }
 
@@ -1351,6 +2189,10 @@ export function Settings(props: SettingsProps): ReactElement {
   const error = str(settings?.error);
   const loading = settings === null && !props.failed;
   const shapes = useDelayedBusy(loading);
+  const restoreOpen = props.backupRestore?.open === true;
+  // False while the loading shapes or the Restore a backup page stand in the cards' place. The cards after them are new
+  // elements, so each effect that holds a card depends on it.
+  const hasGrid = form !== null && !shapes && !restoreOpen;
   const reducedMotion = useReducedMotion();
 
   const stRef = useRef<HTMLDivElement>(null);
@@ -1360,6 +2202,7 @@ export function Settings(props: SettingsProps): ReactElement {
   const closeTimer = useRef<number | null>(null);
   const unmountTimer = useRef<number | null>(null);
 
+  const [whatsNewOpen, setWhatsNewOpen] = useState(false);
   const [active, setActive] = useState<{key: PreviewKey; via: 'hover' | 'focus'} | null>(null);
   const [renderedKey, setRenderedKey] = useState<PreviewKey | null>(null);
   const [playSeq, setPlaySeq] = useState(0);
@@ -1453,13 +2296,13 @@ export function Settings(props: SettingsProps): ReactElement {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [active, hidePreview]);
 
-  // Close if settings unload.
+  // Close when the cards leave the page.
   useEffect(() => {
-    if (!form) {
+    if (!hasGrid) {
       hidePreview();
       setRenderedKey(null);
     }
-  }, [form, hidePreview]);
+  }, [hasGrid, hidePreview]);
 
   const measurePosition = useCallback((key: PreviewKey): void => {
     const st = stRef.current;
@@ -1690,10 +2533,12 @@ export function Settings(props: SettingsProps): ReactElement {
       const tight = measureNatural(fullW, undefined, 'tight');
       const measured = normal.measured && tight.measured;
       const lines = linesOf(cols);
+      const visibleMark = row.querySelector<HTMLElement>('.st-mark:not([data-measure])')?.getBoundingClientRect();
+      const rowTop = visibleMark && visibleMark.height > 0 && visibleMark.top < rowRect.top ? visibleMark.top - 4 : rowRect.top;
       const under = lines.find(x => x.y >= rowRect.bottom - 1.5 && x.kind !== 'top') ?? null;
       const above = [...lines].reverse().find(x => x.y <= rowRect.top + 1.5 && x.kind !== 'bottom') ?? null;
       const belowY = under ? Math.max(rowRect.bottom, under.y) : rowRect.bottom;
-      const aboveY = above ? Math.min(rowRect.top, above.y) : rowRect.top;
+      const aboveY = above ? Math.min(rowTop, above.y) : rowTop;
       const spaceBelow = Math.floor(vBot - belowY);
       const spaceAbove = Math.floor(aboveY - vTop);
       const placedBottom = Math.round(stRect.bottom - aboveY);
@@ -1780,8 +2625,11 @@ export function Settings(props: SettingsProps): ReactElement {
       const minInW = count > 0 ? Math.min(fullInW, count * 200 + 20 * (count - 1)) : fullInW;
       const {h: nat, picH} = measureNatural(fullW);
       const lines = linesOf(cols);
+      const visibleMark = row.querySelector<HTMLElement>('.st-mark:not([data-measure])')?.getBoundingClientRect();
+      const rowTop = visibleMark && visibleMark.height > 0 && visibleMark.top < rowRect.top ? visibleMark.top - 4 : rowRect.top;
       const under = lines.find(x => x.y >= rowRect.bottom - 1.5 && x.kind !== 'top') ?? null;
-      const above = [...lines].reverse().find(x => x.y <= rowRect.top + 1.5 && x.kind !== 'bottom') ?? null;
+      const rawAbove = [...lines].reverse().find(x => x.y <= rowRect.top + 1.5 && x.kind !== 'bottom') ?? null;
+      const above = rawAbove ? {...rawAbove, y: Math.min(rawAbove.y, rowTop)} : null;
 
       const fitInner = (availH: number): number | null | -1 => {
         if (nat <= availH + 0.5) return null;
@@ -1854,7 +2702,7 @@ export function Settings(props: SettingsProps): ReactElement {
       if (!placed) {
         const minH = Math.ceil(measureNatural(fullW, minInW).h);
         const spaceBelow = under ? Math.floor(vBot - under.y) : Math.floor(vBot - rowRect.bottom);
-        const spaceAbove = above ? Math.floor(above.y - vTop) : Math.floor(rowRect.top - vTop);
+        const spaceAbove = above ? Math.floor(above.y - vTop) : Math.floor(rowTop - vTop);
         const placeAbove = spaceAbove > spaceBelow;
         const availH = placeAbove ? spaceAbove : spaceBelow;
 
@@ -1902,7 +2750,7 @@ export function Settings(props: SettingsProps): ReactElement {
           next = placeAbove
             ? {
                 top: undefined,
-                bottom: Math.round(stRect.bottom - (above ? above.y : rowRect.top)),
+                bottom: Math.round(stRect.bottom - (above ? above.y : rowTop)),
                 left,
                 width: fullW,
                 height: undefined,
@@ -1920,11 +2768,23 @@ export function Settings(props: SettingsProps): ReactElement {
 
         if (!placed) {
           // Window too low even at the 200 px picture-width floor: align to the pane edge on the roomier side,
-          // never covering the row's own control.
+          // never covering the row's own control or visible save mark.
           const gap = 6;
           let edgeVpTop = placeAbove ? vTop : Math.max(vTop, vBot - minH);
           const ctl = row.querySelector<HTMLElement>('.st-ctl');
-          const avoidRect = ctl ? ctl.getBoundingClientRect() : rowRect;
+          const mark = row.querySelector<HTMLElement>('.st-mark:not([data-measure])');
+          const avoidBoxes = [ctl, mark]
+            .map(node => node?.getBoundingClientRect())
+            .filter((r): r is DOMRect => !!r && r.width > 0 && r.height > 0);
+          const avoidRect =
+            avoidBoxes.length > 0
+              ? {
+                  left: Math.min(...avoidBoxes.map(r => r.left)),
+                  right: Math.max(...avoidBoxes.map(r => r.right)),
+                  top: Math.min(...avoidBoxes.map(r => r.top)),
+                  bottom: Math.max(...avoidBoxes.map(r => r.bottom)),
+                }
+              : rowRect;
           const panelLeft = stRect.left + left;
           if (panelLeft + fullW > avoidRect.left && panelLeft < avoidRect.right) {
             if (placeAbove && edgeVpTop + minH > avoidRect.top - gap) {
@@ -1973,10 +2833,16 @@ export function Settings(props: SettingsProps): ReactElement {
     );
   }, []);
 
-  // Settle paired cards to whole-pixel row heights whenever state, fonts, or card sizes change.
+  // Settle paired cards to whole-pixel row heights when the window, the fonts or a card's size changes. The listeners
+  // live as long as the cards; the effect after this one settles them when what the cards show changes.
+  const settleRunRef = useRef<((force?: boolean) => void) | null>(null);
+  const topHeightsRef = useRef<Map<string, number>>(new Map());
   useLayoutEffect(() => {
     const cols = colsRef.current;
-    if (!cols) return;
+    if (!hasGrid || !cols) {
+      settleRunRef.current = null;
+      return;
+    }
     let settling = false;
     let lastSig = '';
     const sigOf = (): string =>
@@ -1992,10 +2858,13 @@ export function Settings(props: SettingsProps): ReactElement {
       try {
         settleCards(cols);
         lastSig = sigOf();
+        // Refresh cached .st-top heights after every settle so a resize never leaves stale header heights behind.
+        topHeightsRef.current = measureTopHeights(cols);
       } finally {
         settling = false;
       }
     };
+    settleRunRef.current = run;
     run(true);
     const onResize = (): void => run(true);
     window.addEventListener('resize', onResize);
@@ -2011,31 +2880,74 @@ export function Settings(props: SettingsProps): ReactElement {
     });
     return () => {
       alive = false;
+      settleRunRef.current = null;
       window.removeEventListener('resize', onResize);
       ro?.disconnect();
     };
-  }, [
-    form,
+  }, [hasGrid]);
+
+  // The controller makes these objects anew at each draw, so their content is compared. browser.text and single-line
+  // SaveMark states stay out: typing an Epic code or showing/clearing "Saved" changes no card's height.
+  const {text: _typed, ...browserShown} = props.browser ?? {text: ''};
+  const savesLayout = Object.keys(props.saves)
+    .sort()
+    .flatMap(k => {
+      const s = props.saves[k];
+      if (!s) return [];
+      if (s.state === 'failed') return [[k, 'failed', s.text]];
+      if (s.state === 'saving' && (k === 'journal_enabled' || k === 'backup' || k === 'replay_download_folder')) {
+        return [[k, 'saving', s.value]];
+      }
+      return [];
+    });
+  const layoutKey = JSON.stringify([
+    browserShown,
+    props.signIn,
+    props.fetch,
+    props.hotkeys,
+    props.restore,
+    props.diagnostics,
+    props.updates,
+    settings,
     props.replays,
     props.replaysFailed,
-    props.signIn,
-    props.browser,
-    props.fetch,
     props.epicNote,
     props.disk,
     props.dataFolder,
     props.rootNote,
     props.startup,
-    props.hotkeys,
     props.capture,
-    props.restore,
-    props.diagnostics,
-    props.updates,
     props.fileNote,
     props.helpNotes,
-    props.saves,
-    settings?.support,
+    props.share?.asking ?? false,
+    props.share?.pageNote ?? null,
+    whatsNewOpen,
+    savesLayout,
   ]);
+  const lastLayoutKeyRef = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    const cols = colsRef.current;
+    if (!hasGrid || !cols) {
+      lastLayoutKeyRef.current = null;
+      topHeightsRef.current.clear();
+      return;
+    }
+    const layoutChanged = lastLayoutKeyRef.current !== layoutKey;
+    lastLayoutKeyRef.current = layoutKey;
+    const next = measureTopHeights(cols);
+    let topChanged = false;
+    for (const [key, h] of next) {
+      const prev = topHeightsRef.current.get(key);
+      if (prev !== undefined && prev !== h) {
+        topChanged = true;
+        break;
+      }
+    }
+    topHeightsRef.current = next;
+    if (layoutChanged || topChanged) {
+      settleRunRef.current?.(true);
+    }
+  }, [hasGrid, layoutKey, props.saves]);
 
   useLayoutEffect(() => {
     if (!renderedKey) return;
@@ -2056,10 +2968,14 @@ export function Settings(props: SettingsProps): ReactElement {
         cols.querySelectorAll<HTMLElement>('.st-card').forEach(c => ro.observe(c));
       }
     }
+    const activeRow = stRef.current?.querySelector<HTMLElement>(`.st-row[data-key="${renderedKey}"]`) ?? null;
+    const mo = activeRow && typeof MutationObserver === 'function' ? new MutationObserver(onMove) : null;
+    mo?.observe(activeRow!, {childList: true, attributes: true, attributeFilter: ['data-place', 'style']});
     return () => {
       window.removeEventListener('resize', onMove);
       scroller?.removeEventListener('scroll', onScroll);
       ro?.disconnect();
+      mo?.disconnect();
     };
   }, [renderedKey, measurePosition, form, props.saves, props.disk]);
 
@@ -2093,7 +3009,10 @@ export function Settings(props: SettingsProps): ReactElement {
         }
       }, HOVER_CLOSE_MS);
     },
-    onRowFocus(key) {
+    onRowFocus(key, event) {
+      // Open the preview on keyboard focus (:focus-visible) only, not after a mouse click on a switch.
+      const target = event.target instanceof HTMLElement ? event.target : null;
+      if (target && typeof target.matches === 'function' && !target.matches(':focus-visible')) return;
       clearTimers();
       showPreview(key, 'focus');
     },
@@ -2108,10 +3027,26 @@ export function Settings(props: SettingsProps): ReactElement {
 
   const cards: CardsProps | null = form ? {...props, form, preview: previewBind} : null;
   const previewValues = form ? previewValuesOf(form, props.saves) : null;
+  if (restoreOpen && props.backupRestore) {
+    return (
+      <div className="st" ref={stRef}>
+        <Restore
+          state={props.backupRestore}
+          onBack={() => props.onCloseBackupRestore?.()}
+          onRetry={() => props.onRetryBackupRestore?.()}
+          onPick={copy => props.onPickBackupCopy?.(copy)}
+          onCancelPick={() => props.onCancelBackupCopy?.()}
+          onConfirm={() => props.onConfirmBackupRestore?.()}
+          onUndo={() => props.onUndoBackupRestore?.()}
+          onLookIn={() => props.onLookInFolder?.()}
+        />
+      </div>
+    );
+  }
   return (
     <div className="st" ref={stRef}>
       <div className="st-head">
-        <h1 className="st-h1">Settings</h1>
+        <h1 className="st-h1" tabIndex={-1}>Settings</h1>
       </div>
 
       {error ? (
@@ -2133,8 +3068,8 @@ export function Settings(props: SettingsProps): ReactElement {
         <Loading shown={shapes} />
       ) : settings === null ? (
         <Card className="st-card st-state" id="settings-wait" padding={5} elevation="none" data-state="failed">
-          <h2 className="st-h">Couldn't load your settings</h2>
-          <p className="st-lead">Try again. If it keeps failing, close {APP_NAME} from the tray icon and open it again.</p>
+          <h2 className="st-h">{"Your settings didn't load."}</h2>
+          <p className="st-lead">Try again. If it keeps failing, choose Quit {APP_NAME} in the tray menu and open it again.</p>
           <Button id="settings-retry" variant="primary" label="Try again" onClick={props.onRetry} />
         </Card>
       ) : shapes ? (
@@ -2149,8 +3084,8 @@ export function Settings(props: SettingsProps): ReactElement {
             </div>
             <div className="st-col">
               <AppCard {...cards} />
-              <BackupJournalCard {...cards} />
-              <HelpCard {...props} />
+              <FilesFoldersCard {...cards} />
+              <HelpCard {...props} whatsNewOpen={whatsNewOpen} onToggleWhatsNew={() => setWhatsNewOpen(o => !o)} />
             </div>
           </div>
           {renderedKey && previewValues ? (
@@ -2164,11 +3099,7 @@ export function Settings(props: SettingsProps): ReactElement {
               figureSize={posState.figureSize}
               fit={posState.fit}
               cut={posState.cut}
-              backup={{
-                info: settings?.backup_info,
-                folderValue: str(form?.backup_dir),
-                defaultBackup: str(settings?.default_backup),
-              }}
+              backup={settings?.backup_info}
               playSeq={playSeq}
               panelRef={panelRef}
             />
@@ -2180,9 +3111,14 @@ export function Settings(props: SettingsProps): ReactElement {
           <div className="st-col">
             <ReplayDownloadCard {...props} />
             <Card className="st-card" id="app-card" padding={5} elevation="none">
-              <h2 className="st-h sh">App</h2>
+              <h2 className="st-h sh">Files and folders</h2>
               <div className="st-rows">
-                <FolderRow dataFolder={props.dataFolder} rootNote={props.rootNote} onChangeRoot={props.onChangeRoot} />
+                <FolderRow
+                  dataFolder={props.dataFolder}
+                  rootNote={props.rootNote}
+                  onOpenRoot={props.onOpenRoot}
+                  onChangeRoot={props.onChangeRoot}
+                />
               </div>
               <p className="st-foot" id="settings-error-help">
                 If this is not your {APP_NAME} data folder, pick the right one with Change. If it is, fix the text with Fix settings.
@@ -2190,7 +3126,7 @@ export function Settings(props: SettingsProps): ReactElement {
             </Card>
           </div>
           <div className="st-col">
-            <HelpCard {...props} />
+            <HelpCard {...props} whatsNewOpen={whatsNewOpen} onToggleWhatsNew={() => setWhatsNewOpen(o => !o)} />
           </div>
         </div>
       )}

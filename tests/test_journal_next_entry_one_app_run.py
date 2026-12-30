@@ -111,12 +111,19 @@ def _updating(error):
 
 # ---------------------------------------------------------------- the start
 
+def _start(state, path, log, now=NOW) -> str:
+    """What run() does with the marker and the "next" entry; the version that was to be installed."""
+    kept, version = app.take_update_marker(state, now)
+    app.journal_at_start(kept, path, log)
+    return version
+
+
 def test_a_start_without_a_marker_clears_the_next_entry(path, tmp_path):
     _owner_rows(path)
     _save_next(path)
     before = _without_next(_dump(path))
     lines = []
-    app.journal_at_start(tmp_path / "state", path, lines.append, now=NOW)
+    _start(tmp_path / "state", path, lines.append)
     assert _dump(path) == before
     assert lines == ["app: journal: next entry cleared at start"]
 
@@ -131,10 +138,10 @@ def test_an_update_restart_keeps_the_next_entry_once(path, tmp_path):
     marker = app._inst_dir() / app.UPDATE_MARKER
     assert marker.is_file()
     lines = []
-    app.journal_at_start(app._inst_dir(), path, lines.append)
+    assert _start(app._inst_dir(), path, lines.append, now=None) == "0.1.99", "the version it was to install"
     assert not marker.exists() and _dump(path) == before
     assert lines == ["app: journal: next entry kept (update restart)"]
-    app.journal_at_start(app._inst_dir(), path, lines.append)
+    assert _start(app._inst_dir(), path, lines.append, now=None) == ""
     assert not _has_next(path)
 
 
@@ -150,7 +157,7 @@ def test_an_old_or_unreadable_marker_is_removed_and_the_entry_cleared(path, tmp_
     state.mkdir()
     (state / app.UPDATE_MARKER).write_text(text, encoding="utf-8")
     _save_next(path)
-    app.journal_at_start(state, path, lambda line: None, now=NOW)
+    _start(state, path, lambda line: None)
     assert not (state / app.UPDATE_MARKER).exists()
     assert not _has_next(path)
 
@@ -159,18 +166,18 @@ def test_a_marker_under_15_minutes_keeps_the_entry(path, tmp_path):
     state = tmp_path / "state"
     app.write_update_marker(state, now=NOW - app.UPDATE_MARKER_MAX_S + 1)
     _save_next(path)
-    app.journal_at_start(state, path, lambda line: None, now=NOW)
+    _start(state, path, lambda line: None)
     assert not (state / app.UPDATE_MARKER).exists() and _has_next(path)
 
 
 def test_an_unreadable_database_still_starts_and_quits(path, tmp_path):
     lines = []
-    app.journal_at_start(tmp_path / "state", tmp_path / "missing.db", lines.append, now=NOW)
+    _start(tmp_path / "state", tmp_path / "missing.db", lines.append)
     assert app.clear_next_entry(tmp_path / "missing.db") is None
     raw = sqlite3.connect(path)
     raw.execute(f"PRAGMA user_version = {db.SCHEMA_VERSION - 1}")
     raw.close()
-    app.journal_at_start(tmp_path / "state", path, lines.append, now=NOW)
+    _start(tmp_path / "state", path, lines.append)
     assert app.clear_next_entry(path, move=True) is None
     assert lines == []
     shell = _shell(path)
@@ -245,7 +252,7 @@ def test_a_start_after_a_crash_never_moves_the_next_entry(path, tmp_path):
     """A crash leaves its session open (ended_at NULL): the start clears the entry; the session gets no row."""
     _save_next(path)
     s1 = _start_session(path, DAY)
-    app.journal_at_start(tmp_path / "state", path, lambda line: None, now=NOW)
+    app.journal_at_start(False, path, lambda line: None)
     assert not _has_next(path)
     assert not any(r[0] == s1 for rows in _dump(path).values() for r in rows)
 
@@ -257,7 +264,7 @@ def test_playback_never_clears_the_owners_next_entry(path, tmp_path, monkeypatch
     before = _dump(path)
     monkeypatch.setenv("BACKPOST_PLAYBACK", "1")
     monkeypatch.delenv("BACKPOST_DATA_ROOT", raising=False)
-    app.journal_at_start(tmp_path / "state", path, lambda line: None, now=NOW)
+    app.journal_at_start(False, path, lambda line: None)
     shell = _shell(path)
     shell._quit_source = "tray"
     shell._quit()
@@ -266,11 +273,11 @@ def test_playback_never_clears_the_owners_next_entry(path, tmp_path, monkeypatch
     other.mkdir()
     (other / "config.yaml").write_text("", encoding="utf-8")
     monkeypatch.setenv("BACKPOST_DATA_ROOT", str(other))  # a valid sandbox that does not hold this database
-    app.journal_at_start(tmp_path / "state", path, lambda line: None, now=NOW)
+    app.journal_at_start(False, path, lambda line: None)
     assert _dump(path) == before
     (tmp_path / "config.yaml").write_text("", encoding="utf-8")
     monkeypatch.setenv("BACKPOST_DATA_ROOT", str(tmp_path))  # the sandbox that holds it
-    app.journal_at_start(tmp_path / "state", path, lambda line: None, now=NOW)
+    app.journal_at_start(False, path, lambda line: None)
     assert not _has_next(path)
 
 
@@ -286,7 +293,7 @@ def test_a_locked_database_gives_up_after_the_timeout(path, tmp_path, monkeypatc
     try:
         t0 = time.monotonic()
         assert app.clear_next_entry(path, move=True) is None
-        app.journal_at_start(tmp_path / "state", path, lambda line: None, now=NOW)
+        app.journal_at_start(False, path, lambda line: None)
         shell = _shell(path)
         shell._quit_source = "tray"
         shell._quit()

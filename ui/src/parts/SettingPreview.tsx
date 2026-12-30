@@ -1,6 +1,7 @@
 // Real-footage preview panel for the seven previewable Settings rows.
 // Draws Backpost's own overlay components (Pill, Lobby, Sheet, JournalNotice) and the app's tab band on top of
-// short looping Rocket League clips (../previews/<name>.mp4 and .jpg), scaled onto a 1920 x 1080 stage.
+// short looping Rocket League clips (../previews/<name>.mp4 and .jpg), scaled onto a 1920 x 1080 stage. A clip's files
+// hold only the part of the stage its pictures can show (CLIP_BOXES).
 // Every drawn overlay is inert: aria-hidden, inert, no focus stop, no id, no pointer events, no bridge call.
 import {
   useEffect,
@@ -36,6 +37,24 @@ type ClipName = 'podium' | 'freeplay' | 'freeplay-paused' | 'lineup' | 'countdow
 type OverlayKind = 'none' | 'sheet' | 'lobby-all' | 'lobby-session' | 'lobby-hidden' | 'lobby-fade' | 'notice';
 /** [x, y, width] on the 1920 x 1080 stage, 16:9; or [x, y, width, height] for a crop wider than 16:9. */
 type Crop = readonly [number, number, number] | readonly [number, number, number, number];
+
+/** Where each clip and its still lie on the stage, [x, y, width, height]: the clip's `crop` in
+ * tools/preview_clips.json. A box holds every crop below that shows the clip. A picture box in the side layout may show
+ * more height than its crop: the text column holds a wide box to a narrower shape (wideBoxStyle), 16:9 at most, and
+ * whole pixels round it. So the box of a wide crop goes down to that crop's 16:9 height, and every box a few px
+ * further. A larger crop needs a larger box there and new files (preview_clips.py --source, then --check). */
+const CLIP_BOXES: Record<ClipName, readonly [number, number, number, number]> = {
+  podium: [368, 0, 1552, 992],
+  freeplay: [448, 112, 1472, 864],
+  'freeplay-paused': [448, 112, 1472, 864],
+  lineup: [880, 112, 1040, 592],
+  countdown: [912, 112, 1008, 576],
+};
+
+function mediaStyle(clip: ClipName): CSSProperties {
+  const [left, top, width, height] = CLIP_BOXES[clip];
+  return {left, top, width, height};
+}
 
 interface PreviewOption {
   value: boolean | LobbyRecords;
@@ -187,7 +206,7 @@ export const PREVIEW_SPECS: Record<PreviewKey, PreviewSpec> = {
       },
       {
         value: 'hidden',
-        label: 'Not displayed',
+        label: 'Off',
         clip: 'lineup',
         crop: [1516, 128, 404],
         overlay: 'lobby-hidden',
@@ -297,6 +316,7 @@ function makeLobbyData(records: LobbyRecords): LobbyData {
     state: 'ready',
     records,
     session: {wins: 2, losses: 1},
+    session_mmr: 9,
     teams: [
       {team: 0, players: blue},
       {team: 1, players: orange},
@@ -325,55 +345,47 @@ const SHEET_PAYLOAD: SheetPayload & {moved: Record<string, unknown>} = {
   verdict: {sub: '1 goal · 1 save · 2 shots'},
   highlights: [
     {
-      key: 'percent_high_air',
-      label: 'High in the air',
-      short: 'High in the air',
-      value_text: '7%',
-      bar: 0.3,
-      own_tick: 0.46,
-      own_mean_text: '4%',
-      own_diff_text: '+3',
+      key: 'movement.percent_high_air', label: 'Percent high in the air', short: 'High in the air',
+      unit: '%', precision: 0, direction: 'higher', value: 7, value_text: '7%',
+      own_mean: 4, own_mean_text: '4%', own_n: 20, own_diff: 3, own_diff_text: '+3',
     },
     {
-      key: 'percent_supersonic_speed',
-      label: 'Supersonic',
-      short: 'Supersonic',
-      value_text: '18%',
-      bar: 0.54,
-      own_tick: 0.62,
-      own_mean_text: '15%',
-      own_diff_text: '+3',
+      key: 'movement.percent_supersonic_speed', label: 'Percent at supersonic speed', short: 'Supersonic',
+      unit: '%', precision: 0, direction: 'higher', value: 18, value_text: '18%',
+      own_mean: 15, own_mean_text: '15%', own_n: 20, own_diff: 3, own_diff_text: '+3',
     },
     {
-      key: 'avg_distance_to_ball',
-      label: 'Distance to ball',
-      short: 'Distance to ball',
-      value_text: '21.4 m',
-      bar: 0.6,
-      own_tick: 0.48,
-      own_mean_text: '24.0 m',
-      own_diff_text: '-2.6 m',
+      key: 'positioning.avg_distance_to_ball', label: 'Average distance to the ball', short: 'Distance to ball',
+      unit: 'm', precision: 1, direction: 'lower', value: 21.4, value_text: '21.4 m',
+      own_mean: 24, own_mean_text: '24.0 m', own_n: 20, own_diff: -2.6, own_diff_text: '\u22122.6 m',
     },
   ],
   moved: {
     state: 'ready',
-    rows: [
-      {key: 'neutral', short: 'Neutral third', value_text: '31%', usual_text: '33%', change_text: '-2'},
-      {key: 'stolen', short: 'Boost stolen', value_text: '540', usual_text: '610', change_text: '-70'},
-      {key: 'slides', short: 'Powerslides', value_text: '58', usual_text: '52', change_text: '+6'},
-      {key: 'mates', short: 'Distance to mates', value_text: '30.8 m', usual_text: '29.9 m', change_text: '+0.9 m'},
-      {key: 'low_boost', short: '0 to 25 boost', value_text: '29%', usual_text: '31%', change_text: '-2'},
-      {key: 'pads', short: 'Small pads stolen', value_text: '16', usual_text: '15', change_text: '+1'},
+    toward_label: 'Moved the way SSL sits',
+    away_label: 'Moved away from SSL',
+    same_label: 'About the same as your usual',
+    toward: [
+      {key: 'movement.percent_high_air', short: 'High in the air', ssl_word: 'Higher', value_text: '7%', usual_text: '4%', change_text: '+3'},
+      {key: 'movement.percent_supersonic_speed', short: 'Supersonic', ssl_word: 'Higher', value_text: '18%', usual_text: '15%', change_text: '+3'},
+      {key: 'positioning.percent_neutral_third', short: 'Neutral third', ssl_word: 'Lower', value_text: '31%', usual_text: '33%', change_text: '\u22122'},
+      {key: 'boost.amount_stolen', short: 'Boost stolen', ssl_word: 'Higher', value_text: '540', usual_text: '610', change_text: '\u221270'},
+      {key: 'movement.count_powerslide', short: 'Powerslides', ssl_word: 'Lower', value_text: '58', usual_text: '52', change_text: '+6'},
     ],
+    away: [
+      {key: 'positioning.avg_distance_to_ball', short: 'Distance to ball', ssl_word: 'Lower', value_text: '21.4 m', usual_text: '24.0 m', change_text: '\u22122.6 m'},
+    ],
+    same: [],
   },
   goals_for: [
     {num: 1, clock: '3:42', scorer: 'kestrel'},
     {num: 2, clock: '2:10', scorer: 'mossridge'},
     {num: 4, clock: '0:58', scorer: 'mossridge'},
+    {num: 5, clock: '0:31', scorer: 'fernwick'},
   ],
   goals: [{num: 3, clock: '1:25', scorer: 'lanternfish'}],
   text: {tag_for: 'For', tag_against: 'Against'},
-  session: {line: 'Session · Game 3 · 2W 1L, so far'},
+  session: {line: 'Session · Match 3 · 2W 1L so far'},
 };
 
 const SHEET_CHORDS = {hide: ['F8'], report: ['Ctrl', 'F8']};
@@ -483,18 +495,20 @@ function useDevicePixels(ref: RefObject<HTMLElement | null>): {w: number; h: num
   return size;
 }
 
-/** One frame of the clip's crop (stage px; the clip fills the 1920 x 1080 stage), shrunk to w x h: halved step by step
- * (each step a 2 x 2 average), then drawn at w x h. False when a step has no 2D context. */
+/** One frame of the clip's crop (stage px; the clip lies on the stage at its CLIP_BOXES box), shrunk to w x h: halved
+ * step by step (each step a 2 x 2 average), then drawn at w x h. False when a step has no 2D context. */
 function drawShrunk(
   g: CanvasRenderingContext2D,
   video: HTMLVideoElement,
+  clip: ClipName,
   crop: readonly [number, number, number],
   w: number,
   h: number,
   steps: HTMLCanvasElement[],
 ): boolean {
-  const k = video.videoWidth / 1920;
-  let [sx, sy, sw] = crop.map(v => v * k);
+  const [boxX, boxY, boxW] = CLIP_BOXES[clip];
+  const k = video.videoWidth / boxW;
+  let [sx, sy, sw] = [(crop[0] - boxX) * k, (crop[1] - boxY) * k, crop[2] * k];
   let sh = (sw * h) / w;
   let from: CanvasImageSource = video;
   for (let i = 0; sw / 2 >= w; i += 1) {
@@ -528,6 +542,7 @@ function useFilteredFrames(
   videoRef: RefObject<HTMLVideoElement | null>,
   on: boolean,
   size: {w: number; h: number},
+  clip: ClipName,
   crop: Crop,
 ): boolean {
   const [framed, setFramed] = useState(false);
@@ -543,7 +558,7 @@ function useFilteredFrames(
     const steps: HTMLCanvasElement[] = [];
     const draw = (): void => {
       if (video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) return;
-      if (drawShrunk(g, video, [cropX, cropY, cropW], size.w, size.h, steps)) setFramed(true);
+      if (drawShrunk(g, video, clip, [cropX, cropY, cropW], size.w, size.h, steps)) setFramed(true);
     };
     // Once per new frame of the playing clip, after a seek (a paused clip shows no new frame), and now for the frame it
     // holds
@@ -560,7 +575,7 @@ function useFilteredFrames(
       video.removeEventListener('seeked', draw);
       setFramed(false);
     };
-  }, [canvasRef, videoRef, on, size.w, size.h, cropX, cropY, cropW]);
+  }, [canvasRef, videoRef, on, size.w, size.h, clip, cropX, cropY, cropW]);
   return framed;
 }
 
@@ -682,7 +697,7 @@ function ClipViewport({option, isNow, open, reducedMotion, playSeq, sizeStyle}: 
   const cropW = crop[2];
   // A still is drawn by the page through its own smaller copies, so only a playing clip takes the canvas.
   const filtered = !reducedMotion && !failed && device.w > 0 && cropW >= 2 * device.w;
-  const framed = useFilteredFrames(canvasRef, videoRef, filtered, device, crop);
+  const framed = useFilteredFrames(canvasRef, videoRef, filtered, device, clip, crop);
   const posterSrc = `../previews/${clip}.jpg`;
   const videoSrc = `../previews/${clip}.mp4`;
 
@@ -712,11 +727,12 @@ function ClipViewport({option, isNow, open, reducedMotion, playSeq, sizeStyle}: 
       {filtered ? <canvas ref={canvasRef} className="pv-frame" aria-hidden="true" /> : null}
       <div className="pv-stage" data-preview-stage="" aria-hidden="true" inert={true} style={stageStyle}>
         {reducedMotion || failed ? (
-          <img className="pv-media" src={posterSrc} alt="" />
+          <img className="pv-media" src={posterSrc} alt="" style={mediaStyle(clip)} />
         ) : (
           <video
             ref={videoRef}
             className="pv-media"
+            style={mediaStyle(clip)}
             src={videoSrc}
             poster={posterSrc}
             muted
@@ -822,7 +838,7 @@ function OverlaySteps({option, isNow, open, reducedMotion, playSeq, sizeStyle}: 
   const step = useOverlaySteps(open, playSeq);
   const still = reducedMotion || failed;
   const drawn = !still && device.w > 0;
-  const framed = useFilteredFrames(canvasRef, videoRef, drawn, device, option.crop ?? FULL_STAGE);
+  const framed = useFilteredFrames(canvasRef, videoRef, drawn, device, clip, option.crop ?? FULL_STAGE);
   const posterSrc = `../previews/${clip}.jpg`;
 
   return (
@@ -847,9 +863,12 @@ function OverlaySteps({option, isNow, open, reducedMotion, playSeq, sizeStyle}: 
           {/* Until the canvas holds the clip's first frame the game is its poster: a still picture is an <img>, as in
               ClipViewport; a playing one draws it as a background, so the page holds no <img> while it plays. */}
           {framed ? null : still ? (
-            <img className="pv-media" src={posterSrc} alt="" />
+            <img className="pv-media" src={posterSrc} alt="" style={mediaStyle(clip)} />
           ) : (
-            <div className="pv-media pv-poster" style={{backgroundImage: `url(${posterSrc})`}} />
+            <div
+              className="pv-media pv-poster"
+              style={{...mediaStyle(clip), backgroundImage: `url(${posterSrc})`}}
+            />
           )}
           <StageOverlay kind={option.overlay ?? 'none'} faded={false} />
         </div>
@@ -863,11 +882,12 @@ function OverlaySteps({option, isNow, open, reducedMotion, playSeq, sizeStyle}: 
           style={cropStyle(option.pillCrop ?? FULL_STAGE, width)}
         >
           {still ? (
-            <img className="pv-media" src={posterSrc} alt="" />
+            <img className="pv-media" src={posterSrc} alt="" style={mediaStyle(clip)} />
           ) : (
             <video
               ref={videoRef}
               className="pv-media"
+              style={mediaStyle(clip)}
               src={`../previews/${clip}.mp4`}
               poster={posterSrc}
               muted
@@ -943,28 +963,21 @@ function BandViewport({
 
 // ---- backup facts panels (read-only facts from the engine, no figures)
 
-export interface BackupPanelContext {
-  info: BackupInfo | null | undefined;
-  folderValue: string;
-  defaultBackup: string;
-}
-
-function resolveBackupFacts(ctx: BackupPanelContext | undefined) {
-  const info = ctx?.info ?? null;
-  const defaultDir = info?.default_dir || ctx?.defaultBackup || '';
-  const folder = info?.folder || ctx?.folderValue?.trim() || defaultDir || '—';
-  const defaultInOneDrive =
-    info !== null ? info.default_in_onedrive : /[/\\]onedrive[/\\]/i.test(defaultDir);
+function resolveBackupFacts(info: BackupInfo | null | undefined) {
   return {
-    folder,
-    defaultDir,
-    defaultInOneDrive,
-    keep: info?.keep ?? 3,
+    folder: info?.folder || 'Not chosen',
     taskTime: info?.task_time || '3:00 AM',
     taskHourShort: info?.task_hour_short || '3:00',
     catchUpHours: info?.catch_up_hours ?? 24,
     copies: info?.copies ?? [],
   };
+}
+
+/** What stands in place of this PC's copies when it has none, with `others` from another PC. No period: Settings adds
+ * its own. */
+export function noCopiesText(others = 0): string {
+  if (others === 0) return 'No copies yet';
+  return `${others === 1 ? '1 copy' : `${others} copies`} from another PC or data folder`;
 }
 
 export interface PreviewCut {
@@ -979,7 +992,7 @@ function factCutAttrs(idx: number, kept: number | null): {'data-cut'?: ''; 'data
   return {};
 }
 
-function BackupNightInfo({backup, cut}: {backup?: BackupPanelContext; cut?: PreviewCut | null}): ReactElement {
+function BackupNightInfo({backup, cut}: {backup?: BackupInfo | null; cut?: PreviewCut | null}): ReactElement {
   const f = resolveBackupFacts(backup);
   const newest = f.copies[0] ?? null;
   const kept = cut ? Math.floor(cut.facts / 2) : null;
@@ -1013,7 +1026,7 @@ function BackupNightInfo({backup, cut}: {backup?: BackupPanelContext; cut?: Prev
         </div>
         <div className="pv-pi-row" {...factCutAttrs(0, kept)}>
           <span className="pv-pi-k">One copy</span>
-          <span className="pv-pi-v">The match database and the reports folder</span>
+          <span className="pv-pi-v">Matches, Journal entries, reports and settings</span>
         </div>
         <div className="pv-pi-row" {...factCutAttrs(1, kept)}>
           <span className="pv-pi-k">Checked</span>
@@ -1021,7 +1034,7 @@ function BackupNightInfo({backup, cut}: {backup?: BackupPanelContext; cut?: Prev
         </div>
         <div className="pv-pi-row" {...factCutAttrs(2, kept)}>
           <span className="pv-pi-k">Kept</span>
-          <span className="pv-pi-v">The {f.keep} newest copies. A new copy removes the oldest.</span>
+          <span className="pv-pi-v">The newest, one a day old, one a week old</span>
         </div>
         <div className="pv-pi-row" {...factCutAttrs(3, kept)}>
           <span className="pv-pi-k">Off</span>
@@ -1032,17 +1045,9 @@ function BackupNightInfo({backup, cut}: {backup?: BackupPanelContext; cut?: Prev
   );
 }
 
-function BackupFolderInfo({backup, cut}: {backup?: BackupPanelContext; cut?: PreviewCut | null}): ReactElement {
+function BackupFolderInfo({backup, cut}: {backup?: BackupInfo | null; cut?: PreviewCut | null}): ReactElement {
   const f = resolveBackupFacts(backup);
   const keptFacts = cut ? cut.facts : null;
-  const sameAsDefault =
-    !backup?.folderValue?.trim() ||
-    (f.defaultDir !== '' && f.folder.toLowerCase() === f.defaultDir.toLowerCase());
-  const emptyText = f.defaultInOneDrive
-    ? sameAsDefault
-      ? 'The OneDrive folder above. OneDrive syncs it online.'
-      : `${f.defaultDir}. OneDrive syncs it online.`
-    : f.defaultDir || 'The default folder.';
   return (
     <div className="pv-info">
       <div className="pv-tree">
@@ -1051,7 +1056,7 @@ function BackupFolderInfo({backup, cut}: {backup?: BackupPanelContext; cut?: Pre
           <div className="pv-tree-list">
             {f.copies.map((copy, idx) => {
               const isNewest = idx === 0;
-              const isOldest = f.copies.length > 1 && idx === f.copies.length - 1;
+              const isLast = f.copies.length > 1 && idx === f.copies.length - 1;
               return (
                 <div key={copy.name} data-cut={cut && idx >= cut.copies ? '' : undefined}>
                   <div className={isNewest ? 'pv-tree-row is-newest' : 'pv-tree-row'}>
@@ -1059,8 +1064,8 @@ function BackupFolderInfo({backup, cut}: {backup?: BackupPanelContext; cut?: Pre
                     <span className="pv-mu">{copy.time}</span>
                     {isNewest ? (
                       <span className="pv-now">Newest</span>
-                    ) : isOldest ? (
-                      <span className="pv-mu">Oldest</span>
+                    ) : isLast ? (
+                      <span className="pv-mu">Oldest shown</span>
                     ) : null}
                   </div>
                   {isNewest && copy.parts.length > 0 ? (
@@ -1075,21 +1080,21 @@ function BackupFolderInfo({backup, cut}: {backup?: BackupPanelContext; cut?: Pre
             })}
           </div>
         ) : (
-          <div className="pv-tree-empty">No copies yet</div>
+          <div className="pv-tree-empty">{noCopiesText(backup?.other_copies_here)}</div>
         )}
       </div>
       <div className="pv-pi">
         <div className="pv-pi-row" {...factCutAttrs(0, keptFacts)}>
-          <span className="pv-pi-k">Empty field</span>
-          <span className="pv-pi-v">{emptyText}</span>
+          <span className="pv-pi-k">Any folder</span>
+          <span className="pv-pi-v">This PC, another drive, your network or a cloud folder</span>
         </div>
         <div className="pv-pi-row" {...factCutAttrs(1, keptFacts)}>
-          <span className="pv-pi-k">No folder</span>
-          <span className="pv-pi-v">Made at the next copy. No drive or parent folder: no copy.</span>
+          <span className="pv-pi-k">Folder gone</span>
+          <span className="pv-pi-v">No copy until its drive or folder is back</span>
         </div>
         <div className="pv-pi-row" {...factCutAttrs(2, keptFacts)}>
           <span className="pv-pi-k">Damaged database</span>
-          <span className="pv-pi-v">Its stop screen has a button to the newest good copy</span>
+          <span className="pv-pi-v">Its stop screen has a button that opens Restore a backup</span>
         </div>
       </div>
     </div>
@@ -1112,7 +1117,7 @@ export interface SettingPreviewPanelProps {
   fit?: 'normal' | 'tight' | null;
   /** Whole-row cut of a tight facts panel when it does not fit its room; null when uncut. */
   cut?: PreviewCut | null;
-  backup?: BackupPanelContext;
+  backup?: BackupInfo | null;
   playSeq: number;
   panelRef?: RefObject<HTMLDivElement | null>;
 }

@@ -19,9 +19,16 @@ from backpost import live_stats, logutil
 from backpost.logutil import warn
 
 UPDATE_STORE_GAP_S = 5.0  # at most one stored UpdateState per 5 s
+OPENING_EVENTS = ("MatchCreated", "MatchInitialized")
+# The events that only a client in the match gets. Seen again after the owner left, they prove a rejoin
+REJOIN_EVENTS = (*OPENING_EVENTS, "CountdownBegin", "RoundStarted")
 TEARDOWN_LEAVE_S = 1.0  # An owner PlayerLeft this close before MatchDestroyed is RL's teardown
 RETRY_S = 5.0
 END_EVENTS = ("MatchEnded", "PodiumStart", "MatchDestroyed")
+NO_CONTEST = -1  # WinnerTeamNum of a match that the game cancelled (since Rocket League v2.76)
+# The meta key that LiveClient.correct_no_contest writes with its rows. It is in the database and not in a file beside
+# it: a restored older backup has no mark, so its saved results are corrected at the next start.
+NO_CONTEST_CORRECTED_KEY = "no_contest_corrected"
 SHORT_EVENT = "BackpostShort"  # The live finding 'owner's team a player down' for the replay pass
 # The team facts stored in the SHORT_EVENT row and the live json result
 TEAM_FACTS = ("short", "full_seconds", "short_goal_clocks", "all_present")
@@ -33,15 +40,21 @@ SOURCES = ("stats_api", "capture", "backpost")  # "capture": stored rows from th
 # most once per WRITE_GAP_S (each commit syncs the WAL to disk). Written at once: a matches row (at the end of its
 # tick, unless the last try failed); the queue before the match-end hooks run, at a disconnect and at shutdown (with
 # the buffered stats rows) retries up to WRITE_RETRIES times, WRITE_BACKOFF_S apart. A direct _store outside a tick
-# uses the same bounded retry.
+# and the start's repair_ledger and correct_no_contest use the same bounded retry.
 WRITE_RETRIES = 3
 WRITE_BACKOFF_S = 0.5
 WRITE_QUEUE_MAX = 500
 WRITE_GAP_S = 2.0
 SHUTDOWN_WRITE_WAIT_S = 3.0  # shutdown waits at most this long for the live thread to write the queue
 LIVE_BUSY_TIMEOUT_MS = 100  # sqlite lock wait per try (connect included) on the live connection
-# outcome ledger: the mode from the owner match's player count
+# outcome ledger: the mode from the playlist id first, else the owner match's player count
 MODE_BY_PLAYERS = {2: "1v1", 4: "2v2", 6: "3v3"}
+
+
+def _mode_for(playlist_id, player_count) -> str:
+    from backpost import report_fmt
+    fixed = report_fmt.PLAYLIST_MODES.get(playlist_id) if playlist_id is not None else None
+    return fixed or MODE_BY_PLAYERS.get(player_count, "other")
 PARK_KMH = 3
 MOVE_KMH = 8
 FREEPLAY_DWELL_S = 5.0
@@ -53,7 +66,7 @@ LIVE_METRIC_MIN_SAMPLES = 30  # Fewer live-play samples give None metrics
 # game_exited, link_lost, superseded, owner_left, engine_restart; matches.LOST_WORDS names each): Rocket League closed
 # while it was open; the Stats API link dropped and the match did not come back; a new MatchGuid arrived while it was
 # open; the owner's PlayerLeft and then a new match; found open at the engine's start
-ORPHAN_LOOKBACK_S = 6 * 3600  # The engine start looks this far back for the newest match with events and no row
+ORPHAN_LOOKBACK_S = 6 * 3600  # The engine start looks this far back for the newest match with events
 # live_events.received_at as epoch seconds in SQL. A number stays; the one legacy text form on owner rows
 # (naive local 'YYYY-MM-DDTHH:MM:SS', as db.prune_live_events reads it) is converted; any other value is NULL (left out).
 _RECEIVED_EPOCH = ("(CASE WHEN typeof(received_at) IN ('real', 'integer') THEN received_at "
@@ -85,6 +98,33 @@ def coach_version() -> str:
     return sha
 
 
+def runtime_info() -> dict[str, str]:
+    """Loaded Python and SQLite versions of this running process. Queries SELECT sqlite_version() on an in-memory
+    connection so the loaded sqlite3.dll itself answers."""
+    import platform
+    import sqlite3
+    import struct
+    con = sqlite3.connect(":memory:")
+    try:
+        queried = str(con.execute("SELECT sqlite_version()").fetchone()[0])
+    finally:
+        con.close()
+    bits = struct.calcsize("P") * 8
+    return {
+        "python": platform.python_version(),
+        "arch": platform.machine() or f"{bits}-bit",
+        "bits": str(bits),
+        "sqlite": queried,
+        "sqlite_module": sqlite3.sqlite_version,
+    }
+
+
+def runtime_version() -> str:
+    """One-line runtime banner for logs and diagnostics: 'Python 3.15.3 (AMD64), SQLite 3.53.4'."""
+    info = runtime_info()
+    return f"Python {info['python']} ({info['arch']}), SQLite {info['sqlite']}"
+
+
 def _frozen_build_info(sys) -> str:
     """'<version>+<sha>' from <_MEIPASS>/backpost/build_info.json (written by tools/build_release.py), or "unknown"."""
     try:
@@ -113,7 +153,8 @@ def _read_coach_version() -> str:
     try:
         with subprocess.Popen(["git", "rev-parse", "--short", "HEAD"], cwd=str(Path(__file__).resolve().parent),
                               stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL,
-                              text=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)) as proc:
+                              text=True, encoding="utf-8", errors="replace",
+                              creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)) as proc:
             try:
                 out, _ = proc.communicate(timeout=5)
             except subprocess.TimeoutExpired as exc:
@@ -147,20 +188,42 @@ def _started_iso(start_wall: float | None, end_dt: datetime) -> str | None:
     return started.isoformat(timespec="seconds") if started < ended else None
 
 
+def is_no_contest(data) -> bool:
+    """Whether the data of a MatchEnded event name no contest: a cancelled match, no win and no loss for either team.
+    The one check of it, for the live event and for its stored copy (live_events)."""
+    winner = data.get("WinnerTeamNum") if isinstance(data, dict) else None
+    return isinstance(winner, int) and not isinstance(winner, bool) and winner == NO_CONTEST
+
+
 def ledger_outcome(st: "LiveState") -> tuple[int, int, int | None, str]:
     """(own, opp, won, outcome) of an ended match whose owner team is known: scores as the match card shows them;
-    the outcome from the match's winner (MatchEnded WinnerTeamNum, else Game.Winner), else from an unequal score;
-    abandoned by the abandon rule or when neither decides it. An ended-early match is decided by its score."""
+    abandoned when the game names no contest, whatever the score; else the outcome from the match's winner
+    (MatchEnded WinnerTeamNum, else Game.Winner), else from an unequal score; abandoned by the abandon rule or when
+    neither decides it. An ended-early match is decided by its score."""
     team = st.owner_team
     own = st.scores.get(team, 0)
     opp = max((s for t, s in st.scores.items() if t != team), default=0)
-    if st.abandoned and not st.ended_early:
+    if st.no_contest or (st.abandoned and not st.ended_early):
         return own, opp, None, "abandoned"
     if st.winner_team is not None:
         return (own, opp, 1, "win") if st.winner_team == team else (own, opp, 0, "loss")
     if own != opp:
         return (own, opp, 1, "win") if own > opp else (own, opp, 0, "loss")
     return own, opp, None, "abandoned"
+
+
+def _runs_of(con, state: str, ended: list) -> list[tuple]:
+    """(id, started_at, ended_at) of the closed runs (rl_sessions) in this state whose window holds one of these
+    ledger ends (stored ended_at)."""
+    from backpost import focus
+    times = [when for when in (focus.stored_local(text) for text in ended) if when is not None]
+    out = []
+    for sid, started_at, ended_at in con.execute(
+            "SELECT id, started_at, ended_at FROM rl_sessions WHERE state = ? ORDER BY id", (state,)).fetchall():
+        start, end = focus.stored_local(started_at), focus.stored_local(ended_at)
+        if start is not None and end is not None and any(start <= when <= end + focus.RUN_END_PAD for when in times):
+            out.append((sid, started_at, ended_at))
+    return out
 
 
 def _reopen_empty_runs(con, ended: list) -> list[int]:
@@ -171,17 +234,23 @@ def _reopen_empty_runs(con, ended: list) -> list[int]:
     as the rows from before that column, db.py): a run found again at a start never opens the app's Session page.
     The caller commits. Returns their ids."""
     from backpost import focus
-    times = [when for when in (focus.stored_local(text) for text in ended) if when is not None]
     out = []
-    for sid, started_at, ended_at in con.execute(
-            "SELECT id, started_at, ended_at FROM rl_sessions WHERE state = 'empty' ORDER BY id").fetchall():
-        start, end = focus.stored_local(started_at), focus.stored_local(ended_at)
-        if start is None or end is None or not any(start <= when <= end + focus.RUN_END_PAD for when in times):
-            continue
+    for sid, started_at, ended_at in _runs_of(con, "empty", ended):
         if focus.run_games(con, started_at, ended_at) or focus.run_live_only(con, started_at, ended_at):
             con.execute("UPDATE rl_sessions SET state = 'analysing', app_opened_at = COALESCE(app_opened_at, ?) "
                         "WHERE id = ? AND state = 'empty'", (timeutil.now_iso(), sid))
             out.append(sid)
+    return out
+
+
+def _close_runs_left_empty(con, ended: list) -> list[int]:
+    """The 'ready' runs whose window holds one of these ledger ends and that now hold no game and no live-only match
+    are 'empty', as watcher.advance_sessions judges such a run at its close: the app lists no run without a match.
+    The caller commits. Returns their ids."""
+    from backpost import focus
+    out = [sid for sid, started_at, ended_at in _runs_of(con, "ready", ended)
+           if not focus.run_games(con, started_at, ended_at) and not focus.run_live_only(con, started_at, ended_at)]
+    con.executemany("UPDATE rl_sessions SET state = 'empty' WHERE id = ? AND state = 'ready'", [(sid,) for sid in out])
     return out
 
 
@@ -385,6 +454,8 @@ class LiveState:
         self.player_count = 0           # Most players seen in one UpdateState (a leaver keeps the mode)
         self.playlist_id: int | None = None  # Game.PlaylistId when the Stats API sends it
         self.winner_team: int | None = None  # MatchEnded WinnerTeamNum, else the team named by Game.Winner
+        # MatchEnded named no contest. Not `abandoned`: that flag lets a match open again, and this one is over
+        self.no_contest = False
         self.ended_seen = False         # MatchEnded seen: later UpdateStates (owner alone, zero stats) are ignored
         self.abandoned = False          # ended without MatchEnded, a sticky winner or a decided score
         # Abandoned, but the owner played on and a teammate's leave / forfeit ended it on an unequal score
@@ -396,6 +467,8 @@ class LiveState:
         self.card_due = False           # the match just ended (MatchEnded or abandoned): the client posts the card
         self.kicked_off = False         # RoundStarted seen or the game clock moved: the match had play
         self.in_menu = False            # MatchDestroyed seen: back in the menus
+        self.destroyed_t: float | None = None  # now_s of that MatchDestroyed
+        self.rejoined = False           # The owner came back to this match: its next end replaces the first result
         # The owner's live-play speed samples (km/h) and this match's real goals, for the `ended` info
         self.speed_kmh_sum = 0.0
         self.speed_samples = 0
@@ -459,7 +532,7 @@ class LiveState:
         up), added to the current presence state. A first reading or a clock that moves the wrong way adds nothing."""
         old = self.clock
         if old is None:
-            self._from_start = not overtime and secs >= REGULATION_S
+            self._from_start = not self.rejoined and not overtime and secs >= REGULATION_S
             return
         if overtime:
             delta = secs + (old if not self.overtime else -old)
@@ -469,6 +542,8 @@ class LiveState:
             delta = old - secs
         if delta <= 0:
             return
+        if self.rejoined and self.phase == "countdown":
+            self.phase = "live"  # Back into running play: no RoundStarted comes until the next kickoff
         self.kicked_off = True
         key = self._presence()
         if self._segments and self._segments[-1][0] == key:
@@ -573,6 +648,45 @@ class LiveState:
                 self.touches = p["Touches"]
         self._set_clock(game.get("TimeSeconds"), game.get("bOvertime", False))
 
+    def leave_open(self, now_s: float) -> bool:
+        """The owner's PlayerLeft came at most TEARDOWN_LEAVE_S ago and no end event yet: a MatchDestroyed now is
+        RL's forfeit teardown of a finished match, not the owner quitting."""
+        return (self.owner_left and not self.ended_seen and self.owner_left_t is not None
+                and now_s - self.owner_left_t <= TEARDOWN_LEAVE_S)
+
+    def _is_rejoin(self, name, data: dict, now_s: float) -> bool:
+        """An event of this match shows the owner in it again after a leave. A finished match never opens again
+        (MatchEnded, a winner or a decided score), and neither do the events that trail a teardown."""
+        if self.ended_seen:
+            if not self.abandoned or not self.in_menu:
+                return False
+            left_t = self.destroyed_t
+        elif self.owner_left:
+            # The match is not torn down yet: it can still send play events and states that hold the owner for some
+            # seconds, so only a new opening of the match proves the rejoin
+            if name not in OPENING_EVENTS:
+                return False
+            left_t = self.owner_left_t
+        else:
+            return False
+        if left_t is not None and now_s - left_t <= TEARDOWN_LEAVE_S:
+            return False
+        if name == "UpdateState":
+            game = data.get("Game") if isinstance(data.get("Game"), dict) else {}
+            return game.get("bHasWinner") is not True and self.owner_entry(data) is not None
+        return name in REJOIN_EVENTS
+
+    def _rejoin(self, name) -> None:
+        """The match goes on: its end facts go, the players, goals and scores so far stay. The clock starts from the
+        next reading, so the time away never counts as play, and full_seconds stays unknown."""
+        self.phase = "live" if name == "UpdateState" else "countdown"
+        self.rejoined = True
+        self.ended_seen = self.abandoned = self.ended_early = self.short = False
+        self.owner_left = self.in_menu = False
+        self.owner_left_t = self.destroyed_t = None
+        self.clock, self.goal_after_clock, self._from_start = None, False, False
+        self.full_seconds, self.short_goal_clocks, self.all_present = None, [], True
+
     def feed(self, event: dict, now_s: float, wall_s: float | None = None) -> None:
         name = event.get("Event")
         data = event.get("Data") if isinstance(event.get("Data"), dict) else {}
@@ -591,6 +705,8 @@ class LiveState:
             self._reset(normalize_guid(guid))
             if name in ("MatchCreated", "MatchInitialized"):
                 self.phase = "countdown"
+        elif self._is_rejoin(name, data, now_s):
+            self._rejoin(name)
         elif name in ("MatchCreated", "MatchInitialized"):
             return  # rev 8: repeated for the current match (seen twice in real data): changes nothing
         if self.started_wall is None and wall_s is not None:
@@ -628,19 +744,19 @@ class LiveState:
             if not self.ended_seen:  # rev 8: the first end event ends the match and posts exactly one card
                 self.card_due = True
                 winner = data.get("WinnerTeamNum")
-                if name == "MatchEnded" and isinstance(winner, int) and not isinstance(winner, bool):
+                if name == "MatchEnded" and is_no_contest(data):
+                    self.no_contest = True
+                elif name == "MatchEnded" and isinstance(winner, int) and not isinstance(winner, bool):
                     self.winner_team = winner  # A forfeit can end on a tied or trailing score
-                if (name == "MatchDestroyed" and self.owner_left and self.owner_left_t is not None
-                        and now_s - self.owner_left_t <= TEARDOWN_LEAVE_S):
-                    # RL's forfeit teardown sends the owner's PlayerLeft in MatchDestroyed's
-                    # tick; that is a finished match (decided like ended early), not the owner quitting
+                if name == "MatchDestroyed" and self.leave_open(now_s):  # Decided like ended early
                     self.owner_left = False
                 self.abandoned = name != "MatchEnded" and not self.has_winner and not self._decided()
                 self.ended_early = self.abandoned and self._ended_early()
                 self.short = self._short(now_s)
                 self._team_facts(now_s)
             self.phase = "ended"
-            self.in_menu = self.in_menu or name == "MatchDestroyed"
+            if name == "MatchDestroyed" and not self.in_menu:
+                self.in_menu, self.destroyed_t = True, now_s
             self.ended_seen = True
         elif name == "MatchPaused":
             self.paused = True
@@ -742,8 +858,9 @@ class LiveClient:
     """Stats API client thread: connect, retry every 5 s while refused, store live events and match rows."""
 
     def __init__(self, owner_ids, db_path, port: int = 49124, host: str = "127.0.0.1", overlay=None,
-                 on_connection=None, stream=None):
-        self.url = f"ws://{host}:{int(port)}/"
+                 on_connection=None, stream=None, find_port=None):
+        self.host, self.port = host, int(port)
+        self.find_port = find_port  # () -> the port to dial, asked at each try; None: always `port`
         self.db_path = str(db_path)
         self.state = LiveState(owner_ids=owner_ids)
         self.freeplay = FreePlayTracker(owner_ids=self.state.owner_ids)
@@ -759,6 +876,9 @@ class LiveClient:
         self.overlay = overlay  # backpost.overlay.Overlay or None: gets the match card at MatchEnded
         # The lobby's moments of a ranked match (roster, kickoff, end) go to the overlay queue
         self.lobby = None
+        self.mmr_watch = None  # live_mmr.LiveMmrWatch, set by watch mode (in-memory only, never blocks live thread)
+        self._mmr_guid: str | None = None
+        self._mmr_owner_sent: str | None = None
         if overlay is not None and isinstance(getattr(overlay, "q", None), queue.Queue):  # a test double: no lobby
             from backpost import lobby
             self.lobby = lobby.LobbyWatch(self.state.owner_ids, overlay.q.put, db_path=self.db_path)
@@ -786,17 +906,24 @@ class LiveClient:
         # backpost.livestream.StreamWriter or None (no recording); put/mark only enqueue, never disk I/O
         self.stream = stream
         self._stream_info = {"owner_ids": sorted(self.state.owner_ids), "backpost_sha": self.coach_version,
-                             "stats_port": int(port)}
+                             "stats_port": self.port}
         # Lost matches (live thread only): the open match whose link dropped; the matches already stored as lost
         # (or refused) by this client; the open match the engine's start found (a rebuilt LiveState) and its last
-        # event's epoch; the epoch of the open match's last event; the RL-running probe (None: opener.rl_up_or_unknown)
+        # event's epoch; the start's last match when the owner had left it (its row stands as abandoned); the epoch of
+        # the open match's last event; the RL-running probe (None: opener.rl_up_or_unknown)
         self._dropped_guid: str | None = None
         self._lost_done: dict[str, str] = {}  # guid -> reason
-        # The match Rocket League exited in (game_exited): its LiveState stays for a rejoin, but the overlay reads
-        # the menus until an event of that match comes again (else the next run stays "live": no warm debrief host)
+        # The last match of a run Rocket League closed, ended or not: its LiveState stays for a rejoin, but the
+        # overlay reads the menus until an event of that match comes again (else the next run stays "live", with no
+        # warm debrief host, or "ended", with no journal start prompt)
         self._exited_guid: str | None = None
+        # The phase overlay_phase keeps giving while a match ends, until its end message is on the overlay queue; the
+        # lock makes the put and the release one step for the overlay thread
+        self._held_phase: str | None = None
+        self._phase_lock = threading.Lock()
         self._orphan: LiveState | None = None
         self._orphan_wall: float | None = None
+        self._left: LiveState | None = None
         self._match_wall: float | None = None
         self.rl_running = None
 
@@ -906,6 +1033,10 @@ class LiveClient:
         except Exception as exc:  # the repair never stops the client
             self._report("ledger repair", exc)
         try:
+            self.correct_no_contest()
+        except Exception as exc:  # the correction never stops the client
+            self._report("no-contest correction", exc)
+        try:
             self.recover_orphan()
         except Exception as exc:  # the start scan never stops the client
             self._report("lost start-scan", exc)
@@ -948,23 +1079,28 @@ class LiveClient:
     def link_down(self) -> None:
         """After a Stats API session ends or a connect fails. An open match whose link dropped waits for the link to
         come back (a reconnect with its MatchGuid continues it); once Rocket League is not running, the open match is
-        stored as lost (game_exited) and the start's open match too (engine_restart)."""
+        stored as lost (game_exited) and the start's open match too (engine_restart). Its last match, ended or not,
+        is remembered, so the next run's menus never read as that match."""
         guid = self._open_guid()
         if guid and self._dropped_guid != guid:
             self._dropped_guid = guid
             print(f"live: link lost in match {guid[:8]} at {scoreboard_clock(self.state.clock, self.state.overtime) or '-'}; "
                   f"waiting for it", flush=True)
-        if (guid or self._orphan is not None) and not self._rl_up():
+        last = self.state.match_guid
+        if ((last is not None and last != self._exited_guid) or self._orphan is not None) and not self._rl_up():
+            self._exited_guid = last
+            if self.lobby is not None:
+                self.lobby.rl_closed()
             if guid:
-                self._exited_guid = guid
                 self._abandon("game_exited")
             if self._orphan is not None:
                 self._abandon_orphan()
 
-    def _before_event(self, ev: dict) -> None:
+    def _before_event(self, ev: dict, now_s: float, wall: float) -> None:
         """Before LiveState.feed: an event of another match (a non-empty MatchGuid, not an end event, which feed
         ignores) ends the open match as lost (link_lost after a drop, owner_left after the owner's PlayerLeft, else
-        superseded); the start's open match continues on its own MatchGuid (adopted) or is lost on another."""
+        superseded); the start's open match continues on its own MatchGuid (adopted) or is lost on another. The match
+        that the owner had left at the start continues the same way, so LiveState decides if they joined it again."""
         raw_guid = ev["Data"].get("MatchGuid")
         if not raw_guid:
             return
@@ -973,15 +1109,15 @@ class LiveClient:
             self._exited_guid = None  # A rejoin: the match's own phase counts again
         if self._orphan is not None:
             if guid == self._orphan.match_guid:
-                if self.state.match_guid != guid:
-                    vars(self.state).update(vars(self._orphan))  # self.stats keeps its reference to self.state
-                    # The rebuilt times are stored epochs; this client's now_s is monotonic
-                    self.state.last_t = self.state.owner_left_t = None
-                    self.state.left = {}
+                self._adopt(self._orphan, now_s, wall)
                 print(f"live: match {guid[:8]} continues after the engine start", flush=True)
                 self._orphan = None
             elif ev["Event"] not in END_EVENTS:
                 self._abandon_orphan()
+        if self._left is not None and (guid == self._left.match_guid or ev["Event"] not in END_EVENTS):
+            left, self._left = self._left, None
+            if guid == left.match_guid:
+                self._adopt(left, now_s, wall)
         open_guid = self._open_guid()
         if open_guid is None:
             return
@@ -998,10 +1134,38 @@ class LiveClient:
             reason = "superseded"
         self._abandon(reason)
 
+    def _adopt(self, st: "LiveState", now_s: float, wall: float) -> None:
+        """A match rebuilt at the engine start goes on as the current one."""
+        if self.state.match_guid == st.match_guid:
+            return
+        vars(self.state).update(vars(st))  # self.stats keeps its reference to self.state
+        # The rebuilt times are stored epochs; this client's now_s is monotonic
+        self.state.last_t = self.state.owner_left_t = None
+        self.state.left = {}
+        if st.destroyed_t is not None:
+            self.state.destroyed_t = now_s - max(0.0, wall - st.destroyed_t)
+
     def _abandon(self, reason: str) -> None:
         """Store the open match as lost with `reason` (the current LiveState)."""
         st = self.state
         self._dropped_guid = None
+        mmr_watch = getattr(self, "mmr_watch", None)
+        if reason != "game_exited" and mmr_watch is not None and st.match_guid and not st.ended_seen:
+            try:
+                me_lost = st.owner_entry({"Players": st.players})
+                owner_id_lost = (primary_to_player_id(me_lost.get("PrimaryId")) if me_lost
+                                 else self._mmr_owner_sent)
+                mmr_watch.on_match_end(
+                    st.match_guid,
+                    playlist=st.playlist_id,
+                    owner_id=owner_id_lost,
+                    won=None,
+                    no_contest=False,
+                    at=self._match_wall,
+                )
+                self._mmr_guid = None
+            except Exception as exc:
+                self._report("live_mmr", exc)
         self._lost_row(st, reason, self._match_wall)
 
     def _abandon_orphan(self) -> None:
@@ -1059,7 +1223,7 @@ class LiveClient:
                 else _ledger_now().astimezone(timezone.utc))
         ended_at = when.isoformat(timespec="seconds")
         started_at = _started_iso(st.started_wall, when)
-        mode = MODE_BY_PLAYERS.get(st.player_count, "other")
+        mode = _mode_for(st.playlist_id, st.player_count)
         self._put(("matches", (guid, ended_at, mode, st.playlist_id, own, opp, None,
                                "abandoned", self.coach_version, player_id, reason, json.dumps(detail),
                                started_at)))
@@ -1068,10 +1232,11 @@ class LiveClient:
               flush=True)
 
     def recover_orphan(self) -> None:
-        """Engine start: the newest MatchGuid with live events in the last ORPHAN_LOOKBACK_S and no matches row is
-        rebuilt from its stored events (a fresh LiveState fed in received_at order). A match that ended there needs
+        """Engine start: the newest MatchGuid with live events in the last ORPHAN_LOOKBACK_S is rebuilt from its stored
+        events (a fresh LiveState fed in received_at order) when it has no matches row. A match that ended there needs
         nothing; an open one waits: its own MatchGuid continues it, another match or Rocket League gone stores it as
-        lost (engine_restart)."""
+        lost (engine_restart). A match that the owner left is rebuilt and waits too, with its row stored (abandoned, or
+        a win or a loss by the score of that moment): they can join it again, and its end then replaces that row."""
         con = self._db()
         # Older owner rows hold naive ISO text in received_at; SQLite sorts any text above every number
         row = con.execute(
@@ -1081,14 +1246,23 @@ class LiveClient:
         if row is None or row[1] is None:
             return
         guid = normalize_guid(row[0])
-        if con.execute("SELECT 1 FROM matches WHERE REPLACE(UPPER(match_guid), '-', '') = ?",
-                       (guid,)).fetchone() is not None:
+        stored = con.execute("SELECT end_reason FROM matches WHERE REPLACE(UPPER(match_guid), '-', '') = ?",
+                             (guid,)).fetchone()
+        # A row with an end_reason needs no help: the normal end of its match replaces it (db.insert_match)
+        if stored is not None and stored[0] is not None:
             return
         state, started_t, _ = self._rebuild(con, row[0])
-        if state.match_guid != guid or state.ended_seen:
+        if state.match_guid != guid:
             return
         if started_t is not None:
             state.started_wall = started_t
+        if stored is not None:
+            if not state.ended_seen or (state.abandoned and state.in_menu):
+                state.card_due = False  # The end that the stored row holds: its card is long shown
+                self._left = state
+            return
+        if state.ended_seen:
+            return
         self._orphan, self._orphan_wall = state, float(row[1])
         print(f"live: match {guid[:8]} was open at the engine start "
               f"({scoreboard_clock(state.clock, state.overtime) or '-'})", flush=True)
@@ -1096,7 +1270,8 @@ class LiveClient:
     def _rebuild(self, con, raw_guid: str) -> tuple["LiveState", float | None, float | None]:
         """A fresh LiveState fed the match's stored Stats API events in received_at order (rows with an unreadable
         stamp or payload left out; legacy rows with no source count as Stats API unless their event is Backpost*),
-        the received_at of its first fed row, and the received_at of its first end event (None when absent)."""
+        the received_at of its first fed row, and the received_at of the end event that stands (the first one, or the
+        first after a rejoin; None when absent)."""
         state = LiveState(owner_ids=self.state.owner_ids)
         started_t = None
         ended_t = None
@@ -1113,9 +1288,24 @@ class LiveClient:
                 if started_t is None:
                     started_t = t
                 state.feed({"Event": event, "Data": payload}, t, t)
-                if ended_t is None and state.ended_seen:
+                if not state.ended_seen:
+                    ended_t = None  # A rejoin: the match's own end is a later one
+                elif ended_t is None:
                     ended_t = t
         return state, started_t, ended_t
+
+    def _start_repair(self, name: str, once) -> int:
+        """Run a repair of the engine start. An OperationalError (a lock: the start has other writers) gets up to
+        WRITE_RETRIES more tries, WRITE_BACKOFF_S apart, each from the first read on: the other writer can have changed
+        the rows. After the last one, and after any other error, the next start tries again."""
+        for attempt in range(2, 2 + WRITE_RETRIES):
+            try:
+                return once()
+            except sqlite3.OperationalError as exc:
+                print(f"live: {name} waits, try {attempt} of {1 + WRITE_RETRIES} ({type(exc).__name__}: {exc})",
+                      flush=True)
+            time.sleep(WRITE_BACKOFF_S)
+        return once()
 
     def repair_ledger(self) -> int:
         """Engine start: every match with a stored end event (END_EVENTS) and no matches row gets its ledger
@@ -1123,8 +1313,11 @@ class LiveClient:
         at its first end event. Matches played before the ledger existed (2026-10-05) had none. A match with any
         matches row (normal or lost) is never touched; a rebuilt match whose owner was never seen gets no row, as in
         _ledger. Idempotent (insert_match is INSERT OR IGNORE). A closed 'empty' run that now holds a match goes back
-        to 'analysing' in the same commit (_reopen_empty_runs); any error rolls both back and the next start tries
-        again. Returns the rows written."""
+        to 'analysing' in the same commit (_reopen_empty_runs); any error rolls both back. A busy database gets more
+        tries (_start_repair). Returns the rows written."""
+        return self._start_repair("ledger repair", self._repair_ledger_once)
+
+    def _repair_ledger_once(self) -> int:
         con = self._db()
         stored = {normalize_guid(g) for (g,) in con.execute(
             "SELECT match_guid FROM matches WHERE match_guid IS NOT NULL").fetchall()}
@@ -1146,7 +1339,7 @@ class LiveClient:
             started_at = _started_iso(started_t, ended)
             owner = st.owner_entry({"Players": st.players})
             player_id = primary_to_player_id(owner.get("PrimaryId")) if owner else None
-            rows.append((guid, ended_at, MODE_BY_PLAYERS.get(st.player_count, "other"), st.playlist_id, own, opp,
+            rows.append((guid, ended_at, _mode_for(st.playlist_id, st.player_count), st.playlist_id, own, opp,
                          won, outcome, self.coach_version, player_id, None, None, started_at))
             stored.add(guid)
         if not rows:
@@ -1165,6 +1358,51 @@ class LiveClient:
                   flush=True)
         for sid in reopened:
             print(f"live: ledger repair: run {sid} holds a match now; judged again", flush=True)
+        return len(rows)
+
+    def correct_no_contest(self) -> int:
+        """Engine start, once per database (NO_CONTEST_CORRECTED_KEY): a saved win or loss whose stored end event
+        names no contest gets the result that the live watcher gives such a match (ledger_outcome): abandoned, with no
+        winner. An older version saved it as a win or a loss. The first stored MatchEnded of a match decides, also
+        when a PodiumStart or a MatchDestroyed is stored before it; a match with no stored MatchEnded stays as it is.
+        The score, the replay and the events stay. A run left with no match is 'empty' (_close_runs_left_empty). The
+        rows, the runs and the mark are one commit: any error rolls all back. A busy database gets more tries
+        (_start_repair). Returns the rows changed."""
+        return self._start_repair("no-contest correction", self._correct_no_contest_once)
+
+    def _correct_no_contest_once(self) -> int:
+        con = self._db()
+        if con.execute("SELECT 1 FROM meta WHERE key = ?", (NO_CONTEST_CORRECTED_KEY,)).fetchone():
+            return 0
+        first: dict[str, bool] = {}
+        for raw, data in con.execute(
+                "SELECT match_guid, data FROM live_events WHERE event = 'MatchEnded' AND match_guid != '' "
+                f"AND COALESCE(source, 'stats_api') = 'stats_api' ORDER BY {_RECEIVED_EPOCH}, rowid").fetchall():
+            try:
+                payload = json.loads(data)
+            except (TypeError, ValueError) as exc:  # This event decides nothing: the saved result stays
+                print(f"live: no-contest correction {normalize_guid(raw)[:8]}: unreadable end event "
+                      f"{type(exc).__name__}", flush=True)
+                continue
+            first.setdefault(normalize_guid(raw), is_no_contest(payload))
+        rows = [row for row in con.execute(
+            "SELECT id, match_guid, ended_at, outcome, own_score, opp_score FROM matches "
+            "WHERE outcome IN ('win', 'loss') AND match_guid IS NOT NULL ORDER BY id").fetchall()
+            if first.get(normalize_guid(row[1]))]
+        try:
+            con.executemany("UPDATE matches SET outcome = 'abandoned', won = NULL WHERE id = ?",
+                            [row[:1] for row in rows])
+            emptied = _close_runs_left_empty(con, [row[2] for row in rows])
+            con.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, '1')", (NO_CONTEST_CORRECTED_KEY,))
+            con.commit()
+        except Exception:  # Not only a database error: no write stays open on the live connection
+            con.rollback()
+            raise
+        for _, guid, ended_at, outcome, own, opp in rows:
+            print(f"live: no-contest correction {normalize_guid(guid)[:8]}: {outcome} {own}-{opp} is abandoned, "
+                  f"ended {ended_at}", flush=True)
+        for sid in emptied:
+            print(f"live: no-contest correction: run {sid} holds no match now", flush=True)
         return len(rows)
 
     def _idle(self, seconds: float) -> None:
@@ -1186,8 +1424,10 @@ class LiveClient:
         from websockets.exceptions import ConnectionClosed, InvalidHandshake, InvalidURI
         from websockets.sync.client import connect
 
+        if self.find_port is not None:
+            self.port = self._stream_info["stats_port"] = self.find_port()
         try:
-            ws = connect(self.url, open_timeout=RETRY_S, proxy=None, ping_interval=None, max_size=None,
+            ws = connect(f"ws://{self.host}:{self.port}/", open_timeout=RETRY_S, proxy=None, ping_interval=None, max_size=None,
                          compression=None)
         except (OSError, TimeoutError, InvalidHandshake, InvalidURI):  # silent: game closed or API off: retry
             return  # game closed or Stats API off: retry later
@@ -1239,13 +1479,17 @@ class LiveClient:
                 self._report("stream", exc)
 
     def overlay_phase(self) -> str:
-        """Phase for the overlay (read from other threads; plain attribute reads). A connected socket after a
-        match lost to a Rocket League exit is the menus until that match's events come again."""
-        connected = bool(self.connected)
-        exited = self._exited_guid
-        if connected and exited is not None and self.state.match_guid == exited:
-            return "menu"
-        return self.state.overlay_phase(connected)
+        """Phase for the overlay (read from other threads). A connected socket after Rocket League closed on a
+        match, ended or not, is the menus until that match's events come again. A match that ends keeps its phase
+        until its end message is queued, so the overlay never sees the end without the match to show."""
+        with self._phase_lock:
+            connected = bool(self.connected)
+            if connected and self._held_phase is not None:
+                return self._held_phase
+            exited = self._exited_guid
+            if connected and exited is not None and self.state.match_guid == exited:
+                return "menu"
+            return self.state.overlay_phase(connected)
 
     def freeplay_snapshot(self) -> FreePlaySnapshot:
         snap = self.freeplay.snapshot()
@@ -1274,12 +1518,13 @@ class LiveClient:
             self._con = con
         return self._con
 
-    def _band_ref(self, playlist):
-        """The own-band reference the overlay's live rows are judged against (None: GC fallback);
-        read here because the overlay process holds no database connection."""
+    def _band_ref(self, playlist, owner=None):
+        """The own-band reference the overlay's live rows are judged against (None: GC fallback), of the account of
+        `owner` (the owner's Players entry); read here because the overlay process holds no database connection."""
         try:
             from backpost import debrief_ui
-            return debrief_ui.band_reference(self._db(), playlist)
+            player_id = primary_to_player_id(owner.get("PrimaryId")) if owner else None
+            return debrief_ui.band_reference(self._db(), playlist, player_id)
         except Exception as exc:  # a locked database never stops the live sheet: GC fallback
             self._report("band ref", exc)
             return None
@@ -1427,10 +1672,29 @@ class LiveClient:
                 self.offline_gameplay = False
             wall = time.time()
             try:
-                self._before_event(ev)  # An event of another match ends the open one as lost
+                self._before_event(ev, now_s, wall)  # An event of another match ends the open one as lost
             except Exception as exc:  # a lost-match write never stops event storage
                 self._report("lost", exc)
+            self._held_phase = self.overlay_phase()
             self.state.feed(ev, now_s, wall)
+            if not self.state.card_due and not self.state.leave_open(now_s):
+                self._held_phase = None
+            mmr_watch = getattr(self, "mmr_watch", None)
+            if mmr_watch is not None and self.state.match_guid:
+                try:
+                    if self.state.match_guid != self._mmr_guid:
+                        self._mmr_owner_sent = None
+                    me_now = self.state.owner_entry({"Players": self.state.players})
+                    owner_id_now = primary_to_player_id(me_now.get("PrimaryId")) if me_now else self._mmr_owner_sent
+                    if not self.state.ended_seen and (
+                        self.state.match_guid != self._mmr_guid
+                        or owner_id_now != self._mmr_owner_sent
+                    ):
+                        mmr_watch.on_match_start(self.state.match_guid, owner_id=owner_id_now, at=wall)
+                        self._mmr_guid = self.state.match_guid
+                        self._mmr_owner_sent = owner_id_now
+                except Exception as exc:  # live MMR never stops event storage
+                    self._report("live_mmr", exc)
             lobby_watch = getattr(self, "lobby", None)  # None: no overlay (or a test's bare client)
             if lobby_watch is not None:
                 try:
@@ -1455,6 +1719,30 @@ class LiveClient:
                 self.state.sample_metrics(snapshot(self.state, ev["Data"]))  # the full-rate stream
             if self.state.card_due:  # first end event, including a decided match without MatchEnded
                 self.state.card_due = False
+                # Count the match before disk writes and hooks so an off-thread Launch.log poll sees it open.
+                mmr_watch = getattr(self, "mmr_watch", None)
+                if mmr_watch is not None and self.state.match_guid:
+                    try:
+                        me_end = self.state.owner_entry({"Players": self.state.players})
+                        owner_id_end = (primary_to_player_id(me_end.get("PrimaryId")) if me_end
+                                        else self._mmr_owner_sent)
+                        won_val = ledger_outcome(self.state)[2] if self.state.owner_team is not None else None
+                        won = True if won_val == 1 else False if won_val == 0 else None
+                        if won and self.state.abandoned and self.state.owner_left_t is not None:
+                            # Ahead when the owner left with no MatchEnded: leaving can cost MMR, so the result
+                            # is unknown until Launch.log settles it. Trailing remains a loss (own-team forfeit).
+                            won = None
+                        mmr_watch.on_match_end(
+                            self.state.match_guid,
+                            playlist=self.state.playlist_id,
+                            owner_id=owner_id_end,
+                            won=won,
+                            no_contest=self.state.no_contest,
+                            at=wall,
+                        )
+                        self._mmr_guid = None
+                    except Exception as exc:
+                        self._report("live_mmr", exc)
                 try:
                     self._ledger()
                 except Exception as exc:  # the ledger never stops event storage or the card
@@ -1491,23 +1779,31 @@ class LiveClient:
                                 "own": self.state.scores.get(self.state.owner_team, 0),
                                 "opp": max((score for team, score in self.state.scores.items()
                                             if team != self.state.owner_team), default=0),
+                                "won": ledger_outcome(self.state)[2],  # 1, 0 or None, as the match list stores it
                                 "playlist": self.state.playlist_id,
-                                "mode": MODE_BY_PLAYERS.get(self.state.player_count, "other"),
+                                "mode": _mode_for(self.state.playlist_id, self.state.player_count),
                                 "overtime": self.state.overtime and not self.state.ended_early,
                                 # An ended-early match gets its live report like a normal end
-                                "abandoned": self.state.abandoned and not self.state.ended_early,
+                                "abandoned": (self.state.no_contest
+                                              or (self.state.abandoned and not self.state.ended_early)),
+                                "no_contest": self.state.no_contest,
                                 "ended_early": self.state.ended_early,
                                 **self.state.team_facts(),  # The team facts
                                 "ended_at": self._received_at(), "line": line,
                                 "live_metrics": self.state.live_metrics(), "goals": self.state.live_goals(),
-                                "band_ref": self._band_ref(self.state.playlist_id),
+                                "band_ref": self._band_ref(self.state.playlist_id, me),
                             }
-                            self.overlay.q.put(("ended", ended))
+                            with self._phase_lock:
+                                self.overlay.q.put(("ended", ended))
+                                self._held_phase = None
                         except Exception as exc:
                             self._report("ended", exc)
                     except Exception as exc:
                         self._report("overlay", exc)
+                self._held_phase = None  # Also with no overlay or a message that failed
         else:
+            if not self.state.leave_open(now_s):
+                self._held_phase = None
             self.freeplay.feed(None, {}, now_s)
         self._move_stats(now_s)
 
@@ -1532,15 +1828,13 @@ class LiveClient:
         self._queue(("live_stats", (self.stats.take(),)))
 
     def _ledger(self) -> None:
-        """Queue the ended match's ledger row: scores as the match card shows them;
-        the outcome from the match's winner (MatchEnded WinnerTeamNum, else Game.Winner), else from an unequal
-        score; abandoned by the abandon rule or when neither decides it. A match whose owner was never seen has no
-        row. An ended-early match is decided by its (unequal) score."""
+        """Queue the ended match's ledger row, its scores and outcome by ledger_outcome. A match whose owner was never
+        seen has no row. After a rejoin the row replaces the one that the owner's leave stored."""
         st = self.state
         if not st.match_guid or st.owner_team is None:
             return
         own, opp, won, outcome = ledger_outcome(st)
-        mode = MODE_BY_PLAYERS.get(st.player_count, "other")
+        mode = _mode_for(st.playlist_id, st.player_count)
         lost = self._lost_done.pop(st.match_guid, None)
         if lost is None:
             try:
@@ -1560,13 +1854,16 @@ class LiveClient:
         ended_at = ended.isoformat(timespec="seconds")
         started_at = _started_iso(st.started_wall, ended)
         self._put(("matches", (st.match_guid, ended_at, mode, st.playlist_id, own, opp, won, outcome,
-                               self.coach_version, player_id, None, None, started_at)))
+                               self.coach_version, player_id, None, None, started_at, st.rejoined)))
         # The one live row of the team facts the replay pass reads (debrief.match_teams)
         self._store(st.match_guid, SHORT_EVENT, {"MatchGuid": st.match_guid, **st.team_facts()}, "backpost")
 
 
 def start(cfg, db_path, overlay=None, on_connection=None, stream=None) -> LiveClient:
-    """Start the live client thread for watch mode (config live / stats_port); `on_connection(bool)` runs at
-    each connect/disconnect (the watcher's RL-run tracker); `stream` the backpost.livestream.StreamWriter or None."""
+    """Start the live client thread for watch mode (config live), on the port of the game's Stats API;
+    `on_connection(bool)` runs at each connect/disconnect (the watcher's RL-run tracker); `stream` the
+    backpost.livestream.StreamWriter or None."""
+    from backpost import app_settings
     return LiveClient(cfg.player_ids, db_path, port=getattr(cfg, "stats_port", 49124), overlay=overlay,
-                      on_connection=on_connection, stream=stream).start()
+                      on_connection=on_connection, stream=stream,
+                      find_port=lambda: app_settings.game_stats_port(cfg)).start()

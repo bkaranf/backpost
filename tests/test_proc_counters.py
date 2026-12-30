@@ -4,10 +4,8 @@ from pathlib import Path
 
 import pytest
 
-# The design's hard limits (docs/replica-design.md, design C), kept for the process list that tools/report_host_probe.py
-# reads while Rocket League may run: no memory read or write, no window, input, focus or sound, no socket, no Stats API
-# port, no process started or stopped. The module only lists processes, so it also opens no process and changes no
-# priority. Each limit is a name, import or string the scan finds in the module's code.
+# Rocket League can run during the scan. Only list processes. Never open, start, stop or change their priority.
+# Do not access process memory, windows, input, focus, sound, sockets or the Stats API port.
 PROC_COUNTERS = Path(__file__).resolve().parents[1] / "tools" / "proc_counters.py"
 FORBIDDEN_NAMES = {
     # another process's memory, threads, handles, priority or life

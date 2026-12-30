@@ -76,14 +76,14 @@ def _insert_game(con, *, idx: int, player_id: str = "Epic:owner1", playlist_id: 
 
 
 def _write_site_stats(con, match_key: str, owner_id: str = "Epic:owner1", *, score: float = 400.0,
-                      speed: float = 1500.0, boost_collected: float = 5100.0) -> None:
+                      speed: float = 1500.0, supersonic: float = 15.0, boost_collected: float = 5100.0) -> None:
     rows = [
         {"player": owner_id, "name": "Owner", "team": 0, "is_owner": True,
          "key": "movement.avg_speed", "value": speed},
         {"player": owner_id, "name": "Owner", "team": 0, "is_owner": True,
          "key": "positioning.percent_behind_ball", "value": 72.0},
         {"player": owner_id, "name": "Owner", "team": 0, "is_owner": True,
-         "key": "movement.percent_supersonic_speed", "value": 15.0},
+         "key": "movement.percent_supersonic_speed", "value": supersonic},
         {"player": "Epic:mate1", "name": "Mate", "team": 0, "is_owner": False,
          "key": "movement.avg_speed", "value": 1400.0},
         {"player": stats_store.MATCH_PLAYER, "key": site_stats.PLAY_KEY, "value": 300.0},
@@ -94,6 +94,8 @@ def _write_site_stats(con, match_key: str, owner_id: str = "Epic:owner1", *, sco
         {"player": owner_id, "name": "Owner", "team": 0, "is_owner": True, "key": "core.goals", "value": 2.0},
         {"player": owner_id, "name": "Owner", "team": 0, "is_owner": True, "key": "core.shots", "value": 4.0},
         {"player": owner_id, "name": "Owner", "team": 0, "is_owner": True, "key": "core.saves", "value": 1.0},
+        {"player": owner_id, "name": "Owner", "team": 0, "is_owner": True,
+         "key": "boost.small_pads_stolen", "value": 4.0},
         {"player": owner_id, "name": "Owner", "team": 0, "is_owner": True,
          "key": "boost.amount_collected", "value": boost_collected},
         {"player": "Epic:mate1", "name": "Mate", "team": 0, "is_owner": False, "key": "core.score", "value": 300.0},
@@ -453,7 +455,9 @@ def test_stat_list_batched_queries():
         counts[n] = (len(mv_sql), len(gv_sql), len(sum_sql))
         con.close()
     assert counts[3] == counts[25], counts
-    assert max(counts[25]) <= 3, counts  # a constant bound: one read per owner, one per table, no per-match query
+    # A constant bound: one read per owner, one per table, no per-match query; the summary's own rank takes up to three
+    # more (the account's readings, whether any reading names an account, the readings that name none).
+    assert max(counts[25][:2]) <= 3 and counts[25][2] <= 2 + 3, counts
 
 
 def test_owner_game_values_binds_player_on_primary_key():
@@ -565,7 +569,7 @@ def test_debrief_rows_single_series_query():
 
     sqls = []
     con.set_trace_callback(sqls.append)
-    rows = debrief.this_game_rows(con, game, None)
+    rows = debrief._rows(con, game, None)
     con.set_trace_callback(None)
 
     series_queries = [s for s in sqls if "ORDER BY played_at DESC, id DESC LIMIT" in s]
@@ -859,7 +863,7 @@ def test_pipeline_uses_recompute_if_changed(tmp_path, monkeypatch):
     monkeypatch.setattr(pipeline.backfill, "process_known", lambda *_a, **_kw: (fake_game, "", None))
     monkeypatch.setattr(pipeline.replay_stats, "start", lambda *_a, **_kw: None)
 
-    res = pipeline.process_game(cfg, con, replay_path, outputs=False, media=False)
+    res = pipeline.process_game(cfg, con, replay_path, outputs=False)
     assert res.qualifying is True
     assert called_recompute == []
 
@@ -1234,7 +1238,7 @@ def test_own_values_batched_and_shared_across_session_detail(tmp_path):
 def _old_session_list(con, cfg=None) -> dict:
     out = []
     abandoned = matches.abandoned_ids(con)
-    for sid, started_at, ended_at, state in reversed(app._session_rows(con)):
+    for sid, started_at, ended_at, state in reversed([g[:4] for g in app._session_groups(con)]):
         start, end = focus.stored_local(started_at), focus.stored_local(ended_at)
         games = focus.run_games(con, started_at, ended_at)
         every_live = focus.run_live_only(con, started_at, ended_at)
@@ -1561,6 +1565,7 @@ def test_highlights_own_values_large_batch_and_session_no_stale_sharing(tmp_path
         # Missing stat_values table returns None per game (matching matches.stat_highlights)
         con.execute("DROP TABLE stat_values")
         con.commit()
+        highlights._CACHE.clear()  # an older database lacks the table from its first read on
         row = matches._rows(con, "SELECT * FROM games WHERE id = ?", (gid,))[0]
         assert highlights.session_highlights(con, [row]) == {gid: None}
     finally:
@@ -1641,11 +1646,11 @@ def test_stat_views_cache_invalidates_on_update_delete_rewrite_abandoned_and_res
         con.commit()
         stat_views.owner_games(con)
         reads_before = len(reads)
-        _write_site_stats(con, f"{1:032X}", score=400.0, speed=1888.0)
+        _write_site_stats(con, f"{1:032X}", supersonic=18.5)
         con.commit()
         after_rw = stat_views.owner_games(con)
         assert len(reads) == reads_before + 1
-        assert after_rw[0]["values"]["movement.avg_speed"] == 1888.0
+        assert after_rw[0]["values"]["movement.percent_supersonic_speed"] == 18.5
 
         # 4. Marking a match abandoned invalidates cache
         reads_before = len(reads)
@@ -1797,20 +1802,21 @@ def test_stat_views_counter_transactional_and_cross_connection(tmp_path, monkeyp
         assert db.stat_values_rev(con) == rev0
         assert stat_views.owner_games(con) == first and len(reads) == 1
 
-        # 3. Direct delete_source rolled back keeps counter & cache; committed bumps counter & invalidates
+        # 3. Replacing with empty rows rolled back keeps counter & cache; committed bumps counter & invalidates
         con.execute("BEGIN")
-        assert stats_store.delete_source(con, f"{1:032X}", "subtr") > 0
+        assert stats_store.write_stats(con, f"{1:032X}", [], "subtr", "clear") == 0
         assert db.stat_values_rev(con) == rev0 + 1
         con.rollback()
         assert db.stat_values_rev(con) == rev0
         assert stat_views.owner_games(con) == first and len(reads) == 1
 
-        assert stats_store.delete_source(con, f"{1:032X}", "subtr") > 0
+        assert stats_store.write_stats(con, f"{1:032X}", [], "subtr", "clear") == 0
         con.commit()
         rev1 = db.stat_values_rev(con)
         assert rev1 == rev0 + 1
         after_del = stat_views.owner_games(con)
-        assert len(reads) == 2 and "core.score" not in after_del[0]["values"]
+        assert "boost.count_stolen_small" in first[0]["values"]  # of the cleared source
+        assert len(reads) == 2 and "boost.count_stolen_small" not in after_del[0]["values"]
     finally:
         con.close()
 
@@ -1821,12 +1827,12 @@ def test_stat_views_counter_transactional_and_cross_connection(tmp_path, monkeyp
         reads.clear()
         warm = stat_views.owner_games(ro)
         assert len(reads) == 0  # already warm from step 3
-        _write_site_stats(rw, f"{1:032X}", score=650.0, speed=1812.0)
+        _write_site_stats(rw, f"{1:032X}", supersonic=18.0)
         rw.commit()
         refreshed = stat_views.owner_games(ro)
         assert len(reads) == 1
-        assert refreshed[0]["values"]["core.score"] == 650.0
-        assert refreshed[0]["values"]["movement.avg_speed"] == 1812.0
+        assert refreshed[0]["values"]["boost.count_stolen_small"] == 4.0
+        assert refreshed[0]["values"]["movement.percent_supersonic_speed"] == 18.0
         assert refreshed != warm
     finally:
         rw.close()
@@ -1974,6 +1980,31 @@ def test_progress_cache_rebuilds_on_rank_reading(tmp_path, monkeypatch):
         progress._CACHE.clear()
 
 
+def test_a_result_corrected_in_place_shows_at_once(tmp_path):
+    """Reported fault: Progress kept the wins and losses from before a corrected result. A second correction the other
+    way keeps the number of wins, so the count of wins alone does not show it."""
+    progress._CACHE.clear()
+    con = db.connect(tmp_path / brand.DB_NAME)
+    try:
+        _progress_world(con)  # wins: games 1, 3 and 5
+
+        def wins_by_day():
+            page = progress.progress(con, "2v2", "all", now=_PROGRESS_NOW)
+            return [day["wins"] for day in page["activity"]["buckets"]]
+
+        assert wins_by_day() == [1, 0, 1, 0, 1, 0]
+        con.execute("UPDATE games SET won = 1 WHERE id = 2")
+        con.commit()
+        assert wins_by_day() == [1, 1, 1, 0, 1, 0]
+        con.execute("UPDATE games SET won = 0 WHERE id = 5")
+        con.execute("UPDATE games SET won = 1 WHERE id = 6")
+        con.commit()
+        assert wins_by_day() == [1, 1, 1, 0, 0, 1]
+    finally:
+        con.close()
+        progress._CACHE.clear()
+
+
 def test_progress_cache_rebuilds_on_each_shown_change(tmp_path, monkeypatch):
     progress._CACHE.clear()
     db_path = tmp_path / brand.DB_NAME
@@ -2043,11 +2074,11 @@ def test_progress_cache_rebuilds_on_each_shown_change(tmp_path, monkeypatch):
         after_psy = ask()
         assert len(builds) == 9 and after_psy["total_games"] == 9 and after_psy["rank"]["value"] == 1250
 
-        # 6. A queue start read from the game's log (a rank reading)
-        con.execute("INSERT INTO launchlog_queues (log_key, line_no, playlist, log_file, queued_at, playlists, mmr_raw, "
-                    "mmr_shown, read_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                    ("log1", 1, 11, "Launch.log", "2026-11-19T23:00:00+00:00", "11", 1300.0, 1300.0,
-                     "2026-11-19T23:00:01+00:00"))
+        # 6. A queue start read from the game's log (a rank reading), three hours after the match of 5 in the same run
+        con.execute("INSERT INTO launchlog_queues (log_key, line_no, playlist, log_file, log_seconds, queued_at, "
+                    "playlists, mmr_raw, mmr_shown, read_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    ("2026-11-19T14:55:00", 1, 11, "Launch.log", 11100.0, "2026-11-19T23:00:00+00:00", "11", 60.0,
+                     1300.0, "2026-11-19T23:00:01+00:00"))
         con.commit()
         after_queue = ask()
         assert len(builds) == 10 and after_queue["rank"]["value"] == 1300
@@ -2141,6 +2172,91 @@ def test_latest_report_cache_survives_live_writes_with_no_card_reads(tmp_path, m
         assert not any("AVG(" in s for s in traced), traced
         assert not any("ORDER BY played_at DESC" in s for s in traced), traced
         assert not any("live_events" in s for s in traced), traced
+    finally:
+        stat_views._CACHE.clear()
+
+
+def test_latest_report_progress_rev_tracks_older_replays_and_late_stats_but_not_live_writes(tmp_path):
+    """Stated intent: open Progress refreshes when an older replay or its late stat rows finish without changing
+    Home's latest game_id, while live-match writes leave progress_rev unchanged."""
+    stat_views._CACHE.clear()
+    api, db_path = _make_api(tmp_path / "progress_rev", create_db=True, with_game=False)
+    con = db.connect(db_path)
+    try:
+        g_new = _insert_game(con, idx=1, played_at="2026-11-10 18:00:00", score=400.0, won=1)
+        _write_site_stats(con, f"{1:032X}", score=400.0, speed=1500.0)
+        con.commit()
+    finally:
+        con.close()
+
+    try:
+        r0 = api.latest_report()
+        assert r0["latest"]["game_id"] == g_new
+        rev0 = r0.get("progress_rev")
+        assert isinstance(rev0, str) and rev0
+
+        # Live-match writes keep progress_rev identical.
+        wcon = db.connect(db_path)
+        try:
+            db.insert_live_event(wcon, "LIVE9998", 1764000001.0, "BallHit", "{}", "stats_api")
+            wcon.execute("INSERT INTO live_scoreboard (match_key, received_at, player, player_name, team) "
+                         "VALUES (?, ?, ?, ?, ?)", ("LIVE9998", 1764000001.0, "Epic:owner1", "Owner", 0))
+            wcon.commit()
+        finally:
+            wcon.close()
+        r_live = api.latest_report()
+        assert r_live["latest"]["game_id"] == g_new
+        assert r_live.get("progress_rev") == rev0
+
+        # An older replay finishes later: latest.game_id stays on the newer match, progress_rev changes.
+        wcon = db.connect(db_path)
+        try:
+            _insert_game(wcon, idx=2, played_at="2026-11-10 17:00:00", score=650.0, won=1)
+            wcon.commit()
+        finally:
+            wcon.close()
+        r_older = api.latest_report()
+        assert r_older["latest"]["game_id"] == g_new
+        rev1 = r_older.get("progress_rev")
+        assert isinstance(rev1, str) and rev1 != rev0
+        p0 = dict(part.split("=", 1) for part in rev0.split("|"))
+        p1 = dict(part.split("=", 1) for part in rev1.split("|"))
+        assert p0["1v1"] == p1["1v1"] and p0["3v3"] == p1["3v3"] and p0["2v2"] != p1["2v2"]
+
+        # Late stat_values for the older replay change progress_rev again while latest.game_id stays unchanged.
+        wcon = db.connect(db_path)
+        try:
+            _write_site_stats(wcon, f"{2:032X}", score=650.0, speed=1800.0)
+            wcon.commit()
+        finally:
+            wcon.close()
+        r_stats = api.latest_report()
+        assert r_stats["latest"]["game_id"] == g_new
+        rev2 = r_stats.get("progress_rev")
+        assert isinstance(rev2, str) and rev2 != rev1
+
+        # Also when a newer live-only match is Home's latest card, an older replay finishing still advances progress_rev.
+        wcon = db.connect(db_path)
+        try:
+            db.insert_match(wcon, "LIVE-NEWEST", "2026-11-10T19:00:00+00:00", "2v2", 11, 3, 1, 1, "win", "rules",
+                            "Epic:owner1")
+            wcon.commit()
+        finally:
+            wcon.close()
+        r_live_top = api.latest_report()
+        assert r_live_top["latest"]["replay"] is False
+        rev3 = r_live_top.get("progress_rev")
+        assert isinstance(rev3, str) and rev3 == rev2
+
+        wcon = db.connect(db_path)
+        try:
+            _insert_game(wcon, idx=3, played_at="2026-11-10 16:00:00", score=500.0, won=0)
+            wcon.commit()
+        finally:
+            wcon.close()
+        r_live_older = api.latest_report()
+        assert r_live_older["latest"]["replay"] is False
+        assert r_live_older.get("progress_rev") != rev3
     finally:
         stat_views._CACHE.clear()
 
@@ -2254,6 +2370,7 @@ def test_latest_report_reads_from_new_folder_after_data_folder_switch(tmp_path):
 
     folder_b.mkdir(parents=True)
     (folder_b / "reports").mkdir()
+    (folder_b / "config.yaml").write_bytes(b"player_ids: []\n")
     db_b = folder_b / brand.DB_NAME
     con_b = db.connect(db_b)
     try:
@@ -2383,10 +2500,21 @@ def test_latest_report_rebuilds_on_disk_files_and_in_place_updates(tmp_path, mon
         r5 = api.latest_report()
         assert r5["latest"]["band_label"] == "Champion"
 
-        # 6. Signed-in Epic account switch picks the other account's MMR rank
+        # 6. A switch of the signed-in Epic account keeps the rank of the account that played the match
         signed_in[0] = "Epic:owner2"
         r6 = api.latest_report()
-        assert r6["latest"]["band_label"] == "Grand Champion I"
+        assert r6["latest"]["band_label"] == "Champion"
+
+        # 7. A match that names no account takes the signed-in account's rank, again after each switch
+        con = db.connect(db_path)
+        try:
+            con.execute("UPDATE games SET player_id = NULL WHERE id = ?", (g1,))
+            con.commit()
+        finally:
+            con.close()
+        assert api.latest_report()["latest"]["band_label"] == "Grand Champion I"
+        signed_in[0] = "Epic:owner1"
+        assert api.latest_report()["latest"]["band_label"] == "Champion"
     finally:
         stat_views._CACHE.clear()
         rank_benchmarks._THRESHOLDS_CACHE.clear()
@@ -2546,7 +2674,7 @@ def test_owner_stat_keys_cache_invalidation_and_slot_cap(tmp_path):
         after_game = stat_list.owner_stat_keys(con, "2v2")
         assert after_game["stats"]["movement.percent_supersonic_speed"]["n"] == 4
         # Stale 3v3 and None entries from the old stamp were dropped
-        assert [k for k in stat_list._OWNER_KEYS_CACHE if k[0] == str(db_path)] == [(str(db_path), 11)]
+        assert [k for k in stat_list._OWNER_KEYS_CACHE if k[0] == str(db_path)] == [(str(db_path), 11, ())]
 
         # 2. stat_values write (without adding a game) invalidates cache
         stats_store.write_stats(con, f"{4:032X}", [
@@ -2634,9 +2762,9 @@ def test_session_rank_history_reads_once_per_playlist(tmp_path, monkeypatch):
     by_pl = {m["playlist_id"]: m for m in res["mmr"]}
     assert set(by_pl) == {11, 13}
     assert by_pl[11]["before"] == 1250 and by_pl[11]["after"] == 1260 and by_pl[11]["change"] == 10
-    assert by_pl[11]["sparkline"] == [1220, 1230, 1240, 1250, 1260]
+    assert "sparkline" not in by_pl[11]
     assert by_pl[13]["before"] == 1150 and by_pl[13]["after"] == 1160 and by_pl[13]["change"] == 10
-    assert by_pl[13]["sparkline"] == [1120, 1130, 1140, 1150, 1160]
+    assert "sparkline" not in by_pl[13]
 
     # Pin: at most one rank-history read per ranked playlist in matches.MMR_PLAYLISTS (3: 10, 11, 13)
     # across _session_mmr, _proved_before and _rank_cards (was 30: 6 runs * 3 playlists + 6 * 2 in _proved_before).
@@ -2754,9 +2882,8 @@ def test_session_rank_history_matches_docstring_rules(tmp_path):
 
         d5 = {m["playlist_id"]: m for m in app.session_detail(con, sid5, tmp_path / "reports")["mmr"]}
         assert d5[11]["before"] == 1245 and d5[11]["after"] == 1260 and d5[11]["change"] == 15
-        assert d5[11]["sparkline"] == [expected_r1_after, 1230, 1245, 1260]
         assert d5[13]["before"] is None and d5[13]["after"] == 1155 and d5[13]["change"] is None
-        assert d5[13]["sparkline"] == [1115, 1130, 1140, 1155]
+        assert "sparkline" not in d5[11] and "sparkline" not in d5[13]
     finally:
         con.close()
 
@@ -2777,17 +2904,6 @@ def _seed_run(con, start: datetime, plan: list[int], idx0: int, *, no_stats: tup
             _write_site_stats(con, f"{idx:032X}", score=410.0 + g * 9, speed=1490.0 + g * 11)
     con.commit()
     return sid
-
-
-def _old_card_metrics(con, detail: dict) -> dict[int, list[dict]]:
-    """Each replay card's metrics built the old way: _card_metrics reads the own band itself, per card."""
-    benches = report._benchmarks(con)
-    out = {}
-    for card in detail["cards"]:
-        if card["replay"]:
-            game = matches._rows(con, "SELECT * FROM games WHERE id = ?", (card["game_id"],))[0]
-            out[card["game_id"]] = app._card_metrics(con, game, benches)
-    return out
 
 
 def test_session_detail_reads_band_and_match_keys_once_per_page(tmp_path):
@@ -2821,20 +2937,16 @@ def test_session_detail_reads_band_and_match_keys_once_per_page(tmp_path):
         assert len(sql_small) == len(sql_large), (len(sql_small), len(sql_large))
         assert not [s for s in sql_large if "FROM games WHERE id =" in s.replace("\n", " ")], sql_large
 
-        # The answers stay as built the old way: each card's metrics, and the stats card's fill (m: games with a key)
+        # The stats card's fill (m: games with a key) stays exact; retired card metrics are absent
         for detail in (d_small, d_large):
-            old = _old_card_metrics(con, detail)
-            assert {c["game_id"]: c["metrics"] for c in detail["cards"]} == old
+            assert all("metrics" not in c for c in detail["cards"])
         assert d_small["stats"]["fill"] == {"n": 2, "m": 3, "filling": False}
         assert d_large["stats"]["fill"] == {"n": 8, "m": 9, "filling": False}
-        assert all(m["ref_label"] == f"{rank_benchmarks.LABELS['champion']} median" for c in d_large["cards"] for m in c["metrics"])
 
-        # A mixed run: each playlist keeps its own band
+        # A mixed run: card playlist ids stay intact without per-card SQL
         d_mixed, _sql = page(mixed)
-        assert {c["game_id"]: c["metrics"] for c in d_mixed["cards"]} == _old_card_metrics(con, d_mixed)
-        labels = {c["playlist_id"]: {m["ref_label"] for m in c["metrics"]} for c in d_mixed["cards"]}
-        assert labels == {11: {f"{rank_benchmarks.LABELS['champion']} median"},
-                          13: {f"{rank_benchmarks.LABELS['grand-champion']} median"}}, labels
+        assert {c["playlist_id"] for c in d_mixed["cards"]} == {11, 13}
+        assert all("metrics" not in c for c in d_mixed["cards"])
     finally:
         con.close()
 
@@ -2855,7 +2967,8 @@ def test_session_detail_reads_the_replay_marks_once_per_page(tmp_path, monkeypat
 
         def notes():
             reads: list[str] = []
-            con.set_trace_callback(lambda sql: reads.append(sql) if "substr(key" in sql else None)
+            marks = f"'{replay_fetch.FETCH_OWED_KEY.format('')}'"
+            con.set_trace_callback(lambda sql: reads.append(sql) if marks in sql else None)
             try:
                 cards = app.session_detail(con, sid, tmp_path / "reports")["cards"]
             finally:
@@ -3032,11 +3145,12 @@ def test_highlights_timeline_cache_follows_db_changes_and_thread_safety(tmp_path
             warm_parses += 1
             return orig_try(text)
 
+        other_row = matches._rows(con, "SELECT * FROM games WHERE id = ?", (gids[-2],))[0]
         monkeypatch.setattr(timeutil, "try_local", count_warm)
-        tuple_hl = highlights.session_highlights(con, [target_row])[gids[-1]]
+        tuple_hl = highlights.session_highlights(con, [target_row, other_row])[gids[-1]]
         monkeypatch.setattr(timeutil, "try_local", orig_try)
         assert tuple_hl == row_hl
-        assert warm_parses == 1
+        assert warm_parses == 2  # the two games' own times
 
         # 1. Insert a new game -> next call sees the new game in the answer, still 1 cache entry
         new_played = (s_start + timedelta(minutes=120)).strftime("%Y-%m-%d %H:%M:%S")

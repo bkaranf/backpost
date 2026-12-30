@@ -12,7 +12,7 @@
 // checks' loading line is the shapes of the check rows (useDelayedBusy).
 // No Shortcuts card here. Setup holds only what makes the app work; the shortcuts are a
 // preference and live in Settings' Shortcuts card only (Hotkeys.tsx, ids hk-*).
-// While config.yaml has no account, the "Your account" card (#you-card, right column) lists the players the
+// While config.yaml has no account, the "Your account" card (#you-card) lists the players the
 // player may be (Api.roster: the last live match, the last replay) as buttons (#you-list); a click
 // saves that one (Api.pick_account) and shows the outcome (#you-msg). No players yet: #you-empty.
 // A PC with only the Steam version: the page is the heading and one line (#steam-only), the check's own sentence
@@ -21,6 +21,8 @@ import {useEffect, useRef, useState, type ReactElement} from 'react';
 import {Button} from '@astryxdesign/core/Button';
 import {Card} from '@astryxdesign/core/Card';
 import type {CheckItem, ChecksReply, RosterPlayer} from '../bridge';
+import {focusMoved} from '../focusKeep';
+import {useKeptFocus} from '../keptFocus';
 import {useDelayedBusy} from '../loading';
 import {Spinner} from '../parts/Spinner';
 import {ToneIcon, type Tone} from './Home';
@@ -33,32 +35,53 @@ export interface Note {
   text: string;
 }
 
+export interface OptionalOffersProps {
+  controllerNote?: Note | null;
+  onDismiss(): void;
+  onSetController(): void;
+}
+
 export interface SetupProps {
   /** Null until the first Api.checks reply. */
   checks: ChecksReply | null;
   /** The checks call failed and there is no earlier answer to show. */
   checksFailed: boolean;
+  /** A re-run of checks failed while showing earlier results; cleared only when a new run starts. */
+  checksStale?: boolean;
   /** The Stats API row's "Turn on": the call in flight (null when none) and its reply. No Undo
    * here; Settings' Help card has the Restore row. */
   statsFix: {busy: 'enable' | null; note: Note | null};
-  /** The "Your account" card; null hides it (an account is set and nothing was picked in this window). */
+  /** The Backup folder row: its folder window is open or the pick is saved (`busy`), and why a pick was not saved. */
+  backupFolder?: {busy: boolean; note: Note | null};
+  /** The "Your account" card: first-run pick list or the Change tick list; null hides it when an account is shown. */
   you?: YouProps | null;
-  /** The account the engine found; null while none is known. Shown when the "Your account" card has no pick to offer. */
+  /** The saved account(s); shown with a Change button when the card is not in pick/edit mode. */
   account?: FoundAccount | null;
+  /** The Optional card (Controller button); null once a button is set or the offer is dismissed. */
+  optional?: OptionalOffersProps | null;
   /** The journal entry state for Setup's short row; absent: no row. */
   journal?: JournalCardProps | null;
   /** Opens the Journal page from Setup's short row. */
   onOpenJournal?(): void;
-  /** Opens the Settings page from the Replay source check row. */
+  /** Opens the Settings page from the Replay source row and the Backup folder row. */
   onOpenSettings?(): void;
+  /** Opens the Your account tick list to change saved accounts. */
+  onChangeAccount?(): void;
   onStatsFix(): void;
+  /** The Backup folder row's "Choose folder…" (it turns backup on too) and "Not now". */
+  onChooseBackup?(): void;
+  onBackupLater?(): void;
   onRetryChecks?(): void;
 }
 
-/** Api.roster `account`: the player's name and where the engine found it. */
+/** Saved account summary for Setup's Your account card. */
 export interface FoundAccount {
   name: string;
   source: string;
+  /** True when two or more accounts are saved in config.yaml. */
+  many?: boolean;
+  /** Optional outcome note left after saving accounts. */
+  note?: Note | null;
 }
 
 const str = (value: unknown): string => (typeof value === 'string' ? value : '');
@@ -124,7 +147,57 @@ interface StatsFix {
   onFix(): void;
 }
 
-function CheckRow({item, fix, onOpenSettings}: {item: CheckItem; fix?: StatsFix; onOpenSettings?: () => void}): ReactElement {
+/** The Backup folder row's calls, the one in flight, why a pick was not saved. */
+interface BackupFix {
+  busy: boolean;
+  note: Note | null;
+  onChoose?(): void;
+  onLater?(): void;
+}
+
+/** What the Backup folder row offers, by its fix (app_settings.check_backup_folder): the folder window, with Not now only
+ * before the first answer, or Settings, where the switch is. */
+function BackupButtons({fix, backup, onOpenSettings}: {fix: string; backup: BackupFix; onOpenSettings?: () => void}): ReactElement | null {
+  if (fix === 'open_settings') {
+    return onOpenSettings ? (
+      <span className="su-btns su-row-btns">
+        <button type="button" id="check-backup-settings" className="su-about-tog backpost-plain" onClick={onOpenSettings}>
+          Open Settings
+        </button>
+      </span>
+    ) : null;
+  }
+  return (
+    <span className="su-btns su-row-btns su-row-pair">
+      <Button
+        id="check-backup-choose"
+        variant="secondary"
+        label="Choose folder…"
+        aria-label="Choose folder: Backup folder"
+        icon={backup.busy ? <Spinner /> : undefined}
+        isDisabled={backup.busy}
+        aria-busy={backup.busy}
+        onClick={backup.onChoose}
+      />
+      {fix === 'choose_or_later' ? (
+        <button
+          type="button"
+          id="check-backup-later"
+          className="su-about-tog su-opt-dismiss backpost-plain"
+          aria-label="Not now: Backup folder"
+          disabled={backup.busy}
+          onClick={backup.onLater}
+        >
+          Not now
+        </button>
+      ) : null}
+    </span>
+  );
+}
+
+function CheckRow({item, fix, backup, onOpenSettings}: {
+  item: CheckItem; fix?: StatsFix; backup?: BackupFix; onOpenSettings?: () => void;
+}): ReactElement {
   const [word, tone] = LEVEL[item.level] ?? [item.level, 'off' as Tone];
   const text = str(item.text);
   const lines = text.split('\n').filter(Boolean);
@@ -134,6 +207,7 @@ function CheckRow({item, fix, onOpenSettings}: {item: CheckItem; fix?: StatsFix;
   const showFix = !!stats && item.fix === 'stats_api' && item.level === 'problem';
   const showReplaySettings = item.name === 'replay_source' && (item.level === 'off' || item.level === 'problem') && !!onOpenSettings;
   const busy = stats?.busy ?? null;
+  const folder = item.name === 'backup_folder' && backup ? backup : null;
   return (
     <li className={`su-row hm-${tone}`} data-tone={tone} data-check={item.name} title={str(item.title) || undefined}>
       {item.level === 'checking' ? <Spinner /> : <ToneIcon tone={tone} />}
@@ -164,7 +238,9 @@ function CheckRow({item, fix, onOpenSettings}: {item: CheckItem; fix?: StatsFix;
           </button>
         </span>
       ) : null}
+      {folder && item.fix ? <BackupButtons fix={item.fix} backup={folder} onOpenSettings={onOpenSettings} /> : null}
       {stats?.note?.text && busy === null ? <NoteLine id="stats-fix-msg" note={stats.note} /> : null}
+      {folder?.note?.text && !folder.busy ? <NoteLine id="check-backup-msg" note={folder.note} /> : null}
     </li>
   );
 }
@@ -184,7 +260,11 @@ function NoteLine({id, note}: {id: string; note: Note}): ReactElement {
 export interface YouProps {
   /** The players of Api.roster's answer (the card draws only once that answer is in). */
   players: RosterPlayer[];
-  /** The id whose pick_account call is in flight, else null. */
+  /** Currently saved account ids when editing the tick list. */
+  savedIds?: string[];
+  /** True when showing the multi-account Change tick list instead of the first-run buttons. */
+  editing?: boolean;
+  /** The id whose pick_account call is in flight, or "__save__" while set_accounts runs, else null. */
   busy: string | null;
   /** The pick's outcome: ok after a save (the done state), else the refusal. */
   note: Note | null;
@@ -195,6 +275,8 @@ export interface YouProps {
   /** True while a retry of Api.roster is in flight. */
   loading?: boolean;
   onPick(id: string): void;
+  onSaveAccounts?(ids: string[]): void;
+  onCancelEdit?(): void;
   onRetry?(): void;
 }
 
@@ -209,11 +291,35 @@ const pickLabel = (p: RosterPlayer): string => {
   return `${str(p.name) || str(p.id)}${platform ? ` (${platform})` : ''}`;
 };
 
+/** Formats roster source tags for the tick list ("Saved now" -> "saved now", "Signed in to Epic" -> "signed in to Epic"). */
+const sourceTag = (raw: string): string => {
+  const s = raw.trim();
+  if (!s) return '';
+  return s[0]!.toLowerCase() + s.slice(1);
+};
+
 function YouCard({you, onRetry}: {you: YouProps; onRetry?: () => void}): ReactElement {
   const players = you.players;
-  const done = you.note?.ok === true;
+  const editing = you.editing === true;
+  const done = !editing && you.note?.ok === true;
   const shapes = useDelayedBusy(you.loading === true);
   const failedText = (str(you.error).replace(/\s*Try again\.?\s*$/i, '').trim()) || YOU_FAILED;
+  const savedKey = (you.savedIds ?? []).map(id => id.toLowerCase()).join('|');
+  const [checked, setChecked] = useState<string[]>(() => [...(you.savedIds ?? [])]);
+  useEffect(() => {
+    if (editing) {
+      setChecked([...(you.savedIds ?? [])]);
+    }
+  }, [editing, savedKey]);
+  const saving = you.busy !== null;
+  const isChecked = (id: string): boolean => checked.some(c => c.toLowerCase() === id.toLowerCase());
+  const toggle = (id: string): void => {
+    setChecked(prev => {
+      const has = prev.some(c => c.toLowerCase() === id.toLowerCase());
+      if (has) return prev.filter(c => c.toLowerCase() !== id.toLowerCase());
+      return [...prev, id];
+    });
+  };
   return (
     <Card className="su-card" id="you-card" padding={5} elevation="none">
       <h2 className="su-h" tabIndex={-1}>Your account</h2>
@@ -231,6 +337,56 @@ function YouCard({you, onRetry}: {you: YouProps; onRetry?: () => void}): ReactEl
             <Button id="you-retry" variant="secondary" label="Try again" onClick={() => (onRetry ?? you.onRetry)?.()} />
           ) : null}
         </div>
+      ) : editing ? (
+        <>
+          <p className="su-detail" id="you-edit-hint">
+            Backpost saves matches for each account you tick. Saved matches stay.
+          </p>
+          {players.length === 0 ? (
+            <p className="su-detail" id="you-empty">{YOU_EMPTY}</p>
+          ) : (
+            <ul id="you-check-list" className="su-checks">
+              {players.map((p, i) => {
+                const on = isChecked(p.id);
+                const src = sourceTag(str(p.source));
+                return (
+                  <li key={`${i}-${p.id}`}>
+                    <label className="su-check-row">
+                      <input
+                        type="checkbox"
+                        className="su-checkbox"
+                        checked={on}
+                        disabled={saving}
+                        data-account-id={p.id}
+                        onChange={() => toggle(p.id)}
+                      />
+                      <span className="su-check-name">{str(p.name) || str(p.id)}</span>
+                      {src ? <span className="su-check-src">{src}</span> : null}
+                    </label>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+          <div className="su-btns">
+            <Button
+              id="you-save"
+              variant="secondary"
+              label={saving ? 'Saving…' : 'Save'}
+              icon={saving ? <Spinner /> : undefined}
+              isDisabled={saving || checked.length === 0}
+              aria-busy={saving}
+              onClick={() => you.onSaveAccounts?.(checked)}
+            />
+            <Button
+              id="you-cancel"
+              variant="secondary"
+              label="Cancel"
+              isDisabled={saving}
+              onClick={you.onCancelEdit}
+            />
+          </div>
+        </>
       ) : done ? null : players.length === 0 ? (
         <p className="su-detail" id="you-empty">
           {YOU_EMPTY}
@@ -238,7 +394,7 @@ function YouCard({you, onRetry}: {you: YouProps; onRetry?: () => void}): ReactEl
       ) : (
         <>
           <p className="su-detail" id="you-hint">
-            Which player are you? Pick yourself from your last match.
+            Which player are you? Pick yourself from your latest match.
           </p>
           <ul id="you-list" className="su-you">
             {players.map((p, i) => (
@@ -262,8 +418,11 @@ function YouCard({you, onRetry}: {you: YouProps; onRetry?: () => void}): ReactEl
   );
 }
 
-/** An account is set and the engine knows it: the card names it, and where it came from. */
-function FoundCard({account}: {account: FoundAccount}): ReactElement {
+/** One or more accounts are saved: the card names them and offers Change. */
+function FoundCard({account, onChange}: {account: FoundAccount; onChange?: () => void}): ReactElement {
+  const detail = account.many
+    ? 'Matches are saved for these accounts.'
+    : (account.source || 'Matches are saved for this account.');
   return (
     <Card className="su-card" id="you-card" padding={5} elevation="none">
       <h2 className="su-h" tabIndex={-1}>Your account</h2>
@@ -273,26 +432,59 @@ function FoundCard({account}: {account: FoundAccount}): ReactElement {
           <span className="su-name" id="you-name">
             {account.name}
           </span>
-          {account.source ? (
-            <span className="su-detail" id="you-source">
-              {account.source}
-            </span>
-          ) : null}
+          <span className="su-detail" id="you-source">
+            {detail}
+          </span>
         </span>
+        {onChange ? (
+          <Button id="you-change" variant="secondary" label="Change" aria-label="Change your account" onClick={onChange} />
+        ) : null}
       </div>
+      {account.note?.text ? <NoteLine id="you-msg" note={account.note} /> : null}
+    </Card>
+  );
+}
+
+/** The Optional card: the controller button, until one is set or "Not now". */
+function OptionalCard({optional}: {optional: OptionalOffersProps}): ReactElement {
+  return (
+    <Card className="su-card" id="optional-card" padding={5} elevation="none">
+      <h2 className="su-h" tabIndex={-1}>Optional</h2>
+      <ul className="su-opt-rows">
+        <li className="su-opt-row" data-offer="controller">
+          <div className="su-opt-text">
+            <span className="su-name">Controller button</span>
+            <span className="su-detail">Opens the report without the keyboard.</span>
+          </div>
+          <div className="su-opt-acts">
+            <button
+              type="button"
+              id="opt-controller-dismiss"
+              className="su-about-tog su-opt-dismiss backpost-plain"
+              aria-label="Not now: Controller button"
+              onClick={optional.onDismiss}
+            >
+              Not now
+            </button>
+            <Button id="opt-controller-set" variant="secondary" label="Set" aria-label="Set the controller button"
+              onClick={optional.onSetController} />
+          </div>
+          {optional.controllerNote?.text ? <NoteLine id="opt-controller-msg" note={optional.controllerNote} /> : null}
+        </li>
+      </ul>
     </Card>
   );
 }
 
 // ---- The checks on their way: the shapes of the check rows
 
-/** Four rows (one per check the engine runs): the mark, the name, the word, a line under them. */
+/** Five rows (one per check the engine runs): the mark, the name, the word, a line under them. */
 function ChecksShapes({shown}: {shown: boolean}): ReactElement {
   return (
     <div id="checks-wait" data-state="loading" role="status" aria-busy="true" aria-label="Loading the checks">
       {shown ? (
         <ul className="su-rows" aria-hidden="true">
-          {[0, 1, 2, 3].map(n => (
+          {[0, 1, 2, 3, 4].map(n => (
             <li className="su-row" key={n}>
               <span className="backpost-skeleton su-sk-ico" />
               <span className="backpost-skeleton su-sk-name" />
@@ -320,6 +512,7 @@ function JournalRowCard(props: {journal: JournalCardProps; onOpenJournal?: () =>
   useEffect(() => {
     if (!retried.current || busy) return;
     retried.current = false;
+    if (focusMoved(document)) return;
     if (failed) document.getElementById('journal-row-retry')?.focus();
     else (document.getElementById('journal-open')
       ?? document.querySelector<HTMLElement>('#journal-row h2'))?.focus();
@@ -341,7 +534,7 @@ function JournalRowCard(props: {journal: JournalCardProps; onOpenJournal?: () =>
       ) : failed || !entry || !tone ? (
         <div className="su-err" role="alert">
           <p className="su-wait" id="journal-row-wait" data-state="failed">
-            {"Couldn't read the journal."}
+            {"The journal didn't load."}
           </p>
           {journal.onRetry ? (
             <Button id="journal-row-retry" variant="secondary" label="Try again" onClick={handleRetry} />
@@ -363,6 +556,17 @@ function JournalRowCard(props: {journal: JournalCardProps; onOpenJournal?: () =>
   );
 }
 
+/** Where the focus goes when one of these buttons takes itself off the page: to what took its place. */
+const NEXT_FOCUS: Record<string, readonly string[]> = {
+  'you-change': ['#you-check-list input', '#you-card h2'],
+  'you-save': ['#you-change', '#you-card h2'],
+  'you-cancel': ['#you-change', '#you-card h2'],
+  'opt-controller-dismiss': ['.su-h1'],
+  // The checks run again after both: the rows are out of buttons until the new result
+  'check-backup-choose': ['#checks-card h2'],
+  'check-backup-later': ['#check-backup-choose', '#checks-card h2'],
+};
+
 // ---- the page
 
 export function Setup(props: SetupProps): ReactElement {
@@ -378,6 +582,7 @@ export function Setup(props: SetupProps): ReactElement {
   useEffect(() => {
     if (!checksRetried.current || checksBusy) return;
     checksRetried.current = false;
+    if (focusMoved(document)) return;
     if (checks === null) document.getElementById('checks-retry')?.focus();
     else (document.querySelector<HTMLElement>('#checks-card button')
       ?? document.querySelector<HTMLElement>('#checks-card h2'))?.focus();
@@ -393,6 +598,7 @@ export function Setup(props: SetupProps): ReactElement {
   useEffect(() => {
     if (!youRetried.current || youBusy) return;
     youRetried.current = false;
+    if (focusMoved(document)) return;
     if (props.you?.failed) document.getElementById('you-retry')?.focus();
     else (document.querySelector<HTMLElement>('#you-card button')
       ?? document.querySelector<HTMLElement>('#you-card h2')
@@ -403,6 +609,8 @@ export function Setup(props: SetupProps): ReactElement {
     setYouRetryTick(t => t + 1);
     props.you?.onRetry?.();
   };
+  const keptFocus = useKeptFocus((props.you?.busy ?? null) !== null || props.backupFolder?.busy === true,
+    el => NEXT_FOCUS[el.id] ?? null);
   // A PC with only the Steam version gets one state: the engine's one rl_install row, its sentence alone
   const steamOnly = items.find(item => item.name === 'rl_install' && item.level === 'problem');
   if (steamOnly) {
@@ -422,14 +630,13 @@ export function Setup(props: SetupProps): ReactElement {
   }
   // No Run checks button; the checks run on each visit to Setup and after each fix
   return (
-    <div className="su">
+    <div className="su" {...keptFocus}>
       <div className="su-head">
         <h1 className="su-h1" tabIndex={-1}>Setup</h1>
       </div>
 
-      {/* two columns from 1200 px: the summary line and the checks at the left; Your account and
-          the Journal row at the right. The columns end level, the last card of the
-          shorter column stretches (setup.css). One column: the DOM order */}
+      {/* The summary line and the checks take the full width; from 1200 px Your account and the Journal row
+          share one row at equal heights (setup.css), under it they stack in the DOM order */}
       <div className="su-cols">
         <div className="su-col">
           <div id="setup-summary" aria-live="polite">
@@ -449,34 +656,51 @@ export function Setup(props: SetupProps): ReactElement {
             ) : checks === null ? (
               <div className="su-err" role="alert">
                 <p className="su-wait" id="checks-wait" data-state="failed">
-                  Couldn't load the checks.
+                  {"Checks didn't load."}
                 </p>
                 {props.onRetryChecks ? (
                   <Button id="checks-retry" variant="secondary" label="Try again" onClick={handleRetryChecks} />
                 ) : null}
               </div>
             ) : (
-              <ul id="check-list" className="su-rows">
-                {items.map((item, i) => (
-                  <CheckRow item={item} fix={{...props.statsFix, onFix: props.onStatsFix}} onOpenSettings={props.onOpenSettings} key={`${i}-${item.name ?? item.label}`} />
-                ))}
-              </ul>
+              <>
+                {props.checksStale ? (
+                  <div className="su-err" role="alert" data-state="stale">
+                    <p className="su-wait" id="checks-stale">
+                      Checks did not run again. Showing the last results.
+                    </p>
+                    {props.onRetryChecks ? (
+                      <Button id="checks-retry" variant="secondary" label="Try again" onClick={handleRetryChecks} />
+                    ) : null}
+                  </div>
+                ) : null}
+                <ul id="check-list" className="su-rows">
+                  {items.map((item, i) => (
+                    <CheckRow item={item} fix={{...props.statsFix, onFix: props.onStatsFix}} onOpenSettings={props.onOpenSettings}
+                      backup={{busy: false, note: null, ...props.backupFolder, onChoose: props.onChooseBackup, onLater: props.onBackupLater}}
+                      key={`${i}-${item.name ?? item.label}`} />
+                  ))}
+                </ul>
+              </>
             )}
             <p id="su-replay-tip" className="su-detail">
-              Save replays at match end or batch-save recent games in Rocket League (Profile, Match History). Backpost reads .replay files from DemosEpic.
+              Save your replays in Rocket League, or turn on replay download in Settings.
             </p>
           </Card>
         </div>
 
-        {/* the right column: Your account (the pick list or the found account), then the
-            short Journal row (one column: under Checks) */}
-        <div className="su-col">
+        <div className="su-col su-pair">
         {props.you ? <YouCard you={props.you} onRetry={handleRetryYou} />
-          : props.account ? <FoundCard account={props.account} /> : null}
+          : props.account ? <FoundCard account={props.account} onChange={props.onChangeAccount} /> : null}
         {props.journal ? (
           <JournalRowCard journal={props.journal} onOpenJournal={props.onOpenJournal} />
         ) : null}
         </div>
+        {props.optional ? (
+          <div className="su-col">
+            <OptionalCard optional={props.optional} />
+          </div>
+        ) : null}
       </div>
     </div>
   );

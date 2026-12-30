@@ -46,7 +46,7 @@ def _game(con, day: int, k: int, won: bool, *, playlist: int = 11, hour: int = 1
 def con(tmp_path):
     c = db.connect(tmp_path / "backpost.db", backup_dir=tmp_path / "bk")
     names = {x["name"]: x["id"] for x in journal.names(c)}
-    caffeine, weed = names["Caffeine"], names["Weed"]
+    caffeine, weed = names["Caffeine"], names["Medication"]
     # Four sessions with complete entries across 2v2 (11), 3v3 (13), 1v1 (10)
     s1 = _session(c, 20)  # mood 5, none, 8h: 5 games (5W), all 2v2, +10 each (+50)
     s2 = _session(c, 21)  # mood 5, caffeine, 6.5h: 5 games (4W), 3x2v2 (+10,+10,-8) + 2x3v3 (+12,+12)
@@ -88,6 +88,18 @@ def con(tmp_path):
     c.close()
 
 
+def add_matches_without_a_reading(con) -> None:
+    """Two more complete sessions, with 7 h of sleep: 2 matches of 1v1 with no MMR reading and 4 of 3v3 with one."""
+    for day in (17, 18):
+        key = _session(con, day)
+        _game(con, day, 0, True, playlist=10)
+        for k in (3, 6):
+            _game(con, day, k, True, playlist=13, mmr=(1000, 1010))
+        for field, value in {"mood": 3, "substances": ["none"], "sleep": 7}.items():
+            journal.save(con, key, field, value)
+    con.commit()
+
+
 def _rows(out, group):
     return {r["label"]: r for r in out["groups"][group]}
 
@@ -105,7 +117,7 @@ def test_one_table_over_all_ranked_playlists_and_incomplete_sessions_stay_out(co
     # 25 ranked games total; 20 in complete sessions (s1..s4), 5 out (3 in incomplete s5 + 2 in unrecorded s6)
     assert (out["games_in_range"], out["games"], out["games_no_entry"], out["journal_sessions"]) == (25, 20, 5, 4)
     base = out["base"]
-    assert (base["label"], base["games"], base["sessions"], base["tier"]) == ("All journal sessions", 20, 4, "full")
+    assert (base["label"], base["games"], base["sessions"], base["tier"]) == ("All entries", 20, 4, "full")
     assert base["cells"]["win"]["text"] == "60%"
     # 2v2: +50 (s1) + 12 (s2) - 50 (s4) = +12; 3v3: +24 (s2) + 10 (s3) = +34; 1v1: +4 (s3); total = +50
     assert base["cells"]["mmr_2v2"]["total"] == 12.0 and base["cells"]["mmr_2v2"]["text"] == "+12"
@@ -143,11 +155,19 @@ def test_substance_rows_and_sleep_rows(con):
     out = journal.stats(con, range_="all", now=NOW)
     subs = out["groups"]["substances"]
     assert [(r["label"], r["games"], r["sessions"], r["tier"]) for r in subs] == [
-        ("None", 10, 2, "few"), ("Caffeine", 10, 2, "few"), ("Weed", 5, 1, "count")]
+        ("None", 10, 2, "few"), ("Caffeine", 10, 2, "few"), ("Medication", 5, 1, "count")]
     assert subs[1]["cells"]["win"]["look"] == "muted" and subs[1]["cells"]["win"]["text"] == "70%"
     sleep = out["groups"]["sleep"]
     assert [(r["label"], r["games"], r["sessions"]) for r in sleep] == [
         ("Under 6 h", 5, 1), ("6 or 6.5 h", 5, 1), ("7 or 7.5 h", 0, 0), ("8 h or more", 10, 2)]
+
+
+def test_a_playlist_tells_its_matches_from_those_with_an_mmr_reading(con):
+    """A true text for a playlist without a number: it has matches and no reading of them, or it has no match."""
+    add_matches_without_a_reading(con)
+    cells = _rows(journal.stats(con, range_="all", now=NOW), "sleep")["7 or 7.5 h"]["cells"]
+    assert {col: (cells[col]["played"], cells[col]["games"], cells[col]["text"]) for _, col in journal.PLAYLIST_COLUMNS} == {
+        "mmr_1v1": (2, 0, None), "mmr_2v2": (0, 0, None), "mmr_3v3": (4, 4, "+40")}
 
 
 def test_two_sessions_on_the_same_day_have_separate_entries(tmp_path):
@@ -188,19 +208,19 @@ def test_legacy_day_entries_read_as_the_entry_of_that_days_sessions(tmp_path):
 
 
 def test_a_renamed_name_keeps_its_row_and_a_removed_one_stays_under_its_last_name(con):
-    weed = next(x["id"] for x in journal.names(con) if x["name"] == "Weed")
-    journal.rename_name(con, weed, "Cannabis")
+    weed = next(x["id"] for x in journal.names(con) if x["name"] == "Medication")
+    journal.rename_name(con, weed, "Supplement")
     journal.remove_name(con, weed)
     rows = journal.stats(con, range_="all", now=NOW)["groups"]["substances"]
-    assert [r["label"] for r in rows] == ["None", "Caffeine", "Cannabis"] and rows[2]["games"] == 5
+    assert [r["label"] for r in rows] == ["None", "Caffeine", "Supplement"] and rows[2]["games"] == 5
 
 
 def test_a_name_added_again_after_its_removal_is_one_group(con):
-    weed = next(x["id"] for x in journal.names(con) if x["name"] == "Weed")
+    weed = next(x["id"] for x in journal.names(con) if x["name"] == "Medication")
     journal.remove_name(con, weed)
-    assert journal.add_name(con, "weed")["id"] == weed
+    assert journal.add_name(con, "medication")["id"] == weed
     rows = journal.stats(con, range_="all", now=NOW)["groups"]["substances"]
-    assert [r["label"] for r in rows].count("weed") == 1 and "Weed" not in [r["label"] for r in rows]
+    assert [r["label"] for r in rows].count("medication") == 1 and "Medication" not in [r["label"] for r in rows]
 
 
 def test_the_range_limits_the_games(con):
@@ -254,6 +274,47 @@ def test_the_app_call_returns_the_stats(con, tmp_path):
     assert Api().journal_stats("x")["ok"] is False
 
 
+def test_the_mark_tells_of_every_game_the_table_newly_counts_and_of_nothing_else(con, tmp_path):
+    """The open Journal page reads its table again when the mark moves (new games refresh it): an older replay, a
+    ledger match with no replay and a match of the history alone each count, whatever the newest match is; so
+    does a listed match whose stored row is corrected in place."""
+    from backpost import app_engine, psynet
+
+    class Api(app_engine.JournalApi):
+        _journal_now = staticmethod(lambda: NOW)
+
+        def _db_path(self):
+            return str(tmp_path / "backpost.db")
+
+    def listed(*, left=False, **match):
+        match = {"MatchGUID": "H1", "SecondsPlayed": 300, "Playlist": 11, "WinningTeam": 0, **match, "Players": [
+            {"PlayerID": "epic|me|0", "LastTeam": 0, "bAbandoned": left, "Skills": {"Mu": 45.5, "PrevMu": 45.0}}]}
+        assert psynet.store_history(con, [{"guid": "H1", "match": match}], OWNER) == 1
+
+    def read():
+        con.commit()
+        table = Api().journal_stats(None, "all")
+        assert table["games_mark"] == Api().journal_today()["games_mark"]
+        return table["games_in_range"], table["games_mark"]
+
+    seen = [read()]
+    _game(con, 20, 6, True)
+    seen.append(read())
+    db.insert_match(con, "L1", "2026-11-20T13:20:00+00:00", "ranked", 11, 3, 1, 1, "win", "test", OWNER)
+    seen.append(read())
+    began = int(datetime(2026, 11, 20, 13, 10, tzinfo=timezone.utc).timestamp())
+    for row in ({"WinningTeam": None, "RecordStartTimestamp": began}, {"RecordStartTimestamp": None},
+                {"RecordStartTimestamp": began, "left": True}, {"RecordStartTimestamp": began, "bNoContest": True},
+                {"RecordStartTimestamp": began}):
+        listed(**row)
+        seen.append(read())
+    assert [games for games, _ in seen] == [25, 26, 27, 27, 27, 27, 27, 28]
+    assert len({mark for _, mark in seen}) == 8
+    listed(RecordStartTimestamp=began)
+    journal.save(con, journal.session_key(5), "sleep", 7)
+    assert read() == seen[-1]
+
+
 def _run_game(c, start: datetime, played: datetime, guid: str) -> str:
     played_at = played.astimezone(timezone.utc).strftime("%Y-%m-%d %H-%M-%S")  # a stored played_at is UTC
     cur = c.execute("INSERT INTO rl_sessions (started_at, ended_at, state) VALUES (?, ?, 'ready')",
@@ -274,7 +335,7 @@ def test_a_session_after_midnight_reads_the_old_day_entry_of_its_start_day(tmp_p
         skey = _run_game(c, datetime(2026, 11, 20, 23, 0).astimezone(),
                          datetime(2026, 11, 21, 0, 30).astimezone(), "late")
         c.commit()
-        games = journal._games(c, "all", NOW)
+        games, _ = journal._games_and_days(c, "all", NOW)
         assert [g["session_key"] for g in games] == [skey] and games[0]["day"] == "2026-11-21"
         assert journal.entry(c, skey)["recorded"] == 0
         out = journal.stats(c, range_="all", now=NOW)

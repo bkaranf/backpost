@@ -44,8 +44,9 @@ export function modeOf(row: GameLabelRow): string | null {
 /** "Ranked 3v3", "Casual 2v2", "Ranked Hoops 2v2", "Private Match"; "" when the row names nothing. */
 export function gameLabel(row: GameLabelRow): string {
   const mode = modeOf(row);
-  // a row with an id and no name reads "Playlist <id>" (report_fmt.playlist_label's unknown id)
-  const name = (row.playlist ?? '').trim() || (typeof row.playlist_id === 'number' ? `Playlist ${row.playlist_id}` : '');
+  // a row with an unknown id and no known name reads "Other" (report_fmt.playlist_label's unknown id)
+  const rawName = (row.playlist ?? '').trim();
+  const name = (rawName ? rawName.replace(/^Playlist \d+\b/i, 'Other') : '') || (typeof row.playlist_id === 'number' ? 'Other' : '');
   const named = STANDARD_NAME.exec(name);
   const kind = (row.playlist_id != null ? STANDARD_KIND[row.playlist_id] : undefined) ?? (named ? named[1] : undefined);
   if (kind) return mode ? `${kind} ${mode}` : kind;

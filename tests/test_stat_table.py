@@ -5,6 +5,7 @@ highlights.OWN_GAMES values on the playlist before the match (the highlight tile
 import json
 from datetime import datetime, timedelta
 import pytest
+from helpers_band_file import own_rank
 from backpost import db, highlights, matches, rank_benchmarks, site_stats, stat_list, stats_store
 
 START = datetime(2026, 10, 1, 12, 0, 0)
@@ -26,8 +27,7 @@ def con(tmp_path, monkeypatch):
 @pytest.fixture
 def band_file(tmp_path, monkeypatch):
     """3v3 champion medians for score, behind the ball and speed (and boost.bpm, a hidden key); the own band is champion."""
-    monkeypatch.setattr(rank_benchmarks, "current_band", lambda con, pl, player_id=None: "champion")
-    monkeypatch.setattr(rank_benchmarks, "own_label", lambda con, pl, player_id=None: "Champion II")
+    monkeypatch.setattr(rank_benchmarks, "current_rank", lambda con, pl, player_id=None: (1300, 17, 1))
     cell = {SCORE: 400.0, BEHIND: 50.0, SPEED: 1600.0, "boost.bpm": 999.0}
     data = {"built_at": "2026-11-17T05:05:20+00:00", "playlists": {"13": {"champion": {"n_replays": 100, "stats": {
         k: {"median": v, "p25": v - 1, "p75": v + 1, "n": 400} for k, v in cell.items()}}}}}
@@ -39,7 +39,7 @@ def band_file(tmp_path, monkeypatch):
 
 @pytest.fixture
 def no_band(tmp_path, monkeypatch):
-    monkeypatch.setattr(rank_benchmarks, "current_band", lambda con, pl, player_id=None: "champion")
+    own_rank(monkeypatch)
     path = tmp_path / "empty_baseline.json"
     path.write_text(json.dumps({"playlists": {}}), encoding="utf-8")
     monkeypatch.setattr(stat_list, "BASELINE_FILE", path)
@@ -57,7 +57,9 @@ def _game(con, i, values, playlist=13):
     values = dict(values)
     small = values.pop(SAVES, None)  # small pads stolen come from the parser's rows (boost.small_pads_stolen)
     stats_store.write_stats(con, key, [{"player": ME, "key": k, "value": float(v), "is_owner": True}
-                                       for k, v in values.items()], site_stats.SOURCE, "t", played_at=_at(i))
+                                       for k, v in values.items()]
+                            + [{"player": stats_store.MATCH_PLAYER, "key": stat_list.PLAY, "value": 300.0}],
+                            site_stats.SOURCE, "t", played_at=_at(i))
     if small is not None:
         stats_store.write_stats(con, key, [{"player": ME, "key": "boost.small_pads_stolen", "value": float(small),
                                             "is_owner": True}], "subtr", "t", played_at=_at(i))
@@ -92,13 +94,13 @@ def test_rows_read_the_band_baseline_and_the_last_20_games(con, band_file):
     # As in highlights._shown: the usual 114.5 reads 115, ties away from zero, as every number
     assert score["usual_n"] == 20 and score["usual_text"] == "115" and score["usual_diff_text"] == "+185"
     assert score["usual_series"][0] == 105 and score["usual_series"][-2:] == [124, 300.0] and len(score["usual_series"]) == 21
-    assert score["label"] == "Boost stolen" and 0 <= score["bar"] <= 1 and 0 <= score["band_tick"] <= 1
+    assert score["label"] == "Boost stolen per 5 min" and 0 <= score["bar"] <= 1 and 0 <= score["band_tick"] <= 1
     assert rows[BEHIND]["value_text"] == "55%" and rows[BEHIND]["band_text"] == "50%" and rows[BEHIND]["bar"] == 0.55
     # no band median for saves: the band fields stay empty, the usual too (no earlier values)
     assert rows[SAVES]["band_text"] is None and rows[SAVES]["band_tick"] is None and rows[SAVES]["usual_text"] is None
 
 
-def test_fewer_than_five_earlier_games_give_no_usual(con, band_file):
+def test_fewer_than_ten_earlier_games_give_no_usual(con, band_file):
     for i in range(highlights.OWN_MIN_GAMES - 1):
         _game(con, i, {SCORE: 100.0})
     gid = _game(con, 10, {SCORE: 300.0})
@@ -108,7 +110,7 @@ def test_fewer_than_five_earlier_games_give_no_usual(con, band_file):
 
 
 def test_no_band_file_gives_no_reference(con, no_band):
-    for i in range(6):
+    for i in range(10):
         _game(con, i, {SCORE: 100.0})
     gid = _game(con, 10, {SCORE: 300.0})
     t = matches.stat_table(con, _row(con, gid))
@@ -127,7 +129,7 @@ def test_a_match_without_any_table_stat_has_no_table(con, no_band):
 
 
 def test_match_detail_and_the_card_keys_carry_the_table(con, band_file, tmp_path):
-    for i in range(6):
+    for i in range(10):
         _game(con, i, {SCORE: 100.0, BEHIND: 40.0})
     gid = _game(con, 10, {SCORE: 300.0, BEHIND: 55.0})
     page = matches.match_detail(con, gid, tmp_path / "reports")

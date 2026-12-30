@@ -31,7 +31,8 @@ from itertools import islice
 from backpost import report_fmt, site_stats, stat_list, stats_store
 
 OWN_GAMES = 20      # The own baseline is the last 20 values of the key on the playlist before the match
-OWN_MIN_GAMES = 5   # fewer own values than this: no own baseline (progress.MIN_GAMES uses the same floor)
+# Fewer own values than this: no "your usual" on any page. The sheet and Session read it as stat_views.USUAL_MIN.
+OWN_MIN_GAMES = 10
 LIMIT = 3           # highlights per match by default
 PICK_CAP = 4.0               # pick rule: a size above 4 scale units counts as 4
 PICK_MIN_STRENGTH = 0.5      # pick rule: below half a scale unit a difference is noise, not a highlight
@@ -178,6 +179,15 @@ _CACHE: dict = {}
 _LOCK = threading.Lock()
 
 
+class _Timeline(dict):
+    """The rows of _timeline, with the answers worked out from them (stat_views.Answers)."""
+
+    def __init__(self, groups):
+        from backpost import stat_views
+        super().__init__(groups)
+        self.answers = stat_views.Answers()
+
+
 def _timeline(con: sqlite3.Connection) -> dict[tuple, tuple[tuple[float, int, str | None], ...]] | None:
     """Parsed (when, row_id, match_key) tuples per (playlist_id, player_id), newest first, kept per database
     file under stat_views._stamp(con). None when _stamp returns None (in-memory DB, missing meta): caller
@@ -202,7 +212,7 @@ def _timeline(con: sqlite3.Connection) -> dict[tuple, tuple[tuple[float, int, st
         groups.setdefault((pid, player), []).append((when, int(row_id), mk))
     for rows in groups.values():
         rows.sort(reverse=True)
-    frozen = {k: tuple(v) for k, v in groups.items()}
+    frozen = _Timeline((k, tuple(v)) for k, v in groups.items())
     with _LOCK:
         _CACHE[key] = (stamp, frozen)
     return frozen
@@ -310,9 +320,11 @@ def own_values(con: sqlite3.Connection, game: dict, keys, *, abandoned=None,
 def session_highlights(con: sqlite3.Connection, games: list[dict], *,
                        abandoned=None) -> dict[int, list[dict] | None]:
     """{game_id: match_highlights} for all replay games of one session, sharing one batched stat_values read
-    (stat_list.owner_aligned_reads), one earlier-games query per (playlist_id, player_id) and one band cache."""
+    (stat_list.owner_aligned_reads), one earlier-games query per (playlist_id, player_id) and one band cache. The same
+    games are answered from memory (stat_views.Answers), unless one of them could not be read."""
     if not games:
         return {}
+    from backpost import rank_benchmarks, stat_views
     from backpost.matches import abandoned_ids, average_out
     if abandoned is None:
         abandoned = abandoned_ids(con)
@@ -329,10 +341,32 @@ def session_highlights(con: sqlite3.Connection, games: list[dict], *,
         groups.setdefault((game.get("playlist_id"), game.get("player_id")), []).append(game)
     if not groups:
         return out
+    timeline = _timeline(con)
+
+    def state() -> tuple:
+        ko = rank_benchmarks.kickoff_ranks(con, games)
+        ko_sig = tuple(
+            (g.get("id"), (ko.get(rank_benchmarks.kickoff_key(g.get("playlist_id"), g.get("player_id"),
+                                                              g.get("match_guid"))) or {}).get("band"))
+            for g in games
+        )
+        return (set(abandoned), left_out, stat_list._baseline_stamp(),
+                [stat_views.rank_state(con, pid, player) for pid, player in groups
+                 if pid in rank_benchmarks.PLAYLIST_LABELS],
+                ko_sig)
+
+    fields = ("id", "playlist_id", "player_id", "played_at", "match_guid", "game_key")
+    return stat_views.answered(timeline, repr([[game.get(f) for f in fields] for game in games]), state,
+                               lambda: _group_highlights(con, groups, out, left_out, timeline),
+                               whole=lambda found: None not in found.values())
+
+
+def _group_highlights(con: sqlite3.Connection, groups: dict[tuple, list[dict]], out: dict, left_out: set[int],
+                      timeline: _Timeline | None) -> dict[int, list[dict] | None]:
+    """session_highlights of the games by (playlist_id, player_id), added to `out`."""
     earlier_by_gid: dict[int, list[str]] = {}
     own_mk_by_gid: dict[int, str | None] = {}
     batch_keys: list[tuple[str, str | None]] = []
-    timeline = _timeline(con)
     for (pid, player), group in groups.items():
         if timeline is not None:
             all_rows = timeline.get((pid, player), ())
@@ -377,8 +411,10 @@ def session_highlights(con: sqlite3.Connection, games: list[dict], *,
                     out[int(game["id"])] = None
             return out
         raise
+    from backpost import rank_benchmarks
     shown = set(shown_keys())
     bands: dict = {}
+    ko_map = rank_benchmarks.kickoff_ranks(con, [g for grp in groups.values() for g in grp])
     for (_, player), group in groups.items():
         for game in group:
             gid = int(game["id"])
@@ -394,7 +430,9 @@ def session_highlights(con: sqlite3.Connection, games: list[dict], *,
                     continue
                 own = own_values(con, game, sorted(site), abandoned=left_out,
                                  earlier=earlier_by_gid.get(gid, []), reads=reads)
-                out[gid] = match_highlights(con, dict(game), abandoned=left_out, site=site, own=own, bands=bands)
+                ko = ko_map.get(rank_benchmarks.kickoff_key(game.get("playlist_id"), player, game.get("match_guid")))
+                out[gid] = match_highlights(con, dict(game), abandoned=left_out, site=site, own=own, bands=bands,
+                                            band=ko["band"] if ko else None)
             except Exception as exc:
                 from backpost.logutil import warn
                 warn("matches", exc, "stat highlights", once="matches-highlights")
@@ -442,14 +480,15 @@ def candidate(key: str, value: float, own: list[float], band: str | None, cell: 
                      band_diff=band_diff, band_z=band_z)
 
 
-def _band(con, game: dict, bands: dict | None = None, band: str | None = None) -> tuple[dict | None, dict]:
-    """(band_baseline dict or None, {key: {median, p25, p75}}) of the game's playlist; `bands` ({(playlist, band):
-    answer}) keeps the answer for the next game of the same playlist (first_highlights)."""
-    pid = game.get("playlist_id")
-    ckey = (pid, band)
+def _band(con, game: dict, bands: dict | None = None, band: str | None = None, *,
+          player_ids=None) -> tuple[dict | None, dict]:
+    """(band_baseline dict or None, {key: {median, p25, p75}}) of the game's playlist and account; `bands`
+    ({(playlist, account, band): answer}) keeps the answer for the next game of both (first_highlights)."""
+    pid, player_id = game.get("playlist_id"), game.get("player_id")
+    ckey = (pid, player_id, band)
     if bands is not None and ckey in bands:
         return bands[ckey]
-    base = stat_list.band_baseline(con, pid, band=band)
+    base = stat_list.band_baseline(con, pid, band=band, player_id=player_id, player_ids=player_ids)
     cells = {k: {"median": v, "p25": base["lo"].get(k), "p75": base["hi"].get(k)}
              for k, v in base["values"].items()} if base else {}
     answer = (base or None, cells)
@@ -459,7 +498,7 @@ def _band(con, game: dict, bands: dict | None = None, band: str | None = None) -
 
 
 def _build(con, game: dict, *, abandoned=None, site=None, own=None, bands=None,
-           band: str | None = None) -> tuple[list[Candidate], dict | None]:
+           band: str | None = None, player_ids=None) -> tuple[list[Candidate], dict | None]:
     values = match_values(con, game) if site is None else site
     shown = shown_keys()
     keys = sorted(k for k in (values or {}) if k in shown)  # A caller's site values may hold more keys
@@ -467,7 +506,7 @@ def _build(con, game: dict, *, abandoned=None, site=None, own=None, bands=None,
         return [], None
     if own is None or not all(k in own for k in keys):
         own = own_values(con, game, keys, abandoned=abandoned)
-    base, cells = _band(con, game, bands, band=band)
+    base, cells = _band(con, game, bands, band=band, player_ids=player_ids)
     used_band = base["band"] if base else None
     return [candidate(k, values[k], own.get(k, []), used_band, cells.get(k)) for k in keys], base
 
@@ -562,7 +601,6 @@ def highlight(c: Candidate, base: dict | None, playlist_id=None) -> dict:
     # the usual is a mean over the own games: the mean decimal rule, in its number, its text and the difference
     own_diff, band_diff = shown_diff(w, c.value, c.own_mean, mean=True), shown_diff(w, c.value, c.band_median)
     has_band = c.band is not None and base is not None
-    dates = (base or {}).get("replay_dates") if has_band else None
     side = _side(playlist_id, c.key)
     lo = (base or {}).get("lo", {}).get(c.key) if has_band else None
     hi = (base or {}).get("hi", {}).get(c.key) if has_band else None
@@ -579,45 +617,32 @@ def highlight(c: Candidate, base: dict | None, playlist_id=None) -> dict:
             "band": c.band if has_band else None, "band_label": base["label"] if has_band else None,
             "band_median": _shown(w, c.band_median) if has_band else None,
             "band_median_text": number_text(w, c.band_median) if has_band else None,
-            "band_date": (base or {}).get("built_at") if has_band else None,
-            "band_replay_dates": dates,
             "band_diff": band_diff if has_band else None,
             "band_diff_text": diff_text(w, band_diff) if has_band else None, "band_good": good,
             "good": good}
 
 
-def _with_file_facts(base: dict | None) -> dict | None:
-    """The band baseline with the file's build date and replay dates ({"from", "median", "to"})."""
-    if not base:
-        return None
-    data = stat_list.baseline_data() or {}
-    dates = data.get("replay_dates") if isinstance(data.get("replay_dates"), dict) else None
-    built = data.get("built_at") if isinstance(data.get("built_at"), str) else None
-    return {**base, "built_at": built,
-            "replay_dates": {k: dates.get(k) for k in ("from", "median", "to")} if dates else None}
-
-
 def match_highlights(con: sqlite3.Connection, game: dict, limit: int = LIMIT, *,
-                     abandoned=None, site=None, own=None, bands=None, band: str | None = None) -> list[dict]:
+                     abandoned=None, site=None, own=None, bands=None, band: str | None = None,
+                     player_ids=None) -> list[dict]:
     """The highlights of one replay game (a games row as a dict), in the pick rule's order; [] for a match without
     the owner's 'site_aligned' rows. Each highlight: key (site key), measure_keys (the sorted kept keys of its
     measure, SAME_MEASURE, key included: a surface shows none of them again), label and short (both the registry label), unit
     (display unit: "%", "km/h", "/min", "s", ""), precision (decimals shown), direction (the stat's better side
     in the game's playlist, stat_list.better_side: "higher", "lower" or None);
     value, value_text; own_mean, own_mean_text, own_n (values behind the mean), own_diff, own_diff_text; band
-    ("champion"), band_label ("Champion"), band_median, band_median_text, band_date (the baseline file's built_at),
-    band_replay_dates ({"from", "median", "to"} of the baseline's replays, or None), band_diff, band_diff_text;
+    ("champion"), band_label ("Champion"), band_median, band_median_text, band_diff, band_diff_text;
     band_good and good (stat_list.range_side against the band's p25..p75: True outside on the better side, False
     outside on the other, None inside the range, with no side or no band; band_good), own_good always None (the usual has no colour). Data flags
     only: no words of judgement. Numbers are display units rounded to
     precision; a difference is shown value minus shown reference (shown_diff); a missing reference gives None in its
-    fields. No sentence, no advice."""
+    fields. No sentence, no advice. `band` and `player_ids` as in stat_list.band_baseline."""
     game = dict(game)
-    cands, base = _build(con, game, abandoned=abandoned, site=site, own=own, bands=bands, band=band)
+    cands, base = _build(con, game, abandoned=abandoned, site=site, own=own, bands=bands, band=band,
+                         player_ids=player_ids)
     if not cands:
         return []
     picked = pick_highlights(list(cands), limit)
-    base = _with_file_facts(base)
     seen, out = set(), []
     for c in picked[:max(0, int(limit))]:
         if c not in cands or c.key in seen:  # the rule may only order and drop the given candidates
@@ -655,8 +680,10 @@ def first_highlights(con: sqlite3.Connection, games: list[dict], abandoned=None)
                                                 if r[2] and r[1] not in abandoned])
     read = {pair: {k: v for k, v in ((k, _num(v)) for k, v in got.items()) if k in keys and v is not None}
             for pair, got in reads.items() if got}
+    from backpost import rank_benchmarks
     out: dict[int, dict | None] = {}
     bands: dict = {}
+    ko_map = rank_benchmarks.kickoff_ranks(con, games)
     for (_, player), rows in groups.items():
         timed = sorted((r for r in rows if r[0] is not None), key=lambda r: (r[0], r[1]))
         history: dict[str, OrderedDict] = {k: OrderedDict() for k in keys}  # key -> {match key: value}, newest last
@@ -665,7 +692,9 @@ def first_highlights(con: sqlite3.Connection, games: list[dict], abandoned=None)
             if site:
                 own = {k: list(islice(reversed(history[k].values()), OWN_GAMES)) if when is not None else []
                        for k in keys}
-                picked = match_highlights(con, game, 1, abandoned=left_out, site=site, own=own, bands=bands)
+                ko = ko_map.get(rank_benchmarks.kickoff_key(game.get("playlist_id"), player, game.get("match_guid")))
+                picked = match_highlights(con, game, 1, abandoned=left_out, site=site, own=own, bands=bands,
+                                          band=ko["band"] if ko else None)
                 out[gid] = picked[0] if picked else None
             else:
                 out[gid] = None

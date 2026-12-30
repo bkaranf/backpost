@@ -36,6 +36,7 @@ def _add_game(con, when_utc: datetime, idx: int, *, playlist: int = 13, won: int
         con.execute("UPDATE games SET length_s = ? WHERE id = ?", (length_s, gid))
     if stats:
         rows = [{"player": "Epic:me", "is_owner": True, "key": key, "value": float(val)} for key, val in stats.items()]
+        rows.append({"player": stats_store.MATCH_PLAYER, "key": stat_list.PLAY, "value": 300.0})
         stats_store.write_stats(con, guid, rows, site_stats.SOURCE, "1", played_at=when_utc.isoformat())
     return gid
 

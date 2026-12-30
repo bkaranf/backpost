@@ -1,4 +1,4 @@
-"""The one place for a rule that only the text of a UI source file can show (AGENTS.md, "Pin a rule once").
+"""Only rules that require the text of a UI source file belong here.
 
 One parametrized test. Each row: the rule's name, the main source file under ui/src (a check may read more files of
 ui/src), and a check: a function of that file's text that returns a list of problems (empty when the rule holds). A
@@ -85,6 +85,9 @@ def reduced_motion_trend_layers_do_not_animate(css: str) -> list[str]:
 
 
 CONTROLLER = "shell/controller.ts"
+# The controller's parts in files of their own: a rule of the controller reads them with it, wherever a line stands
+CONTROLLER_PARTS = ("shell/core.ts", "shell/shortcuts.ts", "shell/restore.ts", "shell/journal.ts",
+                    "shell/progress.ts")
 SETUP = "surfaces/Setup.tsx"
 
 
@@ -97,10 +100,10 @@ def controller_journal_wiring(src: str) -> list[str]:
     """The Setup tab's verdict is its own; the reminders
     setting starts unknown and no surface draws a reminder until a settings or journal answer says it; journalProps
     and drawJournal pass a boolean; the journal card takes no stats callback; no extra settings read for the journal
-    (the engine's entry tells the setting); the Progress page draws the journal stats."""
+    (the engine's entry tells the setting); the Journal page draws the journal stats."""
     problems = []
     for want in ("setup: setupVerdict(HS.checks, HS.replays),", "dot: false, reminders: null,",
-                 "JR.reminders = e.incomplete;", "journal: journalStatsProps()"):
+                 "JR.reminders = e.incomplete;", "stats: journalStatsProps()"):
         if want not in src:
             problems.append(f"missing: {want}")
     if src.count("reminders: JR.reminders === true") != 2:
@@ -124,7 +127,8 @@ def fresh_key_reloads_the_list_and_the_home_session(src: str) -> list[str]:
 
 
 def _read(rel: str) -> str:
-    return (UI_SRC / rel).read_text(encoding="utf-8")
+    files = (rel, *CONTROLLER_PARTS) if rel == CONTROLLER else (rel,)
+    return "".join((UI_SRC / file).read_text(encoding="utf-8") for file in files)
 
 
 def _from_asserts(check: Callable[[str], None]) -> Callable[[str], list[str]]:
@@ -441,7 +445,7 @@ def no_control_character_in_the_ui_source(matches: str) -> list[str]:
 
 
 def session_css_draws_the_per_game_table(css: str) -> list[str]:
-    """Stats per game on Session uses PerGameTable (.pgt), not the old .ss-tiles grid."""
+    """Stats per match on Session uses PerGameTable (.pgt), not the old .ss-tiles grid."""
     problems = []
     if ".ss-tiles" in css:
         problems.append("dead .ss-tiles rule still in session.css")
@@ -563,6 +567,33 @@ def every_highlight_weight_is_listed(surface: str) -> Callable[[str], list[str]]
 
 
 # (rule name, source file under ui/src, check)
+@_from_asserts
+def match_view_stats_checks_team_own_key(text: str) -> None:
+    assert "active.key === 'team:own'" in text
+    assert "active.key === 'own'" not in text
+
+
+@_from_asserts
+def rank_emblem_uses_rank_tokens_and_neutral_unknown(text: str) -> None:
+    assert "data-chip-band={known}" in text and "'unknown'" in text
+    assert not re.search(r"#[0-9a-fA-F]{6}", text)
+    css = _read("surfaces/match-view.css")
+    assert "var(--rank-" in css and 'data-chip-band="unknown"' in css
+
+
+@_from_asserts
+def progress_tab_does_not_fetch_journal_stats(text: str) -> None:
+    draw_progress = text.split("function drawProgress(")[1].split("\n}\n")[0]
+    assert "journalStatsProps" not in draw_progress and "journal:" not in draw_progress
+    load_js = text.split("function loadJournalStats(")[1].split("\n}\n")[0]
+    assert "drawProgress(" not in load_js
+    js_props = text.split("function journalStatsProps(")[1].split("\n}\n")[0]
+    assert "drawProgress(" not in js_props
+    go_body = text.split("function go(")[1].split("\n}\n")[0]
+    load_lines = [line.strip() for line in go_body.splitlines() if "loadJournalStats(" in line]
+    assert load_lines and all("name === 'journal'" in line and "progress" not in line for line in load_lines)
+
+
 RULES: list[tuple[str, str, Callable[[str], list[str]]]] = [
     ("no-page-dim", PROGRESS_CSS, no_page_dim_on_a_load_or_a_switch),
     ("caption-never-hidden", PROGRESS_CSS, caption_is_never_hidden),
@@ -598,6 +629,9 @@ RULES: list[tuple[str, str, Callable[[str], list[str]]]] = [
     ("word-files-no-removed-feature-word", WORDS, word_files_hold_no_removed_feature_word),
     ("steam-only-in-epic-only-notice", WORDS, steam_only_in_the_epic_only_notice),
     ("overlay-face-sizes-type-tokens", "tokens.css", face_sizes_are_the_type_scale_tokens),
+    ("match-view-stats-team-own", "surfaces/MatchViewStats.tsx", match_view_stats_checks_team_own_key),
+    ("rank-emblem-uses-tokens", "surfaces/MatchViewParts.tsx", rank_emblem_uses_rank_tokens_and_neutral_unknown),
+    ("progress-never-fetches-journal-stats", CONTROLLER, progress_tab_does_not_fetch_journal_stats),
     *((f"{surface}-faces-drawn-are-listed", f"surfaces/{FACE_CSS[surface][0]}",
        every_face_the_css_draws_is_listed(surface)) for surface in sorted(FACE_CSS)),
     *((f"{surface}-listed-faces-are-drawn", f"surfaces/{FACE_CSS[surface][0]}",
@@ -609,5 +643,4 @@ RULES: list[tuple[str, str, Callable[[str], list[str]]]] = [
 
 @pytest.mark.parametrize(("ruling", "source", "check"), RULES, ids=[row[0] for row in RULES])
 def test_ui_source_rule(ruling: str, source: str, check: Callable[[str], list[str]]) -> None:
-    text = (UI_SRC / source).read_text(encoding="utf-8")
-    assert check(text) == [], (ruling, source)
+    assert check(_read(source)) == [], (ruling, source)

@@ -7,6 +7,7 @@ import sys
 import threading
 import time
 
+from backpost import brand
 from backpost.logutil import emit, warn
 
 RL_EXE = "rocketleague.exe"
@@ -57,6 +58,7 @@ if sys.platform == "win32":
     _TH32CS_SNAPPROCESS = 0x2
     _PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
     _SYNCHRONIZE = 0x00100000  # The right WaitForSingleObject needs on a process handle
+    _WAIT_OBJECT_0 = 0x00000000  # The object is signalled, so the process has ended
     _WAIT_TIMEOUT = 0x00000102  # The object is not signalled, so the process still runs
     _INVALID_HANDLE = wintypes.HANDLE(-1).value
 
@@ -147,6 +149,35 @@ def rl_running(*, fresh: bool = False) -> bool:
     if playback.active():
         return bool(playback.connected)
     return rl_process_running(fresh=fresh)
+
+
+def cached_rl_running() -> tuple[bool | None, bool]:
+    """Non-blocking read of opener's shared Rocket League running state: (answer, is_fresh).
+    Under playback, returns (bool(playback.connected), True). If another thread holds _rl_lock (taking a
+    snapshot), returns the last answer as not fresh without waiting. While a live process handle is held, checks it
+    with a zero-time wait and returns (True, True) if still alive, or clears it and returns (False, False) when
+    ended. Otherwise returns the last snapshot answer and whether it is still within its TTL. Never takes a
+    process snapshot."""
+    global _rl_handle, _rl_answer, _rl_stamp, _rl_unknown
+    from backpost import playback
+    if playback.active():
+        return bool(playback.connected), True
+    if not _rl_lock.acquire(blocking=False):
+        return _rl_answer, False
+    try:
+        if _rl_handle:
+            if _process_running(_rl_handle):
+                _rl_unknown = False
+                return True, True
+            handle, _rl_handle, _rl_answer, _rl_stamp = _rl_handle, None, False, None
+            _close_handle(handle)
+            return False, False
+        if _rl_answer is not None and _rl_stamp is not None \
+                and _clock() - _rl_stamp < (SEEN_TTL_S if _rl_answer else NOT_SEEN_TTL_S):
+            return _rl_answer, True
+        return _rl_answer, False
+    finally:
+        _rl_lock.release()
 
 
 def rl_running_strict() -> bool:
@@ -322,6 +353,14 @@ def _process_running(handle: int) -> bool:
     return _k32.WaitForSingleObject(handle, 0) == _WAIT_TIMEOUT
 
 
+def _process_ended(handle: int) -> bool:
+    """True only when a zero-time wait on the process handle says that the process has ended; a running process and a
+    failed wait both read False. For an action that harms a process that still runs."""
+    if sys.platform != "win32" or not handle:
+        return False
+    return _k32.WaitForSingleObject(handle, 0) == _WAIT_OBJECT_0
+
+
 def _close_handle(handle: int) -> None:
     """CloseHandle."""
     if sys.platform == "win32" and handle:
@@ -365,7 +404,7 @@ def window_pid(hwnd) -> int:
 
 
 def window_desc(hwnd) -> str:
-    """"<image> <class>" of window `hwnd` for log lines; an unreadable part is "?". Never raises."""
+    """"<image> <class>" of window `hwnd`, an unreadable part as "?"; a log line shows its front_words. Never raises."""
     if not hwnd:
         return "no window"
     try:
@@ -381,6 +420,18 @@ def window_desc(hwnd) -> str:
         warn("opener", exc, "window class", once="opener-window-class")
         klass = "?"
     return f"{image} {klass}"
+
+
+_FRONT_WORDS = {RL_EXE: "Rocket League", brand.APP_EXE.lower(): brand.NAME, brand.ENGINE_EXE.lower(): brand.NAME}
+_NO_PROGRAM = {"", "no window", "unknown", "unknown window", "RL", *_FRONT_WORDS.values()}  # words that a line holds
+
+
+def front_words(desc: str) -> str:
+    """`desc` (window_desc) for a log line: Rocket League and Backpost by name, every other program as "another app".
+    The diagnostics zip holds the log, and what else runs on the PC is not for a bug report."""
+    if desc in _NO_PROGRAM:
+        return desc
+    return _FRONT_WORDS.get(desc.partition(" ")[0].lower(), "another app")
 
 
 def foreground_desc() -> str:

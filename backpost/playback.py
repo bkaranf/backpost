@@ -45,6 +45,13 @@ def active() -> bool:
     return os.environ.get(ENV) == "1"
 
 
+def instance_dir() -> Path:
+    """The folder of one running app's own files (app.lock, app.key, its marks, the browser folders):
+    %LOCALAPPDATA%\\Backpost; under playback its playback subfolder, so a playback never meets the user's app."""
+    from backpost import frozen
+    return frozen.state_dir() / "playback" if active() else frozen.state_dir()
+
+
 def root() -> Path:
     """The sandbox under playback: BACKPOST_DATA_ROOT when set, else the engine's cwd."""
     folder = os.environ.get(ROOT_ENV)
@@ -302,8 +309,8 @@ def _sandbox_config(real_cfg_path: Path, sandbox: Path, port: int) -> Path:
     import yaml
     with open(real_cfg_path, encoding="utf-8") as fh:
         data = yaml.safe_load(fh) or {}
-    data.pop("backup_dir", None)
-    data.pop("backup", None)
+    for key in [k for k in data if isinstance(k, str) and k.lower() in ("backup_dir", "backup", "replay_download_dir")]:
+        data.pop(key, None)
     data.update(stats_port=int(port), toast=False, demos_dir=str(sandbox / "demos"), live_record=False,
                 ballchasing_token="", backup=False)
     path = sandbox / "config.yaml"
@@ -316,7 +323,6 @@ def _engine_env(sandbox: Path) -> dict[str, str]:
     sandbox = Path(sandbox)
     env = dict(os.environ, **{ENV: "1", ROOT_ENV: str(sandbox),
                               db.SCHEMA_BACKUP_ENV: str(sandbox / "schema-backups")})
-    env.pop("BACKPOST_GUARDED", None)
     here = str(Path(__file__).resolve().parent.parent)  # this checkout's backpost, whatever the cwd
     env["PYTHONPATH"] = os.pathsep.join(p for p in (here, env.get("PYTHONPATH")) if p)
     return env
@@ -679,7 +685,6 @@ def _run(rec, tmp) -> tuple[dict, list[str]]:
                 os.environ[key] = value
     matches = _query(db_path, "SELECT mode, playlist, own_score, opp_score, won, outcome FROM matches ORDER BY id")
     events = _query(db_path, "SELECT event, source, COUNT(*) FROM live_events GROUP BY event, source")
-    moments = _query(db_path, "SELECT kind, clock, data_json FROM moments ORDER BY rowid")
     row = None
     if matches:
         mode, playlist, own, opp, won, outcome = matches[-1]
@@ -692,8 +697,6 @@ def _run(rec, tmp) -> tuple[dict, list[str]]:
     summary = {
         "matches": row,
         "live_events": counts,
-        "moments": [{"kind": kind, "clock": clock, "data": json.loads(data or "{}")}
-                    for kind, clock, data in moments],
         "overlay": {"ended": ended[-1] if ended else None},
         "live_report": live_report,
         "home": home,
@@ -711,15 +714,9 @@ def _process_replay(cfg, db_path: Path, replay: Path, tmp: Path) -> None:
     shutil.copyfile(replay, local)
     con = db.connect(str(db_path))
     try:
-        pipeline.process_game(cfg, con, local, media=False)
+        pipeline.process_game(cfg, con, local)
     finally:
         con.close()
-
-
-def replay_headless(rec, tmp) -> dict:
-    """The recording replayed in-process (no sockets, no Rocket League) into a fresh engine under `tmp`; the
-    normalised summary: JSON-serialisable, stable key order."""
-    return _run(rec, tmp)[0]
 
 
 _MISSING = object()

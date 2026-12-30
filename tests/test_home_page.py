@@ -2,7 +2,7 @@
 import json
 import re
 from pathlib import Path
-from rulings import CHEVRON_CHARS
+from rulings import CHEVRON_CHARS, UNWRITTEN_PERCENT
 
 
 # --- home ---
@@ -34,12 +34,12 @@ def test_empty_home_and_the_match_card_use_the_same_sentence():
         assert states[name]["expect"]["#latest-empty"] == card["expect"]["latest-empty"]
 
 
-def test_home_fixture_words_have_no_chevron_or_decimal_percent():
+def test_home_fixture_words_have_no_chevron_and_follow_the_decimal_rule():
     states = _home_states()
-    # plain words in every expected text: no chevron, whole percents
     texts = " ".join(str(v) for st in states.values() for blk in (st, st.get("then") or {})
                      for v in (blk.get("expect") or {}).values() if v)
-    assert not re.search(rf"[>{CHEVRON_CHARS}]|\d\.\d+%", texts), "a fixture expects a chevron or a decimal percent"
+    assert not re.search(rf"[>{CHEVRON_CHARS}]|{UNWRITTEN_PERCENT}", texts), (
+        "a fixture expects a chevron or a percent the decimal rule does not write")
 
 
 def _home_states():
@@ -50,7 +50,7 @@ def _home_states():
 # rows: tools/ui_smoke_home.mjs, the gate's ui smoke)
 DB_STOPS = ("setup-db-damaged", "setup-db-damaged-no-backup", "setup-schema-newer", "setup-schema-newer-update",
             "setup-schema-backup-failed", "setup-db-locked", "setup-db-full", "setup-db-not-opened")
-DB_ACTION = {"setup-db-damaged": ("Open the backup folder", "open_folder", [["backup"]]),
+DB_ACTION = {"setup-db-damaged": ("Restore a backup", "restore_list", [[]]),
              "setup-db-damaged-no-backup": ("Open the data folder", "open_folder", [["data"]]),
              "setup-schema-newer": ("Open the data folder", "open_folder", [["data"]]),
              "setup-schema-newer-update": ("Update now", "restart_to_update", [[]]),
@@ -73,8 +73,8 @@ def test_every_database_stop_state_has_plain_words_and_one_action():
         assert not re.search(r"database:|[A-Z]:\\|Error|v\d|watching", text, re.I), (name, text)
         assert st["steps"] == [{"click": "#engine-action"}], name
         assert st["then"]["calls"][call] == args, name
-        # no action deletes, resets or overwrites: the only calls are open_folder, restart and restart_to_update
-        assert set(st["then"]["calls"]) <= {"open_folder", "restart", "restart_to_update"}, name
+        # no action deletes, resets or overwrites: only read-only folder/restore list, restart and restart_to_update
+        assert set(st["then"]["calls"]) <= {"open_folder", "restart", "restart_to_update", "restore_list"}, name
     # Default: a fix that needs the owner says the app made no change
     for name in DB_STOPS:
         assert "made no change" in states[name]["expect"]["#status-rows"], name

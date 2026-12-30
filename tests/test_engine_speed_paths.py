@@ -13,8 +13,10 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
+import backpost
 from backpost import (
     app_settings,
+    app_signal,
     backfill,
     benchmarks,
     db,
@@ -36,6 +38,7 @@ from backpost import (
     site_stats,
     stat_list,
     stats_store,
+    watcher,
 )
 
 
@@ -125,12 +128,15 @@ def test_progress_dedupes_history_and_abandoned_and_bisects_queues(monkeypatch):
         # Queue 2: inside overlapping second window (base + 25 min, within 1200s of end of match 2) -> dropped
         # Queue 3: far outside all windows (base + 60 min) -> kept
         # Queue 4: far after all windows (base + 240 min) -> kept
+        # One run of the game, opened 5 minutes before the first match: the owner's matches tie each of its queues
+        opened = base - timedelta(minutes=5)
         for idx, offset_min in enumerate((5, 25, 60, 240), start=1):
             qt = (base + timedelta(minutes=offset_min)).isoformat(timespec="seconds")
             con.execute(
                 "INSERT INTO launchlog_queues (log_key, line_no, playlist, log_file, log_seconds, queued_at, "
                 "regions, playlists, mmr_raw, mmr_shown, read_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                ("log1", idx, 11, "Launch.log", float(idx), qt, "USE", "11", 55.0 + idx, 1300.0 + idx * 25, qt),
+                (opened.astimezone().replace(tzinfo=None).isoformat(), idx, 11, "Launch.log", (offset_min + 5) * 60.0,
+                 qt, "USE", "11", 55.0 + idx, 1300.0 + idx * 25, qt),
             )
         con.commit()
 
@@ -316,7 +322,7 @@ def test_pipeline_reuses_derived_and_skips_unchanged_leaks(monkeypatch, tmp_path
                 "saves": 1.0, "assists": 0.0,
             }
             monkeypatch.setattr(backfill, "process_known", lambda p, c, db_c, g=game, f=frames: (g, "", f))
-            res = pipeline.process_game(cfg, con, rpath, outputs=True, media_async=False)
+            res = pipeline.process_game(cfg, con, rpath, outputs=True)
             assert res.qualifying is True
 
         # 2 games: report_data.derived once per game (not 4), leaks.recompute once total (skipped on game 2 because
@@ -380,6 +386,29 @@ def test_cli_and_replay_do_not_eagerly_import_heavy_modules():
     proc = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=False)
     assert proc.returncode == 0, proc.stderr + proc.stdout
     assert "OK" in proc.stdout
+
+
+def test_the_engine_messages_the_app_without_loading_the_app_file(monkeypatch):
+    """The owner's plan for 0.2.9001: the engine does not load app.py. Here any import of it fails, and the engine's
+    three messages (a run closed, bring it to the front once more, open a match) still go out."""
+    monkeypatch.setitem(sys.modules, "backpost.app", None)
+    monkeypatch.delattr(backpost, "app", raising=False)
+    sent = []
+    monkeypatch.setattr(app_signal, "_send", lambda folder, pipe, message, seconds: sent.append(message) or True)
+    monkeypatch.setattr(app_signal, "_allow_foreground", lambda: None)
+    monkeypatch.setattr(opener, "rl_up_or_unknown", lambda: False)
+    monkeypatch.setattr(epic, "signed_in", lambda: True)
+    con = sqlite3.connect(":memory:")
+    con.execute("CREATE TABLE rl_sessions (id INTEGER PRIMARY KEY, app_opened_at TEXT)")
+    con.execute("INSERT INTO rl_sessions (id) VALUES (7)")
+    watcher._signal_app(con, 7, "ready")
+    watcher._forget_front(7)
+    panel = overlay.Overlay()
+    panel.open_runner = lambda send: send()
+    panel.pending_report = "41"
+    panel._open_step("menu")
+    con.close()
+    assert sent == ["session 7", "session 7 again", "open 41"]
 
 
 def test_settings_problem_reads_settings_json_once(monkeypatch, tmp_path):

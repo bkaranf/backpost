@@ -126,6 +126,9 @@ font-weight:var(--font-weight-medium);
 color:var(--color-text-secondary);
 }
 [data-ui-surface="journal"] .jr-link{
+display:inline-flex;
+align-items:center;
+min-height:24px;
 color:var(--color-text-primary);
 font-size:var(--fs-caption);
 line-height:var(--lh-caption);
@@ -165,10 +168,11 @@ box-shadow:inset 0 0 0 1px var(--color-border-emphasized);
 }
 [data-ui-surface="journal"] .jr-tick{display:block;flex:none;width:12px;height:10px}
 
-/* ---- sleep: one control that fills the box: minus, the value, plus. The buttons' edge and radius are the faces' */
+/* ---- sleep: one control that fills the box: minus, the value, plus, Clear. The buttons' edge and radius are the
+   faces' */
 [data-ui-surface="journal"] .jr-step{
 display:grid;
-grid-template-columns:minmax(0,1fr) minmax(0,1.5fr) minmax(0,1fr);
+grid-template-columns:minmax(0,1fr) minmax(0,1.5fr) minmax(0,1fr) auto;
 gap:var(--spacing-2);
 align-items:stretch;
 flex:1 1 auto;
@@ -183,6 +187,12 @@ height:auto;
 border-radius:var(--radius-element);
 box-shadow:inset 0 0 0 1px var(--color-border);
 color:var(--color-text-primary);
+}
+[data-ui-surface="journal"] .jr-step > .jr-step-clear{
+padding:0 var(--spacing-3);
+font-size:var(--fs-caption);
+line-height:var(--lh-caption);
+font-weight:var(--font-weight-semibold);
 }
 [data-ui-surface="journal"] .jr-step-ico{display:block;flex:none;width:24px;height:24px}
 [data-ui-surface="journal"] .jr-val{
@@ -366,8 +376,78 @@ line-height:var(--lh-caption);
 color:var(--color-text-secondary);
 }
 
+/* ---- the past entries (JournalPast.tsx): one grid holds every row, so the cells stand under their headings. The least
+   widths and gaps fill 862 px; a 1000 px window gives the table 896 px */
+[data-ui-surface="journal"] .jh-card{display:flex;flex-direction:column;gap:0;min-width:0}
+[data-ui-surface="journal"] .jh-steps{display:flex;gap:var(--spacing-4);margin-left:auto;align-self:center}
+[data-ui-surface="journal"] .jh-step{
+font-size:var(--fs-caption);
+line-height:var(--lh-caption);
+font-weight:var(--font-weight-semibold);
+color:var(--color-text-primary);
+border-radius:var(--radius-inner);
+}
+[data-ui-surface="journal"] .jh-table{
+display:grid;
+grid-template-columns:minmax(180px,1.2fr) minmax(132px,1fr) minmax(80px,.73fr) minmax(120px,1.08fr) minmax(88px,.7fr) minmax(80px,.55fr) minmax(110px,.85fr);
+column-gap:var(--spacing-2);
+min-width:0;
+margin-top:var(--spacing-4);
+}
+[data-ui-surface="journal"] .jh-r{
+display:grid;
+grid-column:1 / -1;
+grid-template-columns:subgrid;
+align-items:center;
+min-height:48px;
+padding:0 12px;
+border-bottom:1px solid var(--color-border);
+font-size:var(--fs-row);
+line-height:var(--lh-row);
+font-weight:var(--font-weight-medium);
+font-variant-numeric:tabular-nums;
+color:var(--color-text-primary);
+}
+[data-ui-surface="journal"] .jh-th{
+min-height:0;
+padding:0 12px 8px;
+border-bottom-color:var(--color-border-emphasized);
+font-size:var(--fs-caption);
+line-height:var(--lh-caption);
+color:var(--color-text-secondary);
+}
+[data-ui-surface="journal"] .jh-r > *{min-width:0}
+[data-ui-surface="journal"] .jh-when{display:flex;flex-wrap:wrap;align-items:baseline;gap:0 var(--spacing-2)}
+[data-ui-surface="journal"] .jh-day{font-weight:var(--font-weight-semibold)}
+[data-ui-surface="journal"] .jh-time{font-size:var(--fs-caption);line-height:var(--lh-caption);font-weight:var(--font-weight-normal);color:var(--color-text-secondary)}
+[data-ui-surface="journal"] .jh-mood{display:flex;align-items:center;gap:var(--spacing-2);white-space:nowrap}
+[data-ui-surface="journal"] .jh-subs{
+display:-webkit-box;
+-webkit-box-orient:vertical;
+-webkit-line-clamp:2;
+overflow:hidden;
+overflow-wrap:anywhere;
+}
+[data-ui-surface="journal"] .jh-none{font-weight:var(--font-weight-normal);color:var(--color-text-secondary)}
+[data-ui-surface="journal"] .jh-won{font-weight:var(--font-weight-semibold);color:var(--pr)}
+[data-ui-surface="journal"] .jh-lost{font-weight:var(--font-weight-semibold);color:var(--dg)}
+[data-ui-surface="journal"] .jh-end{text-align:right}
+[data-ui-surface="journal"] .jh-notes{margin-top:var(--spacing-2)}
+[data-ui-surface="journal"] .jh-notes > p{
+font-size:var(--fs-caption);
+line-height:var(--lh-caption);
+color:var(--color-text-secondary);
+}
+[data-ui-surface="journal"] .jh-state{margin-top:var(--spacing-3)}
+[data-ui-surface="journal"] .jh-sk{display:flex;flex-direction:column;gap:var(--spacing-2);margin-top:var(--spacing-3)}
+[data-ui-surface="journal"] .jh-sk-row{height:42px}
+
 /* ---- loading: the sub-line's shape, then the three boxes with a label shape and a control shape each */
-[data-ui-surface="journal"] .jr-sk{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--spacing-4)}
+[data-ui-surface="journal"] .jr-sk{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr) minmax(0,1fr);gap:var(--spacing-4)}
+@media (max-width:1279px){
+[data-ui-surface="journal"] .jr-sk{grid-template-columns:repeat(2,minmax(0,1fr))}
+[data-ui-surface="journal"] .jr-sk > .jr-field:first-child{grid-column:1 / -1}
+}
 [data-ui-surface="journal"] .jr-sk-sub{display:block;width:min(100%,420px);height:14px;margin:7px 0 21px}
 [data-ui-surface="journal"] .jr-sk-label{width:96px;height:18px}
 [data-ui-surface="journal"] .jr-sk-ctl{height:84px}

@@ -6,6 +6,8 @@ from __future__ import annotations
 import ctypes
 import json
 import queue
+import subprocess
+import sys
 from types import SimpleNamespace
 
 import pytest
@@ -25,14 +27,18 @@ class Pads:
 
     def __init__(self):
         self.buttons, self.left, self.right, self.lx = 0, 0, 0, 0
-        self.calls = 0
+        self.calls = self.packet = 0
+        self._sent = None
 
     def __call__(self, slot, ref):
         self.calls += 1
         if slot != 0:
             return 1167  # ERROR_DEVICE_NOT_CONNECTED
         state = ctypes.cast(ref, ctypes.POINTER(lobby._XINPUT_STATE)).contents
-        state.dwPacketNumber = self.calls  # moves on every read, as a stick move moves it
+        now = (self.buttons, self.left, self.right, self.lx)
+        self.packet += now != self._sent  # as XInput: the number moves with any change of the pad, a stick included
+        self._sent = now
+        state.dwPacketNumber = self.packet
         state.Gamepad.wButtons = self.buttons
         state.Gamepad.bLeftTrigger, state.Gamepad.bRightTrigger = self.left, self.right
         state.Gamepad.sThumbLX = self.lx
@@ -89,6 +95,46 @@ def test_a_trigger_counts_and_a_stick_alone_does_not(tmp_path):
     assert watch.device == "controller" and seen == ["controller"]
 
 
+def test_stick_moves_after_a_button_do_not_read_as_the_keyboard_for_one_second(tmp_path):
+    """Windows moves its last-input time for stick moves too, so controller play flipped the hint about twice a
+    second. A stick that drifts for ever holds the keyboard back for one second at most."""
+    watch, pads, keys, seen = _watch(tmp_path)
+    watch.poll(0.0)
+    pads.buttons = 0x1000
+    keys.tick += 1
+    watch.poll(0.25)
+    for turn in (0.5, 0.75, 1.0):
+        pads.lx += 5000
+        keys.tick += 1
+        watch.poll(turn)
+        assert watch.device == "controller", turn
+    pads.lx += 5000
+    keys.tick += 1
+    watch.poll(1.25)
+    assert watch.device == "keyboard" and seen == ["controller", "keyboard"]
+
+
+def test_a_quick_tap_of_backposts_button_keeps_the_controller_through_stick_moves(tmp_path):
+    """The button's own faster poll sees a tap that begins and ends between two turns of this one."""
+    watch, pads, keys, seen = _watch(tmp_path)
+    watch.poll(0.0)
+    watch.set("controller", 0.1)
+    pads.lx += 5000
+    keys.tick += 1
+    watch.poll(0.25)
+    assert watch.device == "controller" and seen == ["controller"]
+
+
+def test_a_key_counts_at_once_while_the_controller_rests(tmp_path):
+    watch, pads, keys, seen = _watch(tmp_path)
+    watch.poll(0.0)
+    pads.buttons = 0x1000
+    watch.poll(0.25)
+    keys.tick += 1
+    watch.poll(0.5)
+    assert seen == ["controller", "keyboard"]
+
+
 def test_both_in_one_turn_the_controller_wins(tmp_path):
     watch, pads, keys, seen = _watch(tmp_path)
     watch.poll(0.0)
@@ -114,19 +160,219 @@ def test_a_button_held_when_the_poll_starts_is_no_change(tmp_path):
     assert seen == ["controller"]
 
 
-def test_the_stored_file_decides_before_any_input_and_is_written_on_a_change_only(tmp_path):
+def _saved(path):
+    return json.loads(path.read_text(encoding="utf-8"))["device"] if path.exists() else None
+
+
+def test_the_stored_file_decides_before_any_input_and_a_stable_change_reaches_it_after_one_second(tmp_path):
     path = tmp_path / "input-device.json"
     path.write_text(json.dumps({"device": "controller"}), encoding="utf-8")
     watch, pads, keys, seen = _watch(tmp_path)
     assert watch.device == "controller"
     stamp = path.stat().st_mtime_ns
     watch.poll(0.0)
-    watch.poll(0.25)
+    watch.poll(2.0)
     assert path.stat().st_mtime_ns == stamp  # no change, no write
     keys.tick += 1
-    watch.poll(0.5)
+    watch.poll(2.25)
+    assert watch.device == "keyboard" and seen == ["keyboard"]  # the hint does not wait for the save
+    watch.poll(3.0)
+    assert path.stat().st_mtime_ns == stamp
+    watch.poll(3.25)
     assert json.loads(path.read_text(encoding="utf-8")) == {"device": "keyboard"}
     assert input_device.DeviceWatch(get_state=Pads(), last_input=Keys(), path=path).device == "keyboard"
+
+
+def test_rapid_changes_print_nothing_and_save_only_the_last_device(tmp_path, capsys):
+    """The owner's logs held a line, and the disk a write, for each of about 80 changes a minute during play."""
+    path = tmp_path / "input-device.json"
+    watch, pads, keys, seen = _watch(tmp_path)
+    watch.poll(0.0)
+    for turn in range(1, 42):  # ten seconds: a button, then a key, four times a second
+        if turn % 2:
+            pads.buttons ^= 0x1000
+        else:
+            keys.tick += 1
+        watch.poll(turn * 0.25)
+        assert not path.exists(), turn
+    assert len(seen) == 41 and watch.device == "controller"
+    watch.poll(41 * 0.25 + 1.0)
+    assert _saved(path) == "controller"
+    assert capsys.readouterr().out == ""
+
+
+def test_a_device_that_changes_back_within_the_second_is_not_written(tmp_path):
+    path = tmp_path / "input-device.json"
+    watch, pads, keys, seen = _watch(tmp_path)
+    watch.poll(0.0)
+    pads.buttons = 0x1000
+    watch.poll(0.25)
+    keys.tick += 1
+    watch.poll(0.5)
+    watch.poll(5.0)
+    assert seen == ["controller", "keyboard"] and not path.exists()
+
+
+def test_a_change_just_before_rocket_league_closes_is_saved(tmp_path):
+    running = {"on": True}
+    watch, pads, keys, seen = _watch(tmp_path, wanted=lambda: running["on"])
+    watch.poll(0.0)
+    pads.buttons = 0x1000
+    watch.poll(0.25)
+    running["on"] = False
+    assert watch.poll(1.25) is False
+    assert _saved(tmp_path / "input-device.json") == "controller"
+
+
+def test_an_orderly_exit_saves_a_change_that_is_not_a_second_old(tmp_path):
+    """The engine leaves by returning from its main thread; the poll thread is a daemon and gets no last turn."""
+    path = tmp_path / "input-device.json"
+    code = ("import sys; from backpost import input_device as d; "
+            "w = d.DeviceWatch(wanted=lambda: False, get_state=lambda slot, ref: 1167, last_input=lambda: 1, "
+            "path=sys.argv[1]); w.start(); w.set('controller')")
+    done = subprocess.run([sys.executable, "-c", code, str(path)], capture_output=True, text=True, timeout=60)
+    assert (done.returncode, done.stdout, done.stderr) == (0, "", "")
+    assert _saved(path) == "controller"
+
+
+def test_a_save_refused_by_a_lock_prints_one_warning_and_the_exit_saves_the_last_device(tmp_path, capsys):
+    """Another program holds the file with no sharing: Windows refuses both the replace and a read of it."""
+    import _winapi
+    from backpost import logutil
+    logutil.reset()
+    path = tmp_path / "input-device.json"
+    path.write_text(json.dumps({"device": "controller"}), encoding="utf-8")
+    watch, pads, keys, seen = _watch(tmp_path)
+    watch.poll(0.0)
+    held = _winapi.CreateFile(str(path), _winapi.GENERIC_READ, 0, 0, _winapi.OPEN_EXISTING, 0, 0)
+    try:
+        for turn in (2.0, 5.0, 8.0):
+            keys.tick += 1
+            watch.poll(turn)
+            watch.poll(turn + 1.0)
+            pads.buttons ^= 0x1000
+            watch.poll(turn + 1.25)
+        keys.tick += 1
+        watch.poll(11.0)
+        watch.poll(12.0)
+    finally:
+        _winapi.CloseHandle(held)
+    assert watch.device == "keyboard" and _saved(path) == "controller"
+    lines = capsys.readouterr().out.splitlines()
+    assert len(lines) == 1 and "device not stored" in lines[0], lines
+    watch.close()
+    assert _saved(path) == "keyboard"
+
+
+@pytest.mark.parametrize("presses, due, saved, hints", [
+    ([], 5.0, "controller", []),
+    (["keyboard"], 1.0, "keyboard", []),
+    (["keyboard", "keyboard", "keyboard"], 1.0, "keyboard", []),  # a repeated key does not start the second again
+    (["controller", "keyboard"], 1.5, "keyboard", ["controller", "keyboard"])])
+def test_a_file_locked_at_the_start_keeps_its_device_until_an_input_comes(tmp_path, presses, due, saved, hints):
+    """The keyboard shown for an unreadable file is a guess: with no input the file stays, and one second after an
+    input it holds the last device."""
+    import _winapi
+    path = tmp_path / "input-device.json"
+    path.write_text(json.dumps({"device": "controller"}), encoding="utf-8")
+    held = _winapi.CreateFile(str(path), _winapi.GENERIC_READ, 0, 0, _winapi.OPEN_EXISTING, 0, 0)
+    try:
+        watch, pads, keys, seen = _watch(tmp_path)
+    finally:
+        _winapi.CloseHandle(held)
+    assert watch.device == "keyboard"
+    for n, device in enumerate(presses):
+        watch.set(device, n * 0.5)
+    watch.poll(due - 0.05)
+    assert _saved(path) == "controller"
+    watch.poll(due)
+    assert _saved(path) == saved and seen == hints
+    watch.close()
+    assert _saved(path) == saved
+
+
+def test_a_press_as_a_save_falls_due_waits_its_own_second(tmp_path):
+    """The hotkey thread can change the device between the poll's age check and its write."""
+    path = tmp_path / "input-device.json"
+    watch, pads, keys, seen = _watch(tmp_path)
+    watch.poll(0.0)
+    watch.set("controller", 0.25)
+    watch.set("keyboard", 0.5)
+
+    class PressFirst:
+        def __enter__(self):
+            watch.set("controller", 1.5)
+
+        def __exit__(self, *exc):
+            pass
+
+    watch._save_lock, lock = PressFirst(), watch._save_lock
+    watch.poll(1.5)
+    watch._save_lock = lock
+    assert watch.device == "controller" and not path.exists()
+    watch.poll(2.5)
+    assert _saved(path) == "controller"
+
+
+def test_no_change_counts_once_the_exit_save_began(tmp_path, monkeypatch):
+    """A trigger thread still runs during the exit: a late press must not leave the file behind the device."""
+    path = tmp_path / "input-device.json"
+    watch, pads, keys, seen = _watch(tmp_path)
+    watch.set("controller", 0.0)
+    late, replace = [], input_device.os.replace
+
+    def press_then_replace(src, dst):
+        late.append(watch.set("keyboard"))
+        replace(src, dst)
+
+    monkeypatch.setattr(input_device.os, "replace", press_then_replace)
+    watch.close()
+    assert late == [False] and seen == ["controller"]
+    assert watch.device == _saved(path) == "controller"
+
+
+def test_a_slow_read_does_not_shorten_the_second(tmp_path):
+    """The second runs from the change, not from the start of the turn that found it."""
+    path = tmp_path / "input-device.json"
+    path.write_text(json.dumps({"device": "controller"}), encoding="utf-8")
+    now, tick, slow = [0.0], [1], [0.0]
+
+    def last_input():
+        now[0] += slow[0]
+        return tick[0]
+
+    watch = input_device.DeviceWatch(get_state=Pads(), last_input=last_input, path=path, clock=lambda: now[0])
+    watch.poll()
+    now[0], tick[0], slow[0] = 1.0, 2, 0.75
+    watch.poll()  # the change is found at 1.75
+    slow[0] = 0.0
+    now[0] = 2.0
+    watch.poll()
+    assert watch.device == "keyboard" and _saved(path) == "controller"
+    now[0] = 2.75
+    watch.poll()
+    assert _saved(path) == "keyboard"
+
+
+def test_a_slow_read_does_not_stretch_the_second_after_a_button(tmp_path):
+    """The turn starts 0.75 s after the button and its read ends 1.15 s after it: a change of the time counts."""
+    now, tick, slow, pads = [0.0], [1], [0.0], Pads()
+
+    def last_input():
+        now[0] += slow[0]
+        return tick[0]
+
+    watch = input_device.DeviceWatch(get_state=pads, last_input=last_input, path=tmp_path / "input-device.json",
+                                     clock=lambda: now[0])
+    watch.poll()
+    pads.buttons = 0x1000
+    now[0] = 0.25
+    watch.poll()
+    assert watch.device == "controller"
+    pads.lx, tick[0] = 9000, 2
+    now[0], slow[0] = 1.0, 0.4
+    watch.poll()
+    assert watch.device == "keyboard"
 
 
 @pytest.mark.parametrize("text", [None, "", "{", "[1]", '{"device": "gamepad"}'])
@@ -134,7 +380,7 @@ def test_a_missing_or_broken_file_gives_the_keyboard(tmp_path, text):
     path = tmp_path / "input-device.json"
     if text is not None:
         path.write_text(text, encoding="utf-8")
-    assert input_device.read_stored(path) == "keyboard"
+    assert _watch(tmp_path)[0].device == "keyboard"
 
 
 def test_the_default_file_is_in_the_state_folder(tmp_path):
@@ -255,6 +501,30 @@ def _pump(ov):
             ov._device_changed(msg[1])
 
 
+@pytest.mark.parametrize("button", ["lobby_pad", "sheet_pad", "report_pad"])
+def test_the_pads_are_read_only_while_a_controller_button_is_set(tmp_path, monkeypatch, button):
+    """The owner's choice for the controller: "no button set, no reading"."""
+    ov = overlay.Overlay(reports_dir=tmp_path / "reports")
+    ov.config_path = tmp_path / "config.yaml"
+    ov._rl_seen = True
+    monkeypatch.setattr(ov, "PAD_STAT_TTL_S", 0.0)  # each turn sees the settings of now
+    pads, reads = Pads(), []
+    ov.device_watch.get_state, ov.device_watch.path = pads, tmp_path / "input-device.json"
+    ov.device_watch.last_input = lambda: reads.append(1) or 1000
+
+    def turns_read(setting):
+        ov.config_path.write_text(f"player_ids: [x]\n{setting}", encoding="utf-8")
+        pads.calls, reads[:] = 0, []
+        turns = [ov.device_watch.poll(float(t)) for t in range(3)]
+        return turns, pads.calls > 0, bool(reads)
+
+    assert turns_read("") == ([False] * 3, False, False)
+    assert turns_read(f"{button}: back\n") == ([True] * 3, True, True)
+    assert turns_read(f"{button}: 'off'\n") == ([False] * 3, False, False)
+    ov._rl_seen = False
+    assert turns_read(f"{button}: back\n") == ([False] * 3, False, False), "Rocket League does not run"
+
+
 def test_every_chords_op_carries_the_device_and_the_report_button(tmp_path):
     ov, pads, keys = _overlay(tmp_path, "player_ids: [x]\nsheet_pad: back\nreport_pad: start\n")
     ov._send_debrief({"op": "chords", "report": "ctrl+shift+r", "hide": "ctrl+shift+f8"})
@@ -290,10 +560,6 @@ def test_a_restarted_host_gets_the_device_of_now(tmp_path, monkeypatch):
     class _Proc:
         pid, _handle = 4242, 1
 
-    class _Ntdll:
-        def NtResumeProcess(self, handle):
-            return 0
-
     class _NoThread:
         def __init__(self, *args, **kwargs):
             pass
@@ -303,7 +569,6 @@ def test_a_restarted_host_gets_the_device_of_now(tmp_path, monkeypatch):
 
     monkeypatch.setattr(overlay.subprocess, "Popen", lambda *a, **kw: _Proc())
     monkeypatch.setattr(overlay, "_job_for", lambda proc: 99)
-    monkeypatch.setattr(overlay, "_ntdll", _Ntdll())
     monkeypatch.setattr(overlay.threading, "Thread", _NoThread)
     ov._start_debrief()
     replayed = _sent(ov)
@@ -339,7 +604,7 @@ def test_a_hotkey_sets_the_keyboard_and_a_controller_button_the_controller(tmp_p
     ov._report_pad_pressed()  # the open-in-app button goes through the hotkey path, as the controller
     assert ov.device_watch.device == "controller"
     msgs = list(ov.q.queue)
-    assert (overlay.LOBBY_KEY_MSG, "pad") in msgs and ("report",) in msgs, msgs
+    assert (overlay.LOBBY_KEY_MSG, "pad") in msgs and ("report", "pad") in msgs, msgs
 
 
 def test_the_quiet_ops_are_sheet_hide_and_pill(tmp_path):

@@ -30,7 +30,7 @@ export function startLobby(): void {
     // A cut name (ellipsis) is by design; a row (its value column never shrinks) and the head must never be cut;
     // nor the key hint's line (its keycaps and words never shrink; one option, the longest line fits whole,
     // so a line over its box here is a fault)
-    for (const node of document.querySelectorAll('.lb-nm, .lb-row, .lb-title, .lb-hint')) {
+    for (const node of document.querySelectorAll('.lb-nm, .lb-row, .lb-head, .lb-title, .lb-mmr, .lb-hint')) {
       if (node.getClientRects().length && (node.scrollWidth > node.clientWidth + 1) && !node.classList.contains('lb-nm')) {
         const name = `.${String(node.className).trim().split(/\s+/).join('.')}`;
         if (!still.includes(name)) still.push(name);
@@ -64,7 +64,7 @@ export function startLobby(): void {
     painted();
   }
   function card(): number | null {
-    const node = document.querySelector('.lb, .jn');  // The journal notice is drawn in this window too
+    const node = document.querySelector('.lb, .jn');  // The journal notice and the red one are drawn in this window too
     if (!node || !node.getClientRects().length) return null;
     const box = node.getBoundingClientRect();
     return box.width > 0 ? Math.round(box.height * WIDTH / box.width * 100) / 100 : null;

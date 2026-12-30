@@ -2,8 +2,9 @@
    Spacing, radii and colours are the Neutral theme's tokens. Every type size is a step of the scale in
    ui/src/tokens.css (--fs-* with its own --lh-*), picked by role: highlight 24/32 the result and the lead line (no
    hero on a tab page), title 20/28 a tile's value, body 16/24, row 14/20 the stat rows, caption 13/18 the notes. Hand-set:
-   the judgement colours (--pr, --dg) and the meter's 4 px track with its 2 px reference tick. Unlayered, so it wins
-   over the theme. The Astryx buttons keep their own look (no rule here: the old page's global button rule is gone). */
+   the judgement colours (--pr, --dg) and the meter's 4 px track with its reference tick (2 px, a rank's 3 px).
+   Unlayered, so it wins over the theme. The Astryx buttons keep their own look (no rule here: the old page's
+   global button rule is gone). */
 
 /* Astryx components set their own display, which would beat the hidden attribute. */
 [data-ui-surface="match-card"] [hidden]{display:none !important}
@@ -112,7 +113,7 @@ overflow:hidden;
 [data-ui-surface="match-card"] #latest-lead .hl-value,
 [data-ui-surface="match-card"] #latest-lead .hl-cmp{white-space:nowrap}
 
-/* The loading card. Its words ("Loading your last match", #latest-title) are for a screen
+/* The loading card. Its words ("Loading your latest match", #latest-title) are for a screen
    reader; the eye gets .backpost-skeleton boxes the size of the ready card's rows (the result, the lead line, the stat rows
    under their rule), drawn by MatchCard.tsx only once the load took 200 ms */
 [data-ui-surface="match-card"] #latest-title.mc-sr{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0}
@@ -143,8 +144,8 @@ border-top:1px solid var(--color-border);
 [data-ui-surface="match-card"] .mc-stats .hl-tiles > .hl-tile{padding:10px 14px}
 [data-ui-surface="match-card"] #latest-highlights + #latest-stats{margin-top:var(--spacing-3)}
 /* The stat tiles (up to five) share one row at equal widths, so
-   at 1280 px five stand in one row and each band reference is one line: the longest, "Grand Champ: 71%", is 114 px of
-   caption; the card's stats are 744 px wide from 1280 px, so a tile is 142 px with 120 px inside (8 px gaps, 10 px
+   at 1280 px five stand in one row and each band reference is one line: the longest, "Grand Champion: 71%", fits on one line
+   at 13 px caption; the card's stats are 744 px wide from 1280 px, so a tile is 142 px with 138 px inside (8 px gaps, 2 px side
    insets). A card under 722 px (Home at 1200 px: 704) takes rows of three, and the tiles of the last row share the
    full row (3 + 2, a four 2 + 2): no tile stands alone on a row. */
 [data-ui-surface="match-card"] .mc-stats{container:mc-stats / inline-size}
@@ -164,12 +165,22 @@ list-style:none;
 [data-ui-surface="match-card"] ul#latest-stats > li:first-child:nth-last-child(4) ~ li{grid-column:span 3}
 [data-ui-surface="match-card"] ul#latest-stats > li:nth-child(3n+1):last-child{grid-column:1 / -1}
 }
+/* Under 512 px page width (a small window at a high Display size): highlight tiles stack in one column with no
+   extra gap so baseline labels stay readable, and legacy stat tiles take rows of two with an odd last tile filling
+   the full row. Nothing changes from 512 px up. */
+@media (max-width:511px){
+[data-ui-surface="match-card"] .mc-stats .hl-tiles{grid-template-columns:minmax(0,1fr);gap:0}
+[data-ui-surface="match-card"] .mc-stats .hl-tiles > .hl-tile{padding:10px 2px}
+[data-ui-surface="match-card"] .mc-stats .hl-tiles > .hl-tile + .hl-tile{border-left-color:transparent}
+[data-ui-surface="match-card"] ul#latest-stats > li{grid-column:span 3}
+[data-ui-surface="match-card"] .mc-stats ul#latest-stats > li:last-child:nth-child(odd){grid-column:1 / -1}
+}
 [data-ui-surface="match-card"] .mc-tile{
 display:flex;
 flex-direction:column;
 min-width:0;
-padding:10px;
-border:1px solid transparent;
+padding:10px 2px;
+border:0;
 border-radius:var(--radius-element);
 background:none;
 }
@@ -177,9 +188,8 @@ background:none;
 font-size:var(--fs-caption);
 line-height:var(--lh-caption);
 color:var(--color-text-secondary);
-white-space:nowrap;
-overflow:hidden;
-text-overflow:ellipsis;
+white-space:normal;
+overflow-wrap:anywhere;
 }
 [data-ui-surface="match-card"] .mc-tile-value{
 font-size:var(--fs-title);
@@ -208,6 +218,8 @@ height:12px;
 transform:translate(-50%,-50%);
 background:var(--color-text-primary);
 }
+/* A rank's median, as on the highlight tiles (highlight.css): a 3 px line in the rank's colour (--band-colour) */
+[data-ui-surface="match-card"] .mc-meter > i.hl-tick-band{width:3px;height:14px;border-radius:1px;background:var(--band-colour)}
 /* No colour here: the delta is the Diff part (stat-side.css), the reference sets its own below */
 [data-ui-surface="match-card"] .mc-tile-ref,
 [data-ui-surface="match-card"] .mc-tile-delta{
@@ -216,10 +228,12 @@ line-height:var(--lh-caption);
 font-variant-numeric:tabular-nums;
 overflow-wrap:anywhere;
 }
-/* the reference: its name muted with a colon, its value in the text colour ("Champion I: 2") */
+/* the reference: its name with a colon, muted, a rank's name in the rank's colour; its value in the text colour
+   ("Champion I: 2") */
 [data-ui-surface="match-card"] .mc-tile-ref{color:var(--color-text-primary)}
 [data-ui-surface="match-card"] .mc-tile-delta:not(.st-diff){color:var(--color-text-secondary)}/* the dash: no difference */
 [data-ui-surface="match-card"] .mc-tile-ref-name{color:var(--color-text-secondary)}
+[data-ui-surface="match-card"] .mc-tile-ref-name.mc-tile-ref-band{color:var(--band-colour)}
 [data-ui-surface="match-card"] .mc-tile-ref:empty,
 [data-ui-surface="match-card"] .mc-tile-delta:empty{display:none}
 /* Every graph has a key: the legend stands above the tiles, once; a bar sample before "Bar is you.", the tick
@@ -240,6 +254,15 @@ margin-right:var(--spacing-2);
 vertical-align:middle;
 background:var(--color-text-primary);
 }
+[data-ui-surface="match-card"] #latest-legend > i.hl-tick-band{width:3px;border-radius:1px;background:var(--band-colour)}
+[data-ui-surface="match-card"] .mc-colour-key{
+margin:4px 0 var(--spacing-2);
+font-size:var(--fs-caption);
+line-height:var(--lh-caption);
+color:var(--color-text-secondary);
+}
+[data-ui-surface="match-card"] .mc-key-pos{color:var(--pr);font-weight:var(--font-weight-semibold)}
+[data-ui-surface="match-card"] .mc-key-neg{color:var(--dg);font-weight:var(--font-weight-semibold)}
 
 /* The card's stats as short rows: this match, your usual and your rank band, each value
    with its difference in columns; one legend line for each baseline, with the tile's tick marks */
@@ -248,7 +271,7 @@ background:var(--color-text-primary);
 [data-ui-surface="match-card"] .mc-rows thead th{padding:0 0 var(--spacing-1);font-size:var(--fs-caption);line-height:var(--lh-caption);font-weight:var(--font-weight-medium);color:var(--color-text-secondary);text-align:right}
 [data-ui-surface="match-card"] .mc-rows thead th:first-child{text-align:left}
 [data-ui-surface="match-card"] .mc-rows tbody :is(th,td){height:32px;padding:0;border-top:1px solid var(--color-border);text-align:right}
-[data-ui-surface="match-card"] .mc-rows tbody th{text-align:left;font-weight:var(--font-weight-medium);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+[data-ui-surface="match-card"] .mc-rows tbody th{text-align:left;font-weight:var(--font-weight-medium);white-space:normal;overflow-wrap:anywhere}
 [data-ui-surface="match-card"] .mc-rows .mc-row-v{font-weight:var(--font-weight-semibold)}
 [data-ui-surface="match-card"] .mc-row-num{color:var(--color-text-secondary)}
 /* The difference is the Diff part; its colour is its side's (stat-side.css) */

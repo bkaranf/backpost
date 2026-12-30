@@ -119,8 +119,8 @@ def _cars(frames: dict, times: list, n: int) -> dict[str, list]:
 
 
 def compute(frames: dict) -> tuple[dict[str, dict[str, float]], float]:
-    """({player id: {site key: value}}, play seconds) from the frames dict of subtr_actor.get_replay_frames_data
-    (replay.load_frames). Pure: reads the frames, writes nothing."""
+    """({player id: {site key: value}}, play seconds) from the frames dict of
+    replay.load_frames. Pure: reads the frames, writes nothing."""
     fd = frames["frame_data"]
     meta = fd["metadata_frames"]
     n = len(meta)
@@ -243,13 +243,16 @@ def _team(frames: dict, pid: str) -> bool | None:
 
 # ---------- writing ----------
 
-def write_for_game(con: sqlite3.Connection, game_id: int, frames: dict) -> int:
-    """Replace the game's 'site_aligned' rows from `frames` (no commit). 0 for no games row or no match key."""
+def write_for_game(con: sqlite3.Connection, game_id: int, frames: dict, stat_rows: list[dict] | None = None) -> int:
+    """Replace the game's 'site_aligned' rows from `frames`, or with `stat_rows` when the caller has them (no commit).
+    0 for no games row or no match key."""
     row = con.execute("SELECT player_id, played_at FROM games WHERE id = ?", (int(game_id),)).fetchone()
     key = stats_store.match_key_for_game(con, game_id)
     if row is None or not key:
         return 0
-    return stats_store.write_stats(con, key, rows(frames, row[0]), SOURCE, source_version(),
+    if stat_rows is None:
+        stat_rows = rows(frames, row[0])
+    return stats_store.write_stats(con, key, stat_rows, SOURCE, source_version(),
                                    played_at=row[1], roster_game_id=game_id)
 
 
@@ -278,12 +281,22 @@ def has_current(con: sqlite3.Connection, game_id: int) -> bool:
 
 # ---------- the backfill (tools/subtr_backfill.py --what aligned) ----------
 
+def _backfill_game(con: sqlite3.Connection, game_id: int, path: str, load: Callable) -> int:
+    """Read, check and write one game (no commit). A function of its own, so the frames of one replay (hundreds of MB)
+    are gone before the next one loads."""
+    from backpost import backfill as stored_games
+    frames = load(path)
+    stored_games.check_stored_match(stored_games.stored_match(con, game_id),
+                                    *stored_games.match_identity(frames.get("meta")))
+    return write_for_game(con, game_id, frames)
+
+
 def backfill(con: sqlite3.Connection, *, limit: int | None = None, dry_run: bool = False,
              rl_up: Callable[[], bool], loader: Callable | None = None, out=print) -> dict:
     """Write the 'site_aligned' rows of every stored game whose account lacks current rows,
     oldest game first, one commit per game (resumable). `limit` caps the games parsed; `dry_run` lists them and
     parses nothing. Rocket League up (or unknown) before a game stops the run. Returns {todo, done, rows, current,
-    missing, failed, stopped, seconds}."""
+    missing, failed, stopped, seconds}. A file not shown to hold the stored match counts as failed."""
     from backpost import replay
     load = loader or replay.load_frames
     games = con.execute("SELECT id, path FROM games ORDER BY id").fetchall()
@@ -312,7 +325,7 @@ def backfill(con: sqlite3.Connection, *, limit: int | None = None, dry_run: bool
             break
         mark = time.perf_counter()
         try:
-            written = write_for_game(con, game_id, load(path))
+            written = _backfill_game(con, game_id, path, load)
             con.commit()
         except Exception as exc:
             con.rollback()

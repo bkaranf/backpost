@@ -1,5 +1,5 @@
 """backpost.db: replays, games and meta tables,
-plus live_events (with source and a sub-second received_at), plus moments,
+plus live_events (with source and a sub-second received_at),
 plus the matches outcome ledger and mmr snapshots,
 plus rl_sessions: one Rocket League run each.
 The schema carries a version (PRAGMA user_version); connect() runs the missing MIGRATIONS steps through migrate().
@@ -13,6 +13,7 @@ Step 15 drops the eleven unused tables (leaks, advice, coach_calls, coach_attemp
 coach_audits, moment_reviews, moment_ratings, game_moments, voice_history); a new database no longer creates them."""
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
@@ -26,7 +27,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 from backpost.metrics import METRICS
-from backpost import brand, timeutil
+from backpost import brand, fsutil, timeutil
 from backpost.logutil import warn
 
 GAME_COLUMNS = ("path", "player_id", "played_at", "playlist_id", "team_size", "duration_s", "won", "own_score",
@@ -781,7 +782,7 @@ DUEL_PLAYLIST = 10
 DUEL_SKIP_PREFIX = f"playlist {DUEL_PLAYLIST} not in "  # replay.qualify's reason; the space keeps out "playlist 100"
 # The whole reason replay.qualify wrote for a 1v1 replay: "playlist 10 not in [11, 13]" (any sorted id list)
 DUEL_SKIP_REASON = re.compile(rf"playlist {DUEL_PLAYLIST} not in \[\d+(?:, \d+)*\]")
-DUEL_SEED_SOURCE = "psynet-history"  # mmr.source of a seeded row: not 'psynet', so app._proved_before never trusts it
+DUEL_SEED_SOURCE = "psynet-history"  # mmr.source of a seeded row: session_data._proved_before trusts only 'psynet'
 
 
 def requeue_duel_replays(con: sqlite3.Connection, scanned: set[str]) -> int:
@@ -837,7 +838,7 @@ def _step_duel_rank(con: sqlite3.Connection, ctx: MigrationContext) -> None:
 # hours of sleep in half hours); the user's list of substance names (a stable id; a removed name keeps its row, so its
 # days stay in the stats under its last name); the day marks (Rocket League started that day, the start prompt and the
 # first-game popup spent). New tables only: step 12 changes no row of an existing table.
-JOURNAL_START_NAMES = ("ADHD medication", "Anti-anxiety medication", "Caffeine", "Weed", "Other")
+JOURNAL_START_NAMES = ("Caffeine", "Medication", "Other")
 
 
 def _step_journal(con: sqlite3.Connection, ctx: MigrationContext) -> None:
@@ -952,25 +953,33 @@ def _set_schema_version(con: sqlite3.Connection, version: int) -> None:
 def _has_content(con: sqlite3.Connection, path: str) -> bool:
     """True for an existing database file that holds at least one schema object: the case that gets a backup before
     the first step. False for ':memory:', '', a missing file and a file with no table (a 0-byte file has none)."""
-    if str(path) in ("", ":memory:") or not Path(path).is_file():
+    if str(path) in ("", ":memory:") or not fsutil.is_file(path):
         return False
     return con.execute("SELECT COUNT(*) FROM sqlite_master").fetchone()[0] > 0
+
+
+def _named_backup_dir(backup_dir: str | os.PathLike | None) -> Path | None:
+    """The folder for the pre-migration copy that a test, a tool or a sandbox names: `backup_dir`, else the
+    BACKPOST_SCHEMA_BACKUP_DIR variable. None when the player's settings decide."""
+    named = str(backup_dir or "").strip() or os.environ.get(SCHEMA_BACKUP_ENV, "").strip()
+    return Path(named) if named else None
 
 
 def schema_backup_dir(path: str | os.PathLike, backup_dir: str | os.PathLike | None = None) -> Path:
     """The folder that receives the pre-migration copy of the database at `path`, absolute. In order: `backup_dir`
     when given; the BACKPOST_SCHEMA_BACKUP_DIR variable when set; if no config.yaml sits next to the database (not a data
-    root, e.g. a scratch copy), <database folder>/backups (nothing under the user's home folder is read or written);
-    else (a data root with config.yaml next to the database) the data backups' folder, backup.target_dir() with the
-    backup_dir key of that config.yaml, a relative value read against that folder, or backup.default_dir() with no
-    key, only while backup.enabled (the backup key of the same config.yaml, else an existing stamp there); off:
-    <data root>/backups, a local folder made on use. Reads only; never raises for a missing or bad config.yaml."""
+    root, e.g. a scratch copy), or that config.yaml is damaged, locked, unreadable, not a YAML mapping, or gone at its
+    read (its backup choice is unknown), <database folder>/backups (nothing under the user's home folder is read or
+    written); else (a data root with readable config.yaml next to the database) the data backups' folder:
+    backup.target_dir() with the backup_dir and backup keys of that config.yaml, a relative value read against that
+    folder, only while backup.enabled; off, or with no folder chosen: <data root>/backups, a local folder made on use.
+    Reads only; never raises for a missing, locked or bad config.yaml."""
+    from backpost import app_settings
     folder = Path(os.path.abspath(path)).parent
-    if backup_dir is not None and str(backup_dir).strip():
-        chosen = Path(str(backup_dir).strip())
-    elif os.environ.get(SCHEMA_BACKUP_ENV, "").strip():
-        chosen = Path(os.environ[SCHEMA_BACKUP_ENV].strip())
-    elif not (folder / "config.yaml").is_file():
+    named = _named_backup_dir(backup_dir)
+    if named is not None:
+        chosen = named
+    elif not (folder / "config.yaml").is_file() or app_settings.restore_pending(folder / "config.yaml"):
         chosen = folder / "backups"
     else:
         from types import SimpleNamespace
@@ -980,15 +989,19 @@ def schema_backup_dir(path: str | os.PathLike, backup_dir: str | os.PathLike | N
             import yaml
             with open(folder / "config.yaml", encoding="utf-8-sig") as fh:
                 data = yaml.safe_load(fh)
-            value = data.get("backup_dir") if isinstance(data, dict) else None
-            configured = str(value).strip() if value and str(value).strip() else None
-            flag = data.get("backup") if isinstance(data, dict) else None
-            switch = flag if isinstance(flag, bool) else None
-        except Exception as exc:  # A bad config.yaml: the default folder (the engine reports the config itself)
-            _schema_log(f"backup folder: config.yaml not read ({type(exc).__name__}), the default folder")
-        chosen = backup.target_dir(SimpleNamespace(backup_dir=configured))
-        if not backup.enabled(SimpleNamespace(backup=switch, backup_dir=configured), folder):
-            chosen = folder / "backups"
+            if data is not None and not isinstance(data, dict):
+                _schema_log("backup folder: config.yaml holds no mapping, the local folder")
+                switch = False
+            else:
+                value = data.get("backup_dir") if isinstance(data, dict) else None
+                configured = str(value).strip() if value and str(value).strip() else None
+                flag = data.get("backup") if isinstance(data, dict) else None
+                switch = flag if isinstance(flag, bool) else None
+        except Exception as exc:  # Gone, locked or damaged: its backup choice is unknown, never send to a cloud folder
+            _schema_log(f"backup folder: config.yaml not read ({type(exc).__name__}), the local folder")
+            switch = False
+        saved = SimpleNamespace(backup=switch, backup_dir=configured)
+        chosen = (backup.target_dir(saved, folder) if backup.enabled(saved, folder) else None) or folder / "backups"
     if not chosen.is_absolute():
         chosen = folder / chosen
     return Path(os.path.abspath(chosen))
@@ -1004,8 +1017,8 @@ def backup_before_migration(path: str | os.PathLike, root: str | os.PathLike, fr
     parents) when missing. Returns the folder. Any failure raises SchemaBackupFailed; a `.part` left by a failure
     is not removed (nothing here deletes). The name is no backup.py stamp, so backup._prune never removes it;
     the nightly backup command removes older marked or exact legacy copies beyond the newest two once a newer
-    nightly backup passes its check. A name already taken in the same second (another connection's copy) gets a
-    suffix -2 to -9."""
+    nightly backup passes its check, except one that backup._removable holds back. A name already taken in the same
+    second (another connection's copy) gets a suffix -2 to -9."""
     stamp = (now or datetime.now()).strftime("%Y%m%d-%H%M%S")
     base = f"{SCHEMA_BACKUP_PREFIX}v{from_version}-v{to_version}-{stamp}"
     final = Path(root) / base
@@ -1026,7 +1039,11 @@ def backup_before_migration(path: str | os.PathLike, root: str | os.PathLike, fr
         else:
             raise FileExistsError(f"{base} and its suffixes -2 to -9 exist in {root}: {taken}")
         backup_marker(part).touch(exist_ok=False)
-        source = sqlite3.connect(f"{Path(path).resolve().as_uri()}?mode=ro", uri=True, timeout=30.0)
+        from backpost import backup as backup_mod
+        src_owner = backup_mod.source_id(Path(os.path.abspath(path)).parent, create=True)
+        if src_owner:
+            backup_mod.source_marker(part, src_owner).touch(exist_ok=False)
+        source = sqlite3.connect(readonly_uri(path), uri=True, timeout=30.0)
         try:
             dest = sqlite3.connect(str(part / brand.DB_NAME))
             try:
@@ -1038,7 +1055,7 @@ def backup_before_migration(path: str | os.PathLike, root: str | os.PathLike, fr
         damage = quick_check(part / brand.DB_NAME, immutable=True)
         if damage is not None:
             raise SchemaBackupFailed(f"the copy did not pass its check: {damage}")
-        check = sqlite3.connect(f"{(part / brand.DB_NAME).resolve().as_uri()}?mode=ro&immutable=1", uri=True)
+        check = sqlite3.connect(readonly_uri(part / brand.DB_NAME, immutable=True), uri=True)
         try:
             copied = schema_version(check)
         finally:
@@ -1053,6 +1070,27 @@ def backup_before_migration(path: str | os.PathLike, root: str | os.PathLike, fr
     return final
 
 
+def _copy_before_steps(ctx: MigrationContext, from_version: int, to_version: int) -> Path:
+    """backup_before_migration into schema_backup_dir. When the player's backup folder cannot be made (its drive or
+    share is away) or the copy into it fails (a full or read-only folder), the copy goes to <database folder>/backups
+    instead: an upgrade needs one good copy, not one in that folder. A missing parent is not made, as in backup.run:
+    another drive can have the letter of the one that is away. A folder that a test, a tool or a sandbox names
+    (_named_backup_dir) has no second place."""
+    chosen = schema_backup_dir(ctx.path, ctx.backup_dir)
+    local = Path(os.path.abspath(ctx.path)).parent / "backups"
+    if _named_backup_dir(ctx.backup_dir) is None and chosen != local:
+        try:
+            chosen.mkdir(exist_ok=True)
+            return backup_before_migration(ctx.path, chosen, from_version, to_version)
+        except OSError as exc:
+            from backpost import backup
+            _schema_log(f"backup folder cannot be made ({backup._err_tag(exc)}), the copy goes to the local folder")
+        except SchemaBackupFailed as exc:
+            _schema_log(f"backup folder takes no copy ({exc}), the copy goes to the local folder")
+        chosen = local
+    return backup_before_migration(ctx.path, chosen, from_version, to_version)
+
+
 def migrate(con: sqlite3.Connection, ctx: MigrationContext) -> int:
     """Bring the database behind `con` to the newest version in MIGRATIONS (read at call time, so a test can extend
     the list) and return the version it ends at. Contract (pinned by tests/test_db_schema.py):
@@ -1060,9 +1098,8 @@ def migrate(con: sqlite3.Connection, ctx: MigrationContext) -> int:
     - Newer than the newest: log one line through _schema_log naming both versions and the word "newer", raise
       SchemaNewer; nothing is written (no step, no backup, no version change).
     - Older: before the first step, when _has_content(con, ctx.path), copy the database with
-      backup_before_migration(ctx.path, schema_backup_dir(ctx.path, ctx.backup_dir), from, newest); on
-      SchemaBackupFailed log one line and re-raise with no step run and the version unchanged. A fresh or
-      in-memory database gets no backup.
+      _copy_before_steps(ctx, from, newest); on SchemaBackupFailed log one line and re-raise with no step run and
+      the version unchanged. A fresh or in-memory database gets no backup.
     - Each missing step in version order, each in its own transaction (BEGIN IMMEDIATE): step.apply(con, ctx),
       then _set_schema_version(con, step.version), then commit. A step that raises is rolled back (its DDL and
       the version bump both), logged, and re-raised (wrapped or not); earlier committed steps stay.
@@ -1101,8 +1138,7 @@ def migrate(con: sqlite3.Connection, ctx: MigrationContext) -> int:
             # current != entry: another connection moved the version since this call began, and it made the copy.
             if first and upgrade and current == entry:
                 try:
-                    made = backup_before_migration(ctx.path, schema_backup_dir(ctx.path, ctx.backup_dir),
-                                                   current, newest)
+                    made = _copy_before_steps(ctx, current, newest)
                 except SchemaBackupFailed as exc:
                     _schema_log(f"backup failed, no step run, the database stays at v{current}: {exc}")
                     raise
@@ -1203,9 +1239,24 @@ def connect(path: str | os.PathLike = brand.DB_NAME, timeout: float = 5.0, *,
         # The start's budget of the list facts backfill (once per process and database; WAL first: no reader waits)
         _resume_at_start(con, path, entry != SCHEMA_VERSION)
     except BaseException:
-        con.close()
+        close_unwritten(con)
         raise
     return con
+
+
+def close_unwritten(con: sqlite3.Connection) -> None:
+    """Close `con` and leave the database file as it is. A plain close of the last connection copies the -wal file of a
+    hard stop into the database, and a damaged database must stay as it was found."""
+    con.setconfig(sqlite3.SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, True)
+    con.close()
+
+
+def optimize(con: sqlite3.Connection) -> None:
+    """Run SQLite's lightweight query-planner statistics update on a writable connection. Never raises."""
+    try:
+        con.execute("PRAGMA optimize")
+    except sqlite3.Error as exc:
+        warn("db", exc, "sqlite optimize", once="db-optimize")
 
 
 _RO_NOTED: set[str] = set()  # read-only version notes already printed in this process
@@ -1218,7 +1269,7 @@ def connect_readonly(path: str | os.PathLike, timeout: float = 2.0) -> sqlite3.C
     sqlite3.OperationalError at the query, as before schema versions) and prints one "db: schema" line per path and
     version per process. A missing file raises sqlite3.OperationalError (mode=ro creates nothing)."""
     file = Path(path).resolve()
-    con = sqlite3.connect(f"{file.as_uri()}?mode=ro", uri=True, timeout=timeout)
+    con = sqlite3.connect(readonly_uri(file), uri=True, timeout=timeout)
     try:
         version = schema_version(con)
     except BaseException:
@@ -1234,15 +1285,32 @@ def connect_readonly(path: str | os.PathLike, timeout: float = 2.0) -> sqlite3.C
     return con
 
 
+@contextlib.contextmanager
+def one_view(con: sqlite3.Connection):
+    """Every read inside sees the database at the moment of the first one, whatever another connection commits
+    meanwhile. For reads only: what is written inside is rolled back. Inside an open transaction that one's view
+    holds."""
+    if con.in_transaction:
+        yield
+        return
+    con.execute("BEGIN")
+    try:
+        yield
+    finally:
+        con.rollback()
+
+
 QUICK_CHECK_TIMEOUT = 2.0  # seconds quick_check's connection waits on a lock before it gives up
 _LOCK_CODES = (5, 6)  # SQLITE_BUSY, SQLITE_LOCKED (primary codes)
 _LOCK_MESSAGES = ("database is locked", "database table is locked")
 
 
-def _ro_uri(file: Path, immutable: bool = False) -> str:
-    """The `mode=ro` URI of the absolute path `file` (UNC: file://// + host)."""
-    posix = quote(file.as_posix(), safe="/:")
-    uri = ("file:" if posix.startswith("//") else "file:///") + posix + "?mode=ro"
+def readonly_uri(path: str | os.PathLike, *, immutable: bool = False) -> str:
+    """The read-only sqlite URI (`uri=True`) for the database at `path`: the absolute path percent-escaped (a
+    `#`, `?` or `%` in a folder name stays part of the path), a UNC path as file:////host/share/... (an empty
+    authority: sqlite refuses file://host/..., the form Path.as_uri() gives). Every `mode=ro` open uses this."""
+    posix = quote(Path(path).resolve().as_posix(), safe="/:")
+    uri = ("file://" if posix.startswith("//") else "file:///") + posix + "?mode=ro"  # UNC: file:// + //host/share
     return uri + ("&immutable=1" if immutable else "")
 
 
@@ -1259,9 +1327,9 @@ def start_check_blocks(path: str | os.PathLike) -> bool:
     Never raises."""
     try:
         file = Path(path).resolve()
-        if not file.is_file() or file.stat().st_size == 0:
+        if not fsutil.is_file(file) or file.stat().st_size == 0:
             return True
-        con = sqlite3.connect(_ro_uri(file), uri=True, timeout=QUICK_CHECK_TIMEOUT)
+        con = sqlite3.connect(readonly_uri(file), uri=True, timeout=QUICK_CHECK_TIMEOUT)
         try:
             return schema_version(con) != SCHEMA_VERSION
         finally:
@@ -1271,33 +1339,54 @@ def start_check_blocks(path: str | os.PathLike) -> bool:
         return True
 
 
-def quick_check(path: str | os.PathLike, *, immutable: bool = False) -> str | None:
-    """`PRAGMA quick_check` on a read-only connection. None when the single result row is `ok`, and for a
-    missing or 0-byte file (a new install has nothing to check); else the first result row cut to 200 characters,
-    or `<type name>: <message>` of the error. A database locked by another connection (SQLITE_BUSY or
-    SQLITE_LOCKED after QUICK_CHECK_TIMEOUT) also gives None: a lock is not damage.
-    Never raises, creates no file, closes its connection.
-    `immutable=True` (a finished copy with no other writer) makes sqlite create no -wal or -shm file."""
+def quick_check_state(path: str | os.PathLike, *, immutable: bool = False) -> tuple[str, str | None]:
+    """Run `PRAGMA quick_check` on a read-only connection and distinguish 'ok', 'locked', 'unreadable' and 'damaged'.
+    A missing file is 'ok'. With `immutable=False` (live check), a 0-byte file with no non-empty -wal beside it is
+    'ok' (a new install has nothing to check), while a 0-byte file paired with a non-empty -wal is 'damaged'
+    (truncated database). With `immutable=True` (a finished copy with no other writer), adjacent -wal files are
+    ignored, so a 0-byte file is 'ok' and sqlite creates no -wal or -shm side file. Never raises, never creates the
+    database file, and closes its connection."""
     try:
         file = Path(path).resolve()
-        if not file.is_file() or file.stat().st_size == 0:
-            return None
-        con = sqlite3.connect(_ro_uri(file, immutable), uri=True, timeout=QUICK_CHECK_TIMEOUT)
+        if not fsutil.is_file(file):
+            return "ok", None
+        if file.stat().st_size == 0:
+            if not immutable:
+                wal = file.with_name(file.name + "-wal")
+                if fsutil.is_file(wal) and wal.stat().st_size > 0:
+                    return "damaged", "database file is empty while a non-empty -wal file exists"
+            return "ok", None
+        con = sqlite3.connect(readonly_uri(file, immutable=immutable), uri=True, timeout=QUICK_CHECK_TIMEOUT)
         try:
             rows = con.execute("PRAGMA quick_check").fetchall()
         finally:
             con.close()
     except sqlite3.Error as exc:
         code = getattr(exc, "sqlite_errorcode", None)
+        msg = f"{type(exc).__name__}: {exc}"
         if (code & 0xFF in _LOCK_CODES) if isinstance(code, int) else (str(exc) in _LOCK_MESSAGES):
-            return None  # rev 3: a lock is not damage; the file could not be checked now and exit 4 is terminal
-        return f"{type(exc).__name__}: {exc}"
+            return "locked", msg
+        if isinstance(exc, sqlite3.OperationalError):
+            return "unreadable", msg
+        return "damaged", msg
     except OSError as exc:
-        return f"{type(exc).__name__}: {exc}"
+        return "unreadable", f"{type(exc).__name__}: {exc}"
     if not rows:
-        return "quick_check returned no rows"
+        return "damaged", "quick_check returned no rows"
     first = str(rows[0][0])
-    return None if len(rows) == 1 and first == "ok" else first[:200]
+    return ("ok", None) if len(rows) == 1 and first == "ok" else ("damaged", first[:200])
+
+
+def quick_check(path: str | os.PathLike, *, immutable: bool = False) -> str | None:
+    """`PRAGMA quick_check` on a read-only connection. None when the single result row is `ok`, for a missing file,
+    or for a 0-byte file unless `immutable=False` finds a non-empty -wal beside it (live truncated database;
+    `immutable=True` ignores adjacent -wal files and accepts a 0-byte file). Else returns the first result row cut to
+    200 characters, or `<type name>: <message>` of the error. A database locked by another connection (SQLITE_BUSY or
+    SQLITE_LOCKED after QUICK_CHECK_TIMEOUT) also gives None: a lock is not damage.
+    Never raises, never creates the database file, and closes its connection.
+    Only `immutable=True` (a finished copy with no other writer) makes sqlite create no -wal or -shm file."""
+    state, detail = quick_check_state(path, immutable=immutable)
+    return detail if state in ("damaged", "unreadable") else None
 
 
 def insert_live_event(con: sqlite3.Connection, match_guid: str, received_at: float, event: str, data: str,
@@ -1319,7 +1408,6 @@ def _norm_guid(guid) -> str:
 LIVE_RETENTION_DAYS = 30
 _LIVE_BULK = ("BackpostSnap", "BackpostBoost", "ClockUpdatedSeconds", "BallHit")
 RUN_CLOSED = ("ready", "empty", "error")
-_RUN_CLOSED = RUN_CLOSED
 
 
 def _epoch(value) -> float | None:
@@ -1466,22 +1554,72 @@ def known_paths(con: sqlite3.Connection) -> set[str]:
     return {r[0] for r in con.execute("SELECT path FROM replays")}
 
 
+# The replay decides the result of these lost matches (matches.end_reason): Backpost did not see their end. With each
+# other reason the owner left the match, closed the game or went to another match. game_exited can also follow a lost
+# link: such a match stays abandoned, also when the owner played it to its end: its row does not tell the two apart
+REPLAY_DECIDES = ("engine_restart", "link_lost")
+# meta key per MatchGuid: the replay of this match was read before its lost row was stored, and it shows the match to
+# its end with the owner in it. insert_match reads and removes it
+REPLAY_FINISHED_KEY = "replay_finished:{}"
+
+
+def _left_by_owner(con: sqlite3.Connection, guid: str, end_json) -> bool:
+    """The live events of the lost match or Epic's match history show that the owner left it, or Epic lists no
+    contest. Unreadable live facts count as a leave: the row then stays as it is."""
+    try:
+        if json.loads(end_json or "{}").get("owner_left"):
+            return True
+    except (ValueError, AttributeError) as exc:
+        warn("db", exc, "lost match facts")
+        return True
+    return con.execute("SELECT 1 FROM psynet_matches WHERE match_key = ? AND (abandoned OR no_contest)",
+                       (guid,)).fetchone() is not None
+
+
+def correct_lost_match(con: sqlite3.Connection, match_guid: str, finished) -> bool:
+    """A lost match (REPLAY_DECIDES) takes the result and the score of its stored replay game when `finished()` is
+    true: the replay shows the match to its end with the owner in it (metrics.played_to_end). A match that the owner
+    left stays abandoned. The end_reason stays, so a normal end that comes later still replaces the row. With no
+    ledger row yet but live events of the match, the fact is noted for insert_match (REPLAY_FINISHED_KEY): the engine
+    stores a match that was open at its start only when the next match begins. The caller has stored the game with a
+    decided winner. True when the row changed. No commit."""
+    guid = _norm_guid(match_guid)
+    row = con.execute("SELECT id, game_id, outcome, end_reason, end_json FROM matches WHERE match_guid = ?",
+                      (guid,)).fetchone()
+    if row is None:
+        if (con.execute("SELECT 1 FROM live_events WHERE match_guid = ? LIMIT 1", (guid,)).fetchone() is not None
+                and finished()):
+            con.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, '1')",
+                        (REPLAY_FINISHED_KEY.format(guid),))
+        return False
+    row_id, game_id, outcome, end_reason, end_json = row
+    if (outcome != "abandoned" or end_reason not in REPLAY_DECIDES or _left_by_owner(con, guid, end_json)
+            or not finished()):
+        return False
+    return con.execute(
+        "UPDATE matches SET (won, outcome, own_score, opp_score) = (SELECT won, CASE WHEN won THEN 'win' ELSE 'loss' "
+        "END, own_score, opp_score FROM games WHERE id = ?) WHERE id = ? AND EXISTS "
+        "(SELECT 1 FROM games WHERE id = ?)", (game_id, row_id, game_id)).rowcount > 0
+
+
 def insert_match(con: sqlite3.Connection, match_guid: str, ended_at: str, mode: str, playlist, own_score,
                  opp_score, won, outcome: str, coach_version: str, player_id: str | None = None,
                  end_reason: str | None = None, end_json: str | None = None,
-                 started_at: str | None = None) -> None:
+                 started_at: str | None = None, replace: bool = False) -> None:
     """One matches ledger row unless match_guid is already stored (a replayed stream or a retried write never
     duplicates). focus_key stays NULL (the column is kept, nothing reads or writes it).
     A lost match carries end_reason (and end_json); a row without end_reason (the match's end event came)
     replaces a stored lost row of the same match, so the normal row wins and there is never a second row; the
-    replace keeps the stored started_at when it brings none. started_at is the match's start (NULL when not given).
-    A games row already stored for the match (its replay processed first) is joined at once. No commit."""
+    replace keeps the stored started_at when it brings none. `replace` (the owner rejoined the match) replaces any
+    stored row of the match. started_at is the match's start (NULL when not given).
+    A games row already stored for the match (its replay processed first) is joined at once, and it decides a lost
+    match (correct_lost_match). No commit."""
     values = (match_guid, ended_at, mode, playlist, own_score, opp_score, won, outcome, coach_version, player_id)
     if end_reason is None:
         con.execute("UPDATE matches SET (ended_at, mode, playlist, own_score, opp_score, won, outcome, coach_version, "
                     "player_id, end_reason, end_json, started_at) = (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, "
-                    "COALESCE(?, started_at)) WHERE match_guid = ? AND end_reason IS NOT NULL",
-                    values[1:] + (started_at, match_guid))
+                    "COALESCE(?, started_at)) WHERE match_guid = ? AND (end_reason IS NOT NULL OR ?)",
+                    values[1:] + (started_at, match_guid, int(replace)))
     con.execute("INSERT OR IGNORE INTO matches (match_guid, ended_at, mode, playlist, own_score, opp_score, won, "
                 "outcome, coach_version, player_id, end_reason, end_json, started_at) "
                 "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -1489,14 +1627,25 @@ def insert_match(con: sqlite3.Connection, match_guid: str, ended_at: str, mode: 
     con.execute("UPDATE matches SET (game_id, playlist) = (SELECT id, playlist_id FROM games WHERE match_guid = ? "
                 "ORDER BY id DESC LIMIT 1) WHERE match_guid = ? AND game_id IS NULL "
                 "AND EXISTS (SELECT 1 FROM games WHERE match_guid = ?)", (match_guid, match_guid, match_guid))
+    if con.execute("DELETE FROM meta WHERE key = ?", (REPLAY_FINISHED_KEY.format(_norm_guid(match_guid)),)).rowcount:
+        correct_lost_match(con, match_guid, lambda: True)
 
 
-def link_match(con: sqlite3.Connection, match_guid: str, game_id: int, playlist) -> None:
+def link_match(con: sqlite3.Connection, match_guid: str, game_id: int, playlist, won=None,
+               finished=lambda: False) -> None:
     """Store the replay's MatchGuid (normalised) on its games row and join the match's ledger row to it, if the
-    ledger row is already stored (else insert_match joins it later). No commit."""
+    ledger row is already stored (else insert_match joins it later). When `won` is given, correct a win/loss ledger
+    row to match the replay (for example a forfeit win stored as a loss), and a lost match when `finished()` is true
+    (correct_lost_match). When `won` is None, leave both games.won and the ledger result unchanged. No commit."""
     guid = str(match_guid or "").replace("-", "").upper()
     con.execute("UPDATE games SET match_guid = ? WHERE id = ?", (guid, game_id))
     con.execute("UPDATE matches SET game_id = ?, playlist = ? WHERE match_guid = ?", (game_id, playlist, guid))
+    if won is not None:
+        won_i = int(bool(won))
+        outcome = "win" if won_i else "loss"
+        con.execute("UPDATE matches SET won = ?, outcome = ? WHERE match_guid = ? AND outcome IN ('win', 'loss')",
+                    (won_i, outcome, guid))
+        correct_lost_match(con, guid, finished)
 
 
 def insert_mmr(con: sqlite3.Connection, playlist: int, value: int, source: str = "manual",
@@ -1542,10 +1691,10 @@ def _mmr_window_cutoff(when: datetime) -> str:
 
 
 def _last_mmr_row(con: sqlite3.Connection, cols: str, playlist: int, account_id: str | None) -> tuple | None:
-    """The newest mmr row (`cols`) of a playlist, of one account when given: newest entered_at instant, then id
-    (legacy local and new UTC stamps compare by instant through timeutil.parse_stored, not by text)."""
-    where, args = ("playlist = ? AND account_id = ?", (playlist, account_id)) if account_id else ("playlist = ?",
-                                                                                                  (playlist,))
+    """The newest mmr row (`cols`) of a playlist, of one account when given (its id in any case): newest entered_at
+    instant, then id (legacy local and new UTC stamps compare by instant through timeutil.parse_stored, not by text)."""
+    where, args = (("playlist = ? AND LOWER(account_id) = LOWER(?)", (playlist, account_id)) if account_id
+                   else ("playlist = ?", (playlist,)))
     best: tuple | None = None
     best_key: tuple[float, int] = (float("-inf"), -1)
     cutoff: str | None = None
@@ -1581,7 +1730,8 @@ def _last_mmr_row(con: sqlite3.Connection, cols: str, playlist: int, account_id:
     better.sort(reverse=True)
     for _key, rid in better:
         if account_id:
-            hit = con.execute(f"SELECT {cols} FROM mmr WHERE id = ? AND account_id = ?", (rid, account_id)).fetchone()
+            hit = con.execute(f"SELECT {cols} FROM mmr WHERE id = ? AND LOWER(account_id) = LOWER(?)",
+                              (rid, account_id)).fetchone()
         else:
             hit = con.execute(f"SELECT {cols} FROM mmr WHERE id = ?", (rid,)).fetchone()
         if hit is not None:
@@ -1598,6 +1748,12 @@ def last_rank(con: sqlite3.Connection, playlist: int,
     if row is None:
         return None
     return int(row[0]), (None if row[1] is None else int(row[1])), (None if row[2] is None else int(row[2]))
+
+
+def rank_names_account(con: sqlite3.Connection, playlist: int) -> bool:
+    """True when a stored mmr row of the playlist names its account (a row of an older database can hold none)."""
+    return con.execute("SELECT 1 FROM mmr WHERE playlist = ? AND account_id IS NOT NULL LIMIT 1",
+                       (playlist,)).fetchone() is not None
 
 
 def ledger_counts(con: sqlite3.Connection, playlist: int) -> tuple[int, int, int]:
@@ -1751,11 +1907,19 @@ def _parse_counter_falls(raw) -> list[dict]:
     return out
 
 
-def games_counter(con: sqlite3.Connection, account_id: str, playlist: int) -> dict | None:
-    """Stored PsyNet games counter for `(account_id, playlist)` from `meta`:
+def games_counter(con: sqlite3.Connection, account_id: str, playlist: int, *, one_form: bool = False) -> dict | None:
+    """Stored PsyNet games counter for `(account_id, playlist)` from `meta`, the account in any letter case (of two
+    stored forms the newest read; `one_form`: only the row stored under exactly this form):
     `{"value", "ts", "first_ts", "prev_value", "prev_ts", "placement_matches", "placement_matches_played"}`,
     or None when absent or malformed (no exception). Legacy rows without `first_ts` read with `first_ts` equal to `ts`.
     Works on a read-only connection."""
+    found = _stored_counter(con, account_id, playlist, one_form)
+    return found[1] if found is not None else None
+
+
+def _stored_counter(con: sqlite3.Connection, account_id: str, playlist: int, one_form: bool = False
+                    ) -> tuple[str, dict] | None:
+    """The meta key and the counter games_counter reads. Of two forms with one read time, the row written last."""
     acct = str(account_id or "").strip()
     if not acct or isinstance(playlist, bool):
         return None
@@ -1766,21 +1930,21 @@ def games_counter(con: sqlite3.Connection, account_id: str, playlist: int) -> di
         return None
     key = GAMES_COUNTER_KEY.format(acct, pl)
     try:
-        row = con.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
+        rows = con.execute(f"SELECT key, value FROM meta WHERE {'key = ?' if one_form else 'lower(key) = lower(?)'} "
+                           "ORDER BY rowid DESC", (key,)).fetchall()
     except sqlite3.OperationalError as exc:
         if str(exc).startswith("no such table:"):
             warn("db", exc, "games counter read", once="db-games-counter-missing")
             return None
         raise
-    if row is None or row[0] is None:
-        return None
-    return _parse_games_counter(row[0], key)
+    counters = [(stored, c) for stored, raw in rows if (c := _parse_games_counter(raw, stored)) is not None]
+    return max(counters, key=lambda row: timeutil.instant_key(row[1]["ts"]), default=None)
 
 
 def counter_falls(con: sqlite3.Connection, account_id: str | None = None) -> list[dict]:
     """Append-only list of recorded games-counter falls from `meta`, oldest first: each
-    `{"account_id", "playlist", "before_fall_ts", "fall_ts", "before", "after"}`. Filters to `account_id` when given;
-    all accounts when None. Empty list when absent or malformed. Works on a read-only connection."""
+    `{"account_id", "playlist", "before_fall_ts", "fall_ts", "before", "after"}`. Filters to `account_id` when given
+    (any letter case); all accounts when None. Empty list when absent or malformed. Works on a read-only connection."""
     try:
         row = con.execute("SELECT value FROM meta WHERE key = ?", (COUNTER_FALLS_KEY,)).fetchone()
     except sqlite3.OperationalError as exc:
@@ -1793,8 +1957,8 @@ def counter_falls(con: sqlite3.Connection, account_id: str | None = None) -> lis
     falls = _parse_counter_falls(row[0])
     if account_id is None:
         return falls
-    want = str(account_id).strip()
-    return [entry for entry in falls if entry["account_id"] == want] if want else []
+    want = str(account_id).strip().lower()
+    return [entry for entry in falls if entry["account_id"].lower() == want] if want else []
 
 
 def record_games_counter(con: sqlite3.Connection, account_id: str, playlist: int, value: int, read_ts: str,
@@ -1812,7 +1976,8 @@ def record_games_counter(con: sqlite3.Connection, account_id: str, playlist: int
         return False
     pm = _opt_placement_int(placement_matches)
     pmp = _opt_placement_int(placement_matches_played)
-    prev = games_counter(con, acct, pl)
+    # The write goes to the row it continues: a second form of the account would hide or replace that row's span
+    key, prev = _stored_counter(con, acct, pl) or (GAMES_COUNTER_KEY.format(acct, pl), None)
     if prev is None:
         row_data = {"value": val, "ts": ts, "first_ts": ts, "prev_value": None, "prev_ts": None,
                     "placement_matches": pm, "placement_matches_played": pmp}
@@ -1827,7 +1992,7 @@ def record_games_counter(con: sqlite3.Connection, account_id: str, playlist: int
                     "placement_matches": pm, "placement_matches_played": pmp}
         fell = val < prev["value"]
     con.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
-                (GAMES_COUNTER_KEY.format(acct, pl), json.dumps(row_data, separators=(",", ":"))))
+                (key, json.dumps(row_data, separators=(",", ":"))))
     if fell:
         falls = counter_falls(con)
         falls.append({

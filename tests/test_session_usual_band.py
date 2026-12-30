@@ -1,7 +1,7 @@
-"""The Session card "This session and your usual" with the band above. One shared scale (0 = the
-usual mean, 1 = one usual standard deviation), a mark for the median player of the band above the own band, and per row
-the direction (toward, past, away, at the band) and the gap to that band in the stat's own unit
-(backpost/stat_views.py: band_against, usual_axis, session_usual; backpost/rank_benchmarks.py: band_above)."""
+"""The Session card "This session and your usual" with the compared rank: the picked one, else the player's own. One
+shared scale (0 = the usual mean, 1 = one usual standard deviation), a mark for the median player of that rank, and per
+row the direction (toward, past, away, at the band) and the gap to that rank in the stat's own unit
+(backpost/stat_views.py: band_against, usual_axis, session_usual)."""
 import json
 
 import pytest
@@ -38,28 +38,6 @@ def _baseline(tmp_path, monkeypatch, cells: dict, band="grand-champion", playlis
                                     k: {"median": v, "p25": v, "p75": v, "n": 800} for k, v in cells.items()}}}}}),
                     encoding="utf-8")
     monkeypatch.setattr(stat_list, "BASELINE_FILE", path)
-
-
-# ---------------------------------------------------------------- the band above
-
-@pytest.mark.parametrize("tier, above", [(1, "silver"), (13, "champion"), (16, "grand-champion"), (18, "grand-champion"),
-                                         (19, "ssl"), (21, "ssl"), (22, None)])
-def test_the_band_above_is_the_next_band_and_none_at_the_top(con, monkeypatch, tier, above):
-    _rank(monkeypatch, tier)
-    assert rank_benchmarks.band_above(con, 11) == above
-
-
-def test_no_rank_reading_gives_no_band_above(con, monkeypatch):
-    _rank(monkeypatch, None)
-    assert rank_benchmarks.band_above(con, 11) is None
-    assert rank_benchmarks.current_band(con, 11) == "champion"  # current_band keeps its own fallback
-
-
-def test_a_reading_without_a_tier_reads_the_band_from_the_mmr(con, monkeypatch):
-    monkeypatch.setattr(rank_benchmarks, "current_rank", lambda con, pl, player_id=None: (10, None, None))
-    assert rank_benchmarks.band_above(con, 11) == "silver"  # 10 MMR: the bronze band
-    monkeypatch.setattr(rank_benchmarks, "current_rank", lambda con, pl, player_id=None: (None, None, None))
-    assert rank_benchmarks.band_above(con, 11) is None
 
 
 # ---------------------------------------------------------------- direction and gap
@@ -106,9 +84,11 @@ def test_no_spread_or_no_band_value_gives_no_mark_and_no_words():
     assert _against(54, 51, 2, None) is None
 
 
-def test_the_gap_and_the_band_read_in_the_rows_precision():
+def test_the_gap_reads_in_the_rows_precision_and_the_band_as_an_average():
     got = stat_views.band_against(GOALS, 3.5, 2.6, 1.3, 4.0, 1)
-    assert (got["direction"], got["gap_text"], got["band_text"]) == ("toward", "0.5 under", "4.0")
+    assert (got["direction"], got["gap_text"], got["band_text"]) == ("toward", "0.5 under", "4")
+    sub = stat_views.band_against(HIGH, 3.4, 3.0, 0.5, 3.8631, 0)
+    assert sub["band_text"] == "3.9%"
 
 
 # ---------------------------------------------------------------- the shared axis
@@ -129,12 +109,12 @@ def _session(con, n_usual=12):
             game(con, at(hours=1), {DIST: 1650, NEUTRAL: 52, HIGH: 3}, won=False, n=101)]
 
 
-def test_session_usual_carries_the_band_above_each_rows_place_and_the_axis(con, tmp_path, monkeypatch):
-    _rank(monkeypatch, 18)  # Champion III: the band above is Grand Champ
-    _baseline(tmp_path, monkeypatch, {DIST: 1700.0, HIGH: 1.0})  # no value for the neutral third
+def test_session_usual_carries_the_own_rank_each_rows_place_and_the_axis(con, tmp_path, monkeypatch):
+    _rank(monkeypatch, 18)  # Champion III: starts on own rank (falls back to Champion whole cell when step absent)
+    _baseline(tmp_path, monkeypatch, {DIST: 1700.0, HIGH: 1.0}, band="champion")  # no value for the neutral third
     got = stat_views.session_usual(con, _session(con))
-    assert got["band"] == {"key": "grand-champion", "label": "Grand Champ", "own_label": "Champion III", "mode": "2v2",
-                           "n_replays": 200, "from": "2025-06-01", "to": "2026-04-26"}
+    assert got["band"] == {"key": "champion", "label": "Champion", "own_label": "Champion III", "mode": "2v2",
+                           "n_replays": 200, "replays": 200, "from": "2025-06-01", "to": "2026-04-26"}
     assert (got["won"], got["lost"], got["games"]) == (1, 1, 2)
     rows = {r["key"]: r for r in got["rows"]}
     speed = rows[DIST]
@@ -148,13 +128,12 @@ def test_session_usual_carries_the_band_above_each_rows_place_and_the_axis(con, 
     assert got["axis"] == stat_views.usual_axis(got["rows"]) >= 5
     assert [d["text"] for d in speed["dots"]] == ["16.0 m", "16.5 m"]  # each game's own value, for the hover
     w = got["words"]
-    assert (w["usual_tonight"], w["usual_against"], w["usual_key_band_b"]) == ("This session", "Against {band}",
-                                                                              "{band} {mode}")
-    assert "median" in w["usual_key_band"] and "Tonight" not in json.dumps(w)
+    assert w["usual_tonight"] == "This session"
+    assert "Tonight" not in json.dumps(w)
 
 
-def test_no_band_above_gives_rows_without_marks(con, tmp_path, monkeypatch):
-    _rank(monkeypatch, 22)  # Supersonic Legend: no band above
+def test_no_rank_reading_gives_rows_without_marks(con, tmp_path, monkeypatch):
+    _rank(monkeypatch, None)  # No rank reading: no rank picked by default
     _baseline(tmp_path, monkeypatch, {DIST: 1700.0}, band="ssl")
     got = stat_views.session_usual(con, _session(con))
     assert got["state"] == "ready" and got["band"] is None
@@ -163,7 +142,7 @@ def test_no_band_above_gives_rows_without_marks(con, tmp_path, monkeypatch):
 
 
 def test_a_band_the_baseline_does_not_hold_gives_no_band(con, tmp_path, monkeypatch):
-    _rank(monkeypatch, 18)
-    _baseline(tmp_path, monkeypatch, {DIST: 1700.0}, band="champion")  # the file lacks Grand Champ
+    _rank(monkeypatch, 18)  # Champion III
+    _baseline(tmp_path, monkeypatch, {DIST: 1700.0}, band="grand-champion")  # the file lacks Champion
     got = stat_views.session_usual(con, _session(con))
     assert got["band"] is None and all(r["direction"] is None for r in got["rows"])

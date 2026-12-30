@@ -240,9 +240,9 @@ def test_app_shell_supervisor_status_instance(tmp_path, monkeypatch, capsys, sup
     assert wait_for(lambda: sup.status().state == "watching" and sup.status().rl_connected, 15)
     sup.stop()
     assert sup.status().state == "paused"
+    settle(before)  # stop() returns when the engine has ended; its reader may still hold the last line
     # the engine left on its own "stop" (it printed 'stopped'), not by the kill after the stop timeout
     assert "stopped" in sup.lines() and not any("did not stop in time" in ln for ln in sup.lines()), sup.lines()
-    settle(before)
     assert count(starts) == 1
     logs = list((tmp_path / "logs").glob("engine-*.txt"))
     assert logs and all(re.fullmatch(r"engine-\d{8}\.txt", p.name) for p in logs)
@@ -336,7 +336,7 @@ def test_app_shell_supervisor_status_instance(tmp_path, monkeypatch, capsys, sup
 
     # Single instance: the holder prints "show" when a second caller signals it. Seams:
     # acquire_or_signal(..., on_open=fn) calls fn(path) per "open <report path>" message on the same pipe;
-    # app.signal_open(path, dir=None, pipe=None) -> bool sends it (True when the app took it, never raises)
+    # app_signal.signal_open(path, dir=None, pipe=None) -> bool sends it (True when the app took it, never raises)
     inst = tmp_path / "LocalAppData" / "Backpost"
     inst.mkdir(parents=True)
     pipe = rf"\\.\pipe\test-poll-{os.getpid()}"
@@ -366,7 +366,7 @@ def test_app_shell_supervisor_status_instance(tmp_path, monkeypatch, capsys, sup
         shown = []
         assert acquire_or_signal(inst, lambda: shown.append(1), pipe=pipe) == "signalled"
         assert out.get(timeout=15) == "show" and shown == []
-        from backpost import app as app_module
+        from backpost import app as app_module, app_signal
         page = 7  # an open request names the game id, not a page
         assert app_module.signal_open(page, dir=inst, pipe=pipe) is True
         assert out.get(timeout=15) == f"open {page}"
@@ -404,7 +404,7 @@ def test_app_shell_supervisor_status_instance(tmp_path, monkeypatch, capsys, sup
         assert app_module.last_signal_reason == "no_answer"
         real_signal_open = app_module.signal_open
         target = {"dir": mute, "pipe": mute_pipe}  # never the default pipe / state_dir
-        monkeypatch.setattr(app_module, "signal_open",
+        monkeypatch.setattr(app_signal, "signal_open",
                             lambda path, *a, **k: real_signal_open(path, dir=target["dir"], pipe=target["pipe"]))
         monkeypatch.setattr(overlay, "rl_foreground", lambda: False)
         from types import SimpleNamespace
@@ -750,14 +750,14 @@ def test_app_shell_supervisor_status_instance(tmp_path, monkeypatch, capsys, sup
     shell.window = SimpleNamespace(show=lambda: shell_calls.append(("show",)), restore=lambda: None,
                                    focus=lambda: None, evaluate_js=lambda js: shell_calls.append(("js", js)))
     monkeypatch.setattr(shell, "_run_js", lambda script: shell_calls.append(("js", script)))
-    shell.open_latest()  # the tray's "Open latest match"
+    shell.open_latest().join(10)  # the tray's "Open latest match" opens it on a worker thread
     scripts = [c[1] for c in shell_calls if c[0] == "js"]
     assert (not (len(scripts) != 1 or not re.search(rf"(?<![0-9]){gb}(?![0-9])", scripts[0]) or ".html" in scripts[0] or \
             "file:" in scripts[0])), f"tray open-latest ran {scripts} (want game {gb} by id)"
     from backpost import overlay
     sent = []
-    monkeypatch.setattr(app, "signal_open", lambda path, *a, **k: sent.append(str(path)) or True)
-    monkeypatch.setattr(app, "last_signal_reason", "delivered", raising=False)
+    monkeypatch.setattr(app_signal, "signal_open", lambda path, *a, **k: sent.append(str(path)) or True)
+    monkeypatch.setattr(app_signal, "last_signal_reason", "delivered", raising=False)
     monkeypatch.setattr(overlay, "rl_foreground", lambda: False)
     panel = overlay.Overlay()
     panel.controller = SimpleNamespace(on_message=lambda msg: None, step=lambda *a, **k: None,

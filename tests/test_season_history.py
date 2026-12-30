@@ -5,7 +5,8 @@ import sqlite3
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import pytest
-from backpost import db, opener, progress, psynet, replay_fetch
+from backpost import db, logutil, opener, progress, psynet, replay_fetch
+from helpers_replica_switch import NO_FAKE_PSYNET, set_switch
 
 
 # --- season history ---
@@ -120,8 +121,29 @@ def test_store_history_never_raises(tmp_path, capsys):
     assert "match history store" in capsys.readouterr().out
 
 
-def test_match_history_keeps_the_match_object(monkeypatch):
-    """The PsyNet listing parse hands the whole Match on (store_history needs Players and Skills)."""
+@pytest.mark.parametrize("field, value", [
+    pytest.param("Players", ["text"], id="player"),
+    pytest.param("RecordStartTimestamp", 1e300, id="time"),
+    pytest.param("Playlist", 10 ** 30, id="playlist"),  # SQLite refuses it only when the row is written
+    pytest.param("MatchGUID", "---", id="dashes"),  # the table refuses an empty key, which would roll every row back
+    pytest.param("MatchGUID", "\0bad", id="nul"),  # an empty key too: SQLite's length() stops at the NUL
+])
+def test_store_history_skips_and_logs_a_malformed_entry(con, capsys, field, value):
+    """One entry that PsyNet sent in another shape does not cost the player the other matches of the listing."""
+    logutil.reset()
+    start = datetime(2026, 7, 13, 19, 15, tzinfo=timezone.utc)
+    bad = {**_match("bad", start), field: value}
+    entries = [_entry(m) for m in (_match("first", start), bad, _match("last", start))]
+    assert psynet.store_history(con, entries, OWNER) == 2
+    assert [r[0] for r in con.execute("SELECT guid FROM psynet_matches ORDER BY guid")] == ["first", "last"]
+    assert "malformed match history entry skipped" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("bad", ["text", {}, *({"Match": match} for match in ("text", None, [], {}))], ids=str)
+def test_match_history_keeps_the_match_object(monkeypatch, capsys, bad):
+    """The PsyNet listing parse hands the whole Match on (store_history needs Players and Skills); an item without a
+    Match object is skipped and logged, and the listing goes on."""
+    logutil.reset()
     m = _match("H2", datetime(2026, 7, 13, 19, 15, tzinfo=timezone.utc))
 
     class FakeRpc:
@@ -129,7 +151,8 @@ def test_match_history_keeps_the_match_object(monkeypatch):
             pass
 
         def request(self, service, body):
-            return {"Matches": [{"ReplayUrl": "u", "Match": m}]} if service.startswith("Matches/") else {"Skills": []}
+            return ({"Matches": [bad, {"ReplayUrl": "u", "Match": m}]}
+                    if service.startswith("Matches/") else {"Skills": []})
 
         def close(self):
             pass
@@ -140,6 +163,7 @@ def test_match_history_keeps_the_match_object(monkeypatch):
     got = psynet.match_history(OWNER_HEX, "tok", "me", skills=[])
     assert got == [{"guid": "H2", "replay_url": "u", "start": m["RecordStartTimestamp"], "playlist": 11,
                     "player_name": "me", "match": m}]
+    assert "malformed match history entry skipped" in capsys.readouterr().out
 
 
 def test_replay_fetch_stores_each_listing(tmp_path, monkeypatch):
@@ -186,10 +210,12 @@ def _game(con, when, won, guid=None, pid=11, n=[0]):
                                 "match_guid": guid})
 
 
-def _queue(con, when, value, line_no, pid=11):
-    con.execute("INSERT INTO launchlog_queues (log_key, line_no, playlist, log_file, queued_at, playlists, mmr_raw, "
-                "mmr_shown, read_at) VALUES ('k', ?, ?, 'Launch.log', ?, '11', ?, ?, ?)",
-                (line_no, pid, when.isoformat(timespec="seconds"), (value - 100) / 20, float(value),
+def _queue(con, opened, when, value, line_no, pid=11):
+    """A queue start in the log of the run of the game that opened at `opened`."""
+    con.execute("INSERT INTO launchlog_queues (log_key, line_no, playlist, log_file, log_seconds, queued_at, playlists, "
+                "mmr_raw, mmr_shown, read_at) VALUES (?, ?, ?, 'Launch.log', ?, ?, '11', ?, ?, ?)",
+                (opened.astimezone().replace(tzinfo=None).isoformat(timespec="seconds"), line_no, pid,
+                 (when - opened).total_seconds(), when.isoformat(timespec="seconds"), (value - 100) / 20, float(value),
                  when.isoformat(timespec="seconds")))
 
 
@@ -203,12 +229,14 @@ def test_rank_line_joins_three_sources_one_step_per_match(con):
     for i in range(6):  # games so the page has an owner and is not empty
         _game(con, t0 - timedelta(days=30, minutes=10 * i), i % 2 == 0)
     _snapshot(con, t0 - timedelta(days=20), 1300)  # an older close-fetch reading
-    _queue(con, t0 - timedelta(days=2), 1310, 1)  # a queue far from any listed match: kept
+    two_days, run = t0 - timedelta(days=2), t0 - timedelta(minutes=5)
+    _game(con, two_days + timedelta(minutes=6), True)
+    _queue(con, two_days - timedelta(minutes=5), two_days, 1310, 1)  # a queue far from any listed match: kept
     # two listed matches: 1320 -> 1329 at t0, 1329 -> 1338 at t0 + 10 min
     psynet.store_history(con, [_entry(_match("E1", t0, mu=61.45, prev_mu=61.0)),
                                _entry(_match("E2", t0 + timedelta(minutes=10), mu=61.9, prev_mu=61.45))], OWNER)
-    _queue(con, t0 - timedelta(minutes=1), 1500, 2)  # a party leader's MMR right before E1: E1's own values stand
-    _queue(con, t0 + timedelta(minutes=6), 1329, 3)  # between the two matches: inside the window, dropped
+    _queue(con, run, t0 - timedelta(minutes=1), 1500, 2)  # a party leader's MMR right before E1: E1's own values stand
+    _queue(con, run, t0 + timedelta(minutes=6), 1329, 3)  # between the two matches: inside the window, dropped
     _snapshot(con, t0 + timedelta(minutes=40), 1338)  # the close fetch after E2: the same value, no new point
     _snapshot(con, t0 + timedelta(minutes=40), 1338, account="Epic:another")  # another account: out
     con.commit()
@@ -267,8 +295,9 @@ def test_rank_series_starts_at_its_first_queue(con):
     for i in range(6):
         _game(con, datetime(2025, 3, 14, 20, 0, tzinfo=timezone.utc) + timedelta(days=i), True)
     first_queue = datetime(2026, 10, 8, 0, 30, tzinfo=timezone.utc)
-    _queue(con, first_queue, 1300, 1)
-    _queue(con, first_queue + timedelta(days=5), 1356, 2)
+    for when, value in ((first_queue, 1300), (first_queue + timedelta(days=5), 1356)):  # each one leads to a match
+        _queue(con, when - timedelta(minutes=5), when, value, 1)
+        _game(con, when + timedelta(minutes=8), True)
     con.commit()
     p = progress.progress(con, "2v2", "all", now=NOW)
     assert p["first"] == datetime(2025, 3, 14, 20, 0, tzinfo=timezone.utc).astimezone().date().isoformat()
@@ -511,6 +540,47 @@ def test_store_rank_counters_guards_accounts_and_falls(tmp_path, monkeypatch, co
     assert any("rank error RuntimeError: mmr fault" in x for x in lines), lines
 
 
+def test_games_counter_and_falls_meet_the_account_in_any_letter_case(tmp_path):
+    """Reported fault: a counter stored under one letter case is read, continued and compared under another."""
+    old, now, other = "Epic:AB12", "Epic:ab12", "Epic:ab13"
+    t1, t2, t3 = (f"2026-11-1{day}T10:00:00+00:00" for day in range(3))
+    con = db.connect(tmp_path / "case.db")
+    try:
+        db.record_games_counter(con, old, 11, 40, t1)
+        db.record_games_counter(con, other, 11, 7, t3)
+        assert db.games_counter(con, now, 11)["value"] == 40
+        db.record_games_counter(con, now, 11, 40, t2)
+        for form in (old, now):
+            counter = db.games_counter(con, form, 11)
+            assert (counter["ts"], counter["first_ts"]) == (t2, t1), form
+        assert db.record_games_counter(con, now, 11, 2, t3) is True
+        for form in (old, now):
+            assert [(f["before"], f["after"]) for f in db.counter_falls(con, form)] == [(40, 2)], form
+        assert db.games_counter(con, other, 11)["value"] == 7 and db.counter_falls(con, other) == []
+    finally:
+        con.close()
+
+
+@pytest.mark.parametrize("first, second", [("Epic:AB12", "Epic:ab12"), ("Epic:ab12", "Epic:AB12")])
+def test_two_letter_cases_in_one_second_record_one_fall(tmp_path, first, second):
+    """Reported fault: 40 then 2 in one second under two letter cases. The last write is the counter, so an equal read a
+    second later is no second fall; the same holds for two rows an earlier version stored."""
+    same, later = "2026-11-10T10:00:00+00:00", "2026-11-10T10:00:01+00:00"
+    con = db.connect(tmp_path / "tie.db")
+    try:
+        db.record_games_counter(con, first, 11, 40, same)
+        db.record_games_counter(con, second, 11, 2, same)
+        db.record_games_counter(con, second, 11, 2, later)
+        assert [(f["before"], f["after"]) for f in db.counter_falls(con)] == [(40, 2)]
+        for form, value in ((first, 40), (second, 2)):
+            con.execute("INSERT INTO meta (key, value) VALUES (?, ?)",
+                        (db.GAMES_COUNTER_KEY.format(form, 13), json.dumps({"value": value, "ts": same})))
+        assert db.games_counter(con, first, 13)["value"] == 2
+        assert db.record_games_counter(con, first, 13, 2, later) is False
+    finally:
+        con.close()
+
+
 def test_record_games_counter_stores_only_plain_ints(tmp_path):
     """A text, float, bool or missing playlist or value stores no counter and never raises."""
     con = db.connect(tmp_path / "plain.db")
@@ -703,6 +773,19 @@ def test_unknown_build_fallback_line_once_known_and_refused(tmp_path, monkeypatc
     f3.fetch_now()
     assert not any("PsyNet answered build" in x for x in lines3), lines3
 
+
+@pytest.mark.parametrize("switch, replica, said", [(*pair, 1) for pair in NO_FAKE_PSYNET] + [(True, "1", 0)])
+def test_the_fake_psynet_hides_the_fallback_line_only_in_the_replica(tmp_path, monkeypatch, con, switch, replica,
+                                                                     said):
+    monkeypatch.setattr(replay_fetch.epic, "session",
+                        lambda *a, **k: {"account_id": OWNER_HEX, "access_token": "tok", "display_name": "me"})
+    monkeypatch.setattr(psynet, "match_history", lambda *a, **k: [])
+    monkeypatch.setattr(psynet, "version", lambda override=None: ("261299.9999.999999", ""))
+    f, lines = _offline_fetcher(tmp_path, monkeypatch, con, rlapi=lambda *a, **k: (None, "offline"))
+    set_switch(monkeypatch, tmp_path / "history.json", switch, replica)
+    f.fetch_now()
+    assert f.last_error is None, f.last_error
+    assert sum("PsyNet answered build" in x for x in lines) == said, lines
 
 
 def test_odd_matches_values_write_nothing_and_never_stop_the_good_entry(tmp_path, monkeypatch, con):

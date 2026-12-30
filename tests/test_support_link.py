@@ -32,8 +32,13 @@ def opened(monkeypatch):
     return calls
 
 
-def test_no_support_address_means_no_link_and_nothing_opens(api, opened):
-    assert app.SUPPORT_URL == ""
+def test_shipped_support_address_is_kofi_and_empty_shows_no_link(api, opened, monkeypatch):
+    assert app.SUPPORT_URL == "https://ko-fi.com/backpost"
+    assert api.settings()["support"] is True
+    assert api.open_support() == {"ok": True, "url": "https://ko-fi.com/backpost"}
+    assert opened == ["https://ko-fi.com/backpost"]
+    opened.clear()
+    monkeypatch.setattr(app, "SUPPORT_URL", "")
     assert api.settings()["support"] is False
     assert api.open_support() == {"ok": False, "url": ""}
     assert opened == []

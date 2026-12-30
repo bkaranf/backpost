@@ -2,8 +2,9 @@
 // the one wrapper every bridge call goes through (`call`, at the end of this file), and the Window typings for
 // the mount registry (mount.ts).
 // Shapes are read from backpost/app.py (Api.status, Api.matches, Api.match) and backpost/matches.py
-// (match_list, _summary, live_fields, match_detail). Only the fields the app controller (ui/src/shell/controller.ts) reads today are named; the deep
-// models of the match view stay `unknown` until the change that draws them types them.
+// (match_list, _summary, live_fields, match_detail). Only the fields that the app controller
+// (ui/src/shell/controller.ts and its parts) reads today are named; the deep models of the match view stay `unknown`
+// until the change that draws them types them.
 
 /** Api.status (backpost/app.py). */
 export interface Status {
@@ -23,13 +24,23 @@ export interface Status {
   steam_only?: boolean;
   /** The user's Off stands (the On/Off switch itself; the chip reads it, never the state name). */
   off?: boolean;
+  data_change?: DataChange;
+  /** The engine watches, but its overlay stopped after faults: the chip says it and offers Restart. */
+  overlay_stopped?: boolean;
 }
+
+/** The number of the data folder in use (backpost/app.py Api._data_change): 0 at the app's start, 1 more at each change.
+ *  An answer with a higher number makes the pages drop the old folder's answers (controller.ts rootChanged). A write
+ *  carries the number of the folder that the page shows; the app refuses one of an earlier folder. */
+export type DataChange = number;
 
 /** Api.status()["disk"] (backpost/app.py disk_state): low under 10 GB free, clear again at 11 GB. */
 export interface DiskState {
   low: boolean;
   free_gb: number;
   drive: string;
+  /** What Backpost keeps on the drive: "data", "replays", "backup", joined with a comma. */
+  role?: string;
   threshold_gb: number;
 }
 
@@ -131,9 +142,13 @@ export interface MatchSession {
   /** Lost matches in the session ("No result"; outside count and wins/losses). */
   lost?: number;
   span: string;
+  /** The span of each playlist size's own matches ("1v1", "2v2", "3v3"); absent when one size holds them all. */
+  spans?: Record<string, string>;
   rows: MatchRow[];
   /** False for a day group of matches outside every Rocket League run. */
   session: boolean;
+  /** The run's id, as Api.session takes it; absent on a day group outside every run. */
+  run_id?: number;
 }
 
 export interface MatchSummary {
@@ -187,31 +202,84 @@ export interface MatchDetail {
   text: Record<string, string>;
   goals: unknown[];
   flow: unknown;
-  benchmarks: unknown;
   scoreboard: {teams: {players: ScoreboardPlayer[]; [key: string]: unknown}[]; mvp: string | null};
   report_url: string;
-  /** The match view's rank choice (matches._rank_block); null with no rank numbers (1v1, casual). */
+  /** The match view's rank choice (matches._rank_block); null with no rank numbers (casual). */
   rank?: MatchRank | null;
+  /** Your rank as the match started, which is then the own rank of `rank`; null without a valid record of the match. */
+  kickoff?: MatchKickoff | null;
   /** The Boost, Positioning and Speed tab models (report_data.tab_model). */
   boost?: unknown;
   positioning?: unknown;
   speed?: unknown;
 }
 
-/** matches._rank_block: the match view's rank choice; null with no rank numbers (1v1, casual). */
+/** matches._rank_block: the match view's rank choice; null with no rank numbers (casual). */
+export interface MatchRankStep {
+  band: string;
+  step: string;
+  label: string;
+  own: boolean;
+  used: boolean;
+  replays?: number | null;
+  dates?: {from?: string | null; to?: string | null} | null;
+}
+
+/** rank_benchmarks.kickoff_rank: your rank before the match and the MMR before and after it. */
+export interface MatchKickoff {
+  /** The rank's slug ("diamond-3"; the whole rank in 1v1). */
+  band: string;
+  /** "Diamond III". */
+  label: string;
+  before: number;
+  after: number;
+  change: number;
+}
+
+/** The rank row's choice that is no rank (lobby_baseline.choice): the other players of your ranked matches this
+ * season. */
+export interface LobbyChoice {
+  /** "lobbies", the pick's key beside the rank keys. */
+  key: string;
+  /** "Your lobbies". */
+  label: string;
+  /** False under `need` matches: the button is off. */
+  numbers: boolean;
+  matches: number;
+  need: number;
+  players: number;
+  /** The season's start, a local date "YYYY-MM-DD". */
+  since: string;
+}
+
 export interface MatchRank {
-  /** Your rank's slug. */
-  own: string;
-  /** "Grand Champion I". */
+  /** Your rank's slug (exact step in 2v2/3v3 Gold..GC when known): your rank at kickoff when MatchDetail.kickoff is
+   *  set, else your last rank reading; null with neither. */
+  own: string | null;
+  /** "Grand Champion I", the name of that same rank; null with neither. */
   own_label?: string | null;
-  /** The rank the answer is against. */
+  /** The rank the answer is against, or "lobbies". */
   used: string;
-  /** "Platinum". */
+  /** "Platinum", "Champion I". */
   used_label: string;
   /** "3v3". */
   playlist_label?: string | null;
-  /** The 8 ranks in ladder order, `label` in full ("Grand Champion", "SSL"). */
-  picker: {band: string; label: string; own: boolean; used: boolean}[];
+  /** Replay count of `used` when under 500, else null. */
+  replays?: number | null;
+  /** First and last replay dates of `used`. */
+  dates?: {from?: string | null; to?: string | null} | null;
+  /** "Your lobbies"; null or absent: no such button. */
+  lobbies?: LobbyChoice | null;
+  /** The 8 ranks in ladder order, `label` in full ("Grand Champion", "SSL"), with optional Gold..GC steps. */
+  picker: {
+    band: string;
+    label: string;
+    own: boolean;
+    used: boolean;
+    replays?: number | null;
+    dates?: {from?: string | null; to?: string | null} | null;
+    steps?: MatchRankStep[];
+  }[];
 }
 
 export interface ApiError {
@@ -258,7 +326,7 @@ export interface MatchStats {
   baseline_replays?: number | null;
 }
 
-/** One stat tile of Home's latest card (app.py _home_stats over debrief's stat cards). */
+/** One stat tile of Home's latest card (session_data.py _home_stats over debrief's stat cards). */
 export interface LatestStat {
   /** The stat's site key (matches.TILE_KEYS); a highlight of that key or measure hides the tile. */
   site_key?: string | null;
@@ -267,10 +335,15 @@ export interface LatestStat {
   /** The reference value, percent values whole ("71%"). */
   ref?: string | null;
   ref_label?: string | null;
-  /** The legend's name for the reference ("Grand Champ · 3v3 median"). */
+  /** The comparison band's id ("grand-champion"), for its colour: the own band, Champion without a rank reading;
+   *  absent when the band has no medians. */
+  ref_band?: string | null;
+  /** The legend's name for the reference ("Grand Champion · 3v3 median"). */
   ref_legend?: string | null;
-  /** Set when the reference is the player's own rank band. */
+  /** The playlist's label ("1v1", "2v2", "3v3"), set with a comparison band. */
   ref_mode?: string | null;
+  /** False when no rank reading exists and Champion is shown as fallback. */
+  ref_known?: boolean;
   /** The player's value and the reference, each 0..1 of the meter. */
   bar?: number | null;
   tick?: number | null;
@@ -308,6 +381,8 @@ export interface LatestCard extends LostFields {
   /** Live-only card: decided by the score after a teammate left. */
   ended_early?: boolean;
   band_label?: string | null;
+  /** False when no rank reading exists for this playlist. */
+  rank_known?: boolean;
   stats?: LatestStat[] | null;
   /** The replay stats of the last game (matches.home_insights); the card reads its `highlights`. Replay card only; null on error. */
   insights?: HomeInsights | null;
@@ -365,7 +440,7 @@ export interface StatTable {
 /** One replay stat of Home's last game against the reference (matches.home_insights `stats`). */
 export interface InsightStat {
   /** "percent_behind_ball", "percent_zero_boost", "percent_supersonic_speed", "avg_speed", "percent_defensive_half",
-   * "bcpm", "amount_stolen" (this order; goals, score, shots and saves are never in it). */
+   * "bcpm" (this order; goals, score, shots, saves and boost stolen are never in it). */
   metric: string;
   /** The stat's site key (matches.TILE_KEYS). */
   key?: string | null;
@@ -417,8 +492,6 @@ export interface StatHighlight {
   band_label: string | null;
   band_median: number | null;
   band_median_text: string | null;
-  band_date: string | null;
-  band_replay_dates: {from: string | null; median: string | null; to: string | null} | null;
   band_diff: number | null;
   band_diff_text: string | null;
   band_good: boolean | null;
@@ -440,6 +513,8 @@ export interface HomeInsights {
 /** Api.latest_report (backpost/app.py): Home's latest card. `latest` is null before the first match. */
 export interface LatestReport {
   latest: LatestCard | null;
+  /** Revision of stored ranked games per playlist and stat_values writes (app.py _progress_rev); changes also when an older replay finishes. */
+  progress_rev?: string | null;
   empty?: Record<string, string>;
   text?: Record<string, string | null>;
 }
@@ -452,7 +527,7 @@ export interface CheckItem {
   text?: string;
   /** The tooltip of a Setup check row (the ini path, the encoder). */
   title?: string;
-  /** The one-click fix the row offers ("stats_api": Turn on for me), else empty. */
+  /** What the row offers: "stats_api" (Turn on), a fix of the Backup folder row (Setup.tsx BackupButtons), else empty. */
   fix?: string;
   /** That fix can be put back; Settings' Help card shows its Restore row (Api.stats_api_undo). */
   undo?: boolean;
@@ -498,17 +573,18 @@ export interface RosterPlayer {
   source?: string;
 }
 
-/** Api.roster (backpost/app.py): the pick list while config.yaml has no account (`needs_account`). With no
- * account and one Epic sign-in the engine takes that account itself (needs_account false). `account`: the signed-in
- * Epic player when config.yaml holds its id (Setup names the account it found; source "Signed in to Epic"), else null. */
+/** Api.roster (backpost/app.py): the pick list while config.yaml has no account (`needs_account`), plus every
+ * currently saved account (`saved`) and candidates (`players`) for Setup's Change tick list. With no account and one
+ * Epic sign-in the engine takes that account itself (needs_account false). */
 export interface RosterReply {
   ok?: boolean;
   players?: RosterPlayer[];
+  saved?: RosterPlayer[];
   needs_account?: boolean;
   account?: RosterPlayer | null;
 }
 
-/** Api.pick_account: saved (and watching restarts) or refused with the reason. */
+/** Api.pick_account / Api.set_accounts: saved (and watching restarts) or refused with the reason. */
 export interface PickReply {
   ok: boolean;
   message?: string;
@@ -541,10 +617,16 @@ export interface SessionRank {
   change?: number | null;
 }
 
+export interface TargetRankInfo {
+  key: string;
+  label: string;
+}
+
 /** Api.session (backpost/app.py): the fields Home's Last session card reads. */
 export interface SessionDetail {
   ok: boolean;
   id?: number | string;
+  target?: TargetRankInfo | null;
   /** "Thu 15 Oct, 21:10". */
   date?: string | null;
   matches?: number | null;
@@ -556,18 +638,25 @@ export interface SessionDetail {
   [key: string]: unknown;
 }
 
+export interface OwnerStatsMode extends OwnerStats {
+  mode: string;
+  playlist_id?: number | null;
+}
+
 /** The owner's stored stats over one game (the sheet) or a run's games (Home, Session), through the registry
  * (backpost/stat_list.py owner_summary). */
 export interface OwnerStats {
   /** The games that hold any stat (N). */
   games: number;
+  /** Mixed-session per-mode summaries (present when a session holds 2+ playlists). */
+  by_mode?: OwnerStatsMode[] | null;
   /** The short default set (stat_list.DEFAULT_KEYS) the surface shows first. */
   default: string[];
   groups: {key: string; label: string}[];
   stats: Record<string, StatInfo>;
   /** The stored value (one game) or the mean per game over the games that hold it. */
   values: Record<string, number>;
-  /** The games that hold each stat (K; a run's tile says "Mean of K of N games" where K is under N). */
+  /** The matches that hold each stat (K; a run's tile says "Average of K of N matches" where K is under N). */
   counts?: Record<string, number>;
   /** The own band's median per stat (site units, as `values`), only for stats the baseline file holds. */
   baseline?: Record<string, number>;
@@ -577,8 +666,8 @@ export interface OwnerStats {
   baseline_replays?: number | null;
   /** The stat's better side (stat_list.better_side) for each key with a baseline. */
   better?: Record<string, 'higher' | 'lower' | null>;
-  /** A run only (app._stats_card_fill): n of the m games that can hold stat rows hold them; `filling`: more may
-   * come (the page keeps asking). Absent when all are in. */
+  /** A run only (session_data._stats_card_fill): n of the m games that can hold stat rows hold them; `filling`: more
+   * may come (the page keeps asking). Absent when all are in. */
   fill?: {n: number; m: number; filling: boolean} | null;
   /** True when the engine's stats read failed (the answer then holds no other key): the surface says so in place. */
   error?: boolean;
@@ -588,8 +677,10 @@ export interface OwnerStats {
  * baseline does not hold. */
 export interface RankBand {
   label: string;
-  /** The rank's name alone ("Grand Champ"), for the band's gutter on the plot. */
+  /** The rank's name alone ("Grand Champion"), for the band's gutter on the plot. */
   rank?: string;
+  /** The ends of the range; the plot draws equal ends as one line. Your lobbies hold their average in both. A rank's
+   * range can have equal ends too. */
   lo: number;
   hi: number;
 }
@@ -616,10 +707,12 @@ export interface ProgressTrend {
   games: number;
   n: number;
   total: number;
-  /** [epoch ms, stored value, won], oldest first. */
-  points: [number, number, boolean | null][];
+  /** [epoch ms, stored value, won, game_id?], oldest first. */
+  points: [number, number, boolean | null, (number | null)?][];
   /** [epoch ms, mean of the last 10 values]. */
   rolling: [number, number][];
+  /** Indexes in the points before thinning that a long series keeps beside the even pick (progress._thin). */
+  keep?: number[];
   recent: number | null;
   mean: number | null;
   first: string | null;
@@ -632,7 +725,8 @@ export interface ProgressTrend {
   error?: string;
 }
 
-/** One match of a session (app.py session_detail `cards`, oldest first): a game with a replay or a live-only match. */
+/** One match of a session (session_data.py session_detail `cards`, oldest first): a game with a replay or a live-only
+ * match. */
 export interface SessionCard extends LostFields {
   game_id: number | null;
   match_guid?: string | null;
@@ -651,21 +745,73 @@ export interface SessionCard extends LostFields {
   score: string;
   overtime?: boolean | null;
   report_url?: string | null;
-  /** The match's stat highlights (matches.stat_highlights, app.session_detail); null or absent: none to show. */
+  /** The row of another of the player's accounts in a match that has its row: its own stats, no number of its own. The
+   * game id of the match's row; null on that row and on every other. */
+  again?: number | null;
+  /** The match's stat highlights (matches.stat_highlights, session_data.session_detail); null or absent: none to show. */
   highlights?: StatHighlight[] | null;
   /** Live-only matches. */
+  counted?: boolean;
   note?: string | null;
   ended_early?: boolean;
   live_metrics?: LiveMetric[] | null;
   goals_live?: LiveGoal[] | null;
 }
 
-/** The close pipeline's line (app.py session_detail `progress`). */
+/** The close pipeline's line (session_data.py session_detail `progress`). */
 export interface SessionProgress {
   text: string;
   done?: number | null;
   total?: number | null;
   stalled?: boolean;
+  /** As SessionStrip.again, for a close with no strip. */
+  again?: string;
+}
+
+/** One eligible match of a closing run and the real state of its replay (backpost/session_strip.py). */
+export interface StripCell {
+  /** The number of its row in the matches list; null: no row yet. */
+  n: number | null;
+  result: MatchResult | null;
+  score: string | null;
+  state: 'coming' | 'late' | 'none' | 'downloading' | 'downloaded' | 'reading' | 'read' | 'skipped';
+  word: string;
+  game_id: number | null;
+  /** Upper case, no hyphens. */
+  match_guid: string | null;
+}
+
+/** The match strip while a run closes; every text is drawn as sent. */
+export interface SessionStrip {
+  read: number;
+  total: number;
+  /** "2 of 3 replays read". */
+  count: string;
+  /** What happens now. */
+  head: string;
+  /** The next check, or the time left; "" when none is known. */
+  eta: string;
+  /** That Rocket League can open again, once its list of matches is in; "" before. While a full list of 20 downloads, it
+   *  adds to stay in the menu until the last file is here; else, while the list misses the last match, what an open
+   *  costs. */
+  again: string;
+  /** Newest first. */
+  cells: StripCell[];
+}
+
+/** How many replays wait while the run plays, near Rocket League's limit (backpost/replay_count.py). */
+export interface ReplayCount {
+  /** "Replays waiting: 15 of 20", or "at least 15" when a match may be missing from the count. */
+  text: string;
+  note: string;
+}
+
+/** Api.session_progress: the strip alone, for the short poll while a run closes. */
+export interface SessionProgressReply {
+  ok: true;
+  id: number;
+  state: string;
+  strip: SessionStrip | null;
 }
 
 /** A lead stat a game set as the owner's highest (backpost/stat_views.py new_highest). */
@@ -695,7 +841,8 @@ export interface UsualRow {
   z: number;
   /** This session's place on the usual's scale ((session mean - usual mean) / sd, signed). */
   pos?: number | null;
-  /** The band above's median (display units, its text) and its place on the scale; null: no band value. */
+  /** The compared rank's median or your lobbies' average (display units, its text) and its place on the scale; null:
+   * no rank value. */
   band_value?: number | null;
   band_text?: string | null;
   band_pos?: number | null;
@@ -708,11 +855,13 @@ export interface UsualRow {
   side?: 'better' | 'worse' | null;
 }
 
-/** The band above the owner's own band of the session's playlist (stat_views._band_above). */
+/** The rank the Session table compares with: the picked one, else the player's own (stat_views._picked_band). The
+ * lobbies carry no replay count and no dates. */
 export interface UsualBand {
   key: string;
   label: string;
-  own_label: string;
+  /** The player's own rank with its division; null with no rank reading. */
+  own_label: string | null;
   mode: string;
   n_replays: number | null;
   /** The baseline's replay dates ("2025-06-01"). */
@@ -723,8 +872,11 @@ export interface UsualBand {
 /** Api.session `usual` (stat_views.session_usual); null or absent: no card. */
 export interface SessionUsual {
   ok?: boolean;
-  /** "ready": rows; "thin": fewer than `need` usual games (the card's plain line); "filling" (app._usual_filling):
-   * no game of the session holds its stat rows yet, the card shows its fill line only. */
+  target?: TargetRankInfo | null;
+  modes?: SessionUsual[] | null;
+  /** "ready": rows; "thin": fewer than `need` usual games (the card's plain line); "filling"
+   * (session_data._usual_filling): no game of the session holds its stat rows yet, the card shows its fill line
+   * only. */
   state: 'ready' | 'thin' | 'filling' | (string & {});
   mode: string;
   /** The usual games (the playlist's last 20 games before the session, however old). */
@@ -734,37 +886,47 @@ export interface SessionUsual {
   /** The session's games of the playlist won and lost. */
   won?: number;
   lost?: number;
-  /** The band above; null: no band mark, no column. */
+  /** The picked or own rank; null when no rank reading exists and no rank was picked. */
   band?: UsualBand | null;
+  /** Rank picker entries for this playlist (including steps and dates). */
+  bands?: ProgressBand[];
+  /** Own rank key (exact step when known), or null when no rank reading exists. */
+  own_band?: string | null;
+  /** The session's account is not the one that Progress shows. */
+  other_account?: boolean;
+  /** "Your lobbies"; null (1v1) or absent: no such button. */
+  lobbies?: LobbyChoice | null;
   /** The half width of the shared scale (at least 2.25). */
   axis?: number;
   rows: UsualRow[];
   /** The session's games of the other playlists, not in the card. */
   left_out?: {mode: string; games: number}[];
-  /** The session's matches of the card's playlist with no replay, left out of the card (app._session_usual). */
+  /** The session's matches of the card's playlist with no replay, left out of the card
+   * (session_data._session_usual). */
   no_replay?: number;
   new: NewHighest[];
   /** debrief.TEXT words of the card. */
   words: Record<string, string>;
-  /** n of the m analysed games hold stat rows (app._stats_fill); `filling`: more may come (the page keeps
+  /** n of the m analysed games hold stat rows (session_data._stats_fill); `filling`: more may come (the page keeps
    * asking). Absent or null when all are in. */
   fill?: {n: number; m: number; filling: boolean} | null;
 }
 
-/** One stat of "You and <band>" (stat_views.band_position); numbers in display units. */
+/** One stat of "You and <band>" (stat_views.band_position); numbers in display units. Beside your lobbies the middle
+ * half is unknown: `lo`, `hi`, their texts, `place` and `side` are null, and `median` holds their average. */
 export interface BandStat {
   key: string;
   label: string;
   unit: string;
   mean: number;
-  lo: number;
+  lo: number | null;
   median: number;
-  hi: number;
+  hi: number | null;
   mean_text: string | null;
   lo_text: string | null;
   median_text: string | null;
   hi_text: string | null;
-  place: 'above' | 'middle' | 'below' | (string & {});
+  place: 'above' | 'middle' | 'below' | (string & {}) | null;
   /** The stat's better side and the place's side. */
   better?: 'higher' | 'lower' | null;
   side?: 'better' | 'worse' | null;
@@ -773,6 +935,7 @@ export interface BandStat {
 /** Api.progress `band_position`; null: no block. */
 export interface BandPosition {
   ok?: boolean;
+  target?: TargetRankInfo | null;
   /** "ready", "none" (no analysed game in the range), "no_band" (no baseline of the band). */
   state: string;
   band: string | null;
@@ -797,7 +960,8 @@ export interface ProgressMovingRow {
   label: string;
   short: string;
   info: StatInfo;
-  /** The mean of the last 10 games, of the 10 before them, their difference, the next rank's median. */
+  /** The mean of the last 10 games, of the 10 before them, their difference, the picked or own rank's median (your
+   * lobbies: their average). */
   now: number;
   before: number;
   change: number;
@@ -828,7 +992,7 @@ export interface ProgressMoving {
   toward: ProgressMovingRow[];
 }
 
-/** Api.session (app.py session_detail): everything the Session page reads. */
+/** Api.session (session_data.py session_detail): everything the Session page reads. */
 export interface SessionPage extends SessionDetail {
   /** "This session and your usual"; null or absent: no card. */
   usual?: SessionUsual | null;
@@ -839,11 +1003,17 @@ export interface SessionPage extends SessionDetail {
   ended_at?: string | null;
   /** "20:42 to 21:36" or "8:42 PM to 9:36 PM" (the Windows form). */
   span?: string | null;
-  /** The run's day alone, "Wed 25 Nov" or "Wed, Nov 25" (app.py _session_day): no page cuts it out of `date`. */
+  /** The run's day alone, "Wed 25 Nov" or "Wed, Nov 25" (session_data.py _session_day): no page cuts it out
+   * of `date`. */
   day?: string | null;
   progress?: SessionProgress | null;
+  /** The match strip while the run closes; null: no match known, no replay to come, or the run does not close. */
+  strip?: SessionStrip | null;
+  /** The strip's count, also when no strip shows (session_strip.py progress_of); null while the run plays. */
+  replays?: {read: number; total: number} | null;
+  /** While the run plays; null: too few replays wait, or the count is not known. */
+  waiting?: ReplayCount | null;
   cards?: SessionCard[] | null;
-  best?: {label: string; k: number; n: number} | null;
   band_label?: string | null;
   history_note?: string | null;
   /** Set with `ok: false`. */
@@ -857,15 +1027,29 @@ export interface SessionListItem {
   [key: string]: unknown;
 }
 
+/** One exact rank step (I, II, III) of a ProgressBand. */
+export interface ProgressBandStep {
+  key: string;
+  step: string;
+  label: string;
+  replays: number | null;
+  dates?: {from?: string | null; to?: string | null} | null;
+  numbers: boolean;
+}
+
 /** One rank of the Progress compare row (progress.compare_bands), in ladder order. */
 export interface ProgressBand {
   key: string;
-  /** The engine's rank name ("Grand Champ"). */
+  /** The engine's rank name ("Grand Champion"). */
   label: string;
-  /** The shipped cell's replay count; null: none in the file. 50 to 99: thin (the count shows). */
+  /** The shipped cell's replay count, only when it is under 500 ("N replays" beside the picked rank). */
   replays: number | null;
+  /** First and last replay dates of this cell. */
+  dates?: {from?: string | null; to?: string | null} | null;
   /** False: no numbers for this rank and playlist (under 50 replays or no cell): the segment is off. */
   numbers: boolean;
+  /** Exact steps (I, II, III) for Gold..Grand Champion in 2v2 and 3v3. */
+  steps?: ProgressBandStep[];
 }
 
 /** The Rank card's "Top X%" line (progress.rank_top). */
@@ -876,7 +1060,7 @@ export interface ProgressTop {
   floor: boolean;
   /** The share's digits (rank_percentile.share_text): "1.4", "0.22", "0.054". */
   text: string;
-  /** The season of the rank table ("by the season 23 rank table"). */
+  /** The season of the rank table ("by the season 24 rank table"). */
   season: number | null;
 }
 
@@ -914,10 +1098,10 @@ export interface ProgressReply {
   /** The shown MMR at each queue start, from the game's own Launch.log (backpost/launchlog.py). */
   mmr_log?: {value: number | null; readings: number; delta: number | null; series: [number, number][]; bands?: RankBand[] | null};
   /** `rolling` is the win rate of the last `window` games at each game, `rolling_at` its epoch ms, `rolling_n`
-   * its length before thinning. */
-  record?: {wins: number; losses: number; rate: number | null; rolling: number[]; rolling_at?: number[]; rolling_n?: number | null; window?: number};
+   * its length before thinning, `rolling_keep` the indexes kept beside the even pick (progress._thin). */
+  record?: {wins: number; losses: number; rate: number | null; rolling: number[]; rolling_at?: number[]; rolling_n?: number | null; rolling_keep?: number[]; window?: number};
   activity?: {unit: 'day' | 'week' | 'month' | (string & {}); buckets: {start: string; games: number; wins: number}[]};
-  /** "You and <band>" for the page's playlist and range (app.py _progress_views). */
+  /** "You and <band>" for the page's playlist and range (session_data.py _progress_views). */
   band_position?: BandPosition | null;
   /** The two trend lists (progress.moving). */
   moving?: ProgressMoving | null;
@@ -927,10 +1111,29 @@ export interface ProgressReply {
   own_band?: string | null;
   compare?: string | null;
   bands?: ProgressBand[];
+  /** "Your lobbies"; null or absent: no such button. */
+  lobbies?: LobbyChoice | null;
+  /** The kept stats the newest match holds while more can come, 0 too (progress._stats_wait); null or absent: no wait. */
+  stats_wait?: number | null;
+}
+
+/** The Share ranked replays row (backpost/replay_share.py status): the engine words `text`. */
+export interface ReplayShare {
+  state: 'off' | 'on' | 'limit' | 'refused';
+  text: string;
+}
+
+/** Api.replays_share_on and replays_share_off: the row after the change, or why it was not saved. */
+export interface ReplayShareReply {
+  ok: boolean;
+  message?: string;
+  share?: ReplayShare;
 }
 
 /** Api.replays_status: the rest of the answer, read by Settings. */
 export interface ReplaysDetail extends ReplaysStatus {
+  /** Null when the engine could not read the share file this time. */
+  share?: ReplayShare | null;
   /** The replay source in words ("Built-in replay fetch (signed in to Epic)"). */
   source?: string;
   fetching?: boolean;
@@ -944,8 +1147,11 @@ export interface ReplaysDetail extends ReplaysStatus {
 /** Api.replays_sign_in: the device code to type on Epic's page, or why the sign-in did not start. */
 export interface SignInReply {
   ok: boolean;
+  /** False when Epic's page did not open in a browser. */
+  opened?: boolean;
   user_code?: string;
   url?: string;
+  expires_in?: number;
   message?: string;
 }
 
@@ -973,14 +1179,35 @@ export interface SignInPoll {
 /** With and Vs records scope on the lobby card (config lobby_records). */
 export type LobbyRecords = 'all_time' | 'session' | 'hidden';
 
+/** Where downloaded replays are saved (config replay_download_folder). */
+export type ReplayDownloadFolder = 'game' | 'backpost';
+
+/** Settings choices for Save downloaded replays in ("custom" uses config replay_download_dir). */
+export type ReplayDownloadChoice = ReplayDownloadFolder | 'custom';
+
+/** Chosen replay download folder status from Api.settings (backpost/app.py). */
+export interface ReplayDownloadInfo {
+  path: string;
+  exists: boolean;
+}
+
 /** The form of Api.settings (app_settings.FORM_KEYS and app.py APPEARANCE_KEYS). */
 export interface SettingsForm {
+  demos_dir?: string;
   backup_dir?: string;
   /** The nightly backup and the copy after Rocket League closes (resolved: an owner with copies is on). */
   backup?: boolean;
   overlay?: boolean;
   /** Esc pauses Free Play when the report opens (config pause_rl_on_sheet, on by default). */
   pause_rl_on_sheet?: boolean;
+  /** Window display size: "auto" for Auto-size, or an integer percent 50 to 200 in steps of 10. */
+  display_scale?: 'auto' | number;
+  /** Bring the app window to the front when Rocket League closes (config show_session_on_close, on by default). */
+  show_session_on_close?: boolean;
+  /** Where downloaded replays are written: "game" (default) or "backpost". */
+  replay_download_folder?: ReplayDownloadFolder;
+  /** Another folder for downloaded replays (config replay_download_dir); "" when unset. */
+  replay_download_dir?: string;
   /** The lobby at the start of a ranked match (config lobby_overlay, on by default). */
   lobby_overlay?: boolean;
   /** The lobby hides at the first kickoff (on by default). */
@@ -997,6 +1224,31 @@ export interface SettingsForm {
   journal_reminders?: boolean;
 }
 
+/** Replay folder resolution from Api.settings (backpost/app.py). */
+export interface ReplayFolderInfo {
+  path: string;
+  exists: boolean;
+  configured: boolean;
+}
+
+/** Release notes for the running version from Api.settings (backpost/whats_new.py). */
+export interface WhatsNewInfo {
+  version: string;
+  items: string[];
+}
+
+/** Reply from native folder pickers choose_backup_folder / choose_replay_folder. */
+export interface FolderPickReply {
+  ok: boolean;
+  changed?: boolean;
+  path?: string;
+  message?: string;
+  /** After a change of the backup folder: the copies that stay in the earlier one, as a sentence. */
+  earlier?: string;
+  after_match?: boolean;
+  data_change?: DataChange;
+}
+
 /** One backup copy in the backup folder (backup.copies_info). */
 export interface BackupCopyInfo {
   name: string;
@@ -1008,26 +1260,103 @@ export interface BackupCopyInfo {
 
 /** Read-only backup facts from the engine (backup.copies_info). */
 export interface BackupInfo {
+  /** The backup folder; "" while none is chosen. */
   folder: string;
-  default_dir: string;
-  default_in_onedrive: boolean;
-  keep: number;
+  /** What the player reads about that folder, or about choosing one. */
+  line: string;
+  /** No copy can be made now: the folder is gone, or backup is on with no folder. */
+  warn: boolean;
   task_time: string;
   task_hour_short: string;
   catch_up_hours: number;
   copies: BackupCopyInfo[];
+  /** Count of this PC's complete non-future copies that the Restore page lists (metadata-only). */
+  total_copies?: number;
+  /** Count of the copies that another PC or data folder made; the Restore page lists them too. */
+  other_copies?: number;
+  /** Those of `other_copies` that are in the backup folder itself. */
+  other_copies_here?: number;
+  /** Formatted weekday, date and clock of the newest complete copy, or empty when none exist. */
+  newest_day_time?: string;
+}
+
+/** Where a copy to restore is: the backup folder or an old OneDrive place, the folder looked in, or the data folder's
+ * own copy from before a restore. */
+export type RestoreKind = 'backup' | 'folder' | 'safety';
+
+/** Match and Journal counts read from a database (restore.db_counts). */
+export interface RestoreCounts {
+  matches: number;
+  journal: number;
+}
+
+/** One backup copy row shown on the Restore a backup page (restore.list_copies). */
+export interface RestoreCopy {
+  id: string;
+  /** "folder": a copy of the folder that the player looked in (Api.restore_look_in). */
+  kind: 'backup' | 'folder';
+  time: string;
+  matches: number | null;
+  journal: number | null;
+  size_bytes: number;
+  size: string;
+  readable: boolean;
+  /** Another PC or another data folder made it. */
+  other?: boolean;
+  /** Where it is, when that is not the backup folder; else "". */
+  folder?: string;
+}
+
+/** Api.restore_list and Api.restore_look_in (backpost/app.py -> backpost/restore.py list_copies). */
+export interface RestoreListReply {
+  ok: boolean;
+  /** Only restore_look_in: false after a cancelled folder window; `copies` is then absent. */
+  changed?: boolean;
+  message?: string;
+  folder: string;
+  data_change?: DataChange;
+  current: {
+    matches: number | null;
+    journal: number | null;
+    readable: boolean;
+    /** It fails its check (its counts can still be readable): its kept copy cannot be restored. */
+    damaged: boolean;
+  };
+  copies: RestoreCopy[];
+  /** The folder of restore_look_in and how many copies it holds; null when none was picked. */
+  looked_in?: {folder: string; copies: number} | null;
+}
+
+/** Api.restore_backup (backpost/app.py -> backpost/restore.py execute_restore). */
+export interface RestoreBackupReply {
+  ok: boolean;
+  message?: string;
+  kind?: RestoreKind;
+  restored_id?: string;
+  restored_time?: string;
+  restored?: RestoreCounts;
+  previous?: RestoreCounts | null;
+  safety_id?: string;
+  /** False when the kept copy cannot be restored: the data before was damaged. */
+  can_undo?: boolean;
+  /** With `ok` false: the restore did not finish, and the next start puts the data back. */
+  changed?: boolean;
+  /** The number after a restore that changed the data; a refusal after a folder change brings the folder's number. */
+  data_change?: DataChange;
 }
 
 /** Api.settings (backpost/app.py). `form` is null and `error` set when config.yaml does not load. */
 export interface SettingsReply {
+  data_change?: DataChange;
   form: SettingsForm | null;
   error: string | null;
   path?: string;
-  /** The backup folder the engine uses when backup_dir is empty (the legacy OneDrive folder while it
-   * exists, else the new one); "" when it could not be read. */
-  default_backup?: string;
   /** Read-only backup schedule constants and existing copies for the Backup hover panels. */
   backup_info?: BackupInfo | null;
+  /** Replay folder path and whether it exists on disk. */
+  replay_folder?: ReplayFolderInfo | null;
+  /** Custom replay download folder path and whether it exists on disk; null when unset. */
+  replay_download_info?: ReplayDownloadInfo | null;
   /** The six shortcut slots as the engine holds them (Settings' Shortcuts card reads only these and
    * `defaults`). */
   slots?: Record<BindingSlot, BindingSlotReply>;
@@ -1036,6 +1365,10 @@ export interface SettingsReply {
   /** The release version for the version line ("0.1.1"; a dev run: the git short sha); null when
    * it cannot be read. */
   version?: string | null;
+  /** Local release notes for the running version; null when unavailable. */
+  whats_new?: WhatsNewInfo | null;
+  /** What Setup's "Not now" dismissed ("controller": the Optional card, "backup": the Backup folder check). */
+  setup_offers_dismissed?: string[];
   /** True while the engine has a support address (app.SUPPORT_URL): Help draws its Support link only then. */
   support?: boolean;
   /** Replay download state as reported by Api.settings ("off" | "on" | "expired"). */
@@ -1071,15 +1404,19 @@ export interface BindingsReply {
   slots: Record<BindingSlot, BindingSlotReply>;
 }
 
-/** Api.startup and Api.set_startup. `available` is false outside the installed app. */
+/** Api.startup and Api.set_startup. `available` is false outside the installed app: the row has no switch then.
+ * `enabled` is false while Windows itself keeps the shortcut off. `note` is the line under the name, as the engine
+ * words it (empty: none). */
 export interface StartupReply {
   available?: boolean;
   enabled?: boolean;
+  note?: string;
   ok?: boolean;
   message?: string;
 }
 
-/** Api.copy_diagnostics. `path` is the zip in Downloads (empty on a failure), `text` the line to show. */
+/** Api.copy_diagnostics. `path` is the zip in Downloads (empty when none was saved), `text` the line to
+ *  show. `ok` is false too for a saved zip that can still show player names: it is not on the clipboard. */
 export interface DiagnosticsReply {
   ok: boolean;
   path: string;
@@ -1104,7 +1441,9 @@ export interface Api {
   /** Every stored stat of one match (the Match page's All stats tab). */
   match_stats(gameId: number, band?: string | null): Promise<MatchStats | ApiError>;
   sessions(): Promise<{ok: boolean; sessions?: SessionListItem[]}>;
-  session(sessionId: number): Promise<SessionPage | ApiError>;
+  /** `band`: rank key or {mode: rank key} map. `follow`: the Session page shows the run now, so its strip reads the engine's status too. */
+  session(sessionId: number, band?: string | Record<string, string> | null, sort?: string | null, follow?: boolean): Promise<SessionPage | ApiError>;
+  session_progress(sessionId: number): Promise<SessionProgressReply | ApiError>;
   /** The Progress page. `range` is "last20", "30d", "90d" or "all" (anything else answers the 90 days). */
   progress(playlist: string, range: string, band?: string | null): Promise<ProgressReply>;
   /** The Progress page's stat picker. */
@@ -1126,15 +1465,33 @@ export interface Api {
   replays_sign_in_code(text: string): Promise<CodeSignInReply>;
   replays_clipboard_code(): Promise<{code: string}>;
   replays_sign_out(): Promise<{ok: boolean; message?: string}>;
-  replays_fetch_now(): Promise<unknown>;
+  replays_fetch_now(change?: DataChange): Promise<unknown>;
+  /** The yes to "Make your ranked replays public?", with the player's own ballchasing.com upload key. */
+  replays_share_on(key: string): Promise<ReplayShareReply>;
+  replays_share_off(): Promise<ReplayShareReply>;
+  /** The page that shows the player's upload key, in the default browser. */
+  replays_share_page(): Promise<{ok: boolean}>;
   copy_diagnostics(): Promise<DiagnosticsReply>;
   /** The Settings page. */
   settings(): Promise<SettingsReply>;
-  save_settings(form: SettingsForm): Promise<SaveReply>;
-  /** Settings' Shortcuts Apply: the pending slots (a value, or null: not set), saved all or nothing. */
-  apply_bindings(pending: Partial<Record<BindingSlot, string | null>>): Promise<BindingsReply>;
-  data_folder(): Promise<{path: string; default?: string; configured?: boolean}>;
-  choose_data_folder(): Promise<{ok: boolean; message?: string; changed?: boolean; path?: string}>;
+  save_settings(form: SettingsForm, change?: DataChange): Promise<SaveReply>;
+  /** Restore a backup page (backpost/restore.py). */
+  restore_list(): Promise<RestoreListReply>;
+  restore_look_in(): Promise<RestoreListReply>;
+  restore_backup(copyId: string, kind?: RestoreKind, change?: DataChange): Promise<RestoreBackupReply>;
+  set_target_rank(rank: string, change?: DataChange): Promise<{ok: boolean; target_rank?: string; label?: string; error?: string; data_change?: DataChange}>;
+  /** Settings' Shortcuts immediate save: one or more slots (a value, or null: not set), saved all or nothing. */
+  apply_bindings(pending: Partial<Record<BindingSlot, string | null>>, change?: DataChange): Promise<BindingsReply>;
+  /** Waits up to 10 s for a controller button and gives its name ("r3"); null when none came or a newer call took over. */
+  capture_pad(): Promise<string | null>;
+  data_folder(): Promise<{path: string; default?: string; configured?: boolean; data_change?: DataChange}>;
+  /** `waiting`: the picked folder applies once Rocket League is closed. `superseded`: a newer pick took its place. */
+  choose_data_folder(): Promise<{ok: boolean; message?: string; changed?: boolean; path?: string; waiting?: boolean;
+    superseded?: boolean; data_change?: DataChange}>;
+  choose_backup_folder(turnOn: boolean, change?: DataChange): Promise<FolderPickReply>;
+  choose_replay_folder(change?: DataChange): Promise<FolderPickReply>;
+  choose_replay_download_folder(change?: DataChange): Promise<FolderPickReply>;
+  dismiss_setup_offer(offer: 'controller' | 'backup'): Promise<{ok: boolean; message?: string; dismissed?: string[]}>;
   startup(): Promise<StartupReply>;
   set_startup(on: boolean): Promise<StartupReply>;
   /** The methods the controller called untyped. */
@@ -1143,8 +1500,10 @@ export interface Api {
   restart_to_update(): Promise<unknown>;
   /** The drawn title bar: "minimize", "maximize" (toggles maximize / restore) or "close" (hide to the tray). */
   window_control(action: 'minimize' | 'maximize' | 'close'): Promise<{maximized: boolean}>;
-  /** Home's fault button (Retry / Restart). No pause or resume call. */
+  /** Home's fault button (Try again / Restart). No pause or resume call. */
   restart(): Promise<boolean>;
+  /** Restart beside the chip's "On, overlay stopped": the engine turns its overlay on again and goes on watching. */
+  restart_overlay(): Promise<{ok: boolean}>;
   /** The status chip's On/Off button. false: Off (answers when the engine stopped); true: On.
    *  `on` is the switch after the call; ok false only for an argument that is not a boolean. */
   set_on(on: boolean): Promise<{ok: boolean; on: boolean}>;
@@ -1161,20 +1520,27 @@ export interface Api {
   open_notices(): Promise<{ok: boolean; path: string}>;
   /** The first-run card's "Got it". */
   first_run_done(): Promise<{ok: boolean}>;
-  /** The "Your account" pick list (Setup) and the pick itself. */
+  /** The "Your account" pick list (Setup), first-run pick, and multi-account save. */
   roster(): Promise<RosterReply>;
-  pick_account(playerId: string): Promise<PickReply>;
+  pick_account(playerId: string, change?: DataChange): Promise<PickReply>;
+  set_accounts(playerIds: string[], change?: DataChange): Promise<PickReply>;
   /** The overlay sheet asks the host to close it (debriefwin js_api); reason "esc", "key", "outside", "blur". */
   page_close(reason: string): Promise<unknown>;
   /** The journal (backpost/app_engine.py JournalApi). Today's entry, the list, the Setup dot. */
   journal_today(): Promise<JournalToday>;
   /** One field of today's entry; null removes the pick. The reply holds the stored entry, also on a fault. */
-  journal_save(field: JournalField, value: number | (string | number)[] | null): Promise<JournalSaveReply>;
-  journal_add_name(name: string): Promise<JournalNamesReply>;
-  journal_rename_name(nameId: number, name: string): Promise<JournalNamesReply>;
-  journal_remove_name(nameId: number): Promise<JournalNamesReply>;
-  /** The journal stats of one playlist ("2v2") and range (the Progress page's). */
-  journal_stats(playlist: string, range: string): Promise<JournalStatsReply>;
+  journal_save(field: JournalField, value: number | (string | number)[] | null, change?: DataChange):
+    Promise<JournalSaveReply>;
+  journal_add_name(name: string, change?: DataChange): Promise<JournalNamesReply>;
+  journal_rename_name(nameId: number, name: string, change?: DataChange): Promise<JournalNamesReply>;
+  journal_remove_name(nameId: number, change?: DataChange): Promise<JournalNamesReply>;
+  /** The journal stats over all ranked playlists in `range` ("30d", "90d", "all"); `playlist` only names the reply. */
+  journal_stats(playlist: string | null, range: string): Promise<JournalStatsReply>;
+  /** One page of the past entries: the page that starts "at" `session`, or the "older" or "newer" one beside it;
+   * null: the newest page. Asked only while the list is open. */
+  journal_past(session: number | null, way: JournalPastWay): Promise<JournalPastReply>;
+  /** Targeted lookup for one live-only match by GUID across the whole history. */
+  live_match(guid: string): Promise<{ok: boolean; game_id?: number; row?: MatchRow; session?: string; error?: string}>;
 }
 
 // ---- The journal (backpost/journal.py entry, names, stats; backpost/app_engine.py JournalApi)
@@ -1215,6 +1581,8 @@ export interface JournalToday {
   last_sleep?: number | null;
   /** False while the Journal is off (Settings' Journal switch). */
   enabled?: boolean;
+  /** Changes when a game the stats table can count comes (journal.games_mark). */
+  games_mark?: string;
   code?: string;
   message?: string;
 }
@@ -1257,17 +1625,53 @@ export interface JournalRow {
 
 export interface JournalStatsReply {
   ok: boolean;
-  playlist?: number;
+  playlist?: number | null;
   range?: string;
   games_in_range?: number;
+  /** The games with a complete entry, and the other games of the range. */
   games?: number;
   games_no_entry?: number;
-  journal_days?: number;
+  /** The row over every game with a complete entry, each game once. */
   base?: JournalRow;
   groups?: {mood: JournalRow[]; substances: JournalRow[]; sleep: JournalRow[]};
   sides?: Record<string, string | null>;
-  /** A column counts fewer games than the row (MMR steps, replay stats): the note under the table says why. */
-  counts_differ?: boolean;
+  /** JournalToday's games_mark as this answer was read. */
+  games_mark?: string;
+  code?: string;
+  message?: string;
+}
+
+export type JournalPastWay = 'at' | 'older' | 'newer';
+
+/** journal.past: the entry of one closed play session and its ranked games. */
+export interface JournalPastRow {
+  /** The session's id (rl_sessions), as api.session takes it. */
+  session: number;
+  /** The session's local start, ISO with its offset. */
+  started_at: string;
+  mood: number | null;
+  sleep: number | null;
+  /** The names (removed ones too), [] for the "None" pick, null for no pick. */
+  substances: string[] | null;
+  /** All three fields recorded: the stats table counts its games. */
+  complete: boolean;
+  games: number;
+  wins: number;
+  losses: number;
+  /** The games whose rating change is known, and their sum ("+20"); null when none is. */
+  mmr_games: number;
+  mmr_text: string | null;
+}
+
+export interface JournalPastReply {
+  ok: boolean;
+  rows?: JournalPastRow[];
+  /** A page lies on that side. */
+  newer?: boolean;
+  older?: boolean;
+  enabled?: boolean;
+  /** JournalToday's games_mark as this answer was read. */
+  games_mark?: string;
   code?: string;
   message?: string;
 }
@@ -1289,27 +1693,6 @@ declare global {
     pywebview?: {api: Api};
     backpostUi?: BackpostUi;
   }
-}
-
-let pending: Promise<Api> | null = null;
-
-/** The bridge, once pywebview has set it (the `pywebviewready` event on window). */
-export function ready(): Promise<Api> {
-  if (window.pywebview?.api) {
-    return Promise.resolve(window.pywebview.api);
-  }
-  pending ??= new Promise<Api>(resolve => {
-    window.addEventListener(
-      'pywebviewready',
-      () => {
-        if (window.pywebview?.api) {
-          resolve(window.pywebview.api);
-        }
-      },
-      {once: true},
-    );
-  });
-  return pending;
 }
 
 // ---- The one wrapper for every bridge call (the app bundle and the overlay bundle)
@@ -1358,19 +1741,26 @@ export interface CallContext {
 // - Polls answer from a read-only database in well under a second (measured: under 0.9 s, also
 //   while a replay parse holds the GIL): 4 s, so a dead engine shows before the next poll.
 // - Calls that parse a replay (match: 0.7 to 2 s measured) or build a long view get 30 s.
-// - The Epic calls go to the network with a 30 s socket timeout (backpost/epic.py TIMEOUT_S) or wait on its lock: 35 s,
-//   so Epic's own answer (also a late "done") comes before the timer.
+// - The Epic calls go to the network with a 30 s socket timeout for each step (backpost/epic.py TIMEOUT_S) or wait on
+//   its lock: 35 s. An answer can still come later: each caller takes that as a lost answer.
 // - The folder dialog waits for the user: no timer (0); the user ends it.
 export const TIMEOUT_MS: Readonly<Record<string, number>> = {
   '*': 8000,
   status: 4000, latest_report: 4000, replays_status: 4000, update_status: 4000, window_control: 4000,
-  match: 30000, match_stats: 30000, session: 30000, sessions: 30000, matches: 30000, progress: 30000,
+  match: 30000, match_stats: 30000, live_match: 30000, session: 30000, sessions: 30000, matches: 30000, progress: 30000,
+  capture_pad: 12000,
   progress_stats: 30000, progress_trend: 30000,
   journal_stats: 30000,  // The Progress page's games read again (progress._rows), as progress
-  copy_diagnostics: 60000,  // Reads and redacts up to 25 MB of logs, then powershell puts the zip on the clipboard
-  // app_settings.set_startup gives PowerShell 30 s to make the shortcut; the switch shows "Saving…" meanwhile
+  journal_past: 30000,  // The same games, for the sessions of one page
+  restore_list: 600000,  // Reads every copy whole: a cloud-only one is downloaded first
+  restore_look_in: 0,  // No timer: the folder window waits for the player
+  // No timer: it copies and checks the whole data twice and always answers. A lost answer would hide Done and Undo
+  restore_backup: 0,
+  copy_diagnostics: 60000,  // Reads and redacts up to 25 MB of logs, then waits up to 2 s for the clipboard
+  // app_settings.set_startup writes Startup\Backpost.lnk via in-process COM and saves startup.json; the switch shows "Saving…" meanwhile
   set_startup: 35000,
   replays_sign_in: 35000, replays_sign_in_poll: 35000, replays_sign_out: 35000,
+  replays_share_on: 15000, replays_share_off: 15000,  // backpost/replay_share.py LOCK_WAIT_S
   // Off answers when the engine has stopped: up to 30 s for its own stop, then the kill and the tree's 5 s waits
   set_on: 45000,
   // The code sign-in makes three Epic calls in a row (launcher token, exchange code, EOS token)
@@ -1378,6 +1768,9 @@ export const TIMEOUT_MS: Readonly<Record<string, number>> = {
   // Downloading a Velopack update package (.nupkg) exceeds the 8 s default
   check_updates: 120000,
   choose_data_folder: 0,
+  choose_backup_folder: 0,
+  choose_replay_folder: 0,
+  choose_replay_download_folder: 0,
 };
 const MESSAGE_MAX = 300;
 /** `text` cut to `max` UTF-16 units with "…", never through a surrogate pair. */
@@ -1447,16 +1840,21 @@ const SHAPES: Partial<Record<keyof Api, (v: unknown) => boolean>> = {
   latest_report: isObject, status: isObject, matches: isObject, match: isObject, match_stats: isObject, sessions: isObject, session: isObject,
   progress: isObject, progress_stats: isObject, progress_trend: isObject, checks: isObject, stats_api_enable: isObject, stats_api_undo: isObject, replays_status: isObject, update_status: isObject, settings: isObject,
   data_folder: isObject, startup: isObject, set_startup: isObject,
-  save_settings: isObject, apply_bindings: isObject,
-  choose_data_folder: isObject, replays_sign_in: isObject, replays_sign_in_poll: isObject, replays_sign_out: isObject,
+  save_settings: isObject, set_target_rank: isObject, apply_bindings: isObject,
+  restore_list: isObject, restore_look_in: isObject, restore_backup: isObject,
+  choose_data_folder: isObject, choose_backup_folder: isObject, choose_replay_folder: isObject,
+  choose_replay_download_folder: isObject,
+  dismiss_setup_offer: isObject,
+  replays_sign_in: isObject, replays_sign_in_poll: isObject, replays_sign_out: isObject,
   replays_browser_sign_in: isObject, replays_sign_in_code: isObject, replays_clipboard_code: isObject,
-  window_control: isObject, first_run_done: isObject, roster: isObject, pick_account: isObject,
+  replays_share_on: isObject, replays_share_off: isObject, replays_share_page: isObject,
+  window_control: isObject, first_run_done: isObject, roster: isObject, pick_account: isObject, set_accounts: isObject,
   copy_diagnostics: isObject,
   open_folder: isObject, open_settings_file: isObject, open_notices: isObject, open_issues: isObject, open_support: isObject,
   check_updates: isObject,
-  set_on: isObject,
+  set_on: isObject, restart_overlay: isObject,
   journal_today: isObject, journal_save: isObject, journal_add_name: isObject, journal_rename_name: isObject,
-  journal_remove_name: isObject, journal_stats: isObject,
+  journal_remove_name: isObject, journal_stats: isObject, journal_past: isObject,
 };
 
 /** Per method: failed results in a row and the last ok time (the CallContext fields). */

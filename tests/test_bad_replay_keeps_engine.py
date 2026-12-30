@@ -12,8 +12,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from backpost import backfill, config, db, leaks, logutil, replay, watcher
+from backpost import backfill, config, db, leaks, logutil, replay, stats_store, watcher
 from backpost.metrics import METRICS
+from conftest import stand_in_frames
 
 OWNER = "Epic:" + "b" * 32  # a made-up id
 # The shape of pyo3's class: a BaseException in the module pyo3_runtime
@@ -113,11 +114,11 @@ def test_the_home_card_skips_a_replay_that_panics_the_parser(monkeypatch, capsys
 
 
 def test_the_metrics_recompute_leaves_an_odd_replay_and_goes_on(tmp_path, monkeypatch, capsys):
-    """After a metrics version change, a stored replay whose metrics raise TypeError keeps its metrics and gives one
+    """After a version change, a stored replay whose metrics raise TypeError keeps its metrics and gives one
     warning line with its file name and the error; the other games are recomputed, the version is stored, and the
     next start computes nothing again."""
-    new_version = int(backfill.METRICS_VERSION) + 1
-    monkeypatch.setattr(backfill, "METRICS_VERSION", new_version)
+    new_version = "backpost-metrics 3; subtr-actor-py 9.9.9"
+    monkeypatch.setattr(stats_store, "replay_version", lambda: new_version)
     con = db.connect(tmp_path / "backpost.db")
     try:
         for i in range(3):
@@ -128,7 +129,7 @@ def test_the_metrics_recompute_leaves_an_odd_replay_and_goes_on(tmp_path, monkey
                        team_size=2, duration_s=300.0, won=1, own_score=1, opp_score=0, active_seconds=290.0)
             db.insert_game(con, row)
         con.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
-                    (backfill.METRICS_VERSION_KEY, str(new_version - 1)))
+                    (backfill.METRICS_VERSION_KEY, "2"))
         con.commit()
         computed, recomputed = [], []
         odd = TypeError("unsupported operand type(s) for -: 'NoneType' and 'float'")
@@ -139,18 +140,19 @@ def test_the_metrics_recompute_leaves_an_odd_replay_and_goes_on(tmp_path, monkey
                 raise odd
             return {m: 2.0 for m in METRICS}
         monkeypatch.setattr(backfill, "load_frames", lambda p: {"path": str(p)})
+        stand_in_frames(monkeypatch)
         monkeypatch.setattr(backfill, "compute_for", compute)
         monkeypatch.setattr(leaks, "recompute", lambda con, benches: recomputed.append(1))
         capsys.readouterr()
         assert backfill.recompute_metrics(con, {}) == 2
-        lines = [line for line in capsys.readouterr().out.splitlines() if line.startswith("backfill: warning")]
+        lines = [line for line in capsys.readouterr().out.splitlines() if "metrics recompute" in line]
         assert len(lines) == 1 and "g1.replay" in lines[0] and lines[0].endswith(f"TypeError: {odd}"), lines
         cols = ", ".join(METRICS)
         assert [set(r) for r in con.execute(f"SELECT {cols} FROM games ORDER BY id")] == [{2.0}, {1.0}, {2.0}]
         assert con.execute("SELECT value FROM meta WHERE key = ?",
-                           (backfill.METRICS_VERSION_KEY,)).fetchone()[0] == str(new_version)
+                           (backfill.METRICS_VERSION_KEY,)).fetchone()[0] == new_version
         assert recomputed == [1]
         assert backfill.recompute_metrics(con, {}) is None  # the next start: no second try until the next version
-        assert computed == ["g0.replay", "g1.replay", "g2.replay"], computed
+        assert computed == ["g2.replay", "g1.replay", "g0.replay"], computed
     finally:
         con.close()

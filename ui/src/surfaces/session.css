@@ -92,7 +92,7 @@ max-width:70ch;
 }
 
 /* ---- The first load, after 200 ms (ui/src/loading.ts): grey boxes the size of the hero (one
-   compact row with its rank chips, 70 px), of Stats per game and of the matches of a run of six games at
+   compact row with its rank chips, 70 px), of Stats per match and of the matches of a run of six matches at
    1280 px (.backpost-skeleton: the fill, the radius, the words transparent for a screen reader) */
 [data-ui-surface="session"] .sx-loading{display:flex;flex-direction:column;gap:var(--spacing-5)}
 [data-ui-surface="session"] .sx-skel-hero{height:70px;padding:var(--spacing-3) var(--spacing-5);font-size:var(--fs-row);line-height:var(--lh-row)}
@@ -203,6 +203,21 @@ overflow-wrap:anywhere;
 }
 [data-ui-surface="session"] .sx-progress-text > .ui-ico{margin-top:4px}
 [data-ui-surface="session"] .sx-progress.failed .sx-progress-text > .ui-ico{color:var(--color-text-primary)}
+/* how many replays wait, under a line; its number is as large as the strip's count */
+[data-ui-surface="session"] .sx-waiting{
+display:flex;
+flex-direction:column;
+gap:6px;
+margin-top:var(--spacing-2);
+padding-top:14px;
+border-top:1px solid var(--color-border);
+}
+[data-ui-surface="session"] .sx-waiting-count{
+font-size:var(--fs-highlight);
+line-height:var(--lh-highlight);
+font-weight:var(--font-weight-semibold);
+font-variant-numeric:tabular-nums;
+}
 [data-ui-surface="session"] .sx-bar{
 position:relative;
 height:4px;
@@ -211,19 +226,15 @@ border-radius:var(--radius-full);
 background:var(--color-border-emphasized);
 overflow:clip;
 }
-/* the fill scales to done / total in --dur-page (0 ms under reduced motion, tokens.css); with no total a 30% piece
-   slides (still under reduced motion) */
+/* no match is known yet: a 30% piece slides (still under reduced motion) */
 [data-ui-surface="session"] .sx-bar > b{
 position:absolute;
 inset:0;
 border-radius:var(--radius-full);
 background:var(--color-text-primary);
-transform-origin:left center;
-transition:transform var(--dur-page) var(--ease-out);
 }
 [data-ui-surface="session"] .sx-progress.indeterminate .sx-bar > b{
 width:30%;
-transition:none;
 animation:sx-slide var(--dur-slide) linear infinite;
 }
 @keyframes sx-slide{from{transform:translateX(-100%)}to{transform:translateX(334%)}}
@@ -231,8 +242,75 @@ animation:sx-slide var(--dur-slide) linear infinite;
 [data-ui-surface="session"] .sx-progress.indeterminate .sx-bar > b{animation:none}
 }
 
+/* ---- the match strip while the run closes: one cell per match. The bar's fill says the state a second time (the word
+   says it first): dark grey: nothing here yet; grey: on disk; white: read; stripes that move: this replay is downloaded
+   or read right now. */
+[data-ui-surface="session"] .sx-strip-line{
+display:flex;
+flex-wrap:wrap;
+align-items:center;
+justify-content:space-between;
+gap:var(--spacing-1) var(--spacing-3);
+margin:14px 0;
+font-variant-numeric:tabular-nums;
+}
+[data-ui-surface="session"] .sx-strip-line > p{font-weight:var(--font-weight-semibold);letter-spacing:-0.01em}
+[data-ui-surface="session"] .sx-strip-count{font-size:var(--fs-highlight);line-height:var(--lh-highlight)}
+[data-ui-surface="session"] .sx-strip-time{font-size:var(--fs-title);line-height:var(--lh-title)}
+[data-ui-surface="session"] .sx-again{margin-bottom:10px;color:var(--color-text-secondary)}
+[data-ui-surface="session"] .sx-cells{display:grid;grid-template-columns:var(--sx-cells);gap:var(--spacing-3) 10px}
+[data-ui-surface="session"] .sx-cell{display:grid;align-content:start;gap:5px;min-width:0}
+[data-ui-surface="session"] .sx-cell-bar{
+position:relative;
+height:4px;
+border-radius:var(--radius-full);
+background:#515151;
+overflow:clip;
+}
+[data-ui-surface="session"] .sx-cell[data-state="downloaded"] .sx-cell-bar{background:#939393}
+[data-ui-surface="session"] .sx-cell[data-state="read"] .sx-cell-bar{background:var(--color-text-primary)}
+/* One stripe is 8 px along the gradient, 8.83 px along the bar (8 / cos 25deg): the slide ends where it began */
+[data-ui-surface="session"] .sx-cell:is([data-state="downloading"],[data-state="reading"]) .sx-cell-bar::before{
+content:"";
+position:absolute;
+inset:0 0 0 -8.83px;
+background:repeating-linear-gradient(115deg,#585858 0 5px,#929292 5px 8px);
+animation:sx-stripes var(--dur-slide) linear infinite;
+}
+[data-ui-surface="session"] .sx-cell[data-state="reading"] .sx-cell-bar::before{background:repeating-linear-gradient(115deg,#aaa 0 5px,#fff 5px 8px)}
+@keyframes sx-stripes{to{transform:translateX(8.83px)}}
+[data-ui-surface="session"] .sx-cell-match{
+display:flex;
+flex-wrap:wrap;
+align-items:baseline;
+gap:0 7px;
+min-height:var(--lh-row);
+font-weight:var(--font-weight-semibold);
+font-variant-numeric:tabular-nums;
+}
+[data-ui-surface="session"] .sx-cell-no{
+margin-right:3px;
+font-size:var(--fs-caption);
+font-weight:var(--font-weight-medium);
+color:var(--color-text-secondary);
+}
+[data-ui-surface="session"] .sx-word{
+font-size:var(--fs-caption);
+line-height:var(--lh-caption);
+color:var(--color-text-secondary);
+overflow-wrap:anywhere;
+}
+[data-ui-surface="session"] .sx-word[data-lit]{color:var(--color-text-primary);font-weight:var(--font-weight-semibold)}
+@media (max-width:690px){[data-ui-surface="session"] .sx-cells{grid-template-columns:var(--sx-cells-3)}}
+@media (max-width:350px){[data-ui-surface="session"] .sx-cells{grid-template-columns:var(--sx-cells-2)}}
+/* the strip's line for a screen reader (Session.tsx Live) */
+[data-ui-surface="session"] .sx-live{position:absolute;clip-path:inset(50%);white-space:nowrap;pointer-events:none}
+
 /* ---- the board: your usual, stats per game, then this session's matches */
 [data-ui-surface="session"] .sx-board{display:flex;flex-direction:column;gap:var(--spacing-5);min-width:0}
+[data-ui-surface="session"] .sx-mode-group{display:flex;flex-direction:column;gap:var(--spacing-3);min-width:0}
+[data-ui-surface="session"] .sx-pg-mode + .sx-pg-mode{margin-top:var(--spacing-5);padding-top:var(--spacing-4);border-top:1px solid var(--color-border)}
+[data-ui-surface="session"] .sx-h-sub{margin:0 0 var(--spacing-1);font-size:var(--fs-row);line-height:var(--lh-row);font-weight:var(--font-weight-semibold);color:var(--color-text-primary)}
 
 [data-ui-surface="session"] .sx-empty{gap:var(--spacing-2)}
 
@@ -311,11 +389,12 @@ overflow-wrap:anywhere;
 [data-ui-surface="session"] .sx-game-head .hl-line{font-weight:var(--font-weight-medium)}
 /* The line's difference is the Diff part; its weight and its side colour come from stat-side.css */
 [data-ui-surface="session"] .sx-game-note{font-weight:var(--font-weight-normal);color:var(--color-text-secondary)}
+[data-ui-surface="session"] .sx-game-note[data-lit]{font-weight:var(--font-weight-semibold);color:var(--color-text-primary)}
 
 /* A lost match: its facts at the cut under its row, inset like the row's text, across the row's width */
 [data-ui-surface="session"] .sx-lost{grid-column:1 / -1;padding:0 var(--spacing-2) var(--spacing-3)}
 
-/* Stats per game (PerGameTable.tsx) */
+/* Stats per match (PerGameTable.tsx) */
 [data-ui-surface="session"] .sx-stats{gap:0}
 [data-ui-surface="session"] .sx-stats-sub{
 margin:4px 0 18px;
@@ -404,7 +483,7 @@ overflow-wrap:anywhere;
 position:absolute;
 top:0;
 bottom:0;
-left:var(--pgt-stat-w,180px);
+left:var(--pgt-sticky-w,var(--pgt-stat-w,180px));
 width:20px;
 z-index:2;
 pointer-events:none;
@@ -419,6 +498,20 @@ left:0;
 z-index:1;
 background:var(--color-background-card);
 }
+[data-ui-surface="session"] .pgt-sticky-mean{
+position:sticky;
+left:var(--pgt-stat-w,180px);
+z-index:1;
+background:var(--color-background-card);
+}
+[data-ui-surface="session"] .pgt-sticky-usual{
+position:sticky;
+left:calc(var(--pgt-stat-w,180px) + var(--pgt-mean-w,72px));
+z-index:1;
+background:var(--color-background-card);
+border-right:1px solid var(--color-border-emphasized);
+}
+[data-ui-surface="session"] .pgt-no-usual .pgt-sticky-mean{border-right:1px solid var(--color-border-emphasized)}
 [data-ui-surface="session"] .pgt-cell{
 display:flex;
 align-items:center;
@@ -429,10 +522,12 @@ text-align:right;
 color:var(--color-text-primary);
 }
 [data-ui-surface="session"] .pgt-game-cell[data-side="toward"]{
-background:color-mix(in srgb, var(--pr) 10%, transparent);
+background:color-mix(in srgb, var(--pr) 30%, transparent);
+font-weight:var(--font-weight-semibold);
 }
 [data-ui-surface="session"] .pgt-game-cell[data-side="away"]{
-background:color-mix(in srgb, var(--dg) 10%, transparent);
+background:color-mix(in srgb, var(--dg) 34%, transparent);
+font-weight:var(--font-weight-semibold);
 }
 [data-ui-surface="session"] .pgt-mean{font-weight:var(--font-weight-bold);color:var(--color-text-primary)}
 [data-ui-surface="session"] .pgt-usual{color:var(--color-text-secondary)}

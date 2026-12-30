@@ -56,17 +56,14 @@ def test_sleep_steps_and_words():
     assert got == [7, 6.5, 7.5, 0, 16, 7, "Not set", f"7{NBSP}h", f"7.5{NBSP}h", "7.5 hours", "1 hour", "Not set"]
 
 
-def test_day_label_state_tone_and_name_rules():
-    body = ("out([m.dayLabel('2026-11-27'), m.dayLabel('2026-11-28'), m.dayLabel('bad'), m.stateTone('empty'),"
-            "m.stateTone('partial'), m.stateTone('recorded'), m.nameProblem('  Tea  ', ['Caffeine']),"
+def test_name_and_count_rules():
+    body = ("out([m.nameProblem('  Tea  ', ['Caffeine']),"
             "m.nameProblem('caffeine', ['Caffeine']), m.nameProblem('none', []), m.nameProblem('   ', []),"
-            "m.nameProblem('x'.repeat(41), []), m.cellSpoken('33%', 'below'), m.cellSpoken('58%', 'above'),"
-            "m.cellSpoken('1.5', 'plain'), m.count(1, 'game', 'games'), m.count(4, 'day', 'days')]);")
+            "m.nameProblem('x'.repeat(41), []), m.count(1, 'game', 'games'), m.count(4, 'day', 'days')]);")
     got = run_ts("surfaces/journalLogic.ts", body)
     taken = "That name is in the list."
     length = "Use 1 to 40 characters."
-    assert got == ["Fri 27 Nov", "Sat 28 Nov", "", "warn", "ok", "ok", None, taken, taken, length, length,
-                   "33%, below your average", "58%, above your average", "1.5", "1 game", "4 days"]
+    assert got == [None, taken, taken, length, length, "1 game", "4 days"]
 
 
 def test_the_stats_call_has_the_progress_timer():

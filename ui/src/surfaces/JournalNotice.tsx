@@ -8,11 +8,15 @@
 import type {ReactElement} from 'react';
 import './journal-notice.css';
 
-export interface JournalNoticeData {
-  kind: 'start' | 'popup' | (string & {});
+export interface NoticeWords {
+  kind: string;
   title: string;
   line: string;
   hint: string;
+}
+
+export interface JournalNoticeData extends NoticeWords {
+  kind: 'start' | 'popup' | (string & {});
   seconds?: number | null;
 }
 
@@ -31,9 +35,10 @@ function WarnMark(): ReactElement {
   );
 }
 
-export function JournalNotice({notice, inert}: {notice: JournalNoticeData; inert?: boolean}): ReactElement {
+/** The box and its three lines, for this notice and the red one (RedNotice.tsx). */
+export function NoticeBox({className, id, notice, inert}: {className: string; id: string; notice: NoticeWords; inert?: boolean}): ReactElement {
   return (
-    <div className="jn" id={inert ? undefined : 'journal-notice'} data-kind={notice.kind} role={inert ? undefined : 'status'}>
+    <div className={className} id={inert ? undefined : id} data-kind={notice.kind} role={inert ? undefined : 'status'}>
       <p className="jn-title">
         <WarnMark />
         <span>{notice.title}</span>
@@ -42,4 +47,8 @@ export function JournalNotice({notice, inert}: {notice: JournalNoticeData; inert
       <p className="jn-hint">{notice.hint}</p>
     </div>
   );
+}
+
+export function JournalNotice({notice, inert}: {notice: JournalNoticeData; inert?: boolean}): ReactElement {
+  return <NoticeBox className="jn" id="journal-notice" notice={notice} inert={inert} />;
 }

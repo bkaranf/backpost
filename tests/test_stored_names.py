@@ -62,12 +62,11 @@ def test_state_and_install_folders(monkeypatch, tmp_path):
     assert frozen.state_dir() == tmp_path / "Backpost"
     assert epic.tokens_path() == tmp_path / "Backpost" / "epic.tokens"
     assert app._inst_dir() == tmp_path / "Backpost"
-    assert app_settings.startup_target().parent == tmp_path / "BackpostApp"
+    assert app_settings.startup_target() == tmp_path / "BackpostApp" / "current" / "Backpost.exe"
     assert isinstance(app_settings.startup_target(), Path)
 
 
-def test_backup_folder_and_task_names(monkeypatch, tmp_path):
+def test_backup_folder_and_task_names(tmp_path):
     from backpost import backup
-    monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path))
-    assert backup.default_dir() == tmp_path / "OneDrive" / "BackpostBackup"
+    assert backup.copies_folder(tmp_path) == tmp_path / "BackpostBackup"
     assert backup.TASK_NAME == "BackpostBackup"

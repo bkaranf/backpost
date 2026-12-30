@@ -46,7 +46,7 @@ def _real_1v1_game(con, n):
 
 def _seed(tmp_path, state):
     con = db.connect(tmp_path / "backpost.db")
-    gids = [_real_1v1_game(con, n) for n in range(1, 8)]  # 7 games: past the 5 of a usual
+    gids = [_real_1v1_game(con, n) for n in range(1, 15)]  # 14 games: ten or more before a session of three
     if state == "mmr only":  # the --mmr 1v1 path: a value with no tier
         db.insert_mmr(con, 10, 905, source="manual")
     elif state == "tier":  # a PsyNet reading: Diamond II
@@ -72,15 +72,13 @@ def test_a_1v1_rank_reading_picks_the_1v1_band_to_compare_with(tmp_path, state):
     con, _ = _seed(tmp_path, state)
     if state == "no reading":
         assert rank_benchmarks.current_rank(con, 10) is None
-        assert rank_benchmarks.band_above(con, 10) is None
         assert progress.own_band(con, 10) is None  # no Champion fallback on Progress
     else:
         # 905 is Diamond on the 1v1 floors (rank_thresholds.json "10": diamond 800, champion 980); tier 14 is Diamond II
         assert rank_benchmarks.current_band(con, 10) == "diamond"
-        assert rank_benchmarks.band_above(con, 10) == "champion"
         assert progress.own_band(con, 10) == "diamond"
         want = "Diamond II" if state == "tier" else "Diamond"
-        assert rank_benchmarks.own_label(con, 10) == want
+        assert rank_benchmarks.known_own_label(con, 10) == want
     # the 1v1 cell of the reading's band; with no reading, the Champion cell
     want = "champion" if state == "no reading" else "diamond"
     base = stat_list.band_baseline(con, 10)
@@ -93,7 +91,7 @@ def test_every_1v1_payload_builds_with_its_band_and_no_false_word(tmp_path, stat
     warned = _env
     con, gids = _seed(tmp_path, state)
     band = "champion" if state == "no reading" else "diamond"  # the band of the reading; Champion with none
-    gid = gids[0]  # the newest game: 6 earlier 1v1 games make its usual
+    gid = gids[0]  # the newest game: 13 earlier 1v1 games make its usual
     game = matches._rows(con, "SELECT * FROM games WHERE id = ?", (gid,))[0]
     assert game["playlist_id"] == 10
 
@@ -101,7 +99,8 @@ def test_every_1v1_payload_builds_with_its_band_and_no_false_word(tmp_path, stat
     page = matches.match_detail(con, gid, tmp_path / "reports")
     assert page["ok"], page
     assert page["hero"]["finish"] is None  # no MVP and no place on score in 1v1
-    assert page["benchmarks"] and all(set(b["bands"]) == set(rank_benchmarks.BAND_ORDER) for b in page["benchmarks"])
+    assert "benchmarks" not in page
+    assert {b["band"] for b in page["rank"]["available"]} == set(rank_benchmarks.BAND_ORDER)
     assert (page["rank"]["used"], page["rank"]["playlist_label"]) == (band, "1v1"), page["rank"]
     table = matches.stat_table(con, game)
     assert (table["band"], table["mode"]) == (band, "1v1")

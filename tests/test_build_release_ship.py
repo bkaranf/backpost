@@ -1,7 +1,9 @@
-"""`build_release.py --ship N`, release.md steps 3a to 5 in one command
-with the same refusals. Every step is a fake (`deps`): no backup, promote, close, install or start runs here."""
+"""Tests of `build_release.py --ship N` use fake dependencies. They must not back up data, promote a package,
+close the app, install it or start it."""
 from __future__ import annotations
 
+import functools
+import importlib.metadata
 import importlib.util
 import json
 import os
@@ -14,9 +16,10 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
+from packaging.requirements import Requirement
 
 from backpost import brand, db
-from helpers_release_packages import downloads, package
+from helpers_release_packages import START_FILE_BYTES, describe, downloads, indexes, package, tagged, watched
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -27,6 +30,7 @@ def br(tmp_path, monkeypatch):
     spec = importlib.util.spec_from_file_location("build_release_a611", ROOT / "tools" / "build_release.py")
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
+    tagged(mod)
     return mod
 
 
@@ -37,6 +41,7 @@ def staging(br, tmp_path):
     package(folder / f"{br.PACK_ID}-0.1.900-full.nupkg", "0.1.900")
     package(folder / f"{br.PACK_ID}-0.1.899-full.nupkg", "0.1.899")
     downloads(folder, br.PACK_ID, "0.1.900")
+    br.write_sha256sums("0.1.900", folder)
     return folder
 
 
@@ -48,13 +53,15 @@ class World:
     """The fakes of one ship run; `log` keeps the order of the side effects."""
 
     def __init__(self, br, procs_seq, *, checks=None, install_code=0, installed="0.1.900", start_pid=77,
-                 in_job=False, close_error=None, promote_error=None, setup_error=None, install_error=None):
+                 in_job=False, close_error=None, promote_error=None, setup_error=None, install_error=None,
+                 observe_result=None):
         self.br, self.log = br, []
         self.procs_seq = list(procs_seq)
         self.checks, self.install_code, self.installed_v = checks, install_code, installed
         self.start_pid, self.in_job_v = start_pid, in_job
         self.close_error, self.promote_error = close_error, promote_error
         self.setup_error, self.install_error = setup_error, install_error
+        self.observe_result = observe_result
 
     def deps(self):
         def procs():
@@ -89,6 +96,15 @@ class World:
             if self.install_error:
                 raise self.install_error
             return self.install_code
+
+        def observe(staging, setup_path, ver, run_setup):
+            code = run_setup()
+            if self.observe_result is not None:
+                res = dict(self.observe_result)
+                res.setdefault("setup_code", code)
+                return res
+            return {"ok": code == 0, "setup_code": code, "reason": "clean for 600 s after Setup"}
+
         return {"procs": procs,
                 "checks": lambda: self.log.append("checks") or self.checks,
                 "backup": lambda d, n: self.log.append(("backup", d, n)),
@@ -96,6 +112,7 @@ class World:
                 "close": close,
                 "setup": setup,
                 "install": install,
+                "observe": observe,
                 "installed": lambda: self.installed_v,
                 "start": start,
                 "in_job": lambda pid: self.log.append(("in_job", pid)) or self.in_job_v}
@@ -148,8 +165,7 @@ def test_ship_refuses_a_rocket_league_under_the_replica_root(br, staging, tmp_pa
 
 
 def test_a_task_build_never_ships(br, tmp_path, monkeypatch, capsys):
-    """A per-task build of the release step has the version <major>.<minor>.9000 (docs/WORKFLOW.md, section 3): newer
-    than the last release, so the update proof installs it, and never sent to a feed, an install or a GitHub release."""
+    """A build with patch 9000 is newer than the last release for update tests, but it must never ship."""
     task = tmp_path / "staging-task"
     task.mkdir()
     (task / f"{br.PACK_ID}-0.2.9000-full.nupkg").write_bytes(b"task build")
@@ -241,21 +257,13 @@ def test_install_refuses_a_setup_with_no_usable_build_record(br, tmp_path, monke
     assert checks == [] and setups == []
 
 
-def _index(folder, *names):
-    """Write the three indexes of a staging folder, each listing the packages `names`."""
-    (folder / "releases.win.json").write_text(json.dumps({"Assets": [{"FileName": n} for n in names]}),
-                                              encoding="utf-8")
-    (folder / "assets.win.json").write_text(json.dumps([{"RelativeFileName": n} for n in names]), encoding="utf-8")
-    (folder / "RELEASES").write_text("".join(f"{'0' * 40} {n} 1\n" for n in names), encoding="utf-8")
-
-
 def _release_staging(br, folder, ver="0.1.900"):
-    """A staging folder that promote and github_stage take: one full package, its Setup and Portable, the three
-    indexes and SHA256SUMS.txt."""
+    """A staging folder that promote takes: one full package, its Setup and Portable, the three indexes and
+    SHA256SUMS.txt. github_stage also needs the release's documents and its filled page (describe)."""
     folder.mkdir()
     full = package(folder / f"{br.PACK_ID}-{ver}-full.nupkg", ver).name
     downloads(folder, br.PACK_ID, ver)
-    _index(folder, full)
+    indexes(folder, full)
     br.write_sha256sums(ver, folder)
     return folder
 
@@ -263,7 +271,7 @@ def _release_staging(br, folder, ver="0.1.900"):
 def _second_full(br, staging, full):
     """Add a -win full package of the release version beside `full`, of other bytes, and list both."""
     win = package(staging / f"{br.PACK_ID}-0.1.900-win-full.nupkg", "0.1.900", payload=b"another build").name
-    _index(staging, full, win)
+    indexes(staging, full, win)
 
 
 def test_the_downloads_must_hold_the_build_of_the_full_package(br, tmp_path, capsys):
@@ -320,7 +328,64 @@ def test_the_downloads_must_hold_the_build_of_the_full_package(br, tmp_path, cap
         assert capsys.readouterr().out.strip().endswith(line), why
         assert list(feed.iterdir()) == [] and not github.exists(), why
     good = _release_staging(br, tmp_path / "staging-good")
+    tagged(br, "0123abcde")
+    w = World(br, [[]])
+    assert br.ship(23, staging=good, feed=feed, deps=w.deps()) == 1 and w.log == []
+    assert "built from 16448a5da, the tag v0.1.900 is on 0123abcde" in capsys.readouterr().out
+    tagged(br)
     assert br.promote(good, feed)[0] == full and (feed / setup).read_bytes() == (good / setup).read_bytes()
+
+
+def _swap(path):
+    path.write_bytes(path.read_bytes() + b" of an earlier build")
+
+
+@pytest.mark.parametrize("change, name", [
+    (lambda s, delta, br: _swap(s / delta), "the delta"),
+    (lambda s, delta, br: (_swap(s / delta), br.write_sha256sums("0.1.900", s)), "the delta"),
+    (lambda s, delta, br: _swap(s / "RELEASES"), "RELEASES"),
+    (lambda s, delta, br: (s / delta).unlink(), "the delta"),
+    (lambda s, delta, br: package(s / "BackpostApp-0.1.899-full.nupkg", "0.1.899"), "BackpostApp-0.1.899-full.nupkg"),
+], ids=["delta", "delta with its line in the list", "index", "no delta", "one package more"])
+def test_each_release_file_must_be_the_one_that_the_build_wrote(br, tmp_path, capsys, change, name):
+    """The update proof ran on the files that the build recorded. A delta of an earlier build of the same version, or
+    another index, holds no build record: only its sha256 shows that no test ran on it."""
+    staging = _release_staging(br, tmp_path / "staging")
+    delta = f"{br.PACK_ID}-0.1.900-delta.nupkg"
+    (staging / delta).write_bytes(b"delta")
+    indexes(staging, f"{br.PACK_ID}-0.1.900-full.nupkg", delta)
+    br.write_sha256sums("0.1.900", staging)
+    record = tmp_path / "staging-build.json"  # as tools/replica.py build writes it
+    record.write_text(json.dumps({"files": {p.name: br._sha256(p) for p in staging.iterdir()}}), encoding="utf-8")
+    assert br.downloads_refusal(staging, "ship") is None
+    change(staging, delta, br)
+    name = delta if name == "the delta" else name
+    line = f"refuse {name}: not the file of the build"
+    feed, github, w = tmp_path / "feed", tmp_path / "github", World(br, [[]])
+    feed.mkdir()
+    assert br.ship(23, staging=staging, feed=feed, deps=w.deps()) == 1 and w.log == []
+    assert f"ship: {line}" in capsys.readouterr().out
+    with pytest.raises(SystemExit, match=f"github-stage: {line}"):
+        br.github_stage(staging, github, feed=feed, onedir=tmp_path / "onedir",
+                        repo="https://github.com/example/backpost")
+    with pytest.raises(SystemExit, match=f"promote: refuse .*{name}"):  # an index can refuse an extra or lost file
+        br.promote(staging, feed)
+    assert list(feed.iterdir()) == [] and not github.exists()
+
+
+def test_a_build_without_the_replica_tool_is_held_to_its_sha256_list(br, tmp_path):
+    staging = _release_staging(br, tmp_path / "staging")
+    delta = staging / f"{br.PACK_ID}-0.1.900-delta.nupkg"
+    delta.write_bytes(b"delta")
+    assert f"refuse {delta.name}: not the file of the build" in br.downloads_refusal(staging, "ship")
+    br.write_sha256sums("0.1.900", staging)
+    assert br.downloads_refusal(staging, "ship") is None
+    _swap(delta)
+    assert f"refuse {delta.name}: not the file of the build" in br.downloads_refusal(staging, "ship")
+    (staging / br.SHA256SUMS).unlink()
+    assert "no file digests of its build" in br.downloads_refusal(staging, "ship")
+    (tmp_path / "staging-build.json").write_text('{"commit": "16448a5da"}', encoding="utf-8")
+    assert "no file digests of its build in" in br.downloads_refusal(staging, "ship"), "a record of an older tool"
 
 
 def test_a_task_build_packs_only_into_its_own_replica_folder(br, tmp_path, monkeypatch, capsys):
@@ -343,7 +408,7 @@ def test_ship_stops_on_a_failed_backup_or_promote(br, staging, tmp_path, capsys)
 
 
 def test_ship_game_started_during_the_close_blocks_the_install(br, staging, tmp_path, capsys):
-    """Nothing installed, and no app start while the game runs (CLAUDE.md rule 5): one line says it stays closed."""
+    """If the game starts after the app closes, the installer must leave the app closed and say so."""
     app = _proc(br, 10, "Backpost.exe", br.INSTALL_DIR / "Backpost.exe")
     rl = _proc(br, 5, "RocketLeague.exe", "C:\\Games\\RocketLeague.exe")
     w = World(br, [[app], [app], [rl]])
@@ -393,7 +458,7 @@ def test_ship_failed_install_with_the_app_closed_says_so(br, staging, tmp_path, 
 
 
 def test_ship_never_closes_the_app_while_rocket_league_runs(br, staging, tmp_path, capsys):
-    """CLAUDE.md rule 5: a game started during the backup and promote stops the ship before the close."""
+    """If the game starts during backup or promotion, the installer must not close the app."""
     app = _proc(br, 10, "Backpost.exe", br.INSTALL_DIR / "Backpost.exe")
     rl = _proc(br, 5, "RocketLeague.exe", "C:\\Games\\RocketLeague.exe")
     w = World(br, [[app], [app, rl]])
@@ -711,10 +776,10 @@ def test_github_stage_refuses_a_download_the_sha256_list_does_not_hold(br, tmp_p
         with pytest.raises(SystemExit, match=f"^github-stage: refuse.*{why}"):
             br.github_stage(staging, tmp_path / "out", **kw)
         assert not (tmp_path / "out").exists(), why
-    package(staging / f"{br.PACK_ID}-0.1.900-full.nupkg", "0.1.900")
-    files = downloads(staging, br.PACK_ID, "0.1.900")
-    sums = "".join(f"{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.name}\n" for p in files)
-    (staging / br.SHA256SUMS).write_text(sums, encoding="utf-8")
+    indexes(staging, package(staging / f"{br.PACK_ID}-0.1.900-full.nupkg", "0.1.900").name)
+    downloads(staging, br.PACK_ID, "0.1.900")
+    br.write_sha256sums("0.1.900", staging)
+    describe(br, staging, "0.1.900")
     assert br.github_stage(staging, tmp_path / "out", **kw)[1:4] == [setup, portable, br.SHA256SUMS]
 
 
@@ -735,10 +800,20 @@ def test_main_ship_arguments(br, monkeypatch):
 NOW = datetime(2026, 11, 26, 12, 0, tzinfo=timezone.utc)
 
 
-def _band_file(folder, name, key, value):
+def _band_file(folder, name, key, value, replay_dates=None):
     path = Path(folder) / name
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps({key: value, "playlists": {}}), encoding="utf-8")
+    payload = {key: value, "playlists": {}}
+    if key == "built_at":
+        if replay_dates is None:
+            try:
+                day = datetime.fromisoformat(str(value).strip()).date().isoformat()
+            except ValueError:
+                day = NOW.date().isoformat()
+            payload["replay_dates"] = {"from": day, "to": day}
+        elif replay_dates is not False:
+            payload["replay_dates"] = replay_dates
+    path.write_text(json.dumps(payload), encoding="utf-8")
     return path
 
 
@@ -825,51 +900,101 @@ def test_baseline_age_checks_both_files(br, tmp_path):
     assert len(refused) == 1 and "site_baseline.json missing" in refused[0], refused
 
 
-def test_baseline_age_prints_newest_replay_date_and_keeps_built_at_refuse_rule(br, tmp_path):
-    """The band data line prints replay_dates.to for ok, warn, and age-refused verdicts (including the shipped file),
-    while keeping the 60-day refuse rule on built_at unchanged (old or missing replay_dates never refuses)."""
-    # Shipped backpost/site_baseline.json prints its replay_dates.to date.
+def test_baseline_age_checks_game_dates_not_only_built_at(br, tmp_path):
+    """The band data check reads game dates (per-cell and file-level replay_dates), not only built_at:
+    fresh built_at never hides stale (>365d refuse, >=180d warn), missing, invalid, or future game dates."""
+    # Shipped backpost/site_baseline.json prints its replay_dates.to date and age; on Dec 23 2026 its April 2026
+    # games are >180d old (warn) and <=365d old (not refused, so 0.3.0 builds cleanly).
     shipped = ROOT / "backpost" / "site_baseline.json"
     shipped_raw = json.loads(shipped.read_text(encoding="utf-8"))
     shipped_at = datetime.fromisoformat(shipped_raw["built_at"])
     v_ship, line_ship = br.baseline_age(shipped, "built_at", shipped_at + timedelta(days=1))
-    assert v_ship == "ok" and f"newest replay {shipped_raw['replay_dates']['to']}" in line_ship, line_ship
+    assert v_ship in ("ok", "warn") and f"newest replay {shipped_raw['replay_dates']['to']}" in line_ship, line_ship
 
-    # Fresh built_at with old replay_dates.to still passes and prints replay_dates.to.
-    p_ok = tmp_path / "ok.json"
-    p_ok.write_text(json.dumps({
+    # Fresh built_at with game dates > 365 days old is REFUSED.
+    p_stale_games = tmp_path / "stale_games.json"
+    p_stale_games.write_text(json.dumps({
         "built_at": _iso(NOW - timedelta(days=1)),
-        "replay_dates": {"from": "2024-05-31", "to": "2025-01-15"},
+        "replay_dates": {"from": "2024-05-31", "to": "2025-11-01"},
         "playlists": {},
     }), encoding="utf-8")
-    verdict, line = br.baseline_age(p_ok, "built_at", NOW)
-    assert verdict == "ok" and "newest replay 2025-01-15" in line and "\n" not in line, line
+    verdict, line = br.baseline_age(p_stale_games, "built_at", NOW)
+    assert verdict == "refuse" and "newest replay 2025-11-01" in line and f"limit {br.BAND_GAME_MAX_DAYS}" in line, line
 
-    # 45-day built_at warns and prints replay_dates.to.
+    # Fresh built_at with game dates 200 days old WARNS (even though built_at is 1 day old).
+    p_warn_games = tmp_path / "warn_games.json"
+    p_warn_games.write_text(json.dumps({
+        "built_at": _iso(NOW - timedelta(days=1)),
+        "replay_dates": {"from": "2025-06-01", "to": "2026-05-10"},
+        "playlists": {},
+    }), encoding="utf-8")
+    verdict, line = br.baseline_age(p_warn_games, "built_at", NOW)
+    assert verdict == "warn" and "WARNING" in line and "newest replay 2026-05-10" in line, line
+
+    # 45-day built_at with fresh games warns and prints replay_dates.to.
     p_warn = tmp_path / "warn.json"
     p_warn.write_text(json.dumps({
         "built_at": _iso(NOW - timedelta(days=45)),
-        "replay_dates": {"from": "2025-11-02", "to": "2026-04-29"},
+        "replay_dates": {"from": "2026-06-01", "to": "2026-10-10"},
         "playlists": {},
     }), encoding="utf-8")
     verdict, line = br.baseline_age(p_warn, "built_at", NOW)
-    assert verdict == "warn" and "45 days old" in line and "newest replay 2026-04-29" in line, line
+    assert verdict == "warn" and "45 days old" in line and "newest replay 2026-10-10" in line, line
 
     # 61-day built_at refuses and still prints replay_dates.to.
     p_ref = tmp_path / "refuse.json"
     p_ref.write_text(json.dumps({
         "built_at": _iso(NOW - timedelta(days=61)),
-        "replay_dates": {"from": "2025-11-02", "to": "2026-04-29"},
+        "replay_dates": {"from": "2026-06-01", "to": "2026-09-20"},
         "playlists": {},
     }), encoding="utf-8")
     verdict, line = br.baseline_age(p_ref, "built_at", NOW)
-    assert verdict == "refuse" and "61 days old" in line and "limit 60" in line and "newest replay 2026-04-29" in line, line
+    assert verdict == "refuse" and "61 days old" in line and "limit 60" in line and "newest replay 2026-09-20" in line, line
 
-    # Missing replay_dates on site_baseline.json prints unknown and does not refuse a fresh built_at.
+    # Missing replay_dates on site_baseline.json is REFUSED even when built_at is fresh.
     p_missing = tmp_path / "no_rd.json"
     p_missing.write_text(json.dumps({"built_at": _iso(NOW - timedelta(days=2)), "playlists": {}}), encoding="utf-8")
     verdict, line = br.baseline_age(p_missing, "built_at", NOW)
-    assert verdict == "ok" and "newest replay unknown" in line, line
+    assert verdict == "refuse" and "has no replay_dates" in line, line
+
+    # Per-cell replay_dates are read even when file-level replay_dates is absent, and inverted/future dates refuse.
+    p_cell = tmp_path / "cell_rd.json"
+    p_cell.write_text(json.dumps({
+        "built_at": _iso(NOW - timedelta(days=1)),
+        "playlists": {"11": {"champion": {"replay_dates": {"from": "2026-10-01", "to": "2026-11-20"}}}},
+    }), encoding="utf-8")
+    verdict, line = br.baseline_age(p_cell, "built_at", NOW)
+    assert verdict == "ok" and "newest replay 2026-11-20" in line, line
+
+    p_bad_cell = tmp_path / "bad_cell_rd.json"
+    p_bad_cell.write_text(json.dumps({
+        "built_at": _iso(NOW - timedelta(days=1)),
+        "playlists": {"11": {"champion": {"replay_dates": {"from": "2026-11-25", "to": "2026-11-20"}}}},
+    }), encoding="utf-8")
+    verdict, line = br.baseline_age(p_bad_cell, "built_at", NOW)
+    assert verdict == "refuse" and "replay_dates.from after replay_dates.to" in line, line
+
+    p_future_game = tmp_path / "future_game.json"
+    p_future_game.write_text(json.dumps({
+        "built_at": _iso(NOW - timedelta(days=1)),
+        "replay_dates": {"from": "2026-11-01", "to": "2026-12-05"},
+        "playlists": {},
+    }), encoding="utf-8")
+    verdict, line = br.baseline_age(p_future_game, "built_at", NOW)
+    assert verdict == "refuse" and "in the future" in line and "2026-12-05" in line, line
+
+    # One fresh rank does not hide stale ranks: warns naming the stale rank(s) while keeping refusal on newest date.
+    p_mixed_age = tmp_path / "mixed_age.json"
+    p_mixed_age.write_text(json.dumps({
+        "built_at": _iso(NOW - timedelta(days=1)),
+        "replay_dates": {"from": "2025-01-01", "to": "2026-11-25"},
+        "playlists": {
+            "11": {"champion": {"replay_dates": {"from": "2026-10-01", "to": "2026-11-25"}}},
+            "10": {"ssl": {"replay_dates": {"from": "2025-01-01", "to": "2026-01-28"}}},
+        },
+    }), encoding="utf-8")
+    verdict, line = br.baseline_age(p_mixed_age, "built_at", NOW)
+    assert verdict == "warn" and "1 stale rank(s)" in line and "10:ssl (2026-01-28)" in line, line
 
 
 def test_baseline_age_main_refuses_a_packing_build_before_any_step(br, tmp_path, monkeypatch, capsys):
@@ -881,6 +1006,9 @@ def test_baseline_age_main_refuses_a_packing_build_before_any_step(br, tmp_path,
     _band_file(root / "backpost", "site_baseline.json", "built_at", _iso(now - timedelta(days=200)))
     monkeypatch.setattr(br, "ROOT", root)
     monkeypatch.setattr(br, "dirty_tree", lambda *a, **k: [])
+    monkeypatch.setattr(br, "runtime_refusal", lambda *a, **k: None)
+    monkeypatch.setattr(br, "packages_refusal", lambda *a: None)
+    monkeypatch.setattr(br, "vpk_refusal", lambda *a: None)
 
     class Built(Exception):
         pass
@@ -935,9 +1063,197 @@ def test_dirty_tree_refuses_build(br, monkeypatch, capsys, tmp_path):
     assert "M tools/x.py" in err and "?? y.txt" in err, f"no listing on stderr: {err!r}"
 
     monkeypatch.setattr(br, "dirty_tree", lambda *a, **k: [])
+    monkeypatch.setattr(br, "runtime_refusal", lambda *a, **k: None)
+    monkeypatch.setattr(br, "packages_refusal", lambda *a: None)
     with pytest.raises(Built):
         br.main(["--version", "0.1.1", "--no-pack"])
     assert "refusing to build" not in capsys.readouterr().err
+
+
+# A small tree that a build accepts. The notices name a version in the two forms of the real file.
+PIN_TREE = {
+    "requirements.txt": "subtr-actor-py==3.2.0  # the replay parser\n# a note\npythonnet==3.2.1\n",
+    "requirements-build.txt": "pyinstaller==6.22.3\nvelopack==1.2.161\n",
+    "THIRD_PARTY_NOTICES.md": (
+        "- **#1** Python runtime (`python315.dll`). Version: 3.15.3. Licence: PSF-2.0.\n"
+        "- **#5** OpenSSL (`libcrypto-3.dll`). Version: 3.5.10. Licence: Apache-2.0.\n"
+        "- **#6** SQLite (`sqlite3.dll`). Version: 3.53.4. Licence: public domain.\n"
+        "- **#8** PyInstaller bootloader (`a.exe`). Version: 6.22.3. Licence: GPL.\n"
+        "- **#10** velopack (Python package). Version: 1.2.161. Licence: MIT. It holds no\n  Version: 9.9.9 of its own.\n"
+        "- **#14** Python.NET, a name of its own. Version: 1.0. Licence: MIT.\n"
+        "- **#15** pythonnet (`Python.Runtime.dll`, two\n  lines). Version: 3.2.1. Licence: MIT.\n"
+        "- **#28** subtr_actor_py. Version: 3.2.0. Licence: MIT.\n"),
+}
+INSTALLED = {"subtr-actor-py": "3.2.0", "pythonnet": "3.2.1", "pyinstaller": "6.22.3", "velopack": "1.2.161"}
+GOOD_RUNTIME = {
+    "python_version": (3, 15, 3),
+    "releaselevel": "final",
+    "bits": 64,
+    "machine": "AMD64",
+    "gil_enabled": True,
+    "sqlite_version": (3, 53, 4),
+    "sqlite_query_version": "3.53.4",
+    "openssl_version": "3.5.10",
+}
+
+
+@pytest.fixture
+def build_with(br, tmp_path, monkeypatch, capsys):
+    """build_with(*argv, files={name: text or None}, installed={package: version or None}, vpk=version or None): the
+    one stderr line of main when it refuses with exit 2, None when main reaches the release checks or a build step.
+    The rest of the tree, the packages and vpk are as PIN_TREE pins them."""
+    root = tmp_path / "tree"
+    root.mkdir()
+    vpk_refusal = br.vpk_refusal
+
+    class Built(Exception):
+        pass
+
+    def step(*a, **k):
+        raise Built()
+
+    monkeypatch.setattr(br, "ROOT", root)
+    monkeypatch.setattr(br, "dirty_tree", lambda *a, **k: [])
+    monkeypatch.setattr(br, "band_data_check", lambda *a, **k: ([], []))
+    for name in ("release_checks", "write_build_info", "write_version_files", "ui_build", "build", "pack"):
+        monkeypatch.setattr(br, name, step)
+
+    def run(*argv, files=(), installed=(), vpk="1.2.161", runtime=None):
+        versions = INSTALLED | dict(installed)
+        rt = GOOD_RUNTIME | (dict(runtime) if runtime is not None else {})
+
+        def version_of(name):
+            if versions.get(name) is None:
+                raise importlib.metadata.PackageNotFoundError(name)
+            return versions[name]
+
+        def vpk_run(cmd, **k):
+            assert cmd == ["vpk.exe", "--skip-updates", "--help"], cmd
+            text = f"Description:\n  Velopack CLI {vpk}, for distributing applications.\n" if vpk else "an old tool\n"
+            return types.SimpleNamespace(returncode=0, stdout=text, stderr="")
+
+        monkeypatch.setattr(importlib.metadata, "version", version_of)
+        monkeypatch.setattr(br, "_read_runtime_facts", lambda: rt)
+        monkeypatch.setattr(br, "vpk_exe", lambda: "vpk.exe")
+        monkeypatch.setattr(br, "vpk_refusal", functools.partial(vpk_refusal, run=vpk_run))
+        for name, text in (PIN_TREE | dict(files)).items():
+            (root / name).unlink(missing_ok=True)
+            if text is not None:
+                (root / name).write_text(text, encoding="utf-8")
+        try:
+            assert br.main(["--version", "0.2.2", "--output-dir", str(tmp_path / "out"), *argv]) == 2
+        except Built:
+            assert capsys.readouterr().err == ""
+            return None
+        [line] = capsys.readouterr().err.splitlines()
+        return line
+    return run
+
+
+@pytest.mark.parametrize("argv", [[], ["--no-pack"], ["--install"]])
+def test_a_build_needs_each_package_in_the_version_that_is_pinned(build_with, argv):
+    """PyInstaller packs what is installed: main stops before the release checks and every build step, and names each
+    package that differs or is missing."""
+    assert build_with(*argv) is None
+    for installed, named in (
+        ({"subtr-actor-py": "4.0.1"}, "subtr-actor-py 4.0.1 (requirements.txt pins 3.2.0)"),
+        ({"subtr-actor-py": "1.4.0"}, "subtr-actor-py 1.4.0 (requirements.txt pins 3.2.0)"),
+        ({"subtr-actor-py": None}, "subtr-actor-py none (requirements.txt pins 3.2.0)"),
+        ({"pythonnet": "3.2.0", "pyinstaller": None},
+         "pythonnet 3.2.0 (requirements.txt pins 3.2.1), pyinstaller none (requirements-build.txt pins 6.22.3)"),
+    ):
+        line = build_with(*argv, installed=installed)
+        assert line.startswith("refusing to build: ") and f" has {named}; " in line, line
+
+
+@pytest.mark.parametrize("requirements, wrong", [
+    (None, "no pin for subtr-actor-py"),
+    ("pyyaml==6.0.3\n# subtr-actor-py==3.2.0\n", "no pin for subtr-actor-py"),
+    ("subtr-actor-py\n", "subtr-actor-py, no pin for subtr-actor-py"),
+    ("subtr-actor-py==3.2.0\npythonnet>=3.2.1\n", "pythonnet>=3.2.1"),
+    ("subtr-actor-py==3.2.0\npythonnet==3.2.*\n", "pythonnet==3.2.*"),
+    ("subtr-actor-py==3.2.0\npythonnet==3.2.1 ; sys_platform == 'win32'\n",
+     "pythonnet==3.2.1 ; sys_platform == 'win32'"),
+    ("subtr-actor-py==3.2.0\nsubtr_actor_py==4.0.1\n", "subtr_actor_py==4.0.1"),
+    ("subtr-actor-py==3.2.0\n-r more.txt\n", "-r more.txt"),
+])
+def test_a_build_refuses_a_requirement_that_is_not_one_exact_version(build_with, requirements, wrong):
+    assert build_with(files={"requirements.txt": requirements}) == (
+        "refusing to build: requirements.txt must pin each package on one line, <name>==<version>, "
+        f"with no condition: {wrong}")
+
+
+def test_a_build_needs_the_pinned_versions_in_the_notices(build_with):
+    """The notices ship with the app: a version that they do not name, or name differently, stops the build."""
+    notices = PIN_TREE["THIRD_PARTY_NOTICES.md"].replace("Version: 3.2.1.", "Version: 3.1.0.").replace("velopack", "other")
+    assert build_with(files={"THIRD_PARTY_NOTICES.md": notices}) == (
+        "refusing to build: THIRD_PARTY_NOTICES.md, section 3, names pythonnet 3.1.0 (requirements.txt pins 3.2.1), "
+        "velopack none (requirements-build.txt pins 1.2.161); write the pinned versions there")
+
+
+@pytest.mark.parametrize("vpk, found", [("1.2.160", "1.2.160"), ("1.2.161-g1a2b", "1.2.161-g1a2b"), (None, "of an unknown version")])
+def test_a_package_needs_the_vpk_of_the_velopack_pin(build_with, vpk, found):
+    """vpk puts its own Setup.exe and Update.exe into the package. A build with --no-pack makes none."""
+    assert build_with(vpk=vpk) == (
+        f"refusing to build: requirements-build.txt pins velopack 1.2.161, but vpk.exe is {found}; install it with: "
+        "dotnet tool update -g vpk --version 1.2.161")
+    assert build_with("--no-pack", vpk=vpk) is None
+
+
+def test_the_pins_of_this_tree_are_whole_and_named_in_the_notices(br, monkeypatch):
+    """Every package that a pinned package brings on this system has a pin of its own: in requirements.txt when it
+    ships, in requirements-dev.txt when packaging/backpost.spec leaves it out."""
+    files = {name: (br.ROOT / name).read_bytes() for name in br.PIN_FILES}
+    pins = {name: pin for file in (br.PACKAGES, br.BUILD_PACKAGES) for name, pin in br.pinned(br._text(files[file]))[0].items()}
+    shipped = br.pinned(br._text(files[br.PACKAGES]))[0]
+    dev = br.pinned((br.ROOT / "requirements-dev.txt").read_text(encoding="utf-8"))[0]
+    # The update tests import Velopack during collection, before a contributor needs the build tools.
+    assert dev.get("velopack") == pins["velopack"]
+    for name in shipped:
+        for need in map(Requirement, importlib.metadata.requires(name) or []):
+            if need.marker is None or need.marker.evaluate({"extra": ""}):
+                assert br._package(need.name) in shipped | dev, f"{name} brings {need.name}, which has no pin"
+    monkeypatch.setattr(importlib.metadata, "version", pins.__getitem__)
+    assert br.runtime_refusal(files) is None
+    assert br.packages_refusal(files) is None
+
+
+@pytest.mark.parametrize("ver, want", [
+    ((3, 51, 3), True), ((3, 53, 4), True), ((3, 44, 6), True), ((3, 44, 9), True),
+    ((3, 50, 7), True), ((3, 50, 12), True), ((4, 0, 0), True),
+    ((3, 49, 1), False), ((3, 50, 4), False), ((3, 50, 6), False), ((3, 51, 2), False),
+    ((3, 44, 5), False), ((3, 7, 0), False), (None, False), ((), False), (("bad", 0, 0), False),
+])
+def test_sqlite_version_ok_enforces_wal_reset_fix(br, ver, want):
+    assert br.sqlite_version_ok(ver) is want
+
+
+@pytest.mark.parametrize("bad_runtime, expect", [
+    ({"python_version": (3, 12, 10)}, "is Python 3.12.10; required Python 3.15.3 (x64)"),
+    ({"python_version": (3, 14, 11)}, "is Python 3.14.11; required Python 3.15.3 (x64)"),
+    ({"releaselevel": "beta"}, "is Python 3.15.3 (beta); required Python 3.15.3 (x64)"),
+    ({"bits": 32, "machine": "x86"}, "architecture is x86 (32-bit); required AMD64 (64-bit)"),
+    ({"bits": 64, "machine": "ARM64"}, "architecture is ARM64 (64-bit); required AMD64 (64-bit)"),
+    ({"gil_enabled": False}, "is free-threaded; required standard GIL Python 3.15.3"),
+    ({"sqlite_version": (3, 49, 1), "sqlite_query_version": "3.49.1"}, "has SQLite 3.49.1 (WAL-reset fault"),
+    ({"sqlite_version": (3, 50, 4), "sqlite_query_version": "3.50.4"}, "has SQLite 3.50.4 (WAL-reset fault"),
+    ({"sqlite_version": (3, 51, 2), "sqlite_query_version": "3.51.2"}, "has SQLite 3.51.2 (WAL-reset fault"),
+    ({"sqlite_version": None, "sqlite_query_version": None}, "has SQLite unreadable (WAL-reset fault"),
+    ({"sqlite_version": (3, 53, 4), "sqlite_query_version": "3.49.1"}, "SQLite mismatch"),
+    ({"sqlite_version": (3, 53, 4), "sqlite_query_version": None}, "SQLite mismatch"),
+    ({"openssl_version": None}, "OpenSSL version is unreadable"),
+])
+def test_a_build_refuses_wrong_python_arch_or_faulty_sqlite(build_with, bad_runtime, expect):
+    line = build_with(runtime=bad_runtime)
+    assert line is not None and line.startswith("refusing to build: ") and expect in line, line
+
+
+def test_a_build_refuses_stale_runtime_versions_in_notices(build_with):
+    notices = (PIN_TREE["THIRD_PARTY_NOTICES.md"]
+               .replace("Version: 3.15.3.", "Version: 3.12.10.")
+               .replace("Version: 3.53.4.", "Version: 3.49.1."))
+    line = build_with(files={"THIRD_PARTY_NOTICES.md": notices})
+    assert line is not None and "python 3.12.10 (runtime has 3.15.3)" in line and "sqlite 3.49.1 (runtime has 3.53.4)" in line, line
 
 
 def test_no_npm_ci_flag_passes_through_and_refuses_non_build_modes(br, monkeypatch, tmp_path):
@@ -951,6 +1267,8 @@ def test_no_npm_ci_flag_passes_through_and_refuses_non_build_modes(br, monkeypat
 
     seen = []
     monkeypatch.setattr(br, "dirty_tree", lambda *a, **k: [])
+    monkeypatch.setattr(br, "runtime_refusal", lambda *a, **k: None)
+    monkeypatch.setattr(br, "packages_refusal", lambda *a: None)
     monkeypatch.setattr(br, "band_data_check", lambda *a, **k: ([], []))
     monkeypatch.setattr(br, "write_build_info", lambda *a, **k: tmp_path / "info.json")
     monkeypatch.setattr(br, "write_version_files", lambda *a, **k: None)
@@ -1093,3 +1411,84 @@ def test_backup_owner_db_v14_v15_and_missing_table(br, tmp_path):
     pcon.close()
     copy_partial = br.backup_owner_db(dest, 38, source=partial, today="20261209")
     assert copy_partial.is_file()
+
+
+def test_promote_and_ship_refuse_unwatched_or_changed_start_files(br, staging, tmp_path, capsys):
+    """Intent (part release-check): --promote and --ship refuse any package whose start files lack a clean
+    24-hour real-install watch record with Start with Windows on, or whose start files differ from the watched ones."""
+    feed = tmp_path / "feed"
+    feed.mkdir()
+    indexes(staging, f"{br.PACK_ID}-0.1.900-full.nupkg", f"{br.PACK_ID}-0.1.899-full.nupkg")
+    record_path = br.watched_start_files_path()
+
+    # 1. Missing watch record refuses both promote and ship.
+    record_path.unlink()
+    w = World(br, [[]])
+    assert br.ship(24, staging=staging, feed=feed, deps=w.deps()) == 1 and w.log == []
+    assert "not watched on a real install" in capsys.readouterr().out
+    with pytest.raises(SystemExit, match="not watched on a real install"):
+        br.promote(staging, feed)
+
+    # 2. Short watch (< 24 hours), timestamp span < 24 hours, Startup off, short post-Setup, or unclean all refuse.
+    bad_cases = [
+        ({"duration_seconds": 23 * 3600}, "under 86400 s"),
+        ({"duration_seconds": 90000, "started_at": "2026-12-28T00:00:00+00:00",
+          "last_checked_at": "2026-12-28T12:00:00+00:00"}, "timestamp span"),
+        ({"post_setup_seconds": 300}, "post_setup_seconds"),
+        ({"startup_enabled": False}, "Start with Windows"),
+        ({"clean": False}, "not clean"),
+    ]
+    for kwargs, match in bad_cases:
+        watched(br, **kwargs)
+        w = World(br, [[]])
+        assert br.ship(24, staging=staging, feed=feed, deps=w.deps()) == 1 and w.log == []
+        assert match in capsys.readouterr().out, (kwargs, match)
+        with pytest.raises(SystemExit, match=match):
+            br.promote(staging, feed)
+
+    # 3. Valid 24h watch record, but package start files differ from watched ones -> refused.
+    watched(br)
+    changed_staging = tmp_path / "staging-changed"
+    changed_staging.mkdir()
+    diff_sf = dict(START_FILE_BYTES, **{"Backpost_ExecutionStub.exe": b"unwatched-stub-bytes"})
+    package(changed_staging / f"{br.PACK_ID}-0.1.900-full.nupkg", "0.1.900", start_files=diff_sf)
+    downloads(changed_staging, br.PACK_ID, "0.1.900", start_files=diff_sf)
+    br.write_sha256sums("0.1.900", changed_staging)
+    indexes(changed_staging, f"{br.PACK_ID}-0.1.900-full.nupkg")
+    w = World(br, [[]])
+    assert br.ship(24, staging=changed_staging, feed=feed, deps=w.deps()) == 1 and w.log == []
+    assert "start files differ from watched install" in capsys.readouterr().out
+    with pytest.raises(SystemExit, match="start files differ from watched install"):
+        br.promote(changed_staging, feed)
+
+    # 3b. Watched record whose start files differ from packaging/start_files.json -> refused.
+    watched(br, files={**{k: "a" * 64 for k in START_FILE_BYTES}}, sync_tracked=False)
+    w = World(br, [[]])
+    assert br.ship(24, staging=staging, feed=feed, deps=w.deps()) == 1 and w.log == []
+    assert "watched start files differ from packaging/start_files.json" in capsys.readouterr().out
+    with pytest.raises(SystemExit, match="watched start files differ from packaging/start_files.json"):
+        br.promote(staging, feed)
+
+    # 4. Matching watched start files pass promote, and github_stage refuses unwatched start files.
+    watched(br)
+    copied = br.promote(staging, feed)
+    assert f"{br.PACK_ID}-0.1.900-full.nupkg" in copied
+
+    describe(br, staging, "0.1.900")
+    record_path.unlink()
+    with pytest.raises(SystemExit, match="not watched on a real install"):
+        br.github_stage(staging, tmp_path / "gh-unwatched", feed=tmp_path / "gh-feed", onedir=tmp_path / "gh-onedir")
+
+
+def test_ship_fails_when_install_observer_reports_detection_after_setup_exit_0(br, staging, tmp_path, capsys):
+    """Intent (release check): --ship never reports OK when the post-Setup observer detects a
+    Defender hit, missing file, or unreadable Defender record after Setup exits 0."""
+    w = World(br, [[], [], []], observe_result={
+        "ok": False, "verdict": "fail", "setup_code": 0,
+        "reason": "Defender detection: Trojan:Win32/Bearfoos.A!ml (event 1116, 21:19:17) file:_Backpost.exe",
+    })
+    code = br.ship(25, staging=staging, backup_dir=str(tmp_path / "bk"), feed=tmp_path / "feed", deps=w.deps())
+    out = capsys.readouterr().out
+    assert code == 1
+    assert "ship: FAILED install observer: Defender detection:" in out
+    assert "ship: OK" not in out

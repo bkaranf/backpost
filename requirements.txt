@@ -1,5 +1,15 @@
-subtr-actor-py==1.4.0
-pyyaml==6.0.3
+subtr-actor-py==3.2.0
+pyyaml==6.0.5
 websockets==17.2
 pywebview==6.2.1
 pystray==0.19.5
+# pywebview and pystray bring these packages, and they ship too. A new version of one needs its line here and in
+# THIRD_PARTY_NOTICES.md: tools/build_release.py refuses a build that differs.
+bottle==0.13.5
+cffi==2.1.1
+clr_loader==0.3.1
+proxy_tools==0.1.0
+pycparser==3.12
+pythonnet==3.2.1
+six==1.17.0
+typing_extensions==4.16.0

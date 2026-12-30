@@ -1,5 +1,6 @@
-// The app window's shell: one 48 px band (the mark, the five page tabs, the status chip, the Settings gear and
-// the window controls), the message bars and the page frames with every surface's host (<Slot>, ui/src/mount.ts).
+// The app window's shell: the top band (one 48 px row from 980 px; two rows under 980 px: 48 px for the mark, status
+// chip, Restart, Settings gear and window controls, 36 px for the tabs; logo only under 500 px), the message bars and
+// the page frames with every surface's host (<Slot>, ui/src/mount.ts).
 // controller.ts hands it one props object (the surface "shell"); every string from data is React text. The shell is a
 // surface host itself: app-entry.tsx puts data-ui-surface="shell" and the Neutral theme on #app, so the band and the
 // frames take the Astryx Neutral dark tokens, and its look is its own sheet, shell.css. The kept ids and classes
@@ -19,6 +20,9 @@ import {useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type M
 import {flushSync} from 'react-dom';
 import {useDelayedBusy} from '../loading';
 import {Slot} from '../mount';
+import {SurfaceBoundary} from '../SurfaceBoundary';
+import {FaultCard} from '../FaultCard';
+import {PANE_OWED, focusFirst} from '../focusKeep';
 import {enter, swap, type MotionHandle, type SwapHandle} from '../motion';
 import {useTabLine} from '../parts/tabLine';
 import {LiveDetail, type LiveCard, type LiveText} from '../surfaces/HomeLatest';
@@ -33,7 +37,7 @@ export type PillTone = 'on' | 'off' | 'user-off' | 'busy' | 'fault';
 /** One message bar: icon, title, body, action. Plain words only; the engine's raw line stays in the
  *  engine log and the diagnostics zip, so the bar has no Details control. */
 export interface Bar {
-  kind: 'error' | 'warn' | 'ok' | 'info';
+  kind: 'error' | 'info';
   title: string;
   text: string;
   action?: string;
@@ -55,6 +59,12 @@ export interface TabStatus {
   /** The engine changes state (Starting, Stopping) or a click is not answered yet: a click does nothing, and a busy
    *  time that lasts gives the button the disabled look (useDelayedBusy, ui/src/loading.ts). */
   busy?: boolean;
+  /** The overlay or engine stopped: Restart stands beside the chip. */
+  restart?: boolean;
+  /** Which target the Restart button beside the chip restarts ('overlay' default, or 'engine' on silence). */
+  restartKind?: 'overlay' | 'engine';
+  /** Restart was clicked and the engine has not said it recovered: a click does nothing. */
+  restarting?: boolean;
 }
 
 export interface ShellProps {
@@ -72,6 +82,8 @@ export interface ShellProps {
   bars: Bar[];
   /** Counter: each step scrolls the match pane to the top. */
   paneTop: number;
+  /** Counter: each step scrolls the list of Matches to the top. */
+  listTop: number;
   /** A live-only last game's details under Home's card; null when closed or not live. */
   live: LiveCard | null;
   text: LiveText;
@@ -80,6 +92,10 @@ export interface ShellProps {
   onWindow(what: 'minimize' | 'maximize' | 'close'): void;
   /** A click (or Enter, Space) on the status chip: On to Off or Off to On. */
   onSwitch(): void;
+  /** A click on Restart beside "On, overlay stopped". */
+  onRestartOverlay(): void;
+  /** A click on Restart beside "Not answering" (restarts the engine). */
+  onRestartEngine(): void;
 }
 
 /** The six tabs, in order. Every page but Settings is a tab, so the lit tab is always the page shown. */
@@ -121,11 +137,8 @@ function Gear(): ReactElement {
 // Lucide (ISC), on the 24 px grid
 const LUCIDE: Record<string, ReactElement> = {
   'circle-x': <><circle cx="12" cy="12" r="10" /><path d="m15 9-6 6" /><path d="m9 9 6 6" /></>,
-  'circle-alert': <><circle cx="12" cy="12" r="10" /><line x1="12" x2="12" y1="8" y2="12" /><line x1="12" x2="12.01" y1="16" y2="16" /></>,
-  'circle-check': <><circle cx="12" cy="12" r="10" /><path d="m16 9-5.5 5.5L8 12" /></>,
   info: <><circle cx="12" cy="12" r="10" /><path d="M12 16v-4" /><path d="M12 8h.01" /></>,
   'loader-circle': <path d="M21 12a9 9 0 1 1-6.219-8.56" />,
-  'circle-minus': <><circle cx="12" cy="12" r="10" /><path d="M8 12h8" /></>,
 };
 function Lucide({name, size, spin}: {name: string; size: number; spin?: boolean}): ReactElement {
   return (
@@ -238,7 +251,7 @@ function Tabs({page, setup, journalDot, journal, onGo, keyAt, clickGo}:
           {name === 'journal' && journalDot ? (
             <>
               <span className="tab-dot" data-tone="needs" aria-hidden="true" />
-              <span className="sr">Journal entry not complete</span>
+              <span className="sr">Entry not complete</span>
             </>
           ) : null}
           {name === 'setup' && setup ? (
@@ -262,23 +275,42 @@ function StatusSwitch({status, onSwitch}: {status: TabStatus | null; onSwitch():
   const on = status?.on !== false;
   const busy = !!status?.busy;
   const dim = useDelayedBusy(busy);
+  const isSetupNeeded = status?.text === 'Setup needed';
+  const liveText = status?.name || status?.text || '';
   return (
-    <button type="button" className="st backpost-plain" id="tab-status" aria-live="polite" aria-pressed={on}
-      aria-label={status?.name || undefined}
-      aria-disabled={dim || undefined} title={dim || !status?.why ? undefined : status.why}
-      data-ok={status ? String(status.ok) : undefined} data-tone={status?.tone} hidden={!status?.text}
-      onClick={() => { if (!busy && !dim) onSwitch(); }}>
-      <span className="st-dot" data-tone={status?.tone} aria-hidden="true" />
-      <span className="st-text">{status?.text ?? ''}</span>
-      {status?.small ? <small>{status.small}</small> : null}
+    <>
+      <button type="button" className="st backpost-plain" id="tab-status"
+        aria-pressed={isSetupNeeded ? undefined : on} data-lit={isSetupNeeded && on ? 'true' : undefined}
+        aria-label={status?.name || undefined}
+        aria-disabled={dim || undefined} title={dim || !status?.why ? undefined : status.why}
+        data-ok={status ? String(status.ok) : undefined} data-tone={status?.tone} hidden={!status?.text}
+        onClick={() => { if (!busy && !dim) onSwitch(); }}>
+        <span className="st-dot" data-tone={status?.tone} aria-hidden="true" />
+        <span className="st-text">{status?.text ?? ''}</span>
+        {status?.small ? <small>{status.small}</small> : null}
+      </button>
+      <span className="sr" role="status" aria-live="polite">{liveText}</span>
+    </>
+  );
+}
+
+/** Starts the overlay or engine again depending on status.restartKind. */
+function OverlayRestart({busy, kind, onRestart}: {busy: boolean; kind: 'overlay' | 'engine'; onRestart(): void}): ReactElement {
+  const dim = useDelayedBusy(busy);
+  return (
+    <button type="button" className="st-restart" id="overlay-restart"
+      aria-label={kind === 'engine' ? `Restart ${APP_NAME}` : 'Restart the overlay'}
+      aria-disabled={dim || undefined} onClick={() => { if (!busy) onRestart(); }}>
+      Restart
     </button>
   );
 }
 
 type BandProps = Pick<ShellProps, 'page' | 'status' | 'setup' | 'journalDot' | 'journal' | 'maximized' | 'onGo' | 'onWindow'
-  | 'onSwitch'> & TabsMotion & {onGear(): void};
+  | 'onSwitch' | 'onRestartOverlay' | 'onRestartEngine'> & TabsMotion & {onGear(): void};
 function Band(props: BandProps): ReactElement {
   const {page, status, keyAt} = props;
+  const restartKind = status?.restartKind === 'engine' ? 'engine' : 'overlay';
   return (
     <header className="tbar tabbar" onKeyDownCapture={e => markKey(keyAt, e.key)}
       onPointerDownCapture={() => { keyAt.current = -Infinity; }}>
@@ -287,8 +319,12 @@ function Band(props: BandProps): ReactElement {
         keyAt={props.keyAt}
         clickGo={props.clickGo} />
       <StatusSwitch status={status} onSwitch={props.onSwitch} />
+      {status?.restart ? (
+        <OverlayRestart busy={!!status.restarting} kind={restartKind}
+          onRestart={restartKind === 'engine' ? props.onRestartEngine : props.onRestartOverlay} />
+      ) : null}
       <button type="button" className="ib" data-page="settings" aria-controls="page-settings" aria-label="Settings"
-        aria-expanded={page === 'settings'} title="Settings" onClick={props.onGear}>
+        aria-current={page === 'settings' ? 'page' : undefined} title="Settings" onClick={props.onGear}>
         <Gear />
       </button>
       <WindowControls maximized={props.maximized} onWindow={props.onWindow} />
@@ -298,7 +334,7 @@ function Band(props: BandProps): ReactElement {
 
 // ---- message bars
 
-const BAR_ICON: Record<Bar['kind'], string> = {error: 'circle-x', warn: 'circle-alert', ok: 'circle-check', info: 'info'};
+const BAR_ICON: Record<Bar['kind'], string> = {error: 'circle-x', info: 'info'};
 
 function Bars({where, page, bars}: {where: PageName; page: PageName; bars: Bar[]}): ReactElement {
   const list = where === page ? bars : [];
@@ -329,6 +365,7 @@ export function Shell(props: ShellProps): ReactElement {
   // The arrival of the page or the Matches pane that just opened; the next change cancels it first
   const keyAt = useRef(-Infinity);
   const list = useRef<HTMLDivElement | null>(null);
+  useEffect(() => { if (list.current) list.current.scrollTop = 0; }, [props.listTop]);
   const motion = useRef<MotionHandle | null>(null);
   const was = useRef({page, split});
   // a click: the page changes inside a View Transition, which plays the page's own motion (no enter() on top)
@@ -372,6 +409,31 @@ export function Shell(props: ShellProps): ReactElement {
     if (before.page === page && before.split === split) return;
     motion.current?.cancel();
     motion.current = null;
+    if (before.page !== page) {
+      // Keep keyboard focus out of a newly hidden page (runs BEFORE the keyed() early return, and picks only a drawn
+      // element via focusFirst so a heading inside a hidden Matches table is skipped).
+      const active = document.activeElement as HTMLElement | null;
+      const oldSec = document.getElementById(`page-${before.page}`);
+      if (active && oldSec && oldSec.contains(active) && page === 'matches' && split) {
+        // A match that loads has no heading yet: the match pane puts the focus on it (MatchView.tsx). On the tab, Left
+        // and Right would change the page and not the match.
+        if (!focusFirst(document, ['#m-result'])) { active.blur(); PANE_OWED.on = PANE_OWED.opened = true; }
+      } else if (active && oldSec && oldSec.contains(active)) {
+        const candidates = [
+          `#page-${page} h1`,
+          `#page-${page} h2`,
+          `#tab-${page}`,
+          `.tbar button[data-page="${page}"]`,
+        ];
+        for (const sel of candidates.slice(0, 2)) {
+          const el = document.querySelector(sel) as HTMLElement | null;
+          if (el && el.getClientRects().length > 0 && el.tabIndex < 0 && !el.hasAttribute('tabindex')) {
+            el.setAttribute('tabindex', '-1');
+          }
+        }
+        focusFirst(document, candidates);
+      }
+    }
     if (keyed()) return;  // a keyboard move: no motion
     if (before.page !== page) {
       if (!swapping.current) motion.current = enter(document.getElementById(`page-${page}`), 'page');
@@ -382,35 +444,44 @@ export function Shell(props: ShellProps): ReactElement {
     <>
       <Band page={page} status={props.status} setup={props.setup} journalDot={props.journalDot}
         journal={props.journal} maximized={props.maximized} onGo={props.onGo} onGear={clickGear} onWindow={props.onWindow}
-        onSwitch={props.onSwitch} keyAt={keyAt} clickGo={clickGo} />
+        onSwitch={props.onSwitch} onRestartOverlay={props.onRestartOverlay} onRestartEngine={props.onRestartEngine}
+        keyAt={keyAt} clickGo={clickGo} />
       {/* Enter or Space on a page's control (a bar's action, a match row) that changes the page: no motion either */}
       <main onKeyDownCapture={e => markKey(keyAt, e.key)} onPointerDownCapture={() => { keyAt.current = -Infinity; }}>
         <section id="page-home" className="page" role="tabpanel" aria-labelledby="tab-home" hidden={page !== 'home'}>
           <Bars where="home" {...barProps} />
           <div className="card" id="latest-card">
             <Slot id="match-card" />
-            {props.live ? <LiveDetail c={props.live} text={props.text} /> : null}
+            {props.live ? (
+              <SurfaceBoundary id="home-live" quiet={false} fallback={FaultCard} resetKey={props.live}>
+                <LiveDetail c={props.live} text={props.text} />
+              </SurfaceBoundary>
+            ) : null}
           </div>
-          {/* The rail holds, so Home at 1280 x 800 does not scroll: the status card
-              (only when something needs the player), the last session, then Recent matches as one list of five rows
-              (no results strip) */}
+          {/* The rail is as tall as Latest match: the status card (only when something needs the player), then Recent
+              matches as one list of eight rows (no results strip). Last session comes after it, under both columns: in
+              the rail its height, which grows with each mode played, stretched the Latest match card over an empty part */}
           <aside className="home-rail">
             <Slot id="home-setup" />
-            <Slot id="home-session" />
             <Slot id="home-recent" />
           </aside>
+          <Slot id="home-session" />
         </section>
         <section id="page-session" className="page" role="tabpanel" aria-labelledby="tab-session" hidden={page !== 'session'}>
+          <Bars where="session" {...barProps} />
           <Slot id="session" />
         </section>
         <section id="page-progress" className="page" role="tabpanel" aria-labelledby="tab-progress" hidden={page !== 'progress'}>
+          <Bars where="progress" {...barProps} />
           <Slot id="progress" />
         </section>
         <section id="page-journal" className="page" role="tabpanel" aria-labelledby="tab-journal"
           hidden={page !== 'journal'}>
+          <Bars where="journal" {...barProps} />
           <Slot id="journal" />
         </section>
         <section id="page-matches" className="page" role="tabpanel" aria-labelledby="tab-matches" hidden={page !== 'matches'}>
+          <Bars where="matches" {...barProps} />
           <div id="m-list" className="m-list" hidden={split} ref={list}><Slot id="matches-list" /></div>
           <div id="m-split" className="m-split" hidden={!split}>
             <aside className="rail" aria-label="Matches"><Slot id="matches-rail" /></aside>

@@ -14,8 +14,8 @@ from backpost.report_fmt import (  # noqa: F401
     _status, _when, display, fmt, gap_in_unit, ordinal, shown_gap,
 )
 from backpost.report_data import (  # noqa: F401
-    _band_rated, _bench, _benchmarks, _boost_series, _deltas, _goal_frames, _goal_marks, _heat_and_speed, _heat_cells,
-    _heat_cells_by_player, _match_clock, _own_ref, _player_frames, _times, shown_value, tab_model,
+    _bench, _benchmarks, _boost_series, _goal_frames, _goal_marks, _heat_and_speed, _heat_cells, _heat_cells_by_player,
+    _match_clock, _own_ref, _player_frames, _times, shown_value, tab_model,
 )
 from backpost.report_html import (  # noqa: F401
     METER_SCALE, _meter_frac, _scoreboard_facts,
@@ -50,35 +50,56 @@ def _live_players(con, guid: str | None) -> tuple[list[dict], bool]:
 
 # ---------- public ----------
 
-def session_line(rows: list[dict], game_id, abandoned=frozenset()) -> str:
-    """Facts for the session up to this game. `rows` are the games of the Rocket League run
-    holding the game (focus.run_rows); a game not in them is outside every run and has no session line ("").
-    A game in `abandoned` (matches.abandoned_ids) counts in the game number but in
-    neither W-L nor the loss streak."""
+def session_counts(rows: list[dict], game_id, abandoned=frozenset(), live=()) -> tuple[int, int, int, int] | None:
+    """(game_number, wins, losses, loss_streak) for `game_id` in its Rocket League run (`rows` + counted `live`),
+    or None when `game_id` is not in `rows`. The one counting rule shared by the match page and the overlay sheet."""
     timed = []
     for row in rows:
         when = focus.try_local(row.get("played_at"))
         if when is not None:
-            timed.append((when.timestamp(), row["id"], row))
-    timed.sort(key=lambda item: (item[0], item[1]))
-    group = [row for _, _, row in timed]
-    current = next((i for i, row in enumerate(group) if row["id"] == game_id), None)
+            timed.append((when.timestamp(), 0, row["id"], "game", row))
+    for m in live or ():
+        when = m.get("ended_at")
+        if when is not None:
+            dt = when if hasattr(when, "timestamp") else focus.stored_local(when)
+            if dt is not None:
+                timed.append((dt.timestamp(), 1, 0, "live", m))
+    timed.sort(key=lambda item: (item[0], item[1], item[2]))
+    current = next((i for i, item in enumerate(timed) if item[3] == "game" and item[4]["id"] == game_id), None)
     if current is None:
-        return ""
-    if current == 0:
-        return "Session: first game"
-    session = group[:current + 1]
-    counted = [row for row in session if row["id"] not in abandoned]
-    wins = sum(bool(row.get("won")) for row in counted)
-    count = len(session)
-    # The app header reads 'game N of N' and the record from this line, the report shows
-    # 'game N'. A record reads '1W 3L', never the score-like '1–3'
-    parts = [f"Session: game {count} of {count}", f"{wins}W {len(counted) - wins}L"]
+        return None
+    session = timed[:current + 1]
+    counted = []
+    for _ts, _k, _id, kind, item in session:
+        if kind == "game":
+            if item["id"] not in abandoned:
+                counted.append(bool(item.get("won")))
+        elif item.get("won") is not None:
+            counted.append(bool(item.get("won")))
+    wins = sum(counted)
+    losses = len(counted) - wins
     streak = 0
-    for row in reversed(counted):
-        if row.get("won"):
+    for won in reversed(counted):
+        if won:
             break
         streak += 1
+    return len(session), wins, losses, streak
+
+
+def session_line(rows: list[dict], game_id, abandoned=frozenset(), live=()) -> str:
+    """Facts for the session up to this game. `rows` are the games of the Rocket League run
+    holding the game (focus.run_rows), and `live` are its counted live-only matches; a game not in `rows` is outside
+    every run and has no session line (""). A game in `abandoned` (matches.abandoned_ids) counts in the game number
+    but in neither W-L nor the loss streak."""
+    got = session_counts(rows, game_id, abandoned, live=live)
+    if got is None:
+        return ""
+    count, wins, losses, streak = got
+    if count == 1:
+        return "Session: first game"
+    # The app header reads 'game N of N' and the record from this line, the report shows
+    # 'game N'. A record reads '1W 3L', never the score-like '1–3'
+    parts = [f"Session: game {count} of {count}", f"{wins}W {losses}L"]
     # No gaps between games, no boost drift; a streak only from 2
     if streak >= 2:
         parts.append(f"Lost {streak} in a row")

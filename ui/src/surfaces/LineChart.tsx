@@ -18,6 +18,8 @@ export interface Point {
   note?: string;
   /** A bar chart marks the whole bar. */
   bar?: {x: number; y: number; width: number; height: number};
+  /** Game id of a single-game point on Stat trend; absent for rolling/aggregate points. */
+  gameId?: number | null;
 }
 
 /** What a chart draws at one width: its marks, its points in x order and the bottom of its plot area. */
@@ -140,7 +142,7 @@ export function dateTicks(
     return {ticks: [0, n - 1], text: i => (i === 0 ? dateTime(times[0] as number) : clock(times[i] as number))};
   }
   const room = 1.5 * labelWidth(Math.max(0, ...times.map(t => day(t).length)), px) + 8;
-  return {ticks: readingTicks(times, x, Math.max(80, plot / 4, room)), text: i => day(times[i] as number)};
+  return {ticks: readingTicks(times, x, Math.max(80, plot / 4, room), day), text: i => day(times[i] as number)};
 }
 
 /** The y axis of a chart: a thin grid line and a label at each tick (the Rank chart's). */
@@ -205,7 +207,7 @@ export interface LineSpec {
   breakAt?: number | null;
   seasonLabels?: readonly [string, string] | null;
   /** The readout of x step i; `at`: the value its marker sits on when the line has none there. */
-  point(i: number): {value: string; label: string; note?: string; at?: number};
+  point(i: number): {value: string; label: string; note?: string; at?: number; gameId?: number | null};
 }
 
 /** The shared line chart at one width (Progress.tsx Plot calls it): Drawn marks, points and floor. */
@@ -423,7 +425,7 @@ export function lineChart(spec: LineSpec, width: number, px: number): Drawn {
     points: values.map((v, i) => {
       const p = spec.point(i);
       const value = typeof v === 'number' && Number.isFinite(v) ? v : (p.at ?? scale.lo);
-      return {x: xi(i), y: y(value), value: p.value, label: p.label, note: p.note};
+      return {x: xi(i), y: y(value), value: p.value, label: p.label, note: p.note, gameId: p.gameId};
     }),
     marks: (
       <>

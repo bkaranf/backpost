@@ -1,0 +1,9 @@
+{
+  "version_resource": "0.2.7",
+  "source_date_epoch": 1797811200,
+  "files": {
+    "Backpost.exe": "db2e6311db1fa45d0fa44c723c3c5a40935c30492b40fe6460fdd19c6f9c5b8c",
+    "backpost-engine.exe": "90bd7604675efb33343f8cbf6d50b541c40edc484909263da1e661a51902c9fd",
+    "Backpost_ExecutionStub.exe": "ca48f8d7a3024a36444d1f3755b8f6753d1606933a39c103f2e3da7eb5588352"
+  }
+}

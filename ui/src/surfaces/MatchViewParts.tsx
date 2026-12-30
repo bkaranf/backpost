@@ -70,11 +70,12 @@ const BAND_CODES: Record<string, string> = {
 
 /** A rank band chip: the band colour (match-view.css) and its code; decorative, the band's name stands beside it. */
 export function Emblem({band}: {band: string}): ReactElement {
-  const known = Object.prototype.hasOwnProperty.call(BAND_CODES, band) ? band : 'bronze';
+  const base = band.replace(/-[123]$/, '');
+  const known = Object.prototype.hasOwnProperty.call(BAND_CODES, base) ? base : 'unknown';
   // the code sits in an inline block: the own band button's underline does not reach into it
   return (
     <span className="mv-emblem" data-chip-band={known} aria-hidden="true">
-      <span>{BAND_CODES[known]}</span>
+      <span>{BAND_CODES[known] ?? '?'}</span>
     </span>
   );
 }
@@ -103,15 +104,16 @@ const PIN_GAP = 6;
 const PIN_ROW_H = 18;
 
 /**
- * The goals' clocks over a chart, each at its own second. A label near an edge stays inside the box; one that would
- * run into the label before it moves to the second row; past that it is left out (its mark stays on the chart).
+ * The goals' clocks and scorer names over a chart, each at its own second. A label near an edge stays inside the box;
+ * one that would run into the label before it moves to the second row; if the full label still does not fit, it falls
+ * back to clock-only before being hidden (its mark stays on the chart).
  */
 export function Pins({id, goals, length}: {id?: string; goals: MvFlowGoal[]; length: number}): ReactElement {
   const box = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
-  const [placed, setPlaced] = useState<{left: number; row: number}[]>([]);
+  const [placed, setPlaced] = useState<{left: number; row: number; clockOnly: boolean}[]>([]);
   const total = Math.max(num(length) || 300, 1);
-  const sig = goals.map(g => `${num(g.s)}:${str(g.pin)}`).join('|');
+  const sig = goals.map(g => `${num(g.s)}:${str(g.pin)}:${str(g.name)}`).join('|');
   useLayoutEffect(() => {
     const el = box.current;
     if (!el) {
@@ -129,20 +131,43 @@ export function Pins({id, goals, length}: {id?: string; goals: MvFlowGoal[]; len
     }
     const spans = [...el.children] as HTMLElement[];
     const ends: number[] = [];
-    const out: {left: number; row: number}[] = goals.map(() => ({left: 0, row: PIN_ROWS}));
+    const out: {left: number; row: number; clockOnly: boolean}[] = goals.map(() => ({left: 0, row: PIN_ROWS, clockOnly: false}));
     goals
       .map((g, i) => [num(g.s), i] as const)
       .sort((a, b) => a[0] - b[0])
       .forEach(([s, i]) => {
-        const w = spans[i]?.offsetWidth ?? 0;
-        const left = Math.max(0, Math.min(width - w, (s / total) * width - w / 2));
-        let row = 0;
-        while (row < PIN_ROWS && ends[row] !== undefined && left < (ends[row] ?? 0) + PIN_GAP) {
-          row += 1;
+        const span = spans[i];
+        const nameEl = span?.querySelector<HTMLElement>('.mv-pin-name');
+        const prevDisplay = nameEl ? nameEl.style.display : '';
+        if (nameEl) {
+          nameEl.style.display = 'inline';
         }
-        out[i] = {left, row};
-        if (row < PIN_ROWS) {
-          ends[row] = left + w;
+        const fullW = span?.offsetWidth ?? 0;
+        const nameW = nameEl?.offsetWidth ?? 0;
+        const clockW = nameEl ? Math.max(0, fullW - nameW - 4) : fullW;
+        if (nameEl) {
+          nameEl.style.display = prevDisplay;
+        }
+        const tryFit = (w: number): {left: number; row: number} => {
+          const left = Math.max(0, Math.min(width - w, (s / total) * width - w / 2));
+          let row = 0;
+          while (row < PIN_ROWS && ends[row] !== undefined && left < (ends[row] ?? 0) + PIN_GAP) {
+            row += 1;
+          }
+          return {left, row};
+        };
+        const full = tryFit(fullW);
+        if (full.row < PIN_ROWS) {
+          out[i] = {...full, clockOnly: false};
+          ends[full.row] = full.left + fullW;
+        } else if (nameEl && clockW < fullW) {
+          const compact = tryFit(clockW);
+          out[i] = {...compact, clockOnly: compact.row < PIN_ROWS};
+          if (compact.row < PIN_ROWS) {
+            ends[compact.row] = compact.left + clockW;
+          }
+        } else {
+          out[i] = {...full, clockOnly: false};
         }
       });
     setPlaced(out);
@@ -155,14 +180,23 @@ export function Pins({id, goals, length}: {id?: string; goals: MvFlowGoal[]; len
       {goals.map((g, i) => {
         const at = placed[i];
         const team = teamOf(g.team);
+        const shown = at && at.row < PIN_ROWS;
+        const scorer = str(g.name);
+        const hideName = Boolean(at?.clockOnly);
         return (
           <span
             className={team ? `mv-${team}` : undefined}
-            hidden={at ? at.row >= PIN_ROWS : false}
-            style={at ? {left: at.left, top: 2 + at.row * PIN_ROW_H} : {left: `${(num(g.s) / total) * 100}%`, top: 2, visibility: 'hidden'}}
+            title={scorer ? `${str(g.pin)} ${scorer}` : str(g.pin) || undefined}
+            // A label left out keeps its box (never `hidden`): the next placing measures its width
+            style={shown ? {left: at.left, top: 2 + at.row * PIN_ROW_H} : {left: at ? at.left : `${(num(g.s) / total) * 100}%`, top: 2, visibility: 'hidden'}}
             key={i}
           >
             {str(g.pin)}
+            {scorer ? (
+              <em className="mv-pin-name" style={hideName ? {display: 'none'} : undefined}>
+                {scorer}
+              </em>
+            ) : null}
           </span>
         );
       })}

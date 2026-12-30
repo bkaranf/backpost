@@ -5,7 +5,7 @@ in UTC (15:07 for 10:07 local).
 - The page's answer (app.session_detail) at each step of a 12-match, 12-replay close, with an injected Rocket League
   check (rl_up) and an injected clock (now): playing, then "closing" as soon as the app's own check finds no game (the
   engine's row is still 'playing' for its close debounce), fetching, analysing with "done of total" as each replay
-  becomes a game (3 skipped as too short leave the total), ready. Never "playing" once the game is closed.
+  becomes a game (3 skipped as too short stay in the total), ready. Never "playing" once the game is closed.
 - Api.session asks the fresh check (opener.fresh_checks()) and only while the newest run is 'playing'.
 - The usual card's fill (app._stats_fill, app._usual_filling): it shows while the per-game stat rows still come.
 - The pill (ui/src/shell/tabStatus.ts) in node with TZ=America/Chicago: local time, not UTC.
@@ -119,7 +119,7 @@ def test_twelve_replay_close_page_state_at_each_step(run):
     run.clock[0] = CLOSED + timedelta(seconds=1)
     d = run.page(rl_up=False)
     assert d["state"] == "closing", ("Rocket League closed but the page still gets 'playing'", d["state"])
-    assert d["progress"] == {"text": brand.REPLAYS_DOWNLOADING, "done": None, "total": None}, d["progress"]
+    assert d["progress"] == {"text": brand.REPLAYS_DOWNLOADING, "done": 0, "total": 12}, d["progress"]
     assert len(d["cards"]) == 12, "the matches stay listed"
     steps.append(("closed, row playing", d["state"]))
     # an unknown answer counts as running: the page never claims a close it did not see
@@ -128,7 +128,7 @@ def test_twelve_replay_close_page_state_at_each_step(run):
     run.clock[0] = CLOSED + timedelta(seconds=4)
     run.set_row("fetching", _iso(CLOSED))
     d = run.page(rl_up=False)
-    assert d["state"] == "fetching" and d["progress"]["total"] is None, d["progress"]
+    assert (d["state"], d["progress"]["done"], d["progress"]["total"]) == ("fetching", 0, 12), d["progress"]
     steps.append(("fetching", d["state"]))
     # 15:07:50: 12 replays fetched; the fetcher hands the run to analysing: 0 of 12
     run.clock[0] = CLOSED + timedelta(seconds=8)
@@ -137,7 +137,7 @@ def test_twelve_replay_close_page_state_at_each_step(run):
     d = run.page(rl_up=False)
     assert (d["state"], d["progress"]["done"], d["progress"]["total"]) == ("analysing", 0, 12), d["progress"]
     steps.append(("fetched 12", (0, 12)))
-    # one replay after another (about 3 s each): the count and the rows follow; a skipped replay leaves the total
+    # one replay after another (about 3 s each): the count and the rows follow; a skipped replay stays in the total
     done = skipped = 0
     for n, i in enumerate((11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0), start=1):
         run.clock[0] = CLOSED + timedelta(seconds=8 + 3 * n)
@@ -146,9 +146,9 @@ def test_twelve_replay_close_page_state_at_each_step(run):
         done += i not in SKIPPED
         d = run.page(rl_up=False)
         assert d["state"] == "analysing", d["state"]
-        assert (d["progress"]["done"], d["progress"]["total"]) == (done, 12 - skipped), (i, d["progress"])
+        assert (d["progress"]["done"], d["progress"]["total"]) == (done, 12), (i, d["progress"])
         assert _replays(d) == done and len(d["cards"]) == 12, (i, _replays(d), len(d["cards"]))
-        steps.append((f"replay {n}", (done, 12 - skipped)))
+        steps.append((f"replay {n}", (done, 12)))
     assert (done, skipped) == (9, 3)
     # 15:08:18: ready (watcher._session_ready): no progress panel, 9 replay rows and 3 matches without one
     run.clock[0] = CLOSED + timedelta(seconds=36)
@@ -253,7 +253,7 @@ def test_pill_shows_the_close_in_local_time():
     import json
     closed, up, other, late, bad, none = json.loads(out.stdout.strip().splitlines()[-1])
     assert closed == {"ok": True, "tone": "on", "text": "On", "small": "",
-                      "why": "On. Rocket League is closed."}, ("On, no close time", closed)
+                      "why": "On. Rocket League is closed. Click to turn Backpost off."}, ("On, no close time", closed)
     assert not re.search(r"\d", closed["text"] + closed["why"]), ("no clock on the pill", closed)
     assert up["text"] == "On" and up["tone"] == "on" and other["text"] == "Stopped", (up, other)  # On
     assert late == "17:59" and bad == "" and none == "", (late, bad, none)

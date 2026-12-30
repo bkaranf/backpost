@@ -1,14 +1,14 @@
 """The owner's stats on every surface, in the stat site's key set only.
 
 A surface shows only stats of the replay site's own set, under the
-site's key ('<group>.<key>' of the site's per-player stats), in the site's unit, never a stat of our own making. Each
-site key reads, in this order:
-1. source 'replay': the site's own value of an uploaded replay (bare names: 'bcpm' -> 'boost.bcpm', REPLAY_KEYS);
+site's key ('<group>.<key>' of the site's per-player stats), in the site's unit, never a stat of our own making. The
+three counts of PER_FIVE_KEYS show per five minutes of the match's play time. Each site key reads, in this order:
+1. source 'replay': Backpost's own calculation (backpost/metrics.py), stored for the owner's account under bare names ('bcpm' -> 'boost.bcpm', REPLAY_KEYS);
 2. source 'site_aligned' (backpost/site_stats.py): our value by the site's measured rules, under the site key;
 3. source 'subtr', only for a site key the aligned source does not compute (ALIGNED_KEYS): the measured pair of our
    parser's stat (SUBTR_FORMS; boost amounts 0-255 -> the site's 0-100, a per-minute or percent over the match row's
-   play time). A parser stat with no site pair (touch.*, rotation.*, ...) and every own detector stat (source
-   'backpost': kickoff.*, turnover.*) never reach a surface; they stay in the database.
+   play time). Only the parser's modules with a site pair are stored (replay_stats.MODULES). A parser stat with no
+   pair and every own detector stat (source 'backpost': kickoff.*, turnover.*) never reach a surface.
 Hidden on purpose (HIDDEN): the 12 boost keys whose value no measured rule could bring to the site's (they
 still differ); and core.aerial_hits: the site reads Rocket League's own counter, our touch.aerial_touch_count counts
 something else (15-28 against the site's 1-8 per game), so no pair exists and nothing shows.
@@ -22,8 +22,8 @@ match_stat_list (the Match page's All stats): {ok, game_id, players: [{id, name,
 groups: [{key, label}], stats: {key: words}, values: {player id: {key: value}} (a team row: TEAM_KEYS only),
 baseline: {key: median}, baseline_label, baseline_replays (only for a cell under 500 replays), variance: {player
 id: {key: {diff, text, side, rank}}} (the player rows only)}; players in the order owner, the owner's team, the
-other team, the team rows. No match row (the site's play time is the time base of the per-minute and percent
-stats, not a match length).
+other team, the team rows. No match row (the site's play time is the time base of the per-minute,
+per-five-minute and percent stats, not a match length).
 owner_summary (the sheet, Home, Session, the debrief payload) and owner_stat_keys (the Progress picker) read the owner's
 rows the same way. Facts only: no judgement, no advice.
 The surface answers (owner_summary, owner_stat_keys, match_stat_list) hold the kept stats (KEPT)
@@ -36,10 +36,12 @@ import json
 import os
 import sqlite3
 import threading
+from collections import Counter
+from datetime import datetime
 from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 
-from backpost import site_stats, stats_store
+from backpost import site_stats, stats_store, timeutil
 from backpost.logutil import warn
 
 TEAM_WORDS = {"team:0": "Blue team", "team:1": "Orange team"}
@@ -53,6 +55,8 @@ def is_missing_table(exc: BaseException) -> bool:
 
 BOOST = 100.0 / 255.0       # our boost amount 0-255 -> the site's 0-100
 PLAY = site_stats.PLAY_KEY  # the match row's play time (s, source site_aligned): the site's play_duration
+PER_FIVE_S = 300.0          # regulation match length (s) for per-5-minute kept counts
+PER_FIVE_KEYS = frozenset({"movement.count_powerslide", "boost.count_stolen_small", "boost.amount_stolen"})
 SOURCES = ("replay", site_stats.SOURCE, "subtr")  # the only sources a surface reads, in this order
 
 # The keys site_stats.compute writes (backpost/site_stats.py _stats): read from 'site_aligned' (or 'replay') only.
@@ -64,7 +68,7 @@ ALIGNED_KEYS = frozenset(
     + [f"movement.{w}_{n}" for n, _ in site_stats._MOVES for w in ("time", "percent")]
     + ["movement.total_distance", "movement.avg_speed", "movement.avg_speed_percentage"])
 
-# Source 'replay' (the site's own numbers of an uploaded replay, stored under bare names) -> site key.
+# Source 'replay' (Backpost's own calculation in backpost/metrics.py, stored for the owner's account under bare names) -> site key.
 REPLAY_KEYS = {"goals": "core.goals", "shots": "core.shots", "saves": "core.saves", "assists": "core.assists",
                "score": "core.score", "shooting_percentage": "core.shooting_percentage", "bpm": "boost.bpm",
                "bcpm": "boost.bcpm", "avg_amount": "boost.avg_amount", "percent_zero_boost": "boost.percent_zero_boost",
@@ -138,12 +142,12 @@ SITE_STATS: dict[str, dict] = {
     "core.shooting_percentage": _w("Shooting percentage", "core", "%", short="Shooting"),
     "boost.bcpm": _w("Boost collected per minute", "boost", "/min", short="Boost per min"),
     "boost.amount_collected": _w("Boost collected", "boost"),
-    "boost.amount_stolen": _w("Boost stolen", "boost"),
+    "boost.amount_stolen": _w("Boost stolen per 5 min", "boost"),
     "boost.amount_collected_big": _w("Boost collected from big pads", "boost", short="Big pad boost"),
     "boost.amount_stolen_big": _w("Boost stolen from big pads", "boost", short="Big pad boost stolen"),
     "boost.count_collected_big": _w("Big pads collected", "boost"),
     "boost.count_stolen_big": _w("Big pads stolen", "boost"),
-    "boost.count_stolen_small": _w("Small pads stolen", "boost"),
+    "boost.count_stolen_small": _w("Small pads stolen per 5 min", "boost", short="Small pads per 5 min"),
     "boost.amount_overfill": _w("Boost lost to overfill", "boost", short="Overfill"),
     "boost.amount_overfill_stolen": _w("Stolen boost lost to overfill", "boost", short="Stolen overfill"),
     "boost.time_zero_boost": _w("Time at zero boost", "boost", "s", short="Zero boost time"),
@@ -169,7 +173,7 @@ SITE_STATS: dict[str, dict] = {
     "movement.time_high_air": _w("Time high in the air", "movement", "s", short="High in the air time"),
     "movement.percent_high_air": _w("Percent high in the air", "movement", "%", short="High in the air"),
     "movement.time_powerslide": _w("Powerslide time", "movement", "s", precision=1),
-    "movement.count_powerslide": _w("Powerslides", "movement"),
+    "movement.count_powerslide": _w("Powerslides per 5 min", "movement"),
     "movement.avg_powerslide_duration": _w("Average powerslide duration", "movement", "s", precision=2,
                                            short="Powerslide length"),
     "positioning.avg_distance_to_ball": _w("Average distance to the ball", "positioning", "m", 0.01, 1,
@@ -273,7 +277,7 @@ def is_solo(playlist_id, team_size=None) -> bool:
 # stat only when its key is here; every other key of SHOWN stays stored and listed for the engine rules (better_side,
 # ssl_ranking), never in a surface payload. First five = Progress cards/quick buttons; first ten = Session list A.
 KEPT = ("movement.percent_supersonic_speed", "movement.percent_high_air", "movement.count_powerslide",
-        "boost.count_stolen_small", "movement.percent_low_air", "boost.amount_stolen",
+        "movement.percent_low_air", "boost.count_stolen_small", "boost.amount_stolen",
         "movement.avg_powerslide_duration", "positioning.avg_distance_to_mates",
         "positioning.percent_neutral_third", "boost.percent_boost_0_25", "boost.percent_boost_50_75",
         "positioning.avg_distance_to_ball", "positioning.avg_distance_to_ball_no_possession")
@@ -293,6 +297,14 @@ DEFAULT_KEYS = KEPT
 _INPUT_KEYS = tuple(sorted(
     set(REPLAY_KEYS) | ALIGNED_KEYS | {PLAY}
     | {k for f in SUBTR_FORMS.values() for k in (f[1:2] if f[0] == "same" else f[1:3])}))
+
+
+def _stored_keys(keys) -> tuple[str, ...]:
+    """The stored keys that site_values reads for the site keys `keys`."""
+    wanted = set(keys)
+    forms = [SUBTR_FORMS[k] for k in wanted if k in SUBTR_FORMS]
+    return tuple(k for k in _INPUT_KEYS if k in wanted or REPLAY_KEYS.get(k) in wanted
+                 or any(k in form[1:3] for form in forms))
 
 
 def group_label(group: str) -> str:
@@ -331,18 +343,28 @@ def _num(v):
     return x if x == x and abs(x) != float("inf") else None
 
 
-def site_values(rows) -> dict[str, dict[str, float]]:
+def site_values(rows, keys=SHOWN) -> dict[str, dict[str, float]]:
     """{player: {site key: value}} of one match from its stat_values rows (any sources; rows of other sources are
-    left out). Only SHOWN keys. The match row's play time feeds the per-minute and percent forms."""
+    left out). Only `keys` of SHOWN. The match row's play time feeds the per-minute, per-five-minute and percent
+    stats."""
     by: dict = {}
     for row in rows:
         source = row["source"]
         if source not in SOURCES:
             continue
-        v = _num(row["value"])
-        if v is None:
-            continue
-        by.setdefault(row["player"], {}).setdefault(source, {}).setdefault(row["stat_key"], v)
+        v = row["value"]
+        if type(v) is not float or v - v != 0.0:  # true for NaN and both infinities: _num refuses them
+            v = _num(v)
+            if v is None:
+                continue
+        player = row["player"]
+        srcs = by.get(player)
+        if srcs is None:
+            srcs = by[player] = {}
+        stored = srcs.get(source)
+        if stored is None:
+            stored = srcs[source] = {}
+        stored.setdefault(row["stat_key"], v)
     play = (by.get(stats_store.MATCH_PLAYER, {}).get(site_stats.SOURCE) or {}).get(PLAY)
     out: dict = {}
     for player, srcs in by.items():
@@ -350,19 +372,24 @@ def site_values(rows) -> dict[str, dict[str, float]]:
         aligned = srcs.get(site_stats.SOURCE) or {}
         subtr = srcs.get("subtr") or {}
         mine: dict = {}
-        for key in SHOWN:
+        for key in keys:
             if key == PLAY:
                 if player == stats_store.MATCH_PLAYER and key in aligned:
                     mine[key] = aligned[key]
                 continue
+            v = None
             if key in replay:
-                mine[key] = replay[key]
+                v = replay[key]
             elif key in aligned:
-                mine[key] = aligned[key]
+                v = aligned[key]
             elif key not in ALIGNED_KEYS and key in SUBTR_FORMS:
                 v = _form(SUBTR_FORMS[key], subtr, play)
-                if v is not None:
-                    mine[key] = v
+            if v is not None:
+                if key in PER_FIVE_KEYS:
+                    if play is None or play <= 0:
+                        continue
+                    v = v * PER_FIVE_S / play
+                mine[key] = v
         if mine:
             out[player] = sane_shots(mine)
     return out
@@ -443,8 +470,10 @@ _BASELINE_CACHE: dict = {}
 
 
 def baseline_data(path=None) -> dict | None:
-    """The shipped baseline file ({source, pull_id, built_at, playlists: {"11": {band: {n_replays, stats: {site key:
-    {median, p25, p75, n}}}}}}), or None when it is missing or unreadable (logged once). Read once per file change."""
+    """The shipped baseline file ({source, pull_id, built_at, replay_dates, directions, playlists: {"11": {rank key:
+    {n_replays, replay_dates: {from, to}, stats: {site key: {median, p25, p75, n}} (single games), mean10: {site key:
+    {median, p25, p75}} (10-game means)}}}}; a rank key is a whole band or, in 2v2 and 3v3, an exact step such as
+    "champion-1"), or None when it is missing or unreadable (logged once). Read once per file change."""
     p = Path(path or BASELINE_FILE)
     try:
         stamp = os.stat(p).st_mtime_ns
@@ -481,10 +510,25 @@ def band_replays(playlist_id, band, path=None) -> int | None:
     return n if isinstance(n, int) and not isinstance(n, bool) else None
 
 
-def band_cell(playlist_id, band, path=None) -> dict:
-    """{site key: {median, p25, p75, n}} of one playlist and band for the SHOWN keys; {} when the file lacks it, and
-    when the cell rests on fewer than rank_benchmarks.THIN_REPLAYS replays: no surface shows its values. A cell
-    with no replay count is read as it is."""
+def band_dates(playlist_id, band, path=None) -> dict | None:
+    """{'from': YYYY-MM-DD, 'to': YYYY-MM-DD} of one playlist and band/step, falling back to file-level replay_dates."""
+    data = baseline_data(path)
+    if not data:
+        return None
+    cell = ((data.get("playlists") or {}).get(str(playlist_id)) or {}).get(band)
+    rd = cell.get("replay_dates") if isinstance(cell, dict) else None
+    if not isinstance(rd, dict) or not rd.get("from") or not rd.get("to"):
+        rd = data.get("replay_dates")
+    if isinstance(rd, dict) and rd.get("from") and rd.get("to"):
+        return {"from": str(rd["from"]), "to": str(rd["to"])}
+    return None
+
+
+def band_cell(playlist_id, band, path=None, *, averages: bool = False) -> dict:
+    """{site key: {median, p25, p75, n}} of one playlist and band (whole band or exact step) for the SHOWN keys;
+    {} when the file lacks it, and when the cell rests on fewer than rank_benchmarks.THIN_REPLAYS replays: no surface
+    shows its values. A cell with no replay count is read as it is. With averages=True, reads 10-game-mean stats
+    (cell['mean10']) when present, falling back per key to single-game cell['stats']."""
     from backpost import rank_benchmarks
     n = band_replays(playlist_id, band, path)
     if n is not None and n < rank_benchmarks.THIN_REPLAYS:
@@ -492,36 +536,72 @@ def band_cell(playlist_id, band, path=None) -> dict:
     data = baseline_data(path)
     cell = ((data or {}).get("playlists", {}).get(str(playlist_id)) or {}).get(band) or {}
     stats = cell.get("stats") if isinstance(cell, dict) else None
+    m10 = cell.get("mean10") if (averages and isinstance(cell, dict) and isinstance(cell.get("mean10"), dict)) else None
     out = {}
     for key, s in (stats or {}).items():
-        if key in SHOWN and isinstance(s, dict) and _num(s.get("median")) is not None:
+        if key not in SHOWN or not isinstance(s, dict):
+            continue
+        chosen = m10.get(key) if m10 is not None else None
+        if isinstance(chosen, dict) and _num(chosen.get("median")) is not None:
+            out[key] = {**chosen, "n": s.get("n")} if "n" in s and "n" not in chosen else chosen
+        elif _num(s.get("median")) is not None:
             out[key] = s
     return out
 
 
-def band_baseline(con, playlist_id, path=None, band: str | None = None) -> dict | None:
-    """The band's baseline of one playlist: {band, label, mode, legend "<Band> · 2v2 median", values: {site key:
-    median}, lo: {key: p25}, hi: {key: p75}, n_replays (the cell's replay count, None when the file has none),
-    replays (that count when it is under MARK_REPLAYS, the surfaces show it beside the band value; else None)};
-    None for a playlist outside the pull (casual, 1v1), a band the file does not hold or a cell under
-    rank_benchmarks.THIN_REPLAYS replays (band_cell). `band`: optional rank key from BAND_ORDER (invalid ignored)."""
+def resolve_band(playlist_id, band: str | None, path=None, *, averages: bool = False) -> str | None:
+    """Resolve a rank key against the baseline file: keep an exact step when the file holds its cell, else fall
+    back to its whole band if that cell exists (or keep `band` when neither exists)."""
     from backpost import rank_benchmarks
+    if band is None:
+        return None
+    if band_cell(playlist_id, band, path, averages=averages):
+        return band
+    base = rank_benchmarks.base_band(band)
+    if base and base != band and band_cell(playlist_id, base, path, averages=averages):
+        return base
+    return band
+
+
+def band_baseline(con, playlist_id, path=None, band: str | None = None, *, averages: bool = False,
+                  player_id=None, player_ids=None) -> dict | None:
+    """The band's baseline of one playlist: {band, label, mode, legend '<Band> · 2v2 median', values: {site key:
+    median}, lo: {key: p25}, hi: {key: p75}, n_replays, replays (< MARK_REPLAYS else None), dates, rank_known};
+    None for a playlist outside the pull, a band the file does not hold or a cell under rank_benchmarks.THIN_REPLAYS
+    replays (band_cell). `player_id`: the account whose own rank it is (rank_benchmarks.current_rank); `band`:
+    optional whole band or exact step key, or lobby_baseline.KEY for the players in that account's lobbies, less the
+    accounts ticked in Setup, `player_ids` (an invalid key, and lobbies with too few matches, are ignored)."""
+    from backpost import lobby_baseline, rank_benchmarks
     pid = playlist_id if isinstance(playlist_id, int) and not isinstance(playlist_id, bool) else None
     mode = rank_benchmarks.PLAYLIST_LABELS.get(pid) if pid is not None else None
     if mode is None:
         return None
-    picked = band if isinstance(band, str) and band in rank_benchmarks.BAND_ORDER else None
-    band = picked or rank_benchmarks.current_band(con, pid)
-    cell = band_cell(pid, band, path)
+    if band == lobby_baseline.KEY and (lobbies := lobby_baseline.baseline(con, pid, player_id, player_ids=player_ids,
+                                                                          averages=averages)):
+        return lobbies
+    if not ((baseline_data(path) or {}).get("playlists") or {}).get(str(pid)):
+        return None
+    picked = band if rank_benchmarks.is_valid_band(band) else None
+    rank = rank_benchmarks.current_rank(con, pid, player_id=player_id)
+    own_key = rank_benchmarks.rank_key_from(pid, rank)
+    known = own_key is not None
+    target = picked or own_key or "champion"
+    cell = band_cell(pid, target, path, averages=averages)
+    if not cell:
+        base = rank_benchmarks.base_band(target)
+        if base and base != target:
+            target = base
+            cell = band_cell(pid, target, path, averages=averages)
     if not cell:
         return None
-    label = rank_benchmarks.LABELS.get(band, band)
-    n = band_replays(pid, band, path)
-    return {"band": band, "label": label, "mode": mode, "legend": f"{label} · {mode} median",
+    label = rank_benchmarks.band_label(target)
+    n = band_replays(pid, target, path)
+    return {"band": target, "label": label, "mode": mode, "legend": f"{label} · {mode} median",
             "values": {k: float(s["median"]) for k, s in cell.items()},
             "lo": {k: float(s["p25"]) for k, s in cell.items() if _num(s.get("p25")) is not None},
             "hi": {k: float(s["p75"]) for k, s in cell.items() if _num(s.get("p75")) is not None},
-            "n_replays": n, "replays": n if n is not None and n < MARK_REPLAYS else None}
+            "n_replays": n, "replays": n if n is not None and n < MARK_REPLAYS else None,
+            "dates": band_dates(pid, target, path), "rank_known": known}
 
 
 def _band_stats(playlist_id, path=None) -> dict:
@@ -663,35 +743,54 @@ def better_measure(playlist_id, key, path=None) -> dict | None:
     return {"rho": round(spearman(list(range(len(medians))), medians), 4), "span": round(span, 4), "coarse": coarse}
 
 
+_BETTER_CACHE: dict[int, tuple[object, dict[tuple[str, str], str | None]]] = {}
+_BETTER_LOCK = threading.Lock()
+
+
 def better_side(playlist_id, key, path=None) -> str | None:
     """"higher" or "lower", the side of a stat's value the rank medians move to from Bronze
     to SSL in one playlist; FIXED_HIGHER keys are always "higher" when the playlist is in the file; None when the move
     is under the noise limit (the rule above) or the file lacks the stat or playlist."""
+    data = baseline_data(path)
+    data_id = id(data)
+    pair = (str(playlist_id), key)
+    with _BETTER_LOCK:
+        bucket = _BETTER_CACHE.get(data_id)
+        if bucket is not None and bucket[0] is data and pair in bucket[1]:
+            return bucket[1][pair]
     if key in FIXED_HIGHER:
-        return "higher" if _band_stats(playlist_id, path) else None
-    m = better_measure(playlist_id, key, path)
-    if not m or m["coarse"]:
-        return None
-    if m["rho"] >= BETTER_RHO and m["span"] >= BETTER_SPAN:
-        return "higher"
-    if m["rho"] <= -BETTER_RHO and m["span"] <= -BETTER_SPAN:
-        return "lower"
-    return None
+        result = "higher" if _band_stats(playlist_id, path) else None
+    else:
+        m = better_measure(playlist_id, key, path)
+        if not m or m["coarse"]:
+            result = None
+        elif m["rho"] >= BETTER_RHO and m["span"] >= BETTER_SPAN:
+            result = "higher"
+        elif m["rho"] <= -BETTER_RHO and m["span"] <= -BETTER_SPAN:
+            result = "lower"
+        else:
+            result = None
+    with _BETTER_LOCK:
+        if len(_BETTER_CACHE) > 8 and data_id not in _BETTER_CACHE:
+            _BETTER_CACHE.clear()
+        bucket = _BETTER_CACHE.get(data_id)
+        if bucket is None or bucket[0] is not data:
+            bucket = (data, {})
+            _BETTER_CACHE[data_id] = bucket
+        bucket[1][pair] = result
+    return result
 
 
-def better_sides(playlist_id, path=None) -> dict[str, str | None]:
-    """{site key: better_side} of every listed stat for one playlist."""
-    return {k: better_side(playlist_id, k, path) for k in listed_keys()}
-
-
-def _with_baseline(out: dict, con, playlist_id, band: str | None = None, base: dict | None = None) -> dict:
+def _with_baseline(out: dict, con, playlist_id, band: str | None = None, base: dict | None = None, *,
+                   averages: bool = False, player_id=None) -> dict:
     """`baseline` {key: band median} and `baseline_label`; `baseline_replays` (the cell's replay count) only
     when the cell rests on fewer than MARK_REPLAYS replays, so the answer of a full cell keeps its keys.
     `better` {key: better_side of the playlist} for each key with a baseline, only when there is one (an answer
     with no baseline keeps its keys). For owner_summary answers (no `players` key), `side` maps each baseline key to
     range_side against the rank's middle half."""
     if base is None:
-        base = band_baseline(con, playlist_id, band=band) if playlist_id is not None and out["stats"] else None
+        base = (band_baseline(con, playlist_id, band=band, averages=averages, player_id=player_id)
+                if playlist_id is not None and out["stats"] else None)
     values = {k: round(v, 4) for k, v in (base or {}).get("values", {}).items() if k in out["stats"]}
     out["baseline"] = values
     out["baseline_label"] = base["legend"] if base and values else None
@@ -713,12 +812,21 @@ def _with_baseline(out: dict, con, playlist_id, band: str | None = None, base: d
 
 # --- the surfaces ----------------------------------------------------------------------------------------------------
 
-def owner_summary(con: sqlite3.Connection, game_ids) -> dict:
+def account_of(player_ids) -> str | None:
+    """The account whose rank stands for several matches (`player_ids`: one id or None per match): the one that played
+    most of them, the first by id when two played as many (stat_views.session_owner_id's rule); None with no id."""
+    held = Counter(player_id for player_id in player_ids if player_id)
+    return min(held, key=lambda player_id: (-held[player_id], player_id), default=None)
+
+
+def owner_summary(con: sqlite3.Connection, game_ids, *, averages: bool = False) -> dict:
     """The owner's kept stats (KEPT only) over some games rows (one game: the sheet; a run's games: Home and
     Session): {games: the games that hold any kept stat (N), default: the DEFAULT_KEYS held, groups, stats: {key: words}, values:
     {key: value (one game) or the mean per game over the games that hold it}, counts: {key: games that hold it (K;
-    A surface says "Mean of K of N games" where K is under N)}, baseline: {key: own band median of the games'
-    playlist}, baseline_label, baseline_replays (_with_baseline)}. Read-only. Ids that are not whole numbers are
+    A surface says "Average of K of N matches" where K is under N)}, baseline: {key: own band median of the games'
+    playlist, of the account with most of the games (as stat_views.session_owner_id)}, baseline_label,
+    baseline_replays (_with_baseline), and `by_mode` (when two or more playlists hold
+    stats: one summary block per mode against its own playlist rank, most-played mode first)}. Read-only. Ids that are not whole numbers are
     left out; a failed read raises to the caller, whose read shows its error state."""
     valid = [gid for gid in (game_ids or []) if not isinstance(gid, bool) and isinstance(gid, int)]
     info: dict[int, tuple[str, str | None, int | None, int | None]] = {}
@@ -748,29 +856,55 @@ def owner_summary(con: sqlite3.Connection, game_ids) -> dict:
                 f"FROM stat_values WHERE match_key IN ({marks}) AND (is_owner = 1 OR player = ?)",
                 (*chunk, stats_store.MATCH_PLAYER)):
             by_match.setdefault(mk, []).append(_row(player, stat_key, value, source, owner))
-    sums: dict = {}
-    counts: dict = {}
-    games = 0
-    for (mk, player), (pid, tsize) in selected.items():
-        values = _owner_values(by_match.get(mk, []), player) or {}
-        mine = {k: v for k, v in values.items() if k in KEPT_SET}
-        if is_solo(pid, tsize):
-            mine = {k: v for k, v in mine.items() if k not in SOLO_HIDDEN}
-        if not mine:
-            continue
-        games += 1
-        for k, v in mine.items():
-            sums[k] = sums.get(k, 0.0) + v
-            counts[k] = counts.get(k, 0) + 1
-    stats = {k: _entry(k) for k in sorted(sums)}
-    out = {"games": games, "default": [k for k in DEFAULT_KEYS if k in stats], "groups": _groups(stats),
-           "stats": stats, "values": {k: round(sums[k] / counts[k], 4) for k in stats}, "counts": counts}
-    pl_counts: dict = {}
-    if stats:
-        for pid, _ in selected.values():
-            if pid is not None:
-                pl_counts[pid] = pl_counts.get(pid, 0) + 1
-    return _with_baseline(out, con, max(pl_counts, key=lambda p: pl_counts[p]) if pl_counts else None)
+    def _build_subset(subset_items, pl_id, account) -> dict:
+        sub_sums: dict = {}
+        sub_counts: dict = {}
+        sub_games = 0
+        for (mk, player), (pid, tsize) in subset_items:
+            values = _owner_values(by_match.get(mk, []), player) or {}
+            mine = {k: v for k, v in values.items() if k in KEPT_SET}
+            if is_solo(pid, tsize):
+                mine = {k: v for k, v in mine.items() if k not in SOLO_HIDDEN}
+            if not mine:
+                continue
+            sub_games += 1
+            for k, v in mine.items():
+                sub_sums[k] = sub_sums.get(k, 0.0) + v
+                sub_counts[k] = sub_counts.get(k, 0) + 1
+        sub_stats = {k: _entry(k) for k in sorted(sub_sums)}
+        sub_out = {"games": sub_games, "default": [k for k in DEFAULT_KEYS if k in sub_stats],
+                   "groups": _groups(sub_stats), "stats": sub_stats,
+                   "values": {k: round(sub_sums[k] / sub_counts[k], 4) for k in sub_stats}, "counts": sub_counts}
+        return _with_baseline(sub_out, con, pl_id if sub_stats else None, averages=averages, player_id=account)
+
+    by_pl: dict[int | None, list] = {}
+    first_idx: dict[int | None, int] = {}
+    for idx, item in enumerate(selected.items()):
+        pid = item[1][0]
+        by_pl.setdefault(pid, []).append(item)
+        first_idx.setdefault(pid, idx)
+
+    from backpost import rank_benchmarks
+    mode_blocks = []
+    for pid, items in by_pl.items():
+        block = _build_subset(items, pid, account_of(player for (_mk, player), _game in items))
+        if block["games"] > 0:
+            tsize = items[0][1][1]
+            label = rank_benchmarks.PLAYLIST_LABELS.get(pid) or (f"{tsize}v{tsize}" if tsize else "")
+            mode_blocks.append((pid, label, block))
+    mode_blocks.sort(key=lambda entry: (-entry[2]["games"], first_idx.get(entry[0], 0)))
+
+    if len(mode_blocks) <= 1:
+        pl_id = mode_blocks[0][0] if mode_blocks else None
+        return mode_blocks[0][2] if mode_blocks else _build_subset(list(selected.items()), pl_id, None)
+
+    # Mixed session: top-level keeps combined counts across all selected games, while `by_mode` gives one block per
+    # mode against its own playlist rank.
+    first_mode = mode_blocks[0][0]
+    combined = _build_subset(list(selected.items()), first_mode,
+                             account_of(player for (_mk, player), _game in by_pl[first_mode]))
+    combined["by_mode"] = [{"mode": label, "playlist_id": pid, **b} for pid, label, b in mode_blocks]
+    return combined
 
 
 # --- the owner reader: one row rule, one owner rule, read one match at a time through the primary key -----------------
@@ -896,17 +1030,19 @@ def owner_match_values(con: sqlite3.Connection, match_keys=None) -> dict[str, di
     return out
 
 
-def owner_game_values(con: sqlite3.Connection, owners: dict) -> dict[str, dict[str, float]]:
+def owner_game_values(con: sqlite3.Connection, owners: dict, keys=SHOWN) -> dict[str, dict[str, float]]:
     """owner_match_values for known games: {match key: {site key: the owner's value}} for `owners` ({match key:
     the owner's player id, games.player_id}). The same row rule and site_values as owner_match_values, batched by
     owner id through the full primary key (match_key, player, stat_key), only the given owner id's rows (no owner id
-    to find). A match without the owner's rows is left out."""
+    to find). `keys` limits the read to these site keys. A match without a value of them is left out."""
     by_player: dict[str, list[str]] = {}
     for mk, player in owners.items():
         if mk and player:
             by_player.setdefault(player, []).append(mk)
     if not by_player:
         return {}
+    stored = _INPUT_KEYS if keys is SHOWN else _stored_keys(keys)
+    stored_marks = ",".join("?" * len(stored))
     by_mk: dict[str, list[dict]] = {}
     owner_of: dict[str, str] = {}
     for player, mks in by_player.items():
@@ -915,8 +1051,8 @@ def owner_game_values(con: sqlite3.Connection, owners: dict) -> dict[str, dict[s
             marks = ",".join("?" * len(chunk))
             for mk, p, stat_key, value, source, owner in con.execute(
                     f"SELECT match_key, player, stat_key, value, source, is_owner FROM stat_values "
-                    f"WHERE match_key IN ({marks}) AND player = ? AND stat_key IN ({_MARKS}) AND is_owner = 1",
-                    (*chunk, player, *_INPUT_KEYS)):
+                    f"WHERE match_key IN ({marks}) AND player = ? AND stat_key IN ({stored_marks}) AND is_owner = 1",
+                    (*chunk, player, *stored)):
                 by_mk.setdefault(mk, []).append(_row(p, stat_key, value, source, owner))
                 owner_of[mk] = player
     if not by_mk:
@@ -932,17 +1068,29 @@ def owner_game_values(con: sqlite3.Connection, owners: dict) -> dict[str, dict[s
             by_mk[mk].append(_row(p, stat_key, value, source, owner))
     out: dict = {}
     for mk, rows in by_mk.items():
-        values = site_values(rows).get(owner_of[mk])
+        values = site_values(rows, keys).get(owner_of[mk])
         if values:
             out[mk] = values
     return out
 
 
+def history_values(con: sqlite3.Connection, owners: dict) -> dict[str, dict[str, float]]:
+    """owner_game_values with the kept stats alone, for the reads of a whole history that show no other. The same
+    matches as the full read: a match counts as read when it holds any stat, so a match without a kept value takes the
+    full read, and its other stats come along."""
+    out = owner_game_values(con, owners, KEPT)
+    bare = {mk: player for mk, player in owners.items() if KEPT_SET.isdisjoint(out.get(mk, ()))}
+    if bare:
+        out.update(owner_game_values(con, bare))
+    return out
+
+
 def player_values(con: sqlite3.Connection, match_keys, player_id: str | None) -> dict[str, dict[str, float]]:
-    """Read a single account's history. Legacy game rows without a player id only have a match key."""
+    """Read a single account's history (history_values). Legacy game rows without a player id only have a match key:
+    they take every stat (owner_match_values)."""
     if player_id is None:
         return owner_match_values(con, match_keys)
-    return owner_game_values(con, dict.fromkeys(match_keys, player_id))
+    return history_values(con, dict.fromkeys(match_keys, player_id))
 
 
 PICKER_WINDOW = 10
@@ -963,16 +1111,21 @@ def _baseline_stamp() -> tuple[str, int | None, int | None]:
     return (str(p), st.st_mtime_ns, st.st_size)
 
 
-def _build_owner_stat_keys(con: sqlite3.Connection, pid: int | None, playlist_name: str | None) -> dict:
+def _build_owner_stat_keys(con: sqlite3.Connection, pid: int | None, playlist_name: str | None, now: datetime, *,
+                           player_ids=None) -> tuple[dict, datetime | None]:
+    """(owner_stat_keys' answer of the games up to `now`, the date of the newest game, also when it is after `now`)."""
     from backpost import matches, progress
     solo = pid is not None and is_solo(pid)
     ordered_keys: list[str] | None = None
     if pid is not None:
-        owner = progress.owner_id(con)
-        ordered_keys = [g["key"] for g in progress._stat_games(con, pid, owner)]
+        owner = progress.owner_id(con, player_ids=player_ids)
+        games = progress._stat_games(con, pid, owner)
+        newest = games[-1]["when"] if games else None
+        ordered_keys = [g["key"] for g in progress._until(games, now)]
         by_match = player_values(con, ordered_keys, owner)
     else:
         by_match = owner_match_values(con)
+        newest = None
         if by_match:
             left_out = matches.average_out(con)
             order_map: dict[str, tuple] = {}
@@ -982,7 +1135,10 @@ def _build_owner_stat_keys(con: sqlite3.Connection, pid: int | None, playlist_na
                 mk = stats_store.match_key(guid) or stats_store.match_key(gkey)
                 if not mk:
                     continue
-                if gid in left_out:
+                when = timeutil.try_local(played)
+                if when is not None:
+                    newest = max(newest or when, when)
+                if gid in left_out or (when is not None and when > now):
                     excluded_mks.add(mk)
                     continue
                 if mk not in order_map:
@@ -1025,49 +1181,59 @@ def _build_owner_stat_keys(con: sqlite3.Connection, pid: int | None, playlist_na
                      "last": last_mean, "before": before_mean, "change": change, "side": side,
                      "series": [round(v, 4) for v in vals[-PICKER_SERIES:]]})
     return {"ok": True, "playlist": playlist_name, "default": [k for k in quick_keys() if k in stats],
-            "groups": _groups(stats), "stats": stats, "rows": rows}
+            "groups": _groups(stats), "stats": stats, "rows": rows}, newest
 
 
-def owner_stat_keys(con: sqlite3.Connection, playlist=None) -> dict:
+def owner_stat_keys(con: sqlite3.Connection, playlist=None, now: datetime | None = None, *, player_ids=None) -> dict:
     """The Progress page's Find a stat picker: every kept site key (KEPT, in SSL order), with its words, match count,
     and per-stat summary rows (last-10 mean, 10-before mean, change, side toward/away from the rank or None, and a
     short trend series). With `playlist` ("1v1" / "2v2" / "3v3") only the owner's analysed games of that playlist
-    count; without one every playlist counts. Cached per database state (`stat_views._stamp`), playlist, and baseline
-    file; returns a copy so caller edits never alter the cache. Read-only; a failed read raises."""
-    from backpost import matches, stat_views
+    count; without one every playlist counts. A match dated after `now` counts nowhere, as in progress.stat_trend.
+    Cached per database state (`stat_views._stamp`), playlist, account pick, and baseline file, while no match is dated
+    after `now` (a corrected PC clock changes the answer, not the database); returns a copy so caller edits never alter
+    the cache. Read-only; a failed read raises."""
+    from backpost import matches, progress, stat_views
     pid = {name: p for p, name in matches.MMR_PLAYLISTS.items()}.get(str(playlist)) if playlist is not None else None
     playlist_name = matches.MMR_PLAYLISTS.get(pid)
     solo = pid is not None and is_solo(pid)
+    picked = tuple(progress._clean_player_ids(player_ids))
+    now = (now or datetime.now()).astimezone()
     stamp = stat_views._stamp(con)
     if stamp is not None:
         base_stamp = _baseline_stamp() if pid is not None and not solo else None
-        cache_key = (stamp, pid, playlist_name, base_stamp)
-        slot = (stamp[0], pid)
+        cache_key = (stamp, pid, playlist_name, base_stamp, picked)
+        slot = (stamp[0], pid, picked)
         with _OWNER_KEYS_LOCK:
             hit = _OWNER_KEYS_CACHE.get(slot)
-            if hit and hit[0] == cache_key:
+            if hit and hit[0] == cache_key and (hit[2] is None or hit[2] <= now):
                 return copy.deepcopy(hit[1])
-    out = _build_owner_stat_keys(con, pid, playlist_name)
-    if stamp is not None:
+    out, newest = _build_owner_stat_keys(con, pid, playlist_name, now, player_ids=picked or None)
+    if stamp is not None and (newest is None or newest <= now):
         with _OWNER_KEYS_LOCK:
             stale = [k for k, v in _OWNER_KEYS_CACHE.items() if k[0] == stamp[0] and v[0][0] != stamp]
             for k in stale:
                 _OWNER_KEYS_CACHE.pop(k, None)
-            _OWNER_KEYS_CACHE[slot] = (cache_key, out)
+            _OWNER_KEYS_CACHE[slot] = (cache_key, out, newest)
         return copy.deepcopy(out)
     return out
 
 
-def match_stat_list(con: sqlite3.Connection, game_id, band: str | None = None) -> dict:
+def match_stat_list(con: sqlite3.Connection, game_id, band: str | None = None, *, player_ids=None) -> dict:
     """Every site-set stat of one games row for the All stats tab (module docstring). {"ok": False, "error"} for an
-    unknown game. Works on a read-only connection; writes nothing. `band`: optional rank key from BAND_ORDER."""
+    unknown game. Works on a read-only connection; writes nothing. `band`: optional whole band, exact step key or
+    lobby_baseline.KEY (less `player_ids`, the accounts ticked in Setup); without one, the rank as the match started
+    (rank_benchmarks.kickoff_rank), else the last reading."""
+    from backpost import lobby_baseline, rank_benchmarks
     try:
         gid = int(game_id)
     except (TypeError, ValueError):  # silent: a bad id from the page is refused with player text
         return {"ok": False, "error": "Unknown match."}
-    row = con.execute("SELECT playlist_id, team_size, player_id FROM games WHERE id = ?", (gid,)).fetchone()
+    row = con.execute("SELECT playlist_id, team_size, player_id, match_guid FROM games WHERE id = ?", (gid,)).fetchone()
     if row is None:
-        return {"ok": False, "error": f"Game {gid} not found."}
+        return {"ok": False, "error": "This match wasn't found."}
+    if not (rank_benchmarks.is_valid_band(band)
+            or lobby_baseline.picked(con, band, row[0], row[2], player_ids=player_ids)):
+        band = (rank_benchmarks.kickoff_rank(con, row[0], row[2], row[3]) or {}).get("band")
     solo = is_solo(row[0], row[1])
     key = stats_store.match_key_for_game(con, gid)
     try:
@@ -1081,8 +1247,8 @@ def match_stat_list(con: sqlite3.Connection, game_id, band: str | None = None) -
     values = {pid: kept for pid, vals in site_values(rows).items()
               if (kept := {k: v for k, v in vals.items() if k in KEPT_SET})}
     # A team row keeps only the site's team keys (no percent or mean of the summed team row). No match row:
-    # its play time is the time base of the per-minute and percent stats, not the match length (the hero's "4:23
-    # played", matches.played_text); site_values keeps it as that base.
+    # its play time is the time base of the per-minute, per-five-minute and percent stats, not the match length (the
+    # hero's "4:23 played", matches.played_text); site_values keeps it as that base.
     if solo:
         values = {pid: filtered for pid, vals in values.items()
                   if pid != stats_store.MATCH_PLAYER and pid not in TEAM_WORDS
@@ -1097,8 +1263,9 @@ def match_stat_list(con: sqlite3.Connection, game_id, band: str | None = None) -
             details["owner"] = player == row[2]
     out = {"ok": True, "game_id": gid, "players": _players(meta, values), "groups": _groups(stats),
            "stats": stats, "values": values}
-    base = band_baseline(con, row[0], band=band) if row[0] is not None and out["stats"] else None
-    return _with_variance(_with_baseline(out, con, row[0], band=band, base=base), base=base)
+    base = (band_baseline(con, row[0], band=band, player_id=row[2], player_ids=player_ids)
+            if row[0] is not None and out["stats"] else None)
+    return _with_variance(_with_baseline(out, con, row[0], band=band, base=base, player_id=row[2]), base=base)
 
 
 # --- the variance column of All stats ---------------------------------------------------------------------------------

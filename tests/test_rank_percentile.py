@@ -233,20 +233,28 @@ TIER = {"champion-3": 18, "gc-1": 19, "gc-2": 20, "gc-3": 21, "ssl": 22}
 
 def test_shipped_table_holds_every_tier_of_each_playlist() -> None:
     """The shipped backpost/rank_distribution.json (review 2 carry): 22 tiers per playlist in PsyNet tier order
-    (Bronze I = tier 1 ... Supersonic Legend = tier 22), floors rising and shares falling, the study 2.1 top end, a
-    season the table names, and a source that names the pages the numbers were read from."""
+    (Bronze I = tier 1 ... Supersonic Legend = tier 22), floors rising and shares falling, the top end of Psyonix's
+    Season 24 page, the season the table names, and a source that names the pages the numbers were read from."""
     table = rank_percentile.load_table()
-    assert table is not None and table["season"] == "f23" and rank_percentile.table_season() == 23
-    assert table["source"] == "esportstales-s23-shares + rlstats-mmr"
-    top = {"10": (1340, 0.00005), "11": (1860, 0.00054), "13": (1860, 0.00003)}
+    assert table is not None and table["season"] == "f24" and rank_percentile.table_season() == 24
+    assert table["season_end"] == "2026-12-14"
+    assert table["source"] == "https://www.rocketleague.com/rundown; https://rlstats.net/distribution"
+    top = {"10": (1340, 0.000027), "11": (1860, 0.000373), "13": (1860, 0.000013)}
     for pl, (ssl_floor, ssl_share) in top.items():
         tiers = table["playlists"][pl]["tiers"]
         assert len(tiers) == 22 and tiers[0][:2] == ["bronze-1", 0] and tiers[-1][0] == "ssl", pl
         assert all(a[1] < b[1] and a[2] > b[2] for a, b in zip(tiers, tiers[1:])), pl
         assert (tiers[-1][1], tiers[-1][2]) == (ssl_floor, ssl_share), pl
-    gc1 = {"11": (1420, 0.01355), "13": (1420, 0.00251), "10": (1160, 0.00046)}
+    gc1 = {"11": (1420, 0.011985), "13": (1420, 0.002317), "10": (1160, 0.000404)}
     for pl, (floor, share) in gc1.items():
         assert table["playlists"][pl]["tiers"][TIER["gc-1"] - 1][1:] == [floor, share], pl
+
+
+@pytest.mark.parametrize(("playlist", "text"), [(11, "7.1"), (13, "2.6")])
+def test_season_24_readings_at_1100_mmr(playlist: int, text: str) -> None:
+    """The expected readings of the Season 24 table: 2v2 at 1,100 MMR is Top 7.1%, 3v3 at 1,100 is Top 2.6%."""
+    got = top_share(playlist, 1100, today=date(2026, 12, 29), current_season=25, games_played=10)
+    assert got is not None and rank_percentile.share_text(got.share * 100) == text
 
 
 def test_table_load_is_cached_and_a_fault_logs_once(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
@@ -272,21 +280,21 @@ def test_table_load_is_cached_and_a_fault_logs_once(tmp_path: Path, caplog: pyte
     ("playlist", "mmr", "tier", "share", "upper"),
     [
         # Champion III at 1,435 MMR, over the GC I floor of 1,420: the tier keeps it at the
-        # GC I floor share, "Top 1.4%", not the MMR's own share
-        (11, 1435, TIER["champion-3"], 0.01355, False),
+        # GC I floor share, "Top 1.2%", not the MMR's own share
+        (11, 1435, TIER["champion-3"], 0.011985, False),
         # inside its tier: the MMR's own share
         (11, 1490, TIER["gc-1"], None, False),
         # a GC I reading under its floor (an old reading, a demotion shield): the tier's floor share at most
-        (11, 1400, TIER["gc-1"], 0.01355, False),
+        (11, 1400, TIER["gc-1"], 0.011985, False),
         # at the division edge the floor share
-        (11, 1420, TIER["gc-1"], 0.01355, False),
+        (11, 1420, TIER["gc-1"], 0.011985, False),
         # over the SSL floor with a GC III tier: the GC III's lowest share, never "Top <"
-        (11, 1900, TIER["gc-3"], 0.00054, False),
-        # a stored Supersonic Legend and above the top rank: the top floor, "Top < 0.054%"
-        (11, 1800, TIER["ssl"], 0.00054, True),
-        (11, 2400, None, 0.00054, True),
-        (13, 2100, TIER["ssl"], 0.00003, True),
-        (10, 1500, None, 0.00005, True),
+        (11, 1900, TIER["gc-3"], 0.000373, False),
+        # a stored Supersonic Legend and above the top rank: the top floor, "Top < 0.037%"
+        (11, 1800, TIER["ssl"], 0.000373, True),
+        (11, 2400, None, 0.000373, True),
+        (13, 2100, TIER["ssl"], 0.000013, True),
+        (10, 1500, None, 0.000027, True),
     ],
 )
 def test_top_share_stays_inside_the_stored_tier(playlist, mmr, tier, share, upper) -> None:

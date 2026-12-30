@@ -60,6 +60,7 @@ def test_webview2_installed_hklm_wow6432node(monkeypatch):
     monkeypatch.setattr(webview_check.sys, "platform", "win32")
     reg = _FakeWinreg({(_FakeWinreg.HKEY_LOCAL_MACHINE, WOW64_KEY): {"pv": "131.0.2903.86"}})
     assert webview_check.webview2_installed(_winreg=reg) is True
+    assert webview_check.webview2_version(_winreg=reg) == "131.0.2903.86"
 
 
 def test_webview2_installed_hklm_native(monkeypatch):
@@ -109,56 +110,74 @@ def test_webview2_installed_non_windows_returns_true(monkeypatch):
 # --- ensure_webview2() --------------------------------------------------------
 
 
+def _ensure(logs, asked, opened, *, yes=True, argv):
+    """ensure_webview2 with its log, box and browser recorded; the box answers `yes`."""
+    return webview_check.ensure_webview2(log=logs.append, ask=lambda t, b: asked.append((t, b)) or yes,
+                                         open_page=lambda url: opened.append(url) or True, argv=argv)
+
+
 def test_ensure_webview2_returns_true_when_present(monkeypatch):
     monkeypatch.setattr(webview_check.sys, "platform", "win32")
     monkeypatch.setattr(webview_check, "webview2_installed", lambda: True)
-    logs, alerts = [], []
-    assert webview_check.ensure_webview2(log=logs.append, alert=lambda t, b: alerts.append((t, b)), argv=[]) is True
-    assert logs == [] and alerts == []
+    logs, asked, opened = [], [], []
+    assert _ensure(logs, asked, opened, argv=[]) is True
+    assert logs == [] and asked == [] and opened == []
 
 
 def test_ensure_webview2_returns_true_on_non_windows(monkeypatch):
     monkeypatch.setattr(webview_check.sys, "platform", "linux")
     monkeypatch.setattr(webview_check, "webview2_installed", lambda: False)
-    logs, alerts = [], []
-    assert webview_check.ensure_webview2(log=logs.append, alert=lambda t, b: alerts.append((t, b)), argv=[]) is True
-    assert logs == [] and alerts == []
+    logs, asked, opened = [], [], []
+    assert _ensure(logs, asked, opened, argv=[]) is True
+    assert logs == [] and asked == [] and opened == []
 
 
-def test_ensure_webview2_missing_logs_and_alerts_when_interactive(monkeypatch):
+@pytest.fixture
+def no_webview2(monkeypatch):
+    """Windows without the runtime, on a start that may show a window."""
     monkeypatch.setattr(webview_check.sys, "platform", "win32")
     monkeypatch.setattr(webview_check, "webview2_installed", lambda: False)
     monkeypatch.setattr(rl_launch, "launch_disabled", lambda: False)
-    logs, alerts = [], []
-    ok = webview_check.ensure_webview2(log=logs.append, alert=lambda t, b: alerts.append((t, b)), argv=[])
-    assert ok is False
-    assert len(logs) == 1 and webview_check.WEBVIEW2_DOWNLOAD_URL in logs[0], logs
-    assert len(alerts) == 1
-    title, body = alerts[0]
-    assert "WebView2" in title
-    assert webview_check.WEBVIEW2_DOWNLOAD_URL in body
 
 
-def test_ensure_webview2_missing_suppresses_alert_under_tray(monkeypatch):
-    monkeypatch.setattr(webview_check.sys, "platform", "win32")
-    monkeypatch.setattr(webview_check, "webview2_installed", lambda: False)
-    monkeypatch.setattr(rl_launch, "launch_disabled", lambda: False)
-    logs, alerts = [], []
-    ok = webview_check.ensure_webview2(log=logs.append, alert=lambda t, b: alerts.append((t, b)), argv=["--tray"])
-    assert ok is False
-    assert len(logs) == 1
-    assert alerts == []
+@pytest.mark.parametrize("yes", [True, False])
+def test_a_start_without_webview2_asks_once_and_opens_the_page_on_yes(no_webview2, yes):
+    logs, asked, opened = [], [], []
+    assert _ensure(logs, asked, opened, yes=yes, argv=[]) is False
+    assert asked == [("Backpost", "Backpost needs Microsoft Edge WebView2. Open the download page?")]
+    assert opened == ([webview_check.WEBVIEW2_DOWNLOAD_URL] if yes else [])
+    assert len(logs) == 1 and "WebView2 is not installed" in logs[0], logs
 
 
-def test_ensure_webview2_missing_suppresses_alert_when_launch_disabled(monkeypatch):
-    monkeypatch.setattr(webview_check.sys, "platform", "win32")
-    monkeypatch.setattr(webview_check, "webview2_installed", lambda: False)
+def test_the_logon_start_without_webview2_leaves_one_line_in_the_engine_log(no_webview2, monkeypatch, tmp_path):
+    """--tray: no box, no page; the line lands in the engine log although the app has not run."""
+    from backpost import app_log, frozen
+    monkeypatch.setattr(frozen, "data_root", lambda *a, **k: tmp_path)
+    monkeypatch.setattr(app_log, "_logs_dir", lambda root: root / "logs")
+    asked, opened = [], []
+    assert webview_check.ensure_webview2(ask=lambda t, b: asked.append(b) or True, open_page=opened.append,
+                                         argv=["--tray"]) is False
+    assert asked == [] and opened == []
+    lines = [ln for f in (tmp_path / "logs").glob("engine-*.txt") for ln in f.read_text(encoding="utf-8").splitlines()]
+    assert len(lines) == 1 and "app: not started: Microsoft Edge WebView2 is not installed" in lines[0], lines
+
+
+def test_a_run_that_may_not_open_anything_asks_nothing(no_webview2, monkeypatch):
     monkeypatch.setattr(rl_launch, "launch_disabled", lambda: True)
-    logs, alerts = [], []
-    ok = webview_check.ensure_webview2(log=logs.append, alert=lambda t, b: alerts.append((t, b)), argv=[])
-    assert ok is False
-    assert len(logs) == 1
-    assert alerts == []
+    logs, asked, opened = [], [], []
+    assert _ensure(logs, asked, opened, argv=[]) is False
+    assert len(logs) == 1 and asked == [] and opened == []
+
+
+@pytest.mark.parametrize("error", [None, OSError("no handler")])
+def test_a_page_that_does_not_open_is_in_the_log(no_webview2, error):
+    def open_page(url):
+        if error is not None:
+            raise error
+        return False
+    logs = []
+    assert webview_check.ensure_webview2(log=logs.append, ask=lambda t, b: True, open_page=open_page, argv=[]) is False
+    assert len(logs) == 2 and "download page did not open" in logs[1], logs
 
 
 # --- packaging/entry.py GUI entry guard ---------------------------------------

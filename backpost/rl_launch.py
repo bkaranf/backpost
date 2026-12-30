@@ -6,7 +6,6 @@ from __future__ import annotations
 import json
 import os
 import threading
-import time
 from pathlib import Path
 
 from backpost.logutil import warn
@@ -14,13 +13,9 @@ from backpost.logutil import warn
 NO_LAUNCH_ENV = "BACKPOST_NO_LAUNCH"
 # Rocket League on Epic: AppName in Data\Manifests\*.item and artifactId in com.epicgames.eglv2\installations.jsonl.
 EPIC_APP_NAME = "Sugar"
-RUNNING_TTL_S = 3.0  # The cached process answer is refreshed in the background when older than this
 
 _lock = threading.Lock()
-_running: bool | None = None  # The last process answer (None: not read yet)
-_running_at: float | None = None
 _refreshing = False
-_clock = time.monotonic
 
 
 def launch_disabled() -> bool:
@@ -76,25 +71,28 @@ def sugar_installs(installs_file, who: str, once: str | None = None):
 
 
 def _refresh() -> None:
-    global _running, _running_at, _refreshing
+    global _refreshing
     try:
         from backpost import opener
-        answer = bool(opener.rl_running())
+        opener.rl_running()
     except Exception as exc:
         warn("rl_launch", exc, "Rocket League running check", once="rl-launch-running")
-        answer = None
-    with _lock:
-        _running, _running_at, _refreshing = answer, _clock(), False
+    finally:
+        with _lock:
+            _refreshing = False
 
 
 def rl_running() -> bool | None:
-    """The cached Rocket League process state for the status poll: never waits on the process list. A stale answer
-    (older than RUNNING_TTL_S) starts one background refresh and is returned as it is; None before the first read."""
+    """The Rocket League process state for the status poll, read from opener's single shared state: never waits on
+    the process list. When opener's shared snapshot is stale (or absent), starts one background refresh of opener
+    and returns the last known answer; None before the first read."""
     global _refreshing
+    from backpost import opener
+    answer, fresh = opener.cached_rl_running()
+    if fresh:
+        return answer
     with _lock:
-        stale = _running_at is None or _clock() - _running_at >= RUNNING_TTL_S
-        answer = _running
-        start = stale and not _refreshing
+        start = not _refreshing
         if start:
             _refreshing = True
     if start:
@@ -108,8 +106,14 @@ def rl_running() -> bool | None:
 
 
 def _reset() -> None:
-    """Clear every cached value. Tests call it; product code does not."""
-    global _running, _running_at, _refreshing
+    """Clear the refresh flag and opener's shared process cache. Tests call it; product code does not."""
+    global _refreshing
     with _lock:
-        _running = _running_at = None
         _refreshing = False
+    from backpost import opener
+    with opener._rl_lock:
+        handle = opener._rl_handle
+        opener._rl_handle = opener._rl_answer = opener._rl_stamp = None
+        opener._rl_unknown = False
+        if handle:
+            opener._close_handle(handle)

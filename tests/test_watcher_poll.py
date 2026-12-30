@@ -157,7 +157,7 @@ def test_watcher_returns_stable_unknown_closed_files_once(tmp_path, monkeypatch,
     import importlib.util
     import subprocess
     import webbrowser
-    from backpost import app
+    from backpost import app, app_signal
     assert importlib.util.find_spec("backpost.reportwin") is None
     assert importlib.util.find_spec("backpost.output") is None  # the coach console output left (no browser open)
     assert not any(hasattr(m, n) for m, n in (
@@ -166,7 +166,7 @@ def test_watcher_returns_stable_unknown_closed_files_once(tmp_path, monkeypatch,
         (opener, "register_report_window"), (opener, "unregister_report_window")))
 
     # Ctrl+Shift+R and an ("open", path) request reach the Backpost app over its single-instance pipe
-    # (assumed seam: backpost.app.signal_open(path) -> bool, True when the app took the request, looked up on
+    # (assumed seam: backpost.app_signal.signal_open(path) -> bool, True when the app took the request, looked up on
     # the module at call time) only once the phase gate allows (never live play or a countdown; unknown phase
     # only while Rocket League is not in front); the newest request wins, once. No app answering: nothing
     # opens, one line "report: Backpost app not running", the request is dropped and nothing raises.
@@ -176,10 +176,10 @@ def test_watcher_returns_stable_unknown_closed_files_once(tmp_path, monkeypatch,
         sent.append(str(path))  # the game id, never a file
         if answer[0] is None:
             raise OSError("pipe broken")  # the overlay thread survives a seam that raises
-        # Pinned seam: signal_open records why in module-level app.last_signal_reason
-        monkeypatch.setattr(app, "last_signal_reason", "delivered" if answer[0] else "no_app", raising=False)
+        # Pinned seam: signal_open records why in module-level app_signal.last_signal_reason
+        monkeypatch.setattr(app_signal, "last_signal_reason", "delivered" if answer[0] else "no_app", raising=False)
         return answer[0]
-    monkeypatch.setattr(app, "signal_open", signal_open)
+    monkeypatch.setattr(app_signal, "signal_open", signal_open)
 
     def no_spawn(*args, **kwargs):
         spawned.append(args)

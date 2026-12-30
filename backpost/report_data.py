@@ -11,7 +11,7 @@ from backpost.metrics import METRICS, _body, _tracked
 from backpost.debrief_ui import GC_REF_LABEL  # The one GC fallback label
 from backpost.replay import remote_id_str
 from backpost.report_fmt import (
-    LABELS, REGULATION_S, SLOW_SPEED, TREND_GAMES, UU_TO_KMH, X_BINS, X_RANGE, Y_BINS, Y_RANGE, _NEUTRAL_METRICS,
+    LABELS, REGULATION_S, SLOW_SPEED, TREND_GAMES, UU_TO_KMH, X_BINS, X_RANGE, Y_BINS, Y_RANGE,
     _status, display, fmt,
 )
 from backpost.logutil import warn
@@ -234,7 +234,12 @@ def _heat_cells_by_player(frames: dict, times: list[float], team: int, *,
 
 def shown_value(game, metric):
     """Display only: a game's stat as the pages show it; shooting with no shot taken is no value
-    (metrics.py stores 0.0), so it reads '–' and stays unrated."""
+    (metrics.py stores 0.0), so it reads '–' and stays unrated. A stat that every page shows per five minutes is no
+    value either: its column holds the whole game's total, and a games row has no play time to scale it by
+    (`duration_s` runs on after the clock reaches 0:00). stat_list.site_values holds the scaled value."""
+    from backpost import stat_list
+    if stat_list.REPLAY_KEYS.get(metric) in stat_list.PER_FIVE_KEYS:
+        return None
     value = game.get(metric) if hasattr(game, "get") else game[metric]
     if metric == "shooting_percentage" and value is not None:
         shots = game.get("shots") if hasattr(game, "get") else game["shots"]
@@ -243,39 +248,38 @@ def shown_value(game, metric):
     return value
 
 
-def _deltas(game, benches):
-    pl = game["playlist_id"]
-    rated, unrated = [], []
-    for m in METRICS:
-        value = shown_value(game, m)
-        if value is None:
-            if m == "avg_amount" or (m == "shooting_percentage" and game[m] is not None):
-                unrated.append((m, None))
-            continue
-        b = _bench(benches, m, pl)
-        if not b:
-            unrated.append((m, float(value)))
-            continue
-        delta = (float(value) - b[0]) / b[0]
-        neutral = m in _NEUTRAL_METRICS
-        signed = delta if neutral or b[1] else -delta
-        # "delta" is judged (positive = better); "raw" is the plain signed difference that every report chart,
-        # number and word show (neutral deltas).
-        rated.append({"metric": m, "delta": round(signed * 100, 1), "raw": round(delta * 100, 1), "value": float(value),
-                      "bench": float(b[0]), "neutral": neutral, "higher": bool(b[1])})
-    rated.sort(key=lambda r: r["delta"])
-    return rated, unrated
-
-
-def _own_ref(con, cfg, playlist, band: str | None = None) -> dict | None:
-    """The band's reference (benchmarks.own_reference) plus its caption
-    "<Label> · <3v3> median", or None: every report surface then stays on the GC avg."""
-    from backpost import rank_benchmarks
-    ref = bm.own_reference(con, playlist, band=band)
+def _own_ref(con, cfg, playlist, band: str | None = None, *, player_id=None) -> dict | None:
+    """The band's reference of the account `player_id` (benchmarks.own_reference, or _lobby_ref for the players in
+    that account's lobbies, less the accounts ticked in Setup, cfg.player_ids) plus its caption "<Label> · <3v3>
+    median", or None: every report surface then stays on the GC avg."""
+    from backpost import lobby_baseline, rank_benchmarks
+    ref = (_lobby_ref(con, playlist, player_id, getattr(cfg, "player_ids", None)) if band == lobby_baseline.KEY
+           else bm.own_reference(con, playlist, band=band, player_id=player_id))
     if ref is None:
         return None
     mode = rank_benchmarks.PLAYLIST_LABELS.get(playlist)
     return dict(ref, caption=f"{ref['label']} · {mode} median" if mode else f"{ref['label']} median")
+
+
+def _lobby_ref(con, playlist, player_id, player_ids) -> dict | None:
+    """own_reference's shape for the players in the account's lobbies, with its own `cell` ({site key: {median, p25,
+    p75}}). The lobbies hold the kept stats alone: the other rows of the tabs show no reference number."""
+    from backpost import lobby_baseline, stat_list
+    base = lobby_baseline.baseline(con, playlist, player_id, player_ids=player_ids)
+    if base is None:
+        return None
+    values, lo, hi = base["values"], base["lo"], base["hi"]
+    return {"band": base["band"], "label": base["label"],
+            "values": {m: values[key] for m, key in stat_list.REPLAY_KEYS.items() if key in values},
+            "cell": {k: {"median": v, "p25": lo.get(k), "p75": hi.get(k)} for k, v in values.items()}}
+
+
+def _ref_cell(playlist, band_ref) -> dict:
+    """The {site key: {median, p25, p75}} cell of a reference; {} with none."""
+    from backpost import stat_list
+    if not band_ref:
+        return {}
+    return band_ref["cell"] if "cell" in band_ref else stat_list.band_cell(playlist, band_ref["band"])
 
 
 def _band_value(band_ref, metric):
@@ -283,21 +287,10 @@ def _band_value(band_ref, metric):
     return None if value is None else float(value)
 
 
-def _band_rated(rated, band_ref) -> list[dict]:
-    """The rated rows re-based on the own band's median (bench and raw gap); the judged delta stays GC-based.
-    Metrics without an own band median are left out."""
-    out = []
-    for r in rated:
-        ref = _band_value(band_ref, r["metric"])
-        if ref in (None, 0):
-            continue
-        out.append(dict(r, bench=ref, raw=round((r["value"] - ref) / abs(ref) * 100, 1)))
-    return out
-
-
-def _trends(con, game, benches, metrics, band_ref=None):
+def _trends(con, game, benches, metrics, band_ref=None, *, abandoned=None):
     from backpost import matches
-    short = matches.short_ids(con)
+    ab = matches.abandoned_ids(con) if abandoned is None else abandoned
+    excluded = matches.short_ids(con) | ab
     pl = game["playlist_id"]
     out = []
     for m in metrics:
@@ -308,8 +301,8 @@ def _trends(con, game, benches, metrics, band_ref=None):
                 f"SELECT id, played_at, {m} FROM games WHERE playlist_id = ? AND player_id = ? AND {m} IS NOT NULL "
                 "AND (played_at < ? OR (played_at = ? AND id <= ?)) ORDER BY played_at DESC, id DESC LIMIT ?",
                 (pl, game["player_id"], game["played_at"], game["played_at"], game["id"],
-                 TREND_GAMES + len(short))).fetchall()
-            if r[0] not in short
+                 TREND_GAMES + len(excluded))).fetchall()
+            if r[0] not in excluded
         ][:TREND_GAMES]
         b = _bench(benches, m, pl)
         ref = _band_value(band_ref, m) if band_ref else (float(b[0]) if b else None)
@@ -333,26 +326,29 @@ TREND_MIN_GAMES = 5  # Fewer games than this draw no sparkline, only the wait li
 def _trend_wait(n: int, newer: bool = False) -> str:
     """The wait line under the 'Trend' kicker; `newer` when the stat has fewer games than the charts beside
     it (a newer stat)."""
-    text = f"{n} game{'' if n == 1 else 's'} so far. The chart starts at {TREND_MIN_GAMES}."
+    text = f"{n} match{'' if n == 1 else 'es'} so far. The chart starts at {TREND_MIN_GAMES}."
     return f"Newer stat. {text}" if newer else text
 
 
 def _trend_rows(trends, band_ref=None) -> list[dict]:
     """The trend rows of one tab (_trends rows: metric, values, bench, higher, includes_this) with what the app
     draws: label, the values as shown (text), the display values for the sparkline, and either the reference line
-    ("Last 9 games; GC avg 71%, dashed") or, under TREND_MIN_GAMES games, the wait line (no 'last N' count then)."""
+    ("Last 9 matches; GC avg 71%, dashed"; the count alone beside the lobbies, which hold no such stat) or, under
+    TREND_MIN_GAMES matches, the wait line (no 'last N' count then)."""
+    from backpost import lobby_baseline
+    lobbies = bool(band_ref) and band_ref["band"] == lobby_baseline.KEY
     rows = [t for t in trends or [] if t["values"]]
     most = max((len(t["values"]) for t in rows if len(t["values"]) >= TREND_MIN_GAMES), default=0)
     name = band_ref["label"] if band_ref else GC_REF_LABEL
     out = []
     for tr in rows:
         m, n, bench = tr["metric"], len(tr["values"]), tr["bench"]
-        ref = f"{name} {fmt(m, bench, True)}, dashed" if bench is not None else (
-            f"no {band_ref['label']} median" if band_ref else f"no {GC_REF_LABEL}")
+        ref = (f"; {name} {fmt(m, bench, True)}, dashed" if bench is not None else "" if lobbies
+               else f"; no {band_ref['label']} median" if band_ref else f"; no {GC_REF_LABEL}")
         out.append(dict(tr, label=LABELS[m], n=n, text=[fmt(m, v) for v in tr["values"]],
                         shown=[round(display(m, v), 2) for v in tr["values"]],
                         bench_shown=round(display(m, bench), 2) if bench is not None else None,
-                        ref=f"Last {n} games; {ref}" if n >= TREND_MIN_GAMES else None,
+                        ref=f"Last {n} matches{ref}" if n >= TREND_MIN_GAMES else None,
                         wait=_trend_wait(n, newer=bool(most) and n < most) if n < TREND_MIN_GAMES else None))
     return out
 
@@ -397,7 +393,7 @@ def _positioning_tab(game, cells, benches, band_ref, trends) -> dict:
         title = f"You spent {own / sum(c[2] for c in cells) * 100:.0f}% of play in your own half"
     else:
         title = "Positioning not available"
-    cell = stat_list.band_cell(pl, band_ref["band"]) if band_ref else {}
+    cell = _ref_cell(pl, band_ref)
     rows = []
     for m in ("percent_defensive_half", "percent_behind_ball"):
         if game[m] is None:
@@ -433,7 +429,7 @@ def _speed_tab(game, speed, band_ref=None) -> dict:
     speed = {k: float((speed or {}).get(k) or 0.0) for k in ("slow", "boost", "supersonic")}
     total = sum(speed.values())
     pl = game["playlist_id"]
-    cell = stat_list.band_cell(pl, band_ref["band"]) if band_ref else {}
+    cell = _ref_cell(pl, band_ref)
     slow, sonic = SLOW_SPEED * UU_TO_KMH, SUPERSONIC_SPEED * UU_TO_KMH
     bars = []
     for key, name, rng in (("slow", "Slow", f"under {slow:.0f} km/h"),
@@ -465,11 +461,11 @@ def _speed_tab(game, speed, band_ref=None) -> dict:
             "trends": []}
 
 
-def tab_model(con, game, series, marks, cells, speed, benches, band_ref) -> dict:
+def tab_model(con, game, series, marks, cells, speed, benches, band_ref, *, abandoned=None) -> dict:
     """matches.match_detail's boost, positioning and speed keys from the frame
     helpers (_boost_series, _goal_marks, _heat_and_speed) the caller ran once, the stored benchmarks and the rank
     reference (_own_ref; None: the GC avg)."""
-    trends = _trends(con, game, benches, CAT_TREND_METRICS["positioning"], band_ref)
+    trends = _trends(con, game, benches, CAT_TREND_METRICS["positioning"], band_ref, abandoned=abandoned)
     return {"boost": _boost_tab(game, series, marks),
             "positioning": _positioning_tab(game, cells, benches, band_ref, trends),
             "speed": _speed_tab(game, speed, band_ref)}

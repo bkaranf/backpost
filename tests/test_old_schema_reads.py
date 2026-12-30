@@ -252,13 +252,12 @@ def test_old_schema_callers_return_not_ready_and_recover_after_migration(tmp_pat
     api_absent, _ = _make_api(tmp_path, tmp_path / "absent" / brand.DB_NAME, monkeypatch)
     shell = app._App.__new__(app._App)
     shell.api = api
-    state_dir = tmp_path / "state"
     start_logs: list[str] = []
 
     sink_lines, prev_sink = _capture_logs()
     try:
         # 1. journal_at_start and clear_next_entry
-        assert app.journal_at_start(state_dir, db_path, start_logs.append, now=NOW_EPOCH) is None
+        assert app.journal_at_start(False, db_path, start_logs.append) is None
         assert start_logs == []
         assert app.clear_next_entry(db_path) is None
 
@@ -272,7 +271,7 @@ def test_old_schema_callers_return_not_ready_and_recover_after_migration(tmp_pat
 
         # 3. Home: latest_report (via _latest_stamp), _latest_card, _latest_live
         home_old = api.latest_report()
-        assert home_old == {"latest": None, "empty": dict(debrief.EMPTY), "app_voice": {}}, home_old
+        assert home_old == {"latest": None, "empty": dict(debrief.EMPTY)}, home_old
         assert api._latest_card(gid) == {}
         assert api._latest_live(("probe",)) is None
         api._live_pick = None  # clear probe stamp before next check
@@ -300,7 +299,7 @@ def test_old_schema_callers_return_not_ready_and_recover_after_migration(tmp_pat
         # 5. Further read-only callers: _roster_candidates / roster, _match_live_now, _engine_busy, has_latest
         monkeypatch.setattr(api_no_acct, "_signed_in", lambda _w: None)
         roster_old = api_no_acct.roster()
-        assert roster_old == {"ok": True, "players": [], "needs_account": True, "account": None}
+        assert roster_old == {"ok": True, "players": [], "saved": [], "needs_account": True, "account": None}
         # The two install and restart guards read a database below this build as live and busy (their doubt rule)
         assert api._match_live_now() is True
         assert api._engine_busy() is not None
@@ -386,7 +385,7 @@ def test_old_schema_callers_return_not_ready_and_recover_after_migration(tmp_pat
         assert len(warm_calls) == 1
 
         # journal_at_start now clears the "next" entry
-        app.journal_at_start(state_dir, db_path, start_logs.append, now=NOW_EPOCH)
+        app.journal_at_start(False, db_path, start_logs.append)
         assert start_logs == ["app: journal: next entry cleared at start"]
 
         _assert_clean_logs(capsys, sink_lines, sup_lines + sup_lines_roster)
@@ -437,7 +436,7 @@ def test_current_schema_callers_answer_as_before(tmp_path, monkeypatch, capsys):
         finally:
             ro.close()
 
-        app.journal_at_start(tmp_path / "state", db_path, start_logs.append, now=NOW_EPOCH)
+        app.journal_at_start(False, db_path, start_logs.append)
         assert start_logs == ["app: journal: next entry cleared at start"]
         _assert_clean_logs(capsys, sink_lines, sup_lines)
     finally:

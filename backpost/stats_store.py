@@ -101,16 +101,6 @@ def _rows(rows: Iterable[Mapping], source: str, source_version: str, played_at: 
     return out
 
 
-def delete_source(con: sqlite3.Connection, match, source: str) -> int:
-    """Delete every row of one source of one match (other sources stay). Returns the rows deleted. No commit."""
-    deleted = con.execute("DELETE FROM stat_values WHERE match_key = ? AND source = ?",
-                          (match_key(match), source)).rowcount
-    if deleted > 0:
-        from backpost import db
-        db.bump_stat_values_rev(con)
-    return deleted
-
-
 def write_stats(con: sqlite3.Connection, match, rows: Iterable[Mapping], source: str, source_version: str, *,
                 played_at=None, roster_game_id: int | None = None) -> int:
     """Replace the rows of `source` for one match with `rows`, in one transaction (a savepoint: inside the caller's
@@ -163,6 +153,20 @@ def _replace_stats(con: sqlite3.Connection, key: str, source: str, checked: list
         raise
     con.execute("RELEASE SAVEPOINT stat_values_write")
     return len(checked)
+
+
+def row_parts(rows: Iterable[Mapping]) -> set[tuple[str, str]]:
+    """(player, part) of every row. The part is the first word of the stat key: for 'subtr' the parser module."""
+    return {(row["player"], row["key"].split(".")[0]) for row in rows}
+
+
+def replaced_parts(con: sqlite3.Connection, game_id: int, source: str) -> set[tuple[str, str]]:
+    """row_parts of the stored rows that write_stats with this `roster_game_id` deletes: every row of the source but
+    the other accounts' own."""
+    return row_parts({"player": player, "key": key} for player, key in con.execute(
+        "SELECT player, stat_key FROM stat_values WHERE match_key = ? AND source = ? "
+        "AND (is_owner = 0 OR player = (SELECT player_id FROM games WHERE id = ?))",
+        (match_key_for_game(con, game_id), source, game_id)))
 
 
 REPLAY_SOURCE = "replay"

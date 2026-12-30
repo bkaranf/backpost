@@ -63,11 +63,11 @@ PADS = {
 DEFAULT_PAD = "off"
 PAD_ALIASES = {"not set": "off", "not_set": "off", "view": "back", "menu": "start"}
 PAD_CAPS = {
-    "l3": "L3", "r3": "R3", "back": "View", "start": "Menu",
+    "l3": "Left stick press", "r3": "Right stick press", "back": "View", "start": "Menu",
     "a": "A", "b": "B", "x": "X", "y": "Y", "lb": "LB", "rb": "RB",
     "dpad_up": "D-Up", "dpad_down": "D-Down", "dpad_left": "D-Left", "dpad_right": "D-Right",
 }
-BAD_PAD = "Pick a controller button from the list."  # The Apply answer's refusal of an unknown button
+BAD_PAD = "Pick a controller button from the list."  # The save answer's refusal of an unknown button
 CAPTURE_TIMEOUT_S = 10.0
 RECORDS_SCOPES = ("all_time", "session", "hidden")
 DEFAULT_RECORDS = "all_time"
@@ -109,13 +109,9 @@ def _guid(value) -> str:
 
 
 def player_key(primary_id) -> str:
-    """live.primary_to_player_id: "Epic|<id>|0" -> "Epic:<id>" (a guest's splitscreen index stays apart)."""
-    parts = str(primary_id or "").split("|")
-    if len(parts) < 2:
-        return parts[0]
-    key = ":".join(parts[:2])
-    index = parts[2].strip() if len(parts) >= 3 else ""
-    return key if index in ("", "0") else f"{key}#{index}"
+    """Delegate to live.primary_to_player_id so both modules share one player-id parser."""
+    from backpost import live
+    return live.primary_to_player_id(primary_id)
 
 
 def is_bot(primary_id) -> bool:
@@ -138,8 +134,8 @@ class LobbyWatch:
     CountdownBegin arrive in the same few ms; 1.75 s on screen is no use), so the lobby waits for the chord.
     "countdown" (with `at`: the event's now_s) at the first CountdownBegin after a "match", before the first
     kickoff; the countdowns after a goal send nothing. "kickoff" at the first RoundStarted after a "match".
-    "end" at the match's first end event, the owner's PlayerLeft, or a new MatchGuid. Bot matches and other playlists
-    send nothing."""
+    "end" at the match's first end event, the owner's PlayerLeft, a new MatchGuid or Rocket League's close. Bot
+    matches and other playlists send nothing."""
 
     def __init__(self, owner_ids, emit, db_path=None):
         self.owner_ids = {str(x) for x in owner_ids}
@@ -188,6 +184,12 @@ class LobbyWatch:
             self.kicked = True
             if self.sent:
                 self.emit(("lobby", {"event": "kickoff", "guid": self.guid}))
+
+    def rl_closed(self) -> None:
+        """Rocket League closed on the match: it ends, and is forgotten, so a rejoin of the same match in the next
+        run sends its "match" again."""
+        self._end("Rocket League closed")
+        self._reset(None)
 
     def _is_owner(self, primary_id) -> bool:
         return player_key(primary_id) in self.owner_ids
@@ -323,6 +325,25 @@ def _rosters(con: sqlite3.Connection, guids: set[str]) -> dict[str, dict[str, in
     return rosters
 
 
+# {database path: {normalised match_guid: roster}}: the rosters already read, for the engine's life. The stored events of
+# a match do not change once it is over, so each ranked start reads only the matches since the last one. A match counts
+# as over SETTLED_S after its end: its last events can still be on their way to the database before that.
+_HELD_ROSTERS: dict[str, dict[str, dict[str, int]]] = {}
+SETTLED_S = 3600.0
+
+
+def _history_rosters(con: sqlite3.Connection, db_path, ledger: dict, raw_guids: set[str],
+                     now: float) -> dict[str, dict[str, int]]:
+    """The rosters of the `ledger` matches ({normalised match_guid: (ended, won)}); {} for a match with no events, held
+    too, as each look for its events reads the whole index."""
+    held = _HELD_ROSTERS.setdefault(str(db_path), {})
+    read = _rosters(con, {g for g in raw_guids if _guid(g) not in held})
+    for key, (ended, _won) in ledger.items():
+        if key not in held and (ended is None or now - ended > SETTLED_S):
+            held[key] = read.get(key) or {}
+    return {key: held[key] if key in held else read.get(key) or {} for key in ledger}
+
+
 def _session_start(con: sqlite3.Connection) -> float | None:
     """The start (epoch) of the owner's session that holds the open Rocket League run (the rl_sessions row without
     an end, the newest when there are several), None when no run is open. Reads focus.session_windows so the lobby
@@ -395,10 +416,7 @@ def numbers(db_path, owner_ids, players, guid=None, now: float | None = None,
                 ended = _epoch(ended_at)
                 if ended is not None and ended >= start:
                     session_ledger[key] = outcome == "win"
-        rosters = _rosters(con, raw_guids) if ledger else {}
-        for key, roster in rosters.items():
-            if key not in ledger:
-                continue
+        for key, roster in _history_rosters(con, db_path, ledger, raw_guids, now).items():
             own_team = next((team for pid, team in roster.items() if pid in owners), None)
             if own_team is None:
                 continue
@@ -445,15 +463,19 @@ class LobbyView:
     """Overlay thread: the lobby's state and its host ops. `sink` sends one op to the overlay host; `settings` reads
     {"on", "hide_at_kickoff", "pad"} (config.yaml, fresh); `post` puts a message on the overlay queue (the numbers come
     back that way); `runner` starts the numbers read off the overlay thread; `clock` is the countdown fade's clock
-    (time.monotonic, as the live client's now_s and the overlay tick)."""
+    (time.monotonic, as the live client's now_s and the overlay tick); `game_front` says if Rocket League is in front
+    at the call, with no delay: the lobby opens by itself only then."""
 
-    def __init__(self, sink, settings=None, post=None, runner=None, numbers_fn=None, clock=time.monotonic):
+    def __init__(self, sink, settings=None, post=None, runner=None, numbers_fn=None, clock=time.monotonic,
+                 game_front=lambda: True, session_mmr=None):
         self.sink = sink
         self.settings = settings or (lambda: dict(DEFAULT_SETTINGS))
         self.post = post or (lambda msg: None)
         self.runner = runner or (lambda fn: threading.Thread(target=fn, name="backpost-lobby", daemon=True).start())
         self.numbers_fn = numbers_fn or numbers
         self.clock = clock
+        self.game_front = game_front
+        self.session_mmr = session_mmr or (lambda _playlist: None)
         # The lobby chord the engine holds, as key names (["Ctrl", "Shift", "L"]); the overlay sets them at each
         # register pass and rebind (overlay._queue_chords); [] while none is held. The card's foot line names them.
         self.keys: list[str] = []
@@ -466,10 +488,12 @@ class LobbyView:
         self.match: dict | None = None
         self.records: str | None = None
         self.result: dict | None = None
+        self.mmr_total: int | None = None
         self.failed = False
         self.shown = False
         self.kicked = False
         self.parked = False  # Shown, but its window is hidden while another app holds the front
+        self.waiting = False  # The match started behind another app: not shown yet, `front` shows it on the return
         self._away_since = None
 
     AWAY_S = 1.5  # overlay.FOREGROUND_HIDE_S: another app must hold the front this long before the lobby hides
@@ -492,8 +516,7 @@ class LobbyView:
             return
         event, guid = info.get("event"), info.get("guid")
         if event == "match":
-            if self.shown:
-                self._hide("new match")
+            self._hide("new match")
             settings = self._settings()
             if not settings["on"]:
                 self.guid = self.match = self.records = None
@@ -501,16 +524,33 @@ class LobbyView:
                 return
             records = normalize_records(settings.get("records"))
             self.guid, self.match, self.records, self.result, self.failed = guid, info, records, None, False
+            self.mmr_total = self._read_session_mmr(info.get("playlist"))
             self.kicked = not info.get("auto")
             self.countdown_at, self.counted = None, False
             self.runner(lambda: self._read(info, records))
             if info.get("auto"):
-                self._show("match start")
+                if self.game_front():
+                    self._show("match start")
+                else:
+                    self.waiting = True
+                    # A journal notice can hold the lobby's window; from the match start only the lobby closes it
+                    self.sink({"op": "lobby", "open": False})
+        elif event == "mmr":
+            if self.guid is None or not isinstance(self.match, dict):
+                return
+            if info.get("playlist") != self.match.get("playlist"):
+                return
+            total = info.get("total")
+            value = total if type(total) is int else None
+            if value != self.mmr_total:
+                self.mmr_total = value
+                if self.shown and not self.parked:
+                    self._send()
         elif guid != self.guid or self.guid is None:
             return
         elif event == "numbers":
             self.result, self.failed = info.get("numbers"), info.get("failed") is True
-            if self.shown:
+            if self.shown and not self.parked:  # Parked: another app is in front; `front` sends them on the return
                 self._send()
         elif event == "countdown":
             if not self.kicked and not self.counted:  # A late lobby (auto False) is kicked: no fade
@@ -520,11 +560,23 @@ class LobbyView:
         elif event == "kickoff":
             self.kicked = True
             self.countdown_at = None
-            if self.shown and self._settings()["hide_at_kickoff"]:
+            if (self.shown or self.waiting) and self._settings()["hide_at_kickoff"]:
                 self._hide("kickoff")  # The backstop when the countdown fade did not run
         elif event == "end":
-            self._hide(info.get("why") or "match end")
-            self.guid = self.match = self.records = self.result = self.countdown_at = None
+            self.end(info.get("why") or "match end")
+
+    def end(self, why: str) -> None:
+        """The match is over for the lobby: a shown card hides, and the chord and the button do nothing."""
+        self._hide(why)
+        self.guid = self.match = self.records = self.result = self.mmr_total = self.countdown_at = None
+
+    def _read_session_mmr(self, playlist) -> int | None:
+        try:
+            value = self.session_mmr(playlist)
+        except Exception as exc:
+            warn("lobby", exc, "session mmr", once="lobby-session-mmr")
+            return None
+        return value if type(value) is int else None
 
     def _anchor(self, at) -> float:
         """The countdown's start on the view's clock: the watch's receive time when it is recent (both are
@@ -544,7 +596,7 @@ class LobbyView:
         if left > COUNTDOWN_FADE_S:
             return
         self.countdown_at = None
-        if self.shown and self._settings()["hide_at_kickoff"]:
+        if (self.shown or self.waiting) and self._settings()["hide_at_kickoff"]:
             self._hide("countdown", fade_ms=int(round(max(0.0, left) * 1000)))
 
     def _read(self, info: dict, records: str | None = None) -> None:
@@ -560,11 +612,14 @@ class LobbyView:
 
     def front(self, rl_front: bool, now: float) -> None:
         """Overlay tick: the lobby's window hides while another app holds the front (AWAY_S on consecutive ticks)
-        and comes back with Rocket League; its shown state does not change. The tick also runs the countdown
+        and comes back with Rocket League; its shown state does not change. A lobby whose match started behind another
+        app (`waiting`) shows here first, when Rocket League is back in front. The tick also runs the countdown
         fade (countdown_step, on the view's own clock)."""
         self.countdown_step()
         if rl_front:
             self._away_since = None
+            if self.waiting and self.game_front():  # `rl_front` stays true for a while after a switch
+                self._show("back in Rocket League")
             if self.parked:
                 self.parked = False
                 if self.shown:
@@ -596,18 +651,15 @@ class LobbyView:
         if self.shown and not self.parked:
             self._send()
 
-    def host_restarted(self) -> None:
-        """A new overlay host: a shown lobby is sent again."""
-        if self.shown:
-            self._send()
-
     def _show(self, why: str) -> None:
+        self.waiting = False
         if self._send() is False:  # The sink could not deliver it (no overlay host): still hidden
             return
         self.shown, self.parked, self._away_since = True, False, None
         print(SHOWN_LINE.format(why=why), flush=True)
 
     def _hide(self, why: str, fade_ms: int = 0) -> None:
+        self.waiting = False
         if not self.shown:
             return
         self.shown = self.parked = False
@@ -645,11 +697,14 @@ class LobbyView:
             rows.sort(key=lambda r: (not r["owner"], r["name"].lower()))
             teams.append({"team": team, "players": rows})
         playlist = match.get("playlist")
-        return {"match_guid": self.guid, "label": playlist_label(playlist), "mode": PLAYLIST_MODES.get(playlist),
-                "owner_team": match.get("owner_team"), "state": state, "records": records, "teams": teams,
-                "session": result.get("session") if state == "ready" else None,
-                "keys": [str(key) for key in self.keys], "pad": PAD_CAPS.get(settings["pad"], ""),
-                "device": "controller" if getattr(self, "device", None) == "controller" else "keyboard"}
+        out = {"match_guid": self.guid, "label": playlist_label(playlist), "mode": PLAYLIST_MODES.get(playlist),
+               "owner_team": match.get("owner_team"), "state": state, "records": records, "teams": teams,
+               "session": result.get("session") if state == "ready" else None,
+               "keys": [str(key) for key in self.keys], "pad": PAD_CAPS.get(settings["pad"], ""),
+               "device": "controller" if getattr(self, "device", None) == "controller" else "keyboard"}
+        if self.mmr_total is not None:
+            out["session_mmr"] = self.mmr_total
+        return out
 
 
 # ---------- the controller button (XInput) ----------

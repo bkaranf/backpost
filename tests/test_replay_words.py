@@ -11,7 +11,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
-from backpost import app, app_settings, brand, db, debrief, focus, matches, replay_fetch
+from backpost import app, app_settings, brand, db, debrief, focus, matches, replay_count, replay_fetch
 from helpers_node_ts import run_ts
 
 REPO = Path(__file__).resolve().parents[1]
@@ -73,12 +73,53 @@ def test_the_match_list_reads_the_replay_marks_once_per_page(tmp_path, monkeypat
     con.close()
 
 
+def test_the_match_list_reads_the_runs_once_per_page_for_matches_outside_every_run(tmp_path):
+    """A group with no run state read rl_sessions again for each of its live-only matches."""
+    con = db.connect(tmp_path / brand.DB_NAME)
+    con.execute("INSERT INTO rl_sessions (started_at, ended_at, state) VALUES (?, ?, 'ready')",
+                ("2026-11-24T09:00:00+00:00", "2026-11-24T10:00:00+00:00"))
+    con.executemany("INSERT INTO matches (match_guid, ended_at, mode, playlist, own_score, opp_score, won, outcome) "
+                    "VALUES (?, ?, '2v2', 11, 2, 1, 1, 'win')",
+                    [(f"{n:032X}", f"2026-11-25T09:{n:02d}:00+00:00") for n in (10, 20, 30)])
+    con.commit()
+    reads = []
+    con.set_trace_callback(lambda sql: reads.append(sql) if "FROM rl_sessions" in sql else None)
+    try:
+        listed = matches.match_list(con, tmp_path / "reports")
+    finally:
+        con.set_trace_callback(None)
+        con.close()
+    assert [r["note"] for s in listed["sessions"] for r in s["rows"]] == [matches.MISSING_NOTE] * 3
+    assert len(reads) == 1, reads
+
+
+PLAYED = "AB12CD34FA4E00002222333344445555"  # An invented match of a run
+
+
+def _played(path, ended, guid=PLAYED) -> None:
+    """The live client stored a match that ended at `ended`."""
+    con = sqlite3.connect(str(path))
+    db.insert_match(con, guid, ended, "2v2", 11, 2, 1, 1, "win", "rules")
+    con.commit()
+    con.close()
+
+
+def _read(path, guid=PLAYED) -> None:
+    """The watcher read the replay of the match `guid`: it is a stored game."""
+    con = sqlite3.connect(str(path))
+    con.execute("INSERT INTO games (path, player_id, played_at, playlist_id, team_size, duration_s, won, own_score, "
+                "opp_score, active_seconds, parsed_at, match_guid) SELECT match_guid || '.replay', 'Epic:me', ended_at, "
+                "11, 2, 300.0, 1, 2, 1, 300.0, ended_at, match_guid FROM matches WHERE match_guid = ?", (guid,))
+    con.commit()
+    con.close()
+
+
 def _note(path) -> str:
-    """The note of a live match at the end of the one run in the database at `path`, read as the app reads it."""
+    """The note of the last live match in the database at `path`, read as the app reads it."""
     con = sqlite3.connect(str(path))
     try:
-        ended, = con.execute("SELECT ended_at FROM rl_sessions").fetchone()
-        return matches.live_note(con, {"ended_at": focus.stored_local(ended)})
+        guid, ended = con.execute("SELECT match_guid, ended_at FROM matches ORDER BY ended_at DESC").fetchone()
+        return matches.live_note(con, {"match_guid": guid, "ended_at": focus.stored_local(ended)})
     finally:
         con.close()
 
@@ -106,13 +147,14 @@ def _marks(path) -> list[str]:
         con.close()
 
 
-def test_a_failed_close_fetch_keeps_the_replay_coming_until_a_good_fetch(tmp_path, monkeypatch):
+def test_a_failed_close_fetch_keeps_the_replay_coming_until_it_is_read(tmp_path, monkeypatch):
     """The run closes, every close fetch fails and the run is released: it ends 'ready' (watcher.advance_sessions)
-    with no replay yet, though a later fetch may bring one. Its matches read "Replay coming", also after an engine
-    restart, until a good fetch drops the mark."""
+    with no replay yet, though a later fetch may bring one. Its match reads "Replay coming", also after an engine
+    restart and a good fetch without it, until its replay is read."""
     import test_fetch_write_failure_recovers as world
     monkeypatch.setattr(app_settings, "replay_download_state", lambda signed_in=None: "on")
     w = world._world(tmp_path, monkeypatch)
+    _played(w.path, world._iso(world.WALL_START + timedelta(seconds=5)))
     w.fetch_fails = True
     world._play_then_close(w, world.END + 60.0)
     assert len(w.fetches) == replay_fetch.CLOSE_TRIES, w.fetches
@@ -128,8 +170,11 @@ def test_a_failed_close_fetch_keeps_the_replay_coming_until_a_good_fetch(tmp_pat
     f.fetch_now()  # a failed fetch keeps the mark
     assert _marks(w.path) and _note(w.path) == matches.LIVE_NOTE
     f = _restart(w, fails=False)
-    f.fetch_now()  # a good fetch fetched every missing replay: the mark goes
-    assert _marks(w.path) == [] and _note(w.path) == matches.MISSING_NOTE
+    f.fetch_now()  # a good fetch, but the list did not hold the match yet
+    assert _marks(w.path) and _note(w.path) == matches.LIVE_NOTE
+    _read(w.path)
+    f.fetch_now()
+    assert _marks(w.path) == []
 
 
 def test_a_relaunch_after_a_failed_close_fetch_keeps_the_mark(tmp_path, monkeypatch):
@@ -137,6 +182,7 @@ def test_a_relaunch_after_a_failed_close_fetch_keeps_the_mark(tmp_path, monkeypa
     replays, so it is marked as a gave-up close is."""
     import test_fetch_write_failure_recovers as world
     w = world._world(tmp_path, monkeypatch)
+    _played(w.path, world._iso(world.WALL_START + timedelta(seconds=5)))
     w.fetch_fails = True
     world._play_then_close(w, world.EXIT + 8.0)
     assert len(w.fetches) == 1 and w.f._close_retry_at is not None, w.fetches
@@ -246,9 +292,9 @@ def test_usual_card_names_the_matches_with_no_replay(monkeypatch):
     """The counted live-only matches of the card's playlist are named, other playlists not; the card's words carry
     both forms. When forfeits have replays that were skipped as too short, the line says "no replay stats", which is
     true for a missing and a skipped replay, never "no replay"."""
-    from backpost import stat_views
+    from backpost import session_data, stat_views
     monkeypatch.setattr(stat_views, "session_usual", lambda con, ids: {"state": "ready", "mode": "2v2", "rows": []})
-    monkeypatch.setattr(app, "_stats_fill", lambda *a, **k: None)
+    monkeypatch.setattr(session_data, "_stats_fill", lambda *a, **k: None)
     # a Casual 2v2 match (playlist 2) has the card's team size but is not of its playlist (Ranked 2v2): not named
     live = [{"playlist_id": 11, "mode": "2v2"}, {"playlist_id": 11, "mode": "2v2"}, {"playlist_id": 13, "mode": "3v3"},
             {"playlist_id": 2, "mode": "2v2"}]
@@ -305,11 +351,10 @@ def test_one_word_set_in_one_place_engine_and_page():
     """The engine's words are backpost/brand.py's; the page's fallbacks are ui/src/shell/words.ts REPLAY and
     DOWNLOAD; the two sets are equal, and the notes, the Session text and the pill's word read brand."""
     # words.ts as it runs (node), never a regex over its text
-    page = run_ts("shell/words.ts", "out({REPLAY: m.REPLAY, DOWNLOAD: m.DOWNLOAD, reading: m.replaysReading(3, 9)});")
+    page = run_ts("shell/words.ts", "out({REPLAY: m.REPLAY, DOWNLOAD: m.DOWNLOAD});")
     assert page["REPLAY"] == {
         "coming": brand.REPLAY_COMING, "reading": brand.REPLAY_READING, "none": brand.REPLAY_NONE,
         "skipped": brand.REPLAY_SKIPPED, "downloading": brand.REPLAYS_DOWNLOADING, "failed": brand.REPLAYS_FAILED}
-    assert page["reading"] == brand.REPLAYS_READING.format(done=3, total=9) == "Reading replays: 3 of 9"
     download = page["DOWNLOAD"]
     assert (download["running"], download["failed"], download["busy"]) == (
         brand.DOWNLOAD_RUNNING, brand.DOWNLOAD_FAILED, brand.DOWNLOAD_BUSY)
@@ -335,7 +380,7 @@ def test_download_now_messages_use_the_one_verb():
     signed_out = SimpleNamespace(last_error="signed out", last_failed=0)
     assert app._fetch_text(busy, [], app._downloaded(0)) == brand.DOWNLOAD_BUSY
     assert app._fetch_text(failed, [], app._downloaded(0)) == brand.DOWNLOAD_FAILED
-    assert app._fetch_text(signed_out, [], app._downloaded(0)) == "Turn on replay download in Settings first."
+    assert app._fetch_text(signed_out, [], app._downloaded(0)) == "Sign in to Epic in Settings first."
 
 
 def test_game_update_line_names_rank_and_replay_sync():
@@ -388,7 +433,7 @@ def test_smoke_states_for_a_skipped_row_and_a_failed_close_with_no_text():
     sx = json.loads((REPO / "ui" / "smoke" / "session.fixtures.json").read_text(encoding="utf-8"))["states"]
     none = sx["close-failed-no-text"]
     assert none["merge"]["session"]["progress"]["text"] == "" and none["merge"]["session"]["state"] == "error"
-    assert none["expect"]["#s-progress"] == "Rocket League closed " + app.SESSION_ERROR_TEXT
+    assert none["expect"]["#s-progress"] == "Rocket League closed " + brand.REPLAYS_FAILED
 
 
 # Owner ruling 2026-12-11 ("Read, out of averages", "From 1:30 of play"): a forfeit with 90 s of play or more is
@@ -410,14 +455,14 @@ KP = "positioning.percent_neutral_third"
 
 
 def _short_world(tmp_path, monkeypatch):
-    """Six full ranked 2v2 games (KP 10), a 105 s forfeit (KP 50) with a live report that set "Ended early", and a
+    """Ten full ranked 2v2 games (KP 10), a 105 s forfeit (KP 50) with a live report that set "Ended early", and a
     full game after it (KP 30); no band. Returns (con, reports dir, forfeit id, later id)."""
     import json
     from backpost import db, stats_store
     from helpers_stat_views import ME, at, band, game
     band(tmp_path, monkeypatch, {})
     con = db.connect(tmp_path / brand.DB_NAME)
-    for i in range(6):
+    for i in range(10):
         game(con, at(days=3, hours=-i), {KP: 10.0}, n=i)
     stamp = at(days=2).strftime("%Y-%m-%d %H-%M-%S")
     short = db.insert_game(con, dict(path="forfeit.replay", player_id=ME, played_at=stamp, playlist_id=11,
@@ -426,7 +471,7 @@ def _short_world(tmp_path, monkeypatch):
     stats_store.write_stats(con, SHORT_GUID, [{"player": ME, "key": KP, "value": 50.0, "is_owner": True}],
                             "site_aligned", "t", played_at=stamp)
     con.commit()
-    later = game(con, at(days=1), {KP: 30.0}, n=9)
+    later = game(con, at(days=1), {KP: 30.0}, n=20)
     reports = tmp_path / "reports"
     (reports / "debrief").mkdir(parents=True)
     (reports / "debrief" / f"live-{SHORT_GUID}.json").write_text(
@@ -438,7 +483,7 @@ def _short_world(tmp_path, monkeypatch):
 def test_matches_row_of_a_short_game_is_read_and_out_of_the_averages(tmp_path, monkeypatch):
     """The 105 s forfeit is a read replay row with its stand-out stat, the live report's "Ended early" and one
     sentence that it is not in the averages; its loss counts. The game after it measures its stand-out stat against
-    the six full games only."""
+    the ten full games only."""
     con, reports, short, later = _short_world(tmp_path, monkeypatch)
     try:
         listed = matches.match_list(con, reports)
@@ -448,7 +493,7 @@ def test_matches_row_of_a_short_game_is_read_and_out_of_the_averages(tmp_path, m
         assert row["note"] == matches.SHORT_NOTE == "Not in your averages: under 3:00 of play"
         assert row.get("ended_early") is True
         assert row["highlight"] and row["highlight"]["key"] == KP and row["highlight"]["value"] == 50, row
-        assert rows[later]["highlight"]["own_mean"] == 10, rows[later]["highlight"]  # never (6*10+50)/7
+        assert rows[later]["highlight"]["own_mean"] == 10, rows[later]["highlight"]  # never (10*10+50)/11
         assert "note" not in rows[later] and not rows[later].get("ended_early")
         assert listed["summary"]["losses"] == 1, listed["summary"]  # the result counts as any other
         paged = matches.match_list(con, reports, limit=50)  # the paged read builds the same rows
@@ -461,7 +506,7 @@ def test_matches_row_of_a_short_game_is_read_and_out_of_the_averages(tmp_path, m
         assert short_view["table"] and any(r["key"] == KP and r["value"] == 50 for r in short_view["table"]["rows"])
         later_view = matches.match_detail(con, later, reports)
         kp_row = next(r for r in later_view["table"]["rows"] if r["key"] == KP)
-        assert kp_row["usual"] == 10 and kp_row["usual_n"] == 6, kp_row
+        assert kp_row["usual"] == 10 and kp_row["usual_n"] == 10, kp_row
     finally:
         con.close()
 
@@ -547,7 +592,7 @@ def _game_dict(con, gid: int) -> dict:
 
 
 def test_short_game_stays_out_of_debrief_last10_report_last_n_and_positioning_trends(tmp_path):
-    """A 105 s read game stays out of report.last_series/last_n, debrief.this_game_rows last-10 and
+    """A 105 s read game stays out of report.last_series/last_n, debrief._rows last-10 and
     report_data._trends (Match View Positioning tab), while keeping its own value on its own rows."""
     from backpost import db, debrief, report, report_data
     from helpers_stat_views import ME, at
@@ -571,9 +616,9 @@ def test_short_game_stays_out_of_debrief_last10_report_last_n_and_positioning_tr
         short = _game_dict(con, short_id)
         assert report.last_series(con, later, "score") == [300.0] * 7
         assert report.last_n(con, later, "score") == (300.0, 7, 7)
-        later_score = next(r for r in debrief.this_game_rows(con, later, None) if r["key"] == "score")
+        later_score = next(r for r in debrief._rows(con, later, None) if r["key"] == "score")
         assert (later_score["last_mean"], later_score["last_slots"]) == (300.0, 7), later_score
-        short_score = next(r for r in debrief.this_game_rows(con, short, None) if r["key"] == "score")
+        short_score = next(r for r in debrief._rows(con, short, None) if r["key"] == "score")
         assert (short_score["value"], short_score["last_mean"], short_score["last_slots"]) == ("900", 300.0, 6)
         trends = {t["metric"]: t["values"] for t in report_data._trends(
             con, later, {}, ("percent_behind_ball", "percent_defensive_half"))}
@@ -697,8 +742,8 @@ def test_short_game_stays_out_of_owner_stat_keys_without_playlist(tmp_path, monk
     try:
         got = stat_list.owner_stat_keys(con, None)
         row = next(r for r in got["rows"] if r["key"] == KP)
-        assert row["n"] == 7 and 50.0 not in row["series"], row
-        assert row["last"] == round((6 * 10.0 + 30.0) / 7, 4), row
+        assert row["n"] == 11 and 50.0 not in row["series"], row
+        assert row["last"] == round((9 * 10.0 + 30.0) / 10, 4), row  # The last ten games
     finally:
         con.close()
 
@@ -711,15 +756,15 @@ def test_short_game_stays_out_of_direct_highlights_baselines(tmp_path, monkeypat
     try:
         all_games = [_game_dict(con, gid) for (gid,) in con.execute("SELECT id FROM games ORDER BY played_at, id")]
         later_row = _game_dict(con, later)
-        assert highlights.own_values(con, later_row, [KP])[KP] == [10.0] * 6
+        assert highlights.own_values(con, later_row, [KP])[KP] == [10.0] * 10
         mh = highlights.match_highlights(con, later_row)
-        assert mh and mh[0]["own_mean"] == 10 and mh[0]["own_n"] == 6, mh
+        assert mh and mh[0]["own_mean"] == 10 and mh[0]["own_n"] == 10, mh
         sh = highlights.session_highlights(con, all_games)
         assert sh[short] and sh[short][0]["value"] == 50, sh[short]
-        assert sh[later] and sh[later][0]["own_mean"] == 10 and sh[later][0]["own_n"] == 6, sh[later]
+        assert sh[later] and sh[later][0]["own_mean"] == 10 and sh[later][0]["own_n"] == 10, sh[later]
         fh = highlights.first_highlights(con, all_games)
         assert fh[short] and fh[short]["value"] == 50, fh[short]
-        assert fh[later] and fh[later]["own_mean"] == 10 and fh[later]["own_n"] == 6, fh[later]
+        assert fh[later] and fh[later]["own_mean"] == 10 and fh[later]["own_n"] == 10, fh[later]
     finally:
         con.close()
 
@@ -853,9 +898,9 @@ def test_rlapi_manual_and_automatic_holds_use_fixed_clock(tmp_path, monkeypatch)
     assert len(gets) == 3, gets
 
 
-def test_game_updated_stores_nothing_lasting_and_keeps_owed_mark_until_good_history(tmp_path, monkeypatch):
-    """On GameUpdated the close and timer fetches write no skip row and no end mark; FETCH_OWED_KEY stays until a
-    later good fetch either downloads the blocked replay or succeeds without the match (making No replay final)."""
+def test_game_updated_stores_nothing_lasting_and_keeps_owed_mark_until_read_or_lost(tmp_path, monkeypatch):
+    """On GameUpdated the close and timer fetches write no skip row and no end mark; FETCH_OWED_KEY stays until the
+    blocked replay came and was read, or a full list of newer matches shows that it is lost (No replay is final)."""
     from datetime import timezone
     from backpost import epic, psynet
     monkeypatch.setattr(replay_fetch, "CLOSING", set())
@@ -876,10 +921,13 @@ def test_game_updated_stores_nothing_lasting_and_keeps_owed_mark_until_good_hist
         if mode[0] == "with_a":
             return [{"guid": guid_a, "replay_url": f"https://replays.example/{guid_a}.replay",
                      "start": int(wall[0].timestamp()), "playlist": 11, "player_name": "P1"}]
-        return []  # good history read that does not hold the match
+        # A good history read that does not hold the match: one other match, or a full list of them
+        return [{"guid": f"{n:032X}", "start": int(wall[0].timestamp()) - 3600, "playlist": 34}
+                for n in range(replay_fetch.HISTORY_SIZE if mode[0] == "full" else 1)]
 
+    from helpers_watcher_replay_fetch import fake_download
     monkeypatch.setattr(psynet, "match_history", fake_history)
-    monkeypatch.setattr(replay_fetch, "_get", lambda url: downloads.append(url) or b"REPLAYDATA")
+    monkeypatch.setattr(replay_fetch, "_get", fake_download(lambda url: downloads.append(url) or b"REPLAYDATA"))
 
     def run_case(case_dir, guid, after_mode):
         demos = case_dir / "demos"
@@ -912,7 +960,8 @@ def test_game_updated_stores_nothing_lasting_and_keeps_owed_mark_until_good_hist
         assert state == "analysing"
         assert con.execute("SELECT COUNT(*) FROM replays").fetchone()[0] == 0, "no skip row on GameUpdated"
         meta_keys = [k for k, in con.execute("SELECT key FROM meta ORDER BY key")]
-        assert meta_keys == [replay_fetch.FETCH_OWED_KEY.format(sid)], meta_keys
+        # The stretch that the count watched is no word about the fetch
+        assert meta_keys == [replay_fetch.FETCH_OWED_KEY.format(sid), replay_count.WATCH_KEY], meta_keys
         con.execute("UPDATE rl_sessions SET state = 'ready' WHERE id = ?", (sid,))
         con.commit()
         con.close()
@@ -925,26 +974,97 @@ def test_game_updated_stores_nothing_lasting_and_keeps_owed_mark_until_good_hist
         con = sqlite3.connect(str(db_path))
         assert con.execute("SELECT COUNT(*) FROM replays").fetchone()[0] == 0
         meta_after = [k for k, in con.execute("SELECT key FROM meta ORDER BY key")]
-        assert meta_after == [replay_fetch.FETCH_OWED_KEY.format(sid)], meta_after
+        assert meta_after == [replay_fetch.FETCH_OWED_KEY.format(sid), replay_count.WATCH_KEY], meta_after
         con.close()
         # Later good fetch.
         mode[0] = after_mode
         downloads.clear()
         f.fetch_now()
-        assert _marks(db_path) == []
-        return db_path, demos, list(downloads)
+        return db_path, demos, list(downloads), f
 
-    # Case 1: good fetch includes the blocked match -> replay downloads and mark drops.
-    db1, demos1, dl1 = run_case(tmp_path / "case-download", guid_a, "with_a")
+    # Case 1: good fetch includes the blocked match -> replay downloads, and the mark drops once it is read.
+    db1, demos1, dl1, f1 = run_case(tmp_path / "case-download", guid_a, "with_a")
     assert (demos1 / f"{guid_a}.replay").is_file() and dl1 == [f"https://replays.example/{guid_a}.replay"]
     con1 = sqlite3.connect(str(db1))
     assert [g for g, in con1.execute("SELECT guid FROM fetched_replays")] == [guid_a]
     con1.close()
+    assert _marks(db1) and _note(db1) == matches.LIVE_NOTE
+    _read(db1, guid_a)
+    f1.fetch_now()
+    assert _marks(db1) == []
 
-    # Case 2: good history read succeeds without the match -> mark drops and No replay is final.
-    db2, demos2, dl2 = run_case(tmp_path / "case-final", guid_b, "empty")
+    # Case 2: good history read without the match -> the mark drops and No replay is final once the list is full.
+    db2, demos2, dl2, f2 = run_case(tmp_path / "case-final", guid_b, "one other")
     assert dl2 == [] and not (demos2 / f"{guid_b}.replay").exists()
-    assert _note(db2) == matches.MISSING_NOTE
+    assert _marks(db2) and _note(db2) == matches.LIVE_NOTE
+    mode[0] = "full"
+    wall[0] += timedelta(hours=5)
+    f2.fetch_now()
+    assert _marks(db2) == [] and _note(db2) == matches.MISSING_NOTE
+
+
+def test_no_replay_after_a_game_update_stays_until_psynet_answers_a_fetch(tmp_path, monkeypatch):
+    """After a close fetch ended on GameUpdated, a later fetch that fails for another reason put
+    its matches back to "Replay coming". The update stands until PsyNet answers a fetch, also after an engine restart
+    and with the status file of an older version; from that answer on a failed download or fetch is a replay to come."""
+    import json
+    from backpost import epic, psynet
+    monkeypatch.setattr(psynet, "version", lambda *a, **k: (psynet.GAME_VERSION, "PrimeUpdate60"))
+    monkeypatch.setattr(epic, "session", lambda: {"account_id": "me", "access_token": "tok", "display_name": "P1"})
+    monkeypatch.setattr(app_settings, "replay_download_state", lambda signed_in=None: "on")
+    answer, listed = [None], []
+
+    def history(*a, **k):
+        if answer[0] is not None:
+            raise answer[0]
+        return listed
+
+    monkeypatch.setattr(psynet, "match_history", history)
+    demos = tmp_path / "demos"
+    demos.mkdir()
+    db_path = tmp_path / brand.DB_NAME
+    db.connect(db_path).close()
+
+    con = sqlite3.connect(str(db_path))
+    con.execute("INSERT INTO rl_sessions (id, started_at, ended_at, state) VALUES (1, ?, ?, 'ready')",
+                ("2026-12-10T19:00:00+00:00", "2026-12-10T19:45:00+00:00"))
+    con.execute("INSERT INTO meta (key, value) VALUES (?, ?)",
+                (replay_fetch.FETCH_OWED_KEY.format(1), replay_fetch._wall()))
+    con.commit()
+    con.close()
+    _played(db_path, "2026-12-10T19:40:00+00:00")
+
+    def fetch(error, *, running=lambda: False):
+        """The note and the error after one fetch of a new engine that ends on `error` (None: PsyNet answers)."""
+        answer[0] = error
+        f = replay_fetch.ReplayFetcher(SimpleNamespace(data_dir=str(tmp_path), psynet_build=None), demos,
+                                       str(db_path), log=lambda *_: None)
+        f.rl_running, f.in_match = running, lambda: False
+        f.fetch_now(manual=False)
+        return _note(db_path), f.last_error
+
+    updated = psynet.GameUpdated("261215.1000.540000")
+    assert fetch(updated) == (matches.MISSING_NOTE, str(updated))
+    assert fetch(OSError("offline")) == (matches.MISSING_NOTE, "history: OSError")
+    opened = iter([False, True])  # Rocket League opens between the fetch's first check and its sign-in
+    assert fetch(None, running=lambda: next(opened)) == (matches.MISSING_NOTE, "rocket league running")
+
+    status = tmp_path / "logs" / replay_fetch.STATUS_NAME
+    status.write_text(json.dumps({"time": "2026-12-10T19:46:00+00:00", "count": 0, "error": str(updated),
+                                  "failed": 0, "table": None}), encoding="utf-8")
+    assert fetch(OSError("offline")) == (matches.MISSING_NOTE, "history: OSError")
+
+    # PsyNet answers again, one download fails: the update is over and the replay is still to come
+    def refused(*a, **k):
+        raise OSError("download failed: HTTP 503")
+
+    monkeypatch.setattr(replay_fetch, "_get", refused)
+    listed.append({"guid": PLAYED, "replay_url": "https://replays.example/a.replay"})
+    assert fetch(None) == (matches.LIVE_NOTE, "OSError: download failed: HTTP 503")
+    listed.clear()
+
+    assert fetch(None) == (matches.LIVE_NOTE, None)
+    assert fetch(OSError("offline")) == (matches.LIVE_NOTE, "history: OSError")
 
 
 def test_expired_sign_in_keeps_owed_marks_and_sign_out_clears_them_while_resign_in_still_fetches(tmp_path, monkeypatch):
@@ -974,7 +1094,8 @@ def test_expired_sign_in_keeps_owed_marks_and_sign_out_clears_them_while_resign_
                          else [{"guid": guid, "replay_url": f"https://replays.example/{guid}.replay",
                                 "start": int(wall_t[0]), "playlist": 11, "player_name": "Player One"}]),
     )
-    monkeypatch.setattr(replay_fetch, "_get", lambda url: b"REPLAY:" + url.encode("utf-8"))
+    from helpers_watcher_replay_fetch import fake_download
+    monkeypatch.setattr(replay_fetch, "_get", fake_download(lambda url: b"REPLAY:" + url.encode("utf-8")))
 
     def save_valid():
         epic._save({
@@ -1006,6 +1127,7 @@ def test_expired_sign_in_keeps_owed_marks_and_sign_out_clears_them_while_resign_
 
     # 1. Signed in: Run 1 closes on GameUpdated -> fetch_owed:1 stored.
     save_valid()
+    _played(db_path, replay_fetch._wall())
     f = make_fetcher()
     for _ in range(4):
         mono[0] += 1.0
@@ -1026,6 +1148,8 @@ def test_expired_sign_in_keeps_owed_marks_and_sign_out_clears_them_while_resign_
     mono[0] += 1.0
     f_restarted.tick(mono[0])
     assert _marks(db_path) == [replay_fetch.FETCH_OWED_KEY.format(1)]
+    wall_t[0] += 600.0
+    _played(db_path, replay_fetch._wall(), "AB12CD34FA4E00002222333344446666")
     rl[0] = True
     for _ in range(4):
         mono[0] += 1.0
@@ -1056,8 +1180,11 @@ def test_expired_sign_in_keeps_owed_marks_and_sign_out_clears_them_while_resign_
 
     # A mark set after the sign-out (a new sign-in's close) stays; Download now with the engine Off (a fresh
     # fetcher, no tick) clears the older marks and the sign-out mark.
-    wall_t[0] += 60.0
+    wall_t[0] += 600.0
+    _played(db_path, replay_fetch._wall(), "AB12CD34FA4E00002222333344447777")
     con = sqlite3.connect(str(db_path))
+    con.execute("INSERT INTO rl_sessions (id, started_at, ended_at, state) VALUES (3, ?, ?, 'ready')",
+                (replay_fetch._wall(),) * 2)
     con.execute("INSERT INTO meta (key, value) VALUES (?, ?)", (owed(3), replay_fetch._wall()))
     con.commit()
     con.close()

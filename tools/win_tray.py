@@ -50,14 +50,14 @@ API_NAMES = ("latest_report", "status", "matches", "match", "match_stats", "sess
              "progress_stats", "progress_trend", "checks", "run_checks",
              "replays_status", "replays_sign_in", "replays_sign_in_poll", "replays_sign_in_cancel", "replays_open_page",
              "replays_browser_sign_in", "replays_sign_in_code", "replays_clipboard_code", "replays_sign_out", "replays_fetch_now",
-             "restart_watching", "settings", "save_settings",
+             "settings", "save_settings",
              "data_folder", "choose_data_folder", "startup",
              "set_startup", "update_status", "check_updates", "restart_to_update", "window_control",
              "restart", "first_run_done", "roster", "pick_account", "apply_bindings",
              "open_issues",
-             # the journal's calls (Home's dot and Setup's row read journal_today, Progress reads journal_stats)
-             "journal_today", "journal_page", "journal_stats", "journal_save", "journal_add_name",
-             "journal_rename_name", "journal_remove_name")
+             # the journal's calls (Home's dot and Setup's row read journal_today, Journal reads journal_stats)
+             "journal_today", "journal_stats", "journal_save", "journal_add_name",
+             "journal_rename_name", "journal_remove_name", "journal_past")
 
 
 def judge(results: dict) -> str:
@@ -285,4 +285,7 @@ def main(argv=None) -> int:
 
 
 if __name__ == "__main__":
+    sys.path.insert(0, str(ROOT))
+    from tools import isolated
+    isolated.enter()
     sys.exit(main())

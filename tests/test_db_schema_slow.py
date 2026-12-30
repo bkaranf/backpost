@@ -50,7 +50,7 @@ def test_supervisor_does_not_restart_a_schema_refusal(tmp_path):
     _newer_db(tmp_path / brand.DB_NAME)
     starts = tmp_path / "engine.starts"
     tree = str(Path(__file__).resolve().parents[1])
-    body = (f"import os, sys\nsys.path.insert(0, {tree!r})\nos.environ['BACKPOST_GUARDED'] = '1'\n"
+    body = (f"import sys\nsys.path.insert(0, {tree!r})\n"
             f"open({str(starts)!r}, 'a').write('x')\n"
             "from backpost.__main__ import main\nsys.exit(main(['--mmr', '3v3', '1234']))\n")
     now, delays = [0.0], []

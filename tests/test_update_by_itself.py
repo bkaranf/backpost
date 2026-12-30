@@ -2,9 +2,13 @@
 no click, only while Rocket League is not running, no match is live, the main window is in the tray and the engine
 closes no session and runs no backup (that wait has a cap). Rocket League is asked again after the engine's stop, right
 before the install (the app never restarts while Rocket League runs). A failed install logs a warning line, this version
-runs on, and it gets no second automatic try in this run. No real update, no real restart: every runner is a
-stand-in."""
+runs on, and it gets no second automatic try until the next app start; a later version takes its place. The check and
+the download wait while Rocket League runs, and a failed one is tried again soon. No real update, no real restart:
+every runner is a stand-in."""
+import sys
 from types import SimpleNamespace
+
+import pytest
 
 from backpost import app, app_engine, backup, brand, db, lock, opener
 
@@ -20,6 +24,12 @@ class _Updater:
 
     def failed(self):
         return app.Updater.failed(self)
+
+    def claim(self):
+        if self.applying:
+            return False
+        self.applying = True
+        return True
 
     def apply(self, restart_args=None):
         self.applied.append(restart_args)
@@ -112,6 +122,22 @@ def test_the_update_waits_while_the_window_shows():
     a = _app([False], [False], hidden=hidden)
     assert a.update_if_free() is False and a.update_if_free() is False and a.started == []
     hidden[0] = True
+    assert a.update_if_free() is True and a.started == [(True, True)]
+
+
+def test_no_update_begins_while_a_backup_restore_runs():
+    """An update ends the app, and the restore with it: no player would see its result or its Undo. The install by
+    itself waits with no cap, and Home's Restart to update does nothing until the restore ends."""
+    a = _app([False], [False])
+    a.api._restoring = True
+    assert a.update_if_free() is False
+    a.clock.t += app.UPDATE_BUSY_MAX_S * 2
+    assert a.update_if_free() is False and a.started == []
+    ran = []
+    a._update = lambda *args: ran.append(args)
+    assert app._App.restart_to_update(a) is False
+    assert ran == [] and a.api._updater.applying is False, "the refused click must not hold later updates back"
+    a.api._restoring = False
     assert a.update_if_free() is True and a.started == [(True, True)]
 
 
@@ -262,3 +288,229 @@ def test_the_updater_hands_the_start_arguments_to_velopack():
     u._manager, u._info = Manager(), "info"
     assert u.apply(["--tray"]) is None and u.apply() is None
     assert seen == [("info", True, True, ["--tray"]), ("info", True, True, None)]
+
+
+# ---------------------------------------------------------------- after a failure, and while Rocket League runs
+
+@pytest.fixture
+def feed(tmp_path, monkeypatch):
+    """A stand-in for Velopack: `offers` is what the next check answers (a version, None for nothing newer, an
+    exception), `on_check` runs in each check and `on_download` in each download, `downloads` lists them."""
+    state = SimpleNamespace(offers=None, on_check=None, on_download=None, downloads=[], checks=0,
+                            folder=tmp_path / "releases")
+    state.folder.mkdir()
+
+    class Manager:
+        def __init__(self, source):
+            pass
+
+        def check_for_updates(self):
+            state.checks += 1
+            if state.on_check:
+                state.on_check()
+            if isinstance(state.offers, Exception):
+                raise state.offers
+            return state.offers and SimpleNamespace(TargetFullRelease=SimpleNamespace(Version=state.offers))
+
+        def download_updates(self, info):
+            state.downloads.append(info.TargetFullRelease.Version)
+            if state.on_download:
+                state.on_download()
+
+    monkeypatch.setitem(sys.modules, "velopack", SimpleNamespace(UpdateManager=Manager))
+    return state
+
+
+class _Stopped:
+    """Updater.stopped for a loop run on this thread: records each wait, runs `during[n]` in the n-th, ends the
+    loop at the last one."""
+    def __init__(self, waits, during=None):
+        self.left, self.waits, self.during = waits, [], during or {}
+
+    def is_set(self):
+        return self.left <= 0
+
+    def wait(self, seconds):
+        self.during.get(len(self.waits), lambda: None)()
+        self.waits.append(seconds)
+        self.left -= 1
+        return self.left <= 0
+
+
+def _updater(feed, rl=False):
+    lines = []
+    u = app.Updater(feed=feed.folder, env_feed=str(feed.folder), log=lines.append, rl_check=lambda: rl)
+    return u, lines
+
+
+def test_a_later_version_takes_the_place_of_one_that_did_not_install(feed):
+    u, lines = _updater(feed)
+    feed.offers = "0.1.99"
+    u.check()
+    assert u.ready() and u.version == "0.1.99"
+    u.check()
+    assert feed.checks == 1, "a ready version that did not fail waits for its install, with no new check"
+    u.failed_version = "0.1.99"
+    u.check()
+    assert feed.checks == 2 and feed.downloads == ["0.1.99"], "checked again, the same package not loaded twice"
+    assert u.ready() and u.failed()
+    feed.offers = OSError("no network")
+    u.check()
+    assert u.ready() and u.failed(), "a check that fails keeps it for Restart to update"
+    feed.offers = "0.1.100"
+    u.check()
+    assert u.ready() and u.version == "0.1.100" and not u.failed(), "it installs by itself again"
+    assert lines[-1] == "app: update 0.1.100 ready"
+
+
+def test_a_failed_version_that_the_feed_withdraws_is_no_longer_offered(feed):
+    u, _ = _updater(feed)
+    feed.offers = u.failed_version = "0.1.99"
+    u.check()
+    assert u.ready() and u.failed(), "the version that failed before this start is found again, with no automatic try"
+    feed.offers = None
+    u.check()
+    assert not u.ready() and u.version is None
+    feed.offers = "0.1.99"
+    u.check()
+    assert u.failed(), "still the version that failed"
+
+
+def test_a_download_that_ends_during_an_install_does_not_change_its_version(feed):
+    u, _ = _updater(feed)
+    feed.offers = "0.1.99"
+    u.check()
+    u.failed_version = "0.1.99"
+    feed.offers, feed.on_download = "0.1.100", lambda: u.claim()  # Home's Restart to update meanwhile
+    u.check()
+    assert u.applying and u.version == "0.1.99" and u.downloading is None
+    assert u.claim() is False, "one install at a time"
+    u.applying, feed.on_download = False, None  # that install failed again
+    u.check()
+    assert u.version == "0.1.100" and not u.failed()
+
+
+def test_a_failed_check_is_tried_again_after_1_5_and_30_minutes(feed):
+    u, _ = _updater(feed)
+    feed.offers = OSError("no network")
+
+    def broken_download():
+        raise OSError("connection reset")
+
+    def found():
+        feed.offers, feed.on_download = "0.1.99", broken_download
+
+    u.stopped = _Stopped(7, during={4: lambda: setattr(feed, "offers", None), 5: found})
+    u._loop()
+    hours4 = app.UPDATE_CHECK_INTERVAL_S
+    assert u.stopped.waits == [60, 300, 1800, hours4, hours4, hours4, 60], "a good check and then a failed download"
+
+
+def test_no_check_and_no_download_while_rocket_league_runs(feed):
+    rl = [True]
+    u, lines = _updater(feed)
+    u.rl_check = lambda: rl[0]
+    feed.offers = "0.1.99"
+    seen = []
+
+    def still_nothing(answer):
+        def step():
+            seen.append((feed.checks, list(feed.downloads)))
+            rl[0] = answer
+        return step
+
+    u.stopped = _Stopped(4, during={0: still_nothing(None), 1: still_nothing(True), 2: still_nothing(False)})
+    u._loop()
+    assert seen == [(0, [])] * 3, "a running game and an unknown answer both wait"
+    assert u.stopped.waits[:3] == [app.UPDATE_GAME_POLL_S] * 3 and feed.downloads == ["0.1.99"] and u.ready()
+    assert lines.count("app: update: the check waits (Rocket League runs)") == 1
+
+
+def test_a_game_that_starts_during_the_check_holds_the_download_back(feed):
+    # the loop and the check itself ask before the request, the check again after it; then one wait, then closed
+    answers = [False, False, True, True, False, False, False]
+    u, _ = _updater(feed)
+    u.rl_check = lambda: answers.pop(0)
+    feed.offers = "0.1.99"
+    seen = []
+    u.stopped = _Stopped(3, during={1: lambda: seen.append((list(feed.downloads), u.downloading))})
+    u._loop()
+    assert seen == [([], None)], "found, not downloaded, and a click does not read downloading"
+    assert u.stopped.waits == [0, app.UPDATE_GAME_POLL_S, app.UPDATE_CHECK_INTERVAL_S]
+    assert feed.checks == 2 and feed.downloads == ["0.1.99"] and answers == []
+
+
+@pytest.mark.parametrize("starts, checks", [("before the request", 0), ("during the request", 1)])
+def test_a_game_that_started_a_moment_ago_counts_as_running(feed, monkeypatch, starts, checks):
+    """The real process check: its answer "closed" stands for seconds, and Rocket League starts within them."""
+    processes = [(4, 0, "system")]
+    monkeypatch.setattr(opener, "_processes", lambda: list(processes))
+    monkeypatch.setattr(opener, "_clock", lambda: 100.0)
+    u = app.Updater(feed=feed.folder, env_feed=str(feed.folder), log=lambda line: None)
+    feed.offers = "0.1.99"
+
+    def game_starts():
+        processes.append((900, 4, opener.RL_EXE))
+
+    assert opener.rl_running() is False
+    if checks:
+        feed.on_check = game_starts
+    else:
+        game_starts()
+    assert opener.rl_running() is False, "the shared answer is still the old one"
+    assert u.check() == "game"
+    assert (feed.checks, feed.downloads, u.downloading) == (checks, [], None)
+
+
+# ---------------------------------------------------------------- the marker: an install that fails after the quit
+
+def test_the_next_start_knows_which_version_did_not_install():
+    state = app._inst_dir()
+    app.write_update_marker(state, "0.1.99", now=1000.0)
+    fresh, version = app.take_update_marker(state, now=1000.0 + 30 * 86400)
+    assert (fresh, version) == (False, "0.1.99"), "the version counts at any age"
+    assert app.take_update_marker(state) == (False, "")
+    assert app.failed_update(version, "0.1.98+abc1234") == "0.1.99", "the old version started again"
+    assert app.failed_update(version, "0.1.99+abc1234") is None, "it installed"
+    assert app.failed_update("", "0.1.98+abc1234") is None
+    (state / app.UPDATE_MARKER).write_text("1000.000\n", encoding="utf-8")  # as 0.2.7 writes it: a time alone
+    assert app.take_update_marker(state, now=1001.0) == (True, "")
+
+
+def test_the_marker_names_the_version_before_the_hand_over():
+    marker = app._inst_dir() / app.UPDATE_MARKER
+    upd = _Updater()
+    at_hand_over = []
+    upd.apply = lambda *args: at_hand_over.append(marker.read_text(encoding="utf-8").split("\n")[1])
+    a = _app([False], [False], updater=upd)
+    a.quit = lambda *_: a.sup.calls.append(("quit",))
+    app._App._update(a, upd, True, True)
+    assert at_hand_over == ["0.1.99"] and marker.is_file() and a.sup.calls[-1] == ("quit",)
+    upd.apply = lambda *args: "OSError: the package is damaged"
+    app._App._update(a, upd, True, True)
+    assert not marker.exists() and upd.failed(), "nothing installs after all"
+
+
+def test_an_automatic_install_needs_its_marker(monkeypatch):
+    """With no marker the next start could not know that the install failed, and would try it again without end."""
+    def denied(*_args, **_kw):
+        raise PermissionError(13, "denied")
+    monkeypatch.setattr(app, "write_update_marker", denied)
+    upd = _Updater()
+    a = _app([False], [False], updater=upd)
+    a.quit = lambda *_: a.sup.calls.append(("quit",))
+    app._App._update(a, upd, True, True)
+    assert upd.applied == [] and a.sup.calls == [("stop", True), ("start", None)] and upd.failed()
+    app._App._update(a, upd, False)
+    assert upd.applied == [None] and a.sup.calls[-1] == ("quit",), "the player's own click still installs"
+
+
+def test_the_tray_says_updating_until_the_update_ends():
+    upd = _Updater()
+    a = _app([False], [False], updater=upd)
+    a.api._pill_status = lambda status, rl: {"label": "On", "reason": None}
+    assert a._tray_title() == "Backpost - On"
+    upd.applying = True
+    assert a._tray_title() == "Backpost - Updating"
+    upd.applying = False
+    assert a._tray_title() == "Backpost - On"

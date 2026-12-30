@@ -1,6 +1,7 @@
 """In-game post-game overlay: the debrief controller and its host process (backpost.debriefwin) over Rocket League,
 the hotkeys and the open-in-app route. Other threads post through a queue; the overlay thread drains it.
-The classic tk card is gone; a debrief fallback turns the overlay off until the engine restarts."""
+The classic tk card is gone. One fault of the loop or of a window does not end the overlay; faults that keep coming
+turn it off (a debrief fallback) until the app's Restart button or an engine start."""
 from __future__ import annotations
 
 import ctypes
@@ -15,7 +16,7 @@ import time
 from pathlib import Path
 
 from backpost import brand
-from backpost import frozen, opener, report_fmt, winjob
+from backpost import app_engine, frozen, opener, report_fmt, winjob
 from backpost.opener import RL_EXE, image_name, rl_foreground
 from backpost.logutil import warn
 
@@ -27,7 +28,11 @@ ABANDONED = "Match abandoned"
 ENDED_EARLY = "Ended early"  # A teammate left / forfeit after live play
 REPORT_HIDDEN_PHASES = ("live", "countdown", "replay")  # a goal replay is mid-match
 REPORT_CONFIRMED_PHASES = ("ended", "menu")  # post-game or menu, confirmed by the Stats API
+SHOWN_MATCH = "shown"  # pending_report of a chord: the match is picked when it opens
+PAD_SHOWN_MATCH = "shown by pad"  # The same of a controller press; a match drops it (_open_step)
 REPORT_NO_SAFE_WINDOW = 20  # backpost.debriefwin exit code: it could not start without taking the foreground
+# A fault in a turn of the overlay loop: the wait after it, and how many within the window turn the overlay off
+LOOP_FAULT_WAIT_S, LOOP_FAULTS, LOOP_FAULT_WINDOW_S = 1.0, 5, 60.0
 REPORT_CLOSE_GRACE_S = 1.0  # a stopping debrief host still alive after this is killed
 DEBRIEF_QUIT_GRACE_S = 1.5  # After `quit` the host gets this long to run its queued ops and exit on its own
 # The debrief host starts warm (all windows hidden) once Rocket League is seen running, outside a match, and
@@ -55,7 +60,7 @@ SHELL_ISLAND_LINE = "debrief: shell island in front ("  # Logged once per episod
 # a shorter focus change (a toast, a staging window, a quick Alt+Tab) leaves the pill and the sheet as they are
 FOREGROUND_HIDE_S = 1.5
 _now = time.monotonic  # The debounce clock (tests replace it)
-AWAY_LINE = "debrief: another app in front ({desc}), hide in {s} s unless Rocket League returns"
+AWAY_LINE = "debrief: {front} in front, hide in {s} s unless Rocket League returns"
 FOLLOW_LINE = "debrief: host closed the sheet (window gone)"  # The engine follows the host's own close
 # The toggle that closes a sheet without the focus gives the front back to the app in front at the open
 FRONT_BACK_LINE = "debrief: chord gave the front back to {desc}"
@@ -64,7 +69,7 @@ SHEET_TITLE = f"{brand.NAME} debrief sheet"  # the sheet window's title (backpos
 
 
 def open_failure_line(reason) -> str:
-    """The log line for an open request the app did not take, by app.last_signal_reason."""
+    """The log line for an open request the app did not take, by app_signal.last_signal_reason."""
     if not reason or reason == "no_app":
         return NO_APP_LINE
     if reason == "no_answer":
@@ -118,8 +123,9 @@ def open_target(text) -> str | int | None:
     return int(found.group(1)) if found else None
 
 
-def _result(own: int, opp: int) -> str:
-    word = "Win" if own > opp else "Loss" if own < opp else "Draw"
+def _result(own: int, opp: int, won: bool | None = None) -> str:
+    """The result line. `won` is the known winner: a forfeit can end on a level or trailing score. None: the score."""
+    word = ("Win" if won else "Loss") if won is not None else "Win" if own > opp else "Loss" if own < opp else "Draw"
     return f"{word} {report_fmt.score_text(own, opp)}"  # The one result form, word and hyphen
 
 
@@ -129,11 +135,12 @@ def match_card(state) -> list[str]:
     team = getattr(state, "owner_team", None)
     scores = dict(getattr(state, "scores", {}) or {})
     early = getattr(state, "ended_early", False) is True  # Decided by the score, labelled
-    if getattr(state, "abandoned", False) and not early:
+    if getattr(state, "no_contest", False) or (getattr(state, "abandoned", False) and not early):
         return [Line(ABANDONED, "result")]
     if team is not None:
         opp = max((s for t, s in scores.items() if t != team), default=0)
-        label = _result(scores.get(team, 0), opp)
+        winner = getattr(state, "winner_team", None)
+        label = _result(scores.get(team, 0), opp, None if winner is None else winner == team)
         return [Line(f"{label} · {ENDED_EARLY}" if early else label, "result")]
     return [Line(f"Blue {report_fmt.score_text(scores.get(0, 0), scores.get(1, 0))} Orange", "result")]
 
@@ -151,6 +158,7 @@ DEFAULT_TOGGLE, DEFAULT_REPORT = "ctrl+shift+f8", "ctrl+shift+r"
 DEFAULT_LOBBY, LOBBY_ID = "ctrl+shift+l", 6  # The lobby chord and its hotkey id (1, 2: toggle, report)
 LOBBY_KEY_MSG = "lobby_key"  # ("lobby_key", "chord" | "pad"), queued by the hotkey thread or the pad poll
 LOBBY_NO_HOST_LINE = "lobby: no overlay host; match {guid} not shown"
+RESTART_MSG = "restart overlay"  # Overlay.restart
 DEVICE_MSG = "device"  # ("device", "controller" | "keyboard"), queued by the input device poll on a change
 # The ops after which Backpost's own Esc must not read as the keyboard (and `rl` with "resume": the host's
 # deferred resume Esc, _send_debrief)
@@ -290,15 +298,8 @@ def set_dpi_awareness() -> None:
         warn("overlay", exc, "DPI awareness")
 
 
-CREATE_SUSPENDED = 0x00000004
-
-if sys.platform == "win32":
-    _ntdll = ctypes.WinDLL("ntdll")
-    _ntdll.NtResumeProcess.argtypes = [wintypes.HANDLE]
-
-
 def _job_for(proc) -> int | None:
-    """A kill-on-close Job Object holding `proc` (started suspended, so its children are born inside it)."""
+    """A kill-on-close Job Object holding `proc`."""
     job = None
     try:
         job = winjob.create()
@@ -583,6 +584,7 @@ class Overlay:
         self._debrief_ops = {}
         self._debrief_wanted = False
         self._debrief_respawns = 0
+        self._loop_faults: list[float] = []  # time.monotonic of each turn of the loop that raised lately
         self._debrief_monitor_at = 0.0
         self._debrief_guid = None
         self._rl_check_at = 0.0  # Next opener.rl_running check (monotonic; at most once a second)
@@ -598,14 +600,20 @@ class Overlay:
         # "pad", the sheet button's keycap; "report_pad", the open-in-app button's keycap
         self._look = {"opacity": OVERLAY_OPACITY_DEFAULT, "pad": "", "report_pad": ""}
         self._look_sent = None
+        self._monitor_sent = None  # The monitor op the running host has
         from backpost.constants import DEFAULT_PLAYLISTS
         from backpost.debrief_ui import DebriefController
-        self.controller = DebriefController(  # None once a debrief fallback turned the overlay off
-            clock=time.time, sink=self._send_debrief,
-            playlists=DEFAULT_PLAYLISTS if playlists is None else playlists,
-            chords={"report": None, "hide": None})
-        self.controller.pill_shown = self._pill_window_shown  # The pill's 10 s count from when it is on screen
-        self.controller.pause_allowed = self._pause_rl_setting  # The Esc pause only when the user turned it on
+
+        def new_controller() -> DebriefController:
+            board = DebriefController(
+                clock=time.time, sink=self._send_debrief,
+                playlists=DEFAULT_PLAYLISTS if playlists is None else playlists,
+                chords={"report": None, "hide": None})
+            board.pill_shown = self._pill_window_shown  # The pill's 10 s count from when it is on screen
+            board.pause_allowed = self._pause_rl_setting  # The Esc pause only when the user turned it on
+            return board
+        self._new_controller = new_controller
+        self.controller = new_controller()  # None once a debrief fallback turned the overlay off
         self.reports_dir = reports_dir
         self.q: queue.Queue = WakeQueue()
         self.phase_fn = lambda: "unknown"  # set by watch mode to the live client's overlay_phase
@@ -613,21 +621,24 @@ class Overlay:
         self._reported: set[str] = set()
         # overlay-thread state
         self.pending_report: str | None = None  # an open-in-app request waiting for a phase that allows it
-        # runs one open-in-app attempt; a short-lived daemon thread so signal_open (up to app.OPEN_SECONDS)
+        # runs one open-in-app attempt; a short-lived daemon thread so signal_open (up to app_signal.OPEN_SECONDS)
         # never blocks the overlay thread
         self.open_runner = lambda fn: threading.Thread(target=fn, name="backpost-open", daemon=True).start()
         self.open_in_flight = threading.Event()  # Set while an open attempt runs
         # The lobby (both teams at the start of a ranked match); its settings are read fresh from config.yaml
         from backpost import lobby
-        self.lobby = lobby.LobbyView(sink=self._send_lobby, settings=self._lobby_settings, post=self.q.put)
-        # The last input device (controller or keyboard); its poll runs while Rocket League runs and posts a
-        # change on the queue, so the hints are sent again from the overlay thread
+        self.mmr_watch = None  # live_mmr.LiveMmrWatch, set by watch mode (in-memory ranked MMR from Launch.log)
+        self.lobby = lobby.LobbyView(sink=self._send_lobby, settings=self._lobby_settings, post=self.q.put,
+                                     game_front=self._game_front, session_mmr=self._lobby_session_mmr)
+        # The last input device (controller or keyboard); its poll runs while Rocket League runs with a controller
+        # button set, and posts a change on the queue, so the hints are sent again from the overlay thread
         from backpost import input_device
-        self.device_watch = input_device.DeviceWatch(wanted=lambda: bool(getattr(self, "_rl_seen", False)),
+        self.device_watch = input_device.DeviceWatch(wanted=self._device_wanted,
                                               on_change=lambda device: self.q.put((DEVICE_MSG, device)))
         self.lobby.device = self.device_watch.device
         self._lobby_no_host = None  # The match whose missing host was logged
         self.journal = None  # journal.Tracker, set by watch mode (watcher._journal_start)
+        self.red = None  # red_notice.RedNotice, set by watch mode (watcher._red_notice_start)
         self.pad = None  # The lobby's controller button poll (start())
         self.sheet_pad = None  # The sheet's controller button poll (start())
         self.report_pad = None  # The open-in-app controller button poll (start())
@@ -650,6 +661,12 @@ class Overlay:
         return self
 
     # ----- the last input device -----
+    def _device_wanted(self) -> bool:
+        """The device poll reads all four pads, so it runs only when the player set a controller button. With none set
+        every hint names the key, whatever the device (ui/src/surfaces/KeyHint.tsx hintOption)."""
+        return bool(getattr(self, "_rl_seen", False)
+                    and (self._lobby_button() or self._sheet_button() or self._report_button()))
+
     def _device(self) -> str:
         """The device the hints follow now: the poll's, else the fixed one (BACKPOST_INPUT_DEVICE), else the keyboard (an
         Overlay built without __init__)."""
@@ -697,46 +714,54 @@ class Overlay:
     def _mouse_wanted(self) -> bool:
         return bool(rl_foreground())
 
-    def _report_button(self) -> int:
-        from backpost import config, lobby
-        if self.config_path is None:
-            return 0
+    PAD_STAT_TTL_S = 1.0  # Stat config.yaml at most once a second from 20 Hz controller polls
+
+    def _pad_config_read(self, at_attr: str, held_attr: str, reader):
+        """Read config.yaml through `reader` only when its mtime or size changed, statting at most once per
+        PAD_STAT_TTL_S (and immediately after _check_bindings observes a file change)."""
+        now = time.monotonic()
+        held = getattr(self, held_attr, None)
+        if held is not None and now - getattr(self, at_attr, 0.0) < self.PAD_STAT_TTL_S:
+            return held[1]
         try:
             st = Path(self.config_path).stat()
             stamp = (st.st_mtime_ns, st.st_size)
         except OSError as exc:
             stamp = (type(exc).__name__,)
-        held = getattr(self, "_report_pad_held", None)
         if held is None or held[0] != stamp:
-            held = (stamp, config.report_pad_at(self.config_path))
-            self._report_pad_held = held
-        return lobby.PADS.get(held[1], lobby.PADS["off"])[0]
+            held = (stamp, reader(self.config_path))
+            setattr(self, held_attr, held)
+        setattr(self, at_attr, now)
+        return held[1]
+
+    def _report_button(self) -> int:
+        from backpost import config, lobby
+        if self.config_path is None:
+            return 0
+        pad = self._pad_config_read("_report_pad_at", "_report_pad_held", config.report_pad_at)
+        return lobby.PADS.get(pad, lobby.PADS["off"])[0]
 
     def _report_pad_wanted(self) -> bool:
-        return bool(getattr(self, "_rl_seen", False))
+        """Never in a match (live, countdown or goal replay): the button is one the player uses there. Never over
+        another app: Rocket League, the Backpost app or the open sheet holds the front."""
+        if not getattr(self, "_rl_seen", False) or self._phase() in REPORT_HIDDEN_PHASES:
+            return False
+        return (rl_foreground() or app_in_front()
+                or bool(getattr(self.controller, "_visible", False)) and self._host_foreground())
 
     def _report_pad_pressed(self) -> None:
         self._input_from("controller")  # before the hotkey path, which is the keyboard's only from WM_HOTKEY
-        self._hotkey_pressed(2)
+        self._hotkey_pressed(2, pad=True)
 
     # ----- the sheet's controller button -----
     def _pad_settings(self) -> dict:
-        """config.lobby_at for the two pad polls, which ask up to 20 times a second while they run: read again
-        only when config.yaml changed (time and size), so a Settings save reaches the next poll. Defaults (both
-        buttons off) with no config path or no file."""
+        """config.lobby_at for the pad polls, statting config.yaml at most once per PAD_STAT_TTL_S (or immediately
+        after _check_bindings sees a save), so a Settings save arrives within 1 s without 20 Hz stat wake-ups.
+        Defaults (both buttons off) with no config path or no file."""
         from backpost import config, lobby
         if self.config_path is None:
             return dict(lobby.DEFAULT_SETTINGS)
-        try:
-            st = Path(self.config_path).stat()
-            stamp = (st.st_mtime_ns, st.st_size)
-        except OSError as exc:  # no config.yaml: lobby_at gives the defaults, held until the file comes
-            stamp = (type(exc).__name__,)
-        held = getattr(self, "_pads_held", None)
-        if held is None or held[0] != stamp:
-            held = (stamp, config.lobby_at(self.config_path))
-            self._pads_held = held
-        return held[1]
+        return self._pad_config_read("_pads_at", "_pads_held", config.lobby_at)
 
     def _sheet_button(self) -> int:
         """The XInput mask of the sheet's button (config.yaml sheet_pad; 0: off, also with no config)."""
@@ -765,10 +790,22 @@ class Overlay:
         from backpost import config, lobby
         return config.lobby_at(self.config_path) if self.config_path is not None else dict(lobby.DEFAULT_SETTINGS)
 
+    def _lobby_session_mmr(self, playlist) -> int | None:
+        watch = getattr(self, "mmr_watch", None)
+        return watch.session_mmr(playlist) if watch is not None else None
+
     def _pause_rl_setting(self) -> bool:
         """"Pause Free Play when the report opens", read fresh from config.yaml (off with no config)."""
         from backpost import config
         return config.pause_rl_at(self.config_path) if self.config_path is not None else False
+
+    def _game_front(self) -> bool:
+        """Rocket League is the foreground window now. A failing check counts as yes, as on each tick."""
+        try:
+            return bool(rl_foreground())
+        except Exception as exc:
+            warn("overlay", exc, "Rocket League foreground check", once="overlay-rl-foreground")
+            return True
 
     def _lobby_button(self) -> int:
         from backpost import lobby
@@ -790,6 +827,13 @@ class Overlay:
             self.lobby.toggle(msg[1] if len(msg) > 1 else "chord")
         elif len(msg) > 1:
             self.lobby.on_watch(msg[1])
+
+    def _mmr_message(self, info) -> None:
+        if not isinstance(info, dict):
+            return
+        if info.get("event") == "session" and getattr(self, "lobby", None) is not None and self.lobby.active:
+            self.lobby.on_watch({"event": "mmr", "guid": self.lobby.guid,
+                                 "playlist": info.get("playlist"), "total": info.get("total")})
 
     def _report(self, where: str, exc: BaseException) -> None:
         key = f"{where}:{type(exc).__name__}:{exc}"
@@ -820,10 +864,11 @@ class Overlay:
         finally:  # The loop ended, by return or by an exception: no chord stays taken from other apps
             self._main_keys(main, False)
 
-    def _hotkey_pressed(self, ident: int) -> None:
+    def _hotkey_pressed(self, ident: int, pad: bool = False) -> None:
         """Hotkey thread, on WM_HOTKEY of id 1 or 2. The press gives this process the foreground right, so what
         needs it runs here, at once: the toggle lets the debrief host take the front; the report chord with the
-        Backpost app in front goes back to Rocket League (_chord_back_to_rl). Everything else is queued."""
+        Backpost app in front goes back to Rocket League (_chord_back_to_rl). Everything else is queued; a press of
+        the open-in-app controller button (`pad`) keeps its source in the message."""
         action = self.hotkeys[ident][1]
         if action == "lobby":  # No foreground right needed; the lobby never takes the focus
             self.q.put((LOBBY_KEY_MSG, "chord"))
@@ -836,7 +881,7 @@ class Overlay:
             # resume
             self.q.put(BACK_TO_RL_MSG)
             return
-        self.q.put((action,))
+        self.q.put((action, "pad") if pad else (action,))
 
     def _chord_back_to_rl(self) -> bool:
         """The report chord is a round trip. With the Backpost app in front and Rocket League's main window
@@ -875,7 +920,7 @@ class Overlay:
             warn("overlay", exc, "toggle front", once="overlay-toggle-front")
             return
         reason = bring_to_front(target)
-        desc = opener.window_desc(target)
+        desc = opener.front_words(opener.window_desc(target))
         print(FRONT_BACK_LINE.format(desc=desc) if reason is None
               else FRONT_BACK_FAILED_LINE.format(desc=desc, reason=reason), flush=True)
 
@@ -1001,6 +1046,8 @@ class Overlay:
                 stamp = self._keys_stamp
             if stamp != self._keys_stamp:
                 self._keys_stamp = stamp
+                self._pads_at = 0.0
+                self._report_pad_at = 0.0
                 from backpost import config
                 chords = config.hotkeys_at(self.config_path)
                 held = {action: spec for spec, action in (self._keys_target or self.hotkeys).values()}
@@ -1136,7 +1183,7 @@ class Overlay:
         now = _now()
         if getattr(self, "_away_since", None) is None:
             self._away_since = now
-            print(AWAY_LINE.format(desc=desc or "unknown window", s=FOREGROUND_HIDE_S), flush=True)
+            print(AWAY_LINE.format(front=opener.front_words(desc or "unknown window"), s=FOREGROUND_HIDE_S), flush=True)
         if now - self._away_since < FOREGROUND_HIDE_S:
             return True, "", rl_front
         try:
@@ -1151,6 +1198,11 @@ class Overlay:
         """The poll only queues UTF-8 lines; pipe I/O belongs to the writer."""
         from backpost.debrief_ui import encode
         kind = op["op"]
+        if kind == "lobby" and op.get("open"):
+            # The controller sends the monitor with its first pill; a lobby or a notice can come before it
+            rect = getattr(self.controller, "monitor", None)
+            if rect is not None:
+                self._send_debrief({"op": "monitor", "rect": rect})
         if kind == "sheet" and op.get("open"):
             self._allow_host_foreground()  # Before the sheet op reaches the host
             if self._chord_front:  # The window in front at the chord; the host's close gives it the focus back
@@ -1181,8 +1233,13 @@ class Overlay:
             self._debrief_ops[kind] = {key: value for key, value in op.items() if key not in ("pause_rl", "front")}
             if kind == "sheet" and op["open"]:
                 self._debrief_ops.pop("pill", None)
-        if self._debrief_writer_q is not None:
-            self._debrief_writer_q.put(encode(op))
+        if self._debrief_writer_q is None:
+            return
+        if kind == "monitor":
+            if op == getattr(self, "_monitor_sent", None):  # The host places each shown window again on this op
+                return
+            self._monitor_sent = op
+        self._debrief_writer_q.put(encode(op))
 
     @staticmethod
     def _debrief_writer(proc, job, lines, done) -> None:
@@ -1236,19 +1293,17 @@ class Overlay:
         try:
             proc = subprocess.Popen(frozen.module_command("backpost.debriefwin"),
                                     stdin=subprocess.PIPE, text=True, encoding="utf-8",
-                                    cwd=str(Path(__file__).resolve().parent.parent),
-                                    creationflags=CREATE_SUSPENDED)
+                                    cwd=str(Path(__file__).resolve().parent.parent))
             job = _job_for(proc)
             if not job:
                 proc.kill()
                 self._start_failed("no job object")
                 return
-            if _ntdll.NtResumeProcess(int(proc._handle)) != 0:
-                raise OSError("host resume failed")
             lines, done = queue.Queue(), threading.Event()
             self.debrief_proc = proc
             self.debrief_job = job
             self._look_sent = None
+            self._monitor_sent = self._debrief_ops.get("monitor")  # The replay below sends it
             self._debrief_writer_q, self._debrief_writer_done = lines, done
             self._debrief_writers = [event for event in self._debrief_writers if not event.is_set()]
             self._debrief_writers.append(done)
@@ -1333,20 +1388,40 @@ class Overlay:
         timer.start()
 
     def _debrief_fallback(self, reason) -> None:
-        """overlay off until the engine restarts. The host stops and its queued ops go; the
-        hotkeys, the watcher, the app and reports keep working (Ctrl+Shift+R still reaches the app)."""
+        """The overlay is off until a restart: the app's Restart button (restart) or an engine start. The host stops
+        and its queued ops go; the hotkeys, the watcher, the app and reports keep working (Ctrl+Shift+R still reaches
+        the app). The app reads the printed line (app_engine.OVERLAY_OFF_END) for the status chip."""
         if self.controller is None:
             return
+        self.controller = None  # First: a fault in the stop below leaves the overlay off, as the line says
+        self.lobby.end("overlay off")  # Its own end message is dropped while the overlay is off
         self._debrief_wanted = False
-        self._stop_debrief()
         self._debrief_ops.clear()
-        self.controller = None
-        print(f"debrief: {reason}; overlay off until restart", flush=True)
+        print(f"debrief: {reason}{app_engine.OVERLAY_OFF_END}", flush=True)
+        self._stop_debrief()
+
+    def restart(self) -> None:
+        """Any thread: the user asked for the overlay again (the status chip's Restart)."""
+        self.q.put((RESTART_MSG,))
+
+    def _restart_overlay(self) -> None:
+        """Overlay thread: an overlay that a fallback turned off is on again, with a new controller and no fault counted
+        against it. Nothing shows before the next match end; the live match and the watcher go on."""
+        if self.controller is None:
+            self._debrief_respawns = 0
+            self._loop_faults.clear()
+            self._debrief_guid = None
+            self._warm_off = False
+            self._look_sent = None
+            self._debrief_monitor_at = 0.0
+            self.controller = self._new_controller()
+            self._queue_chords()
+        print(app_engine.OVERLAY_ON_LINE, flush=True)  # Also when it is on already: the app's chip follows this line
 
     def _supervise_debrief(self, phase) -> None:
         if self.debrief_proc is not None and self.debrief_proc.poll() is not None:
             code = self.debrief_proc.returncode
-            if code != REPORT_NO_SAFE_WINDOW:  # Exit 20 logs its fallback line below)
+            if code != REPORT_NO_SAFE_WINDOW:  # Exit 20 logs its fallback line below
                 print(f"debrief: host exited code {code}", flush=True)
             self._stop_debrief()
             if not self._debrief_wanted and self._rl_seen and self.controller is not None:
@@ -1394,28 +1469,40 @@ class Overlay:
         wake.clear()  # a put after this sets it again; one before it is drained by the next tick
 
     def _run_debrief(self) -> None:
-        """Supervise the host; after a fallback (controller None) only the queue and the open route run. While
-        the overlay is idle (_idle) the loop blocks on its queue for up to IDLE_WAIT_S instead of ticking at POLL_MS."""
+        """Supervise the host; after a fallback (controller None) only the queue and the open route run. A turn that
+        raises is reported and the loop goes on after LOOP_FAULT_WAIT_S; LOOP_FAULTS of them within LOOP_FAULT_WINDOW_S
+        are the fallback, and the loop still runs then, for the queue and a restart."""
         try:
             while not self._debrief_stop.is_set():
-                now = time.monotonic()
-                if self.controller is not None and not self._idle() and now >= self._debrief_monitor_at:
-                    self.controller.on_message(("monitor", rl_monitor_rect()))
-                    self._debrief_monitor_at = now + 1.0
-                self._tick(now)
-                if self._debrief_stop.is_set():
-                    break
-                if self._idle():
-                    self._wait_idle()
-                else:
-                    self._debrief_stop.wait(POLL_MS / 1000)
-        except Exception as exc:
-            self._report("debrief", exc)
+                try:
+                    if len(self._loop_faults) >= LOOP_FAULTS and self.controller is not None:
+                        self._debrief_fallback("repeated faults")
+                    self._turn()
+                except Exception as exc:
+                    self._report("debrief", exc)
+                    now = time.monotonic()
+                    self._loop_faults = [at for at in self._loop_faults if now - at < LOOP_FAULT_WINDOW_S] + [now]
+                    self._debrief_stop.wait(LOOP_FAULT_WAIT_S)
         finally:
             self._debrief_wanted = False
             self._stop_debrief()
             for done in self._debrief_writers:
                 done.wait(.5)
+
+    def _turn(self) -> None:
+        """One turn of the loop. While the overlay is idle (_idle) it ends with a wait on the queue for up to
+        IDLE_WAIT_S instead of the POLL_MS step."""
+        now = time.monotonic()
+        if self.controller is not None and not self._idle() and now >= self._debrief_monitor_at:
+            self.controller.on_message(("monitor", rl_monitor_rect()))
+            self._debrief_monitor_at = now + 1.0
+        self._tick(now)
+        if self._debrief_stop.is_set():
+            return
+        if self._idle():
+            self._wait_idle()
+        else:
+            self._debrief_stop.wait(POLL_MS / 1000)
 
     def _phase(self) -> str:
         try:
@@ -1432,7 +1519,8 @@ class Overlay:
 
     def _tick_off(self) -> None:
         """The overlay is off (a debrief fallback): drain the queue so Ctrl+Shift+R requests
-        still reach the app; `quit` stops the loop; everything else is dropped."""
+        still reach the app; `quit` stops the loop, a restart turns the overlay on for the next tick; everything else
+        is dropped."""
         phase = self._phase()
         while True:
             try:
@@ -1440,11 +1528,14 @@ class Overlay:
             except queue.Empty:  # silent: queue drained
                 break
             if msg[0] == "report":
-                self._chord_report()
+                self._chord_report(*msg[1:])
             elif msg[0] == "open":
                 self.pending_report = str(msg[1])
             elif msg[0] == "quit":
                 self._debrief_stop.set()
+            elif msg[0] == RESTART_MSG:
+                self._restart_overlay()
+                break  # The rest of the queue is for the overlay that is on again
         self._check_rl_closed()  # The hotkeys follow Rocket League in the off state too
         self._journal_step(phase)
         self._open_step(phase)
@@ -1461,7 +1552,7 @@ class Overlay:
             except queue.Empty:  # silent: queue drained
                 break
             if msg[0] == "report":  # The chord opens a report in the app, not the sheet (back to RL: hotkey thread)
-                self._chord_report()  # The shown match
+                self._chord_report(*msg[1:])  # The shown match
             elif msg[0] == BACK_TO_RL_MSG[0]:
                 # The report chord's round trip closes the open sheet when it returns to Rocket League, so
                 # the sheet (hidden while the app held the front) does not come back over the game. Not at the first
@@ -1483,13 +1574,14 @@ class Overlay:
                             msg = ("ended", ended_info)
                 self.controller.on_message(msg)
                 if msg[0] == "ended":
+                    phase = self._phase()  # The tick's can be older than the message; a match phase drops its report
                     info = msg[1] if len(msg) > 1 and isinstance(msg[1], dict) else {}
                     guid = info.get("match_guid")
                     if guid != self._debrief_guid:
                         self._debrief_guid = guid
                         self._debrief_respawns = 0
                         self._debrief_ops.clear()
-                    # No host for an `ended` that shows nothing (ineligible or abandoned)
+                    # No host for an `ended` that shows nothing (ineligible, or left by the owner)
                     self._debrief_wanted = bool(getattr(self.controller, "_eligible", True)
                                                 and getattr(self.controller, "_expect", True))
                     self._debrief_monitor_at = 0.0
@@ -1499,8 +1591,12 @@ class Overlay:
                 self.pending_report = str(msg[1])
             elif msg[0] in ("lobby", LOBBY_KEY_MSG):
                 self._lobby_message(msg)
+            elif msg[0] == "mmr":
+                self._mmr_message(msg[1] if len(msg) > 1 else None)
             elif msg[0] == DEVICE_MSG:  # The hints follow the last input device
                 self._device_changed(msg[1] if len(msg) > 1 else None)
+            elif msg[0] == RESTART_MSG:
+                self._restart_overlay()
         self._check_rl_closed()
         self._journal_step(phase)
         try:
@@ -1518,7 +1614,7 @@ class Overlay:
         host_front = not front and shown and self._host_foreground()
         if host_front:
             front = True  # Our own focused sheet in front keeps it shown
-        desc = "" if front or not shown else opener.foreground_desc()  # The hide line names the window in front
+        desc = "" if front or not shown else opener.foreground_desc()  # The hide line shows its front_words
         if desc and is_rl_desc(desc):
             # The foreground changed to Rocket League between the two reads of this tick (the host check's
             # process snapshot is slow); the later read wins, so one tick decides on one window
@@ -1532,7 +1628,7 @@ class Overlay:
                 print(f"{SHELL_ISLAND_LINE}{desc}), kept", flush=True)
             front, desc = True, ""
         front, desc, rl_front = self._debounce_away(front, desc, rl_front, shown)
-        self._journal_front = front  # The journal notice waits while another app holds the front
+        self._journal_front = front  # Decides when an already-shown notice leaves (_notice_front)
         if getattr(self, "lobby", None) is not None:  # The lobby steps aside while another app holds the front
             self.lobby.front(front, _now())
         # The engine follows a host-side close (Esc, a key, a click, the sheet's Close) only on the host's own
@@ -1563,6 +1659,9 @@ class Overlay:
             self._debrief_ops.pop("sheet", None)  # a host respawn must not reopen it
         elif rl_front:
             self._sheet_had_focus = False  # the focus is Rocket League's now
+        now_phase = self._phase()
+        if now_phase in REPORT_HIDDEN_PHASES:  # A kickoff since the tick began: no sheet or app may take the front
+            phase = now_phase
         nudge = getattr(self.controller, "_resume_owed", False) or getattr(self.controller, "_resume_sent", False)  # The main-window check runs only while a nudge is owed or out
         self.controller.step(phase, snap, foreground=front, front_desc=desc, rl_front=bool(rl_front and nudge and rl_main_front()))
         self._supervise_debrief(phase)
@@ -1570,7 +1669,7 @@ class Overlay:
 
     def _check_rl_closed(self) -> None:
         """When Rocket League closes (opener.rl_running, checked at most once a second; never
-        inferred from a socket drop) the debrief state clears and its host stops; it is not started
+        inferred from a socket drop) the lobby ends, the debrief state clears and its host stops; it is not started
         again until the next `ended`. An error counts as running. Runs in every overlay state (controller None
         too) and tells the hotkey thread to register ids 1 and 2 while Rocket League runs, unregister once it closed."""
         now = time.monotonic()
@@ -1586,6 +1685,8 @@ class Overlay:
             running = True
             self._rl_seen = False
         Overlay._journal_rl(self, self._rl_seen)  # Only a check that saw the game marks the day
+        if getattr(self, "red", None) is not None:
+            self.red.rl_check(running)
         if not running:
             self._warm_off = False  # The next Rocket League run tries a warm start again
         if running != self._main_posted and self._hotkey_tid is not None:  # None: retried on the next check
@@ -1598,12 +1699,14 @@ class Overlay:
             except Exception as exc:
                 warn("overlay", exc, "hotkeys main post", once="overlay-hotkeys-main-post")
         Overlay._check_bindings(self)  # A binding saved on Setup or Settings is registered again at once
-        if not running and self._rl_was_running and self.controller is not None:
-            self.controller.rl_closed()
-            self._debrief_wanted = False
-            self._debrief_ops.clear()
-            self._sheet_had_focus = False
-            self._stop_debrief()
+        if not running and self._rl_was_running:
+            self.lobby.end("Rocket League closed")
+            if self.controller is not None:
+                self.controller.rl_closed()
+                self._debrief_wanted = False
+                self._debrief_ops.clear()
+                self._sheet_had_focus = False
+                self._stop_debrief()
         self._rl_was_running = running
 
     # ----- the journal (journal.Tracker, set by watch mode; None: no journal prompts) -----
@@ -1618,9 +1721,36 @@ class Overlay:
         except Exception as exc:
             warn("overlay", exc, "journal check", once="overlay-journal-check")
 
+    def _notice_front(self, shown: bool, due: bool) -> bool:
+        """The game is in front for a notice in the lobby window. One that is not open yet checks Rocket League's real
+        foreground right now (no 1.5 s away debounce), matching the lobby card; an already-shown one follows the tick's
+        debounced front."""
+        return getattr(self, "_journal_front", True) if shown else due and self._game_front()
+
+    def _red_step(self, phase: str, send, lobby_active: bool) -> bool:
+        """Each tick, before the journal's notice: the red notice in the host's lobby window (red_notice.RedNotice).
+        True: the journal's notice does not open now."""
+        red = getattr(self, "red", None)
+        if red is None:
+            return False
+        try:
+            now, tracker = _now(), getattr(self, "journal", None)
+            card = red.card(phase, now)
+            shown = red.show(card, send, front=self._notice_front(red.shown is not None, card is not None),
+                             taken=lobby_active, waits=tracker is not None and tracker.waits(phase), now=now)
+            # A journal notice that is on screen stays until the red one opens: only its own step closes it
+            return shown or (getattr(tracker, "_shown", None) is None and red.pending(now))
+        except Exception as exc:
+            warn("overlay", exc, "red notice step", once="overlay-red-notice-step")
+            return False
+
     def _journal_step(self, phase: str) -> None:
-        """Each tick: a match start spends or hides a prompt; a counted ranked match end makes the popup due.
-        While the Journal is off, no notice is asked for (an already-shown notice is still closed)."""
+        """Each tick: the red notice, then the journal's. A match start spends or hides a prompt; a counted ranked match
+        end makes the popup due. While the Journal is off, no notice is asked for (an already-shown notice is still
+        closed)."""
+        send = self._send_debrief if getattr(self, "_debrief_writer_q", None) is not None else None
+        taken = bool(getattr(getattr(self, "lobby", None), "active", False))
+        taken = Overlay._red_step(self, phase, send, taken) or taken
         tracker = getattr(self, "journal", None)
         if tracker is None:
             return
@@ -1629,18 +1759,18 @@ class Overlay:
             if callable(getattr(tracker, "is_enabled", None)) and not tracker.is_enabled():
                 if getattr(tracker, "_shown", None) is None:
                     return
-            # The journal notice in the host's lobby window; no host: nothing shows (Setup shows the mark)
-            host = getattr(self, "_debrief_writer_q", None) is not None
-            tracker.notice_step(phase, self._send_debrief if host else None,
-                                lobby_active=bool(getattr(getattr(self, "lobby", None), "active", False)),
-                                front=getattr(self, "_journal_front", True))
+            # The journal notice in the host's lobby window; no host: nothing shows (Setup shows the mark).
+            front = Overlay._notice_front(self, getattr(tracker, "_shown", None) is not None,
+                                          getattr(tracker, "due", None) is not None)
+            tracker.notice_step(phase, send, lobby_active=taken, now=_now(), front=front)
         except Exception as exc:
             warn("overlay", exc, "journal step", once="overlay-journal-step")
 
     # ----- report requests: shown in the Backpost app, never in a window of our own or a browser -----
     def _shown_report(self):
         """The match the debrief shows: its game id, or "live-<guid>" for a live-only
-        match; None when nothing is shown (then the match played last)."""
+        match; None when nothing is shown, or a cancelled match with no replay, which the app's list does not hold
+        (then the match played last)."""
         controller = self.controller
         payload = getattr(controller, "payload", None)
         if not isinstance(payload, dict) or getattr(controller, "state", "hidden") == "hidden":
@@ -1652,37 +1782,54 @@ class Overlay:
             except (TypeError, ValueError):  # silent: parse fallback: not a game id
                 pass
         guid = payload.get("match_guid")
+        result = payload.get("result")
+        if isinstance(result, dict) and result.get("abandoned"):
+            return None
         if guid and (payload.get("live") or game_id is None):
             target = f"live-{str(guid).replace('-', '').upper()}"
             if _LIVE_TARGET.match(target):
                 return target
         return None
 
-    def _chord_report(self) -> None:
+    def _chord_report(self, source: str = "chord") -> None:
         """A queued report chord (the hotkey thread already took the back-to-Rocket-League branch when the app
-        was in front): one decision line, then the shown match goes to the app as before."""
-        print(CHORD_OPEN_LINE.format(desc=opener.foreground_desc()), flush=True)
-        self._request_report()
+        was in front): one decision line, then the request for the shown match."""
+        print(CHORD_OPEN_LINE.format(desc=opener.front_words(opener.foreground_desc())), flush=True)
+        self._request_report(source)
 
-    def _request_report(self) -> None:
-        target = self._shown_report() or newest_played_game(self.reports_dir)
-        if target is None:
-            print("overlay: no report yet", flush=True)
-            return
-        self.pending_report = str(target)
+    def _request_report(self, source: str = "chord") -> None:
+        if source != "pad":
+            self.pending_report = SHOWN_MATCH
+        elif self.pending_report is None:  # Never in place of a held chord, which a match keeps
+            self.pending_report = PAD_SHOWN_MATCH
 
     def _open_step(self, phase: str) -> None:
         """Send the newest pending request to the running Backpost app once the phase allows it (never in live play,
-        a countdown or a goal replay; an unknown phase only while Rocket League is not in front). One attempt per
+        a countdown or a goal replay; an unknown phase only while Rocket League is not in front). A press opens the
+        match shown at that time, else the one played last. A chord pressed in a match waits for its end; a
+        controller press still waiting at the kickoff is dropped, as the button is the game's there. One attempt per
         request: when no app answers nothing opens, one line is logged and the request is dropped."""
         if self.pending_report is None:
+            return
+        if self.pending_report == PAD_SHOWN_MATCH and phase in REPORT_HIDDEN_PHASES:
+            self.pending_report = None
             return
         rl_front = False
         if phase not in REPORT_HIDDEN_PHASES and phase not in REPORT_CONFIRMED_PHASES:
             rl_front = rl_foreground()
         if not open_allowed(phase, rl_front):
             return
-        pending, self.pending_report = self.pending_report, None
+        pending = self.pending_report
+        if pending in (SHOWN_MATCH, PAD_SHOWN_MATCH):
+            pending = self._shown_report() or newest_played_game(self.reports_dir)
+        now_phase = self._phase()
+        if now_phase in REPORT_HIDDEN_PHASES:  # A kickoff meanwhile: the database read can wait seconds
+            self._open_step(now_phase)  # Drops a controller press, keeps a shortcut
+            return
+        self.pending_report = None
+        if pending is None:
+            print("overlay: no report yet", flush=True)
+            return
         # "live-<guid>" names a live-only match; else the game id, never a
         # file; a request naming neither is dropped
         path = open_target(pending)
@@ -1695,9 +1842,9 @@ class Overlay:
 
         def attempt() -> None:
             try:
-                from backpost import app  # looked up at call time (app.signal_open)
-                if not app.signal_open(path):
-                    print(open_failure_line(getattr(app, "last_signal_reason", "no_app")), flush=True)
+                from backpost import app_signal
+                if not app_signal.signal_open(path):
+                    print(open_failure_line(app_signal.last_signal_reason), flush=True)
                 else:
                     print(REPORT_SENT_LINE, flush=True)
             except Exception as exc:  # never raises; the request is dropped
@@ -1707,7 +1854,7 @@ class Overlay:
                 self.open_in_flight.clear()
 
         try:
-            self.open_runner(attempt)  # off the overlay thread: signal_open can wait up to app.OPEN_SECONDS
+            self.open_runner(attempt)  # off the overlay thread: signal_open can wait up to app_signal.OPEN_SECONDS
         except Exception as exc:  # no thread could start: the request is dropped
             self.open_in_flight.clear()
             print(open_failure_line(type(exc).__name__), flush=True)

@@ -18,7 +18,7 @@ import {Icon} from './icons';
 export type DetailState = 'ready' | 'pending' | 'unavailable';
 
 export const PENDING_TITLE = 'Building the match timeline';
-export const PENDING_TEXT = 'This part shows here when it is ready. The rest of the match is below.';
+export const PENDING_TEXT = 'This part shows here when it is ready.';
 /** The pending line under the head: the parts that wait for the detail. */
 export const PENDING_LINE = `${PENDING_TITLE}. Match flow, positioning and speed show when it is ready.`;
 /** "<Part> is not available for this match." */

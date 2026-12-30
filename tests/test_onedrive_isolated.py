@@ -35,13 +35,24 @@ def test_the_guard_covers_each_saved_onedrive_folder(support, monkeypatch, tmp_p
         monkeypatch.setitem(support.REAL_ONEDRIVE, key, value)
     src = tmp_path / "source.db"
     db.connect(src).close()
+    seen = []
+    real_target = backup._abs_target
+
+    def _record_target(*args, **kwargs):
+        got = real_target(*args, **kwargs)
+        seen.append(got)
+        return got
+
+    monkeypatch.setattr(backup, "_abs_target", _record_target)
     for folder in (personal, work):
         folder.mkdir()
         target = folder / backup.BACKUP_FOLDER
         assert support._inside_owner_onedrive(target), target
+        seen.clear()
         lines = []
         monkeypatch.setattr(backup, "_log", lines.append)
         assert backup.run(SimpleNamespace(backup_dir=str(target)), str(src)) is None
-        assert len(lines) == 1 and str(support.USER_SANDBOX / "OneDrive") in lines[0], lines
+        assert seen[-1] == support.USER_SANDBOX / "OneDrive" / backup.BACKUP_FOLDER, seen
+        assert lines == ["warning: skipped, the backup folder does not exist"], lines
         assert not any(folder.iterdir()), list(folder.iterdir())
     assert not support._inside_owner_onedrive(tmp_path / "elsewhere" / backup.BACKUP_FOLDER)

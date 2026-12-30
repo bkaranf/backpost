@@ -53,22 +53,22 @@ def test_share_at_each_division_edge_falls_inside_its_tier(pl: str, tier: int) -
 @pytest.mark.parametrize(
     ("pl", "mmr", "tier", "text"),
     [
-        # rlstats division floors (study 2.3): 2v2 GC1 Div I at 1,420 is the GC1 floor share, 1.355 %
-        (11, 1420, GC1, "1.4"),
-        (11, 1490, GC1, "0.81"),
-        (11, 1831, GC3, "0.065"),
-        (13, 1436, GC1, "0.22"),
-        (10, 1160, GC1, "0.046"),
-        (10, 1336, GC3, "0.005"),
+        # rlstats division floors (study 2.3): 2v2 GC1 Div I at 1,420 is the GC1 floor share, 1.1985 %
+        (11, 1420, GC1, "1.2"),
+        (11, 1490, GC1, "0.70"),
+        (11, 1831, GC3, "0.046"),
+        (13, 1436, GC1, "0.20"),
+        (10, 1160, GC1, "0.040"),
+        (10, 1336, GC3, "0.003"),
     ],
 )
 def test_rank_top_digits_at_division_floors(pl: int, mmr: int, tier: int, text: str) -> None:
     got = progress.rank_top(pl, mmr, tier, NOW)
-    assert got is not None and got["floor"] is False and got["season"] == 23
+    assert got is not None and got["floor"] is False and got["season"] == 24
     assert got["text"] == text
 
 
-@pytest.mark.parametrize(("pl", "ssl_floor", "text"), [(10, 1340, "0.005"), (11, 1860, "0.054"), (13, 1860, "0.003")])
+@pytest.mark.parametrize(("pl", "ssl_floor", "text"), [(10, 1340, "0.003"), (11, 1860, "0.037"), (13, 1860, "0.001")])
 def test_top_of_the_table_reads_under_the_top_floor(pl: int, ssl_floor: int, text: str) -> None:
     """At and above the Supersonic Legend floor: no value under the top floor, "Top < X%" (floor True)."""
     for mmr in (ssl_floor, ssl_floor + 1, ssl_floor + 900):
@@ -114,13 +114,13 @@ def test_stale_or_undated_table_hides_the_line(change: dict) -> None:
 
 
 def test_shipped_table_is_fresh_on_the_last_valid_day_and_stale_on_the_next() -> None:
-    # season_end 2026-09-23 + 165 days = 2027-03-07
-    assert top_share(11, 1490, today=date(2027, 3, 7)) is not None
-    assert top_share(11, 1490, today=date(2027, 3, 8)) is None
-    assert progress.rank_top(11, 1490, GC1, datetime(2027, 3, 8, 9, 0)) is None
+    # season_end 2026-12-14 + 165 days = 2027-05-28
+    assert top_share(11, 1490, today=date(2027, 5, 28)) is not None
+    assert top_share(11, 1490, today=date(2027, 5, 29)) is None
+    assert progress.rank_top(11, 1490, GC1, datetime(2027, 5, 29, 9, 0), season=None) is None
     # season numbers: the next season keeps it, two seasons on hides it; an unreadable season hides it
-    assert top_share(11, 1490, today=TODAY, current_season="f24") is not None
-    assert top_share(11, 1490, today=TODAY, current_season=25) is None
+    assert top_share(11, 1490, today=TODAY, current_season="f25") is not None
+    assert top_share(11, 1490, today=TODAY, current_season=26) is None
     assert top_share(11, 1490, today=TODAY, current_season="next") is None
 
 

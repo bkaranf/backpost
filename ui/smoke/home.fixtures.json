@@ -32,6 +32,18 @@
       {"replay": false, "match_guid": "T22LIVE0003", "game_id": null, "result": "Loss", "score": "10-12", "own": 10, "opp": 12, "time": "23:40", "n": 1, "played_at": "2026-09-30 23:40", "playlist": "Ranked Standard 3v3 Tournament Qualifier", "mode": "3v3", "note": "Skipped: The replay could not be read", "missing": false, "ended_early": true, "gsa": [null, null, null, null]}]},
     {"label": "Tuesday 30 September", "wins": 1, "losses": 0, "span": "22:10", "session": true, "rows": [
       {"game_id": 302, "result": "Win", "score": "12-10", "own": 12, "opp": 10, "time": "22:10", "n": 1, "played_at": "2025-09-30T22:10", "playlist": "Ranked Standard 3v3 Tournament Qualifier", "mode": "3v3", "band_label": "Supersonic Legend", "points": 2210, "gsa": [9, 14, 2, 1]}]}]},
+  "matches_ten": {"ok": true, "summary": null, "sessions": [
+    {"label": "Thursday 15 Oct", "wins": 3, "losses": 7, "span": "20:40 to 22:21", "session": true, "rows": [
+      {"game_id": 410, "result": "Loss", "score": "2-4", "own": 2, "opp": 4, "time": "22:21", "n": 10, "played_at": "2026-10-15 22:21", "playlist": "Ranked 2v2", "playlist_id": 11, "mode": "2v2", "band_label": "Champion III", "points": 326, "gsa": [2, 2, 0, 0]},
+      {"game_id": 409, "result": "Loss", "score": "4-5", "own": 4, "opp": 5, "time": "22:14", "n": 9, "played_at": "2026-10-15 22:14", "playlist": "Ranked 2v2", "playlist_id": 11, "mode": "2v2", "overtime": true, "points": 412, "gsa": [1, 3, 1, 0]},
+      {"game_id": 408, "result": "Win", "score": "5-2", "own": 5, "opp": 2, "time": "22:06", "n": 8, "played_at": "2026-10-15 22:06", "playlist": "Ranked 2v2", "playlist_id": 11, "mode": "2v2", "points": 520, "gsa": [2, 1, 3, 1]},
+      {"game_id": 407, "result": "Loss", "score": "0-2", "own": 0, "opp": 2, "time": "22:00", "n": 7, "played_at": "2026-10-15 22:00", "playlist": "Ranked 3v3", "playlist_id": 13, "mode": "3v3", "points": 210, "gsa": [0, 0, 2, 0]},
+      {"game_id": 406, "result": "Loss", "score": "1-2", "own": 1, "opp": 2, "time": "21:55", "n": 6, "played_at": "2026-10-15 21:55", "playlist": "Ranked 3v3", "playlist_id": 13, "mode": "3v3", "points": 288, "gsa": [1, 0, 1, 0]},
+      {"game_id": 405, "result": "Win", "score": "3-1", "own": 3, "opp": 1, "time": "21:40", "n": 5, "played_at": "2026-10-15 21:40", "playlist": "Ranked 3v3", "playlist_id": 13, "mode": "3v3", "points": 455, "gsa": [1, 1, 2, 0]},
+      {"game_id": 404, "result": "Loss", "score": "2-3", "own": 2, "opp": 3, "time": "21:22", "n": 4, "played_at": "2026-10-15 21:22", "playlist": "Ranked 2v2", "playlist_id": 11, "mode": "2v2", "points": 301, "gsa": [1, 1, 0, 1]},
+      {"game_id": 403, "result": "Loss", "score": "1-4", "own": 1, "opp": 4, "time": "21:10", "n": 3, "played_at": "2026-10-15 21:10", "playlist": "Ranked 2v2", "playlist_id": 11, "mode": "2v2", "points": 190, "gsa": [1, 0, 0, 0]},
+      {"game_id": 402, "result": "Win", "score": "4-1", "own": 4, "opp": 1, "time": "20:52", "n": 2, "played_at": "2026-10-15 20:52", "playlist": "Ranked 2v2", "playlist_id": 11, "mode": "2v2", "points": 498, "gsa": [2, 2, 1, 0]},
+      {"game_id": 401, "result": "Loss", "score": "0-3", "own": 0, "opp": 3, "time": "20:40", "n": 1, "played_at": "2026-10-15 20:40", "playlist": "Ranked 2v2", "playlist_id": 11, "mode": "2v2", "points": 150, "gsa": [0, 0, 1, 0]}]}]},
   "states": {
     "setup-loading": {
       "_comment": "before the first status answer nothing is known to need the player: no card",
@@ -40,7 +52,7 @@
       "hostHidden": true
     },
     "setup-watching": {
-      "_comment": "all is well: no status card, the rail starts with Last session; no pause button",
+      "_comment": "all is well: no status card, the rail starts with Recent matches; no pause button",
       "part": "setup", "set": {"status": "@watching", "checks": "@checks_ok", "replays_status": "@replays_ok", "update_status": "@update_idle"},
       "expect": {"#status-card": null, "#status-rows": null, "#setup-rows": null, "#engine-action": null, "#first-run": null, "#home-setup-open": null},
       "hostHidden": true,
@@ -77,7 +89,7 @@
     "setup-restarting": {
       "_comment": "restarting needs the player to know: the card, no button (the engine starts again by itself)",
       "part": "setup", "set": {"status": "@watching"}, "merge": {"status": {"state": "restarting", "label": "Restarting in 8 s", "restart_in": 8}},
-      "expect": {"#status-rows": "Restarting in 8 s Backpost hit a snag and is restarting.", "#engine-action": null},
+      "expect": {"#status-rows": "Restarting in 8 s Backpost stopped unexpectedly and is restarting.", "#engine-action": null},
       "tone": {"#status-rows > :nth-child(1)": "warn"}
     },
     "setup-paused": {
@@ -112,33 +124,36 @@
     },
     "setup-locked": {
       "part": "setup", "set": {"status": "@watching"}, "merge": {"status": {"state": "locked", "label": "Backpost is already open"}},
-      "expect": {"#status-rows": "Backpost is already open Retry Close the other Backpost, then Retry.", "#engine-action": "Retry", ".mbars[data-bars=home] .mbar": null},
+      "expect": {"#status-rows": "Backpost is already open Try again Close the other Backpost, then Try again.", "#engine-action": "Try again", ".mbars[data-bars=home] .mbar": null},
       "tone": {"#status-rows > :nth-child(1)": "problem"},
       "steps": [{"click": "#engine-action"}],
       "then": {"calls": {"restart": [[]]}}
     },
     "setup-config-field": {
       "part": "setup", "set": {"status": "@watching"}, "merge": {"status": {"state": "config_error", "label": "Config error", "last_line": "10:00:00 config.yaml: player_ids must be a list"}},
-      "_comment": "a line naming player_ids (the Your accounts row left Settings) reads the settings text words and Retry",
-      "expect": {"#status-rows": "Settings problem Retry Your settings text has a problem. Fix it in Settings, then Retry.", "#engine-action": "Retry"},
+      "_comment": "a line naming player_ids (the Your accounts row left Settings) reads the settings text words and Try again",
+      "expect": {"#status-rows": "Settings problem Try again There is a mistake in your settings file. Fix it in Settings, then Try again.", "#engine-action": "Try again"},
       "tone": {"#status-rows > :nth-child(1)": "problem"},
       "steps": [{"click": "#engine-action"}],
       "then": {"calls": {"restart": [[]]}}
     },
     "setup-config-other": {
       "part": "setup", "set": {"status": "@watching"}, "merge": {"status": {"state": "config_error", "label": "Config error", "last_line": "10:00:00 config.yaml: mapping values are not allowed here"}},
-      "expect": {"#status-rows": "Settings problem Retry Your settings text has a problem. Fix it in Settings, then Retry.", "#engine-action": "Retry"},
+      "expect": {"#status-rows": "Settings problem Try again There is a mistake in your settings file. Fix it in Settings, then Try again.", "#engine-action": "Try again"},
       "steps": [{"click": "#engine-action"}],
       "then": {"calls": {"restart": [[]]}}
     },
     "setup-db-damaged": {
-      "_comment": "the database stop states are problems: the card holds plain words (no engine line, no path) and exactly one action; no Home error bar. A good backup exists: the action opens its folder",
-      "part": "setup", "set": {"status": "@watching", "checks": "@checks_ok", "replays_status": "@replays_ok", "update_status": "@update_idle"}, "merge": {"status": {"state": "database_error", "label": "Database damaged", "last_line": "10:00:00 database: newest good backup: C:\\Backup\\20261115-030000"}},
-      "expect": {"#status-rows": "Match database damaged Open the backup folder Your match database is damaged. Backpost made no change to it. A good backup copy is in the backup folder.", "#engine-action": "Open the backup folder",
+      "_comment": "the database stop states are problems: the card holds plain words (no engine line, no path) and exactly one action; no Home error bar. A good backup exists: the action opens Settings' Restore a backup page",
+      "part": "setup", "set": {"status": "@watching", "checks": "@checks_ok", "replays_status": "@replays_ok", "update_status": "@update_idle",
+        "restore_list": {"ok": true, "folder": "C:\\Backup", "current": {"matches": null, "journal": null, "readable": false, "damaged": true},
+          "copies": [{"id": "20261115-030000", "kind": "backup", "time": "Today, 3:00 AM", "matches": 166, "journal": 8, "size_bytes": 5400000, "size": "5.1 MB", "readable": true, "other": false, "folder": ""}], "looked_in": null, "data_change": 0}},
+      "merge": {"status": {"state": "database_error", "label": "Database damaged", "last_line": "10:00:00 database: fullest good backup: C:\\Backup\\20261115-030000"}},
+      "expect": {"#status-rows": "Match database damaged Restore a backup Your match database is damaged. Backpost made no change to it. A good backup copy is available. Backpost keeps your current files as a copy when you restore one.", "#engine-action": "Restore a backup",
         ".mbars[data-bars=home] .mbar": null},
       "tone": {"#status-rows > :nth-child(1)": "problem"},
       "steps": [{"click": "#engine-action"}],
-      "then": {"calls": {"open_folder": [["backup"]], "restart": []}}
+      "then": {"page": "settings", "shown": "#restore-page", "expect": {".mbars[data-bars=settings] .mbar": null}, "calls": {"restore_list": [[]], "open_folder": [], "restart": []}}
     },
     "setup-db-damaged-no-backup": {
       "_comment": "damaged, no good backup: the fix needs the user; the action opens the data folder and the words say nothing changed",
@@ -241,6 +256,27 @@
       "expect": {"#disk-row": null, "#status-card": null},
       "hostHidden": true
     },
+    "setup-backup-folder": {
+      "_comment": "no backup folder chosen yet: Home reminds with one row and Open Setup",
+      "part": "setup", "set": {"status": "@watching", "replays_status": "@replays_ok", "update_status": "@update_idle", "checks": {"running": false, "problems": 0, "items": [
+        {"name": "config", "level": "ok", "label": "Your settings", "text": "Your settings are fine."},
+        {"name": "backup_folder", "label": "Backup folder", "level": "warning", "text": "Not chosen. Your matches are saved on this PC only, with no copy.", "title": "", "fix": "choose_or_later", "undo": false}]}},
+      "expect": {"#su-check-backup_folder": "Backup folder Warning Not chosen. Your matches are saved on this PC only, with no copy.", "#home-setup-open": "Open Setup"}
+    },
+    "setup-backup-folder-later": {
+      "_comment": "after Not now the row is Off: nothing on Home",
+      "part": "setup", "set": {"status": "@watching", "replays_status": "@replays_ok", "update_status": "@update_idle", "checks": {"running": false, "problems": 0, "items": [
+        {"name": "config", "level": "ok", "label": "Your settings", "text": "Your settings are fine."},
+        {"name": "backup_folder", "label": "Backup folder", "level": "off", "text": "Not chosen. Your matches are saved on this PC only, with no copy.", "title": "", "fix": "choose", "undo": false}]}},
+      "hostHidden": true, "expect": {"#status-card": null, "#su-check-backup_folder": null, "#home-setup-open": null}
+    },
+    "setup-backup-folder-gone": {
+      "_comment": "the chosen folder is away: Setup and its dot say so, Home never does",
+      "part": "setup", "set": {"status": "@watching", "replays_status": "@replays_ok", "update_status": "@update_idle", "checks": {"running": false, "problems": 0, "items": [
+        {"name": "config", "level": "ok", "label": "Your settings", "text": "Your settings are fine."},
+        {"name": "backup_folder", "label": "Backup folder", "level": "warning", "text": "E:\\BackpostBackup\nThis folder is not there now. Backpost makes no copies until it is back.", "title": "", "fix": "choose_again", "undo": false}]}},
+      "hostHidden": true, "expect": {"#status-card": null, "#su-check-backup_folder": null, "#home-setup-open": null}
+    },
     "setup-attention": {
       "part": "setup",
       "set": {"status": "@watching", "replays_status": {"signed_in": false, "expired": true, "name": "xX_The_Longest_Epic_Display_Name_Ever_Allowed_Xx", "count": null},
@@ -257,8 +293,8 @@
         "checks": {"running": false, "problems": 1, "items": [
           {"name": "config", "level": "ok", "label": "Settings file", "text": "Loaded"},
           {"name": "stats_api", "level": "problem", "label": "Live match stats", "text": "Off in Rocket League."},
-          {"name": "replays", "level": "warning", "label": "Replay folder", "text": "Couldn't read the replay folder."}]}},
-      "expect": {"#su-check-stats_api": "Live match stats Problem", "#su-check-replays": "Replay folder Warning", "#su-check-config": null, "#status-rows": null, "#home-setup-open": "Open setup"},
+          {"name": "replays", "level": "warning", "label": "Replay folder", "text": "The replay folder didn't load."}]}},
+      "expect": {"#su-check-stats_api": "Live match stats Problem Off in Rocket League.", "#su-check-replays": "Replay folder Warning The replay folder didn't load.", "#su-check-config": null, "#status-rows": null, "#home-setup-open": "Open Setup"},
       "tone": {"#su-check-stats_api": "problem", "#su-check-replays": "warn"},
       "steps": [{"click": "#home-setup-open"}],
       "then": {"page": "setup"}
@@ -273,7 +309,7 @@
           {"name": "config", "level": "warning", "label": "Your settings", "text": "No account yet."},
           {"name": "stats_api", "level": "problem", "label": "Live match stats", "text": "Off in Rocket League."},
           {"name": "replays", "level": "empty", "label": "Replay folder", "text": "No replays yet. Save one in Rocket League, or turn on replay download in Settings."}]}},
-      "expect": {"#su-replays": "Replays None yet", "#su-check-stats_api": "Live match stats Problem", "#home-setup-open": "Open setup"},
+      "expect": {"#su-replays": "Replays None yet", "#su-check-stats_api": "Live match stats Problem Off in Rocket League.", "#home-setup-open": "Open Setup"},
       "tone": {"#su-replays": "off", "#su-check-stats_api": "problem"}
     },
     "setup-off": {
@@ -286,9 +322,9 @@
       "hostHidden": true
     },
     "first-run": {
-      "_comment": "a first start with no account: the card holds the one open item, the pick line; no Got it, no start-with-Windows switch (on by default, the switch is in Settings); the first run is not marked done yet",
+      "_comment": "a first start with no account: the card holds the one open item, the pick line; no Got it, no start-with-Windows switch (the switch is in Settings); the first run is not marked done yet",
       "part": "setup",
-      "set": {"status": "@watching", "checks": "@checks_ok", "replays_status": "@replays_ok", "update_status": "@update_idle", "startup": {"available": true, "enabled": true},
+      "set": {"status": "@watching", "checks": "@checks_ok", "replays_status": "@replays_ok", "update_status": "@update_idle", "startup": {"available": true, "enabled": false},
         "roster": {"ok": true, "needs_account": true, "players": []}},
       "merge": {"status": {"first_run": true}},
       "expect": {"#first-run": "Pick your account on Setup", "#fr-done": null, "#fr-startup": null, "#su-updates": null, "#engine-action": null},
@@ -338,7 +374,7 @@
     "latest-report-ok-false": {
       "_comment": "latest_report answers ok: false (busy database): MatchCard draws its failed state, not No matches yet",
       "part": "session", "set": {"latest_report": {"ok": false, "error": "Your last match didn't load. Try again."}, "sessions": {"ok": true, "sessions": []}},
-      "expect": {"#latest-title": "Your last match could not be loaded", "#latest-retry": "Try again", "#latest-empty": null, "#home-session": null},
+      "expect": {"#latest-title": "Your latest match didn't load.", "#latest-retry": "Try again", "#latest-empty": null, "#home-session": null},
       "hostHidden": true
     },
     "session-none": {
@@ -356,13 +392,13 @@
       "expect": {"#home-session-off": "Backpost is Off. No live stats, no overlay.", "#home-session-open": "Open session"}
     },
     "session-empty-home-off": {
-      "_comment": "an empty Home (no match at all, no session) while Off: the Last session card draws with the Off line (the only Off sign on the page besides the chip), so its host is back in the rail",
+      "_comment": "an empty Home (no match at all, no session) while Off: the Last session card draws with the Off line (the only Off sign on the page besides the chip), so its host is back on the page",
       "part": "session", "set": {"sessions": {"ok": true, "sessions": []}, "latest_report": {"latest": null, "empty": {"no_matches": "No matches yet"}}, "matches": {"ok": true, "summary": null, "sessions": []}}, "merge": {"status": {"state": "off", "label": "Off", "off": true}},
       "expect": {"#home-session-body": "Last session Backpost is Off. No live stats, no overlay.", "#home-session-off": "Backpost is Off. No live stats, no overlay.", "#home-session-open": null, "#home-recent": null, "#latest-empty": "Your first Ranked 1v1, 2v2 or 3v3 match shows here when it ends."}
     },
     "session-empty-home": {
       "part": "session", "set": {"sessions": {"ok": true, "sessions": []}, "latest_report": {"latest": null, "empty": {"no_matches": "No matches yet"}}, "matches": {"ok": true, "summary": null, "sessions": []}},
-      "_comment": "no match at all (no latest match, no session, no match list): no Last session card and no Recent matches (their hosts leave the rail), so the empty Home says one sentence, on the match card",
+      "_comment": "no match at all (no latest match, no session, no match list): no Last session card and no Recent matches (their hosts leave the page), so the empty Home says one sentence, on the match card",
       "expect": {"#home-session": null, "#home-recent": null, "#latest-title": "No matches yet", "#latest-empty": "Your first Ranked 1v1, 2v2 or 3v3 match shows here when it ends."}, "hostHidden": true
     },
     "session-empty-home-loading": {
@@ -377,55 +413,55 @@
     },
     "session-error": {
       "part": "session", "set": {"sessions": {"ok": true, "sessions": [{"id": 9, "state": "ready"}]}, "session": {"ok": false, "error": "Session 9 could not be read."}},
-      "expect": {"#home-session-body": "Last session Couldn't load the last session. It tries again in a moment.", "#home-session-open": null, "#home-session-body [data-state=failed]": "Couldn't load the last session. It tries again in a moment."}
+      "expect": {"#home-session-body": "Last session The last session didn't load. It tries again in a moment.", "#home-session-open": null, "#home-session-body [data-state=failed]": "The last session didn't load. It tries again in a moment."}
     },
     "session-list-error": {
       "part": "session", "set": {"sessions": {"ok": false, "error": "The database is locked."}},
-      "expect": {"#home-session-body": "Last session Couldn't load the last session. It tries again in a moment.", "#home-session-open": null}
+      "expect": {"#home-session-body": "Last session The last session didn't load. It tries again in a moment.", "#home-session-open": null}
     },
     "session-call-fails": {
       "part": "session", "fail": ["sessions"],
-      "expect": {"#home-session-body": "Last session Couldn't load the last session. It tries again in a moment.", "#home-session-open": null}
+      "expect": {"#home-session-body": "Last session The last session didn't load. It tries again in a moment.", "#home-session-open": null}
     },
     "session-detail-call-fails": {
       "part": "session", "fail": ["session"], "set": {"sessions": {"ok": true, "sessions": [{"id": 9, "state": "ready"}]}},
-      "expect": {"#home-session-body": "Last session Couldn't load the last session. It tries again in a moment.", "#home-session-open": null}
+      "expect": {"#home-session-body": "Last session The last session didn't load. It tries again in a moment.", "#home-session-open": null}
     },
     "session-full": {
       "part": "session", "set": {"sessions": {"ok": true, "sessions": [{"id": 11, "state": "empty"}, {"id": 9, "state": "ready"}]}, "session": "@session"},
       "_comment": "the day is the run's start in the app's one date form (format.ts dateShort; the fixture's year is a past one, so the year shows on every run of the check); a rank's MMR in the one number form (thousands grouped)",
-      "expect": {"#home-session-body": "Last session Wed 15 Oct 2025 6 games 4W 2L 2v2 Diamond II 1,030 +20 3v3 Platinum III 888 Open session",
-        "#home-session .hm-cap": "Last session Wed 15 Oct 2025 6 games"},
+      "expect": {"#home-session-body": "Last session Wed 15 Oct 2025 6 matches 4W 2L 2v2 Diamond II 1,030 +20 3v3 Platinum III 888 Target rank: SSL Change target Open session",
+        "#home-session .hm-cap": "Last session Wed 15 Oct 2025 6 matches"},
       "calls": {"session": [[9]]},
       "steps": [{"click": "#home-session-open"}],
-      "then": {"page": "session", "calls": {"session": [[9]]}}
+      "then": {"page": "session", "calls": {"session": [[9, null, null, true]]}}
     },
     "session-plain": {
       "part": "session", "set": {"sessions": {"ok": true, "sessions": [{"id": 9, "state": "ready"}]}, "session": "@session"},
       "_comment": "an answer with no readable start (started_at null) shows no day, never the engine's own date text",
       "merge": {"session": {"mmr": [], "started_at": null}},
-      "expect": {"#home-session-body": "Last session 6 games 4W 2L Open session"}
+      "expect": {"#home-session-body": "Last session 6 matches 4W 2L Target rank: SSL Change target Open session"}
     },
     "session-no-wins": {
       "part": "session", "set": {"sessions": {"ok": true, "sessions": [{"id": 9, "state": "ready"}]}, "session": "@session"},
       "_comment": "a zero count takes the quiet grey (--color-text-secondary); only the loss count is red",
       "merge": {"session": {"wins": 0, "losses": 1, "matches": 1, "mmr": []}},
-      "expect": {"#home-session-body": "Last session Wed 15 Oct 2025 1 game 0W 1L Open session", "#home-session .hl-wl": "0W 1L"}
+      "expect": {"#home-session-body": "Last session Wed 15 Oct 2025 1 match 0W 1L Target rank: SSL Change target Open session", "#home-session .hl-wl": "0W 1L"}
     },
     "session-no-losses": {
       "part": "session", "set": {"sessions": {"ok": true, "sessions": [{"id": 9, "state": "ready"}]}, "session": "@session"},
       "_comment": "a zero count takes the quiet grey (--color-text-secondary); only the win count is green",
       "merge": {"session": {"wins": 3, "losses": 0, "matches": 3, "mmr": []}},
-      "expect": {"#home-session-body": "Last session Wed 15 Oct 2025 3 games 3W 0L Open session", "#home-session .hl-wl": "3W 0L"}
+      "expect": {"#home-session-body": "Last session Wed 15 Oct 2025 3 matches 3W 0L Target rank: SSL Change target Open session", "#home-session .hl-wl": "3W 0L"}
     },
     "session-no-result": {
       "part": "session", "set": {"sessions": {"ok": true, "sessions": [{"id": 9, "state": "playing"}]}, "session": "@session"},
       "merge": {"session": {"wins": 0, "losses": 0, "matches": null, "mmr": []}},
-      "expect": {"#home-session-body": "Last session Wed 15 Oct 2025 Open session"}
+      "expect": {"#home-session-body": "Last session Wed 15 Oct 2025 Target rank: SSL Change target Open session"}
     },
     "session-long": {
       "part": "session", "set": {"sessions": {"ok": true, "sessions": [{"id": 12, "state": "ready"}]}, "session": "@session_long"},
-      "expect": {"#home-session-body": "Last session Tue 30 Sep 2025 1 game 0W 1L 2v2 Supersonic Legend 1,885 −15 3v3 Grand Champion III 1,700 ±0 1v1 Grand Champion III 1,444 Open session"}
+      "expect": {"#home-session-body": "Last session Tue 30 Sep 2025 1 match 0W 1L 2v2 Supersonic Legend 1,885 −15 3v3 Grand Champion III 1,700 ±0 1v1 Grand Champion III 1,444 Target rank: SSL Change target Open session"}
     },
     "recent-loading": {
       "part": "recent", "pending": ["matches"],
@@ -437,7 +473,7 @@
     },
     "recent-error": {
       "part": "recent", "set": {"matches": {"ok": false, "error": "Matches could not be loaded. Try again."}},
-      "expect": {"#home-recent": null}, "hostHidden": true
+      "expect": {"#home-recent": "Recent matches Matches didn't load. Try again"}
     },
     "recent-mixed": {
       "part": "recent", "set": {"matches": "@matches_mixed"},
@@ -448,9 +484,10 @@
         "#home-recent-list > :nth-child(3)": "10:33 L 1-3 Ranked 3v3",
         "#home-recent-list > :nth-child(4)": "10:20 W 5-2 Ranked 3v3",
         "#home-recent-list > :nth-child(5)": "Tue 14 Oct 2025 21:17 – 0-1 Ranked 2v2",
-        "#home-recent-list > :nth-child(6)": null,
+        "#home-recent-list > :nth-child(6)": "Tue 14 Oct 2025 20:50 W 3-0 Ranked 2v2",
+        "#home-recent-list > :nth-child(7)": null,
         "#home-strip": null},
-      "count": {"#home-recent-list": 1, "#home-recent-list > li": 5},
+      "count": {"#home-recent-list": 1, "#home-recent-list > li": 6},
       "steps": [
         {"click": "#home-recent-list [data-game=\"201\"]", "then": {"page": "matches", "calls": {"match": [[201]]}}},
         {"click": ".tabbar [role=tab][data-page=home]", "then": {"page": "home"}},
@@ -485,7 +522,7 @@
     },
     "home-owner-shape": {
       "part": "session",
-      "_comment": "typical active Home shape (watching, so no status card; a run with W/L, two rank chips and four stats with baselines, five recent rows; no results strip): at 1280 x 800 the page does not scroll",
+      "_comment": "typical active Home shape (watching, so no status card; a run with W/L, two rank chips and four stats with baselines, eight recent rows; no results strip): at 1280 x 800 the page does not scroll",
       "set": {
         "status": "@watching", "checks": "@checks_ok", "replays_status": "@replays_ok", "update_status": "@update_idle",
         "sessions": {"ok": true, "sessions": [{"id": 35, "state": "ready"}]},
@@ -508,27 +545,186 @@
               "demo.inflicted": {"label": "Demolitions", "unit": "", "scale": 1.0, "precision": 0, "group": "demo"}},
             "values": {"boost.amount_collected": 2640.25, "boost.amount_stolen": 512.25, "boost.count_collected_big": 20.6, "movement.avg_speed": 1506.25, "positioning.percent_most_back": 41.4, "demo.inflicted": 1.4},
             "baseline": {"boost.amount_collected": 2341.0, "boost.amount_stolen": 483.5, "boost.count_collected_big": 21.0, "movement.avg_speed": 1505.0, "positioning.percent_most_back": 38.0, "demo.inflicted": 1.0}}},
-        "matches": {"ok": true, "summary": null, "sessions": [
-          {"label": "Thursday 15 Oct", "wins": 3, "losses": 7, "span": "20:40 to 22:21", "session": true, "rows": [
-            {"game_id": 410, "result": "Loss", "score": "2-4", "own": 2, "opp": 4, "time": "22:21", "n": 10, "played_at": "2026-10-15 22:21", "playlist": "Ranked 2v2", "playlist_id": 11, "mode": "2v2", "band_label": "Champion III", "points": 326, "gsa": [2, 2, 0, 0]},
-            {"game_id": 409, "result": "Loss", "score": "4-5", "own": 4, "opp": 5, "time": "22:14", "n": 9, "played_at": "2026-10-15 22:14", "playlist": "Ranked 2v2", "playlist_id": 11, "mode": "2v2", "overtime": true, "points": 412, "gsa": [1, 3, 1, 0]},
-            {"game_id": 408, "result": "Win", "score": "5-2", "own": 5, "opp": 2, "time": "22:06", "n": 8, "played_at": "2026-10-15 22:06", "playlist": "Ranked 2v2", "playlist_id": 11, "mode": "2v2", "points": 520, "gsa": [2, 1, 3, 1]},
-            {"game_id": 407, "result": "Loss", "score": "0-2", "own": 0, "opp": 2, "time": "22:00", "n": 7, "played_at": "2026-10-15 22:00", "playlist": "Ranked 3v3", "playlist_id": 13, "mode": "3v3", "points": 210, "gsa": [0, 0, 2, 0]},
-            {"game_id": 406, "result": "Loss", "score": "1-2", "own": 1, "opp": 2, "time": "21:55", "n": 6, "played_at": "2026-10-15 21:55", "playlist": "Ranked 3v3", "playlist_id": 13, "mode": "3v3", "points": 288, "gsa": [1, 0, 1, 0]},
-            {"game_id": 405, "result": "Win", "score": "3-1", "own": 3, "opp": 1, "time": "21:40", "n": 5, "played_at": "2026-10-15 21:40", "playlist": "Ranked 3v3", "playlist_id": 13, "mode": "3v3", "points": 455, "gsa": [1, 1, 2, 0]},
-            {"game_id": 404, "result": "Loss", "score": "2-3", "own": 2, "opp": 3, "time": "21:22", "n": 4, "played_at": "2026-10-15 21:22", "playlist": "Ranked 2v2", "playlist_id": 11, "mode": "2v2", "points": 301, "gsa": [1, 1, 0, 1]},
-            {"game_id": 403, "result": "Loss", "score": "1-4", "own": 1, "opp": 4, "time": "21:10", "n": 3, "played_at": "2026-10-15 21:10", "playlist": "Ranked 2v2", "playlist_id": 11, "mode": "2v2", "points": 190, "gsa": [1, 0, 0, 0]},
-            {"game_id": 402, "result": "Win", "score": "4-1", "own": 4, "opp": 1, "time": "20:52", "n": 2, "played_at": "2026-10-15 20:52", "playlist": "Ranked 2v2", "playlist_id": 11, "mode": "2v2", "points": 498, "gsa": [2, 2, 1, 0]},
-            {"game_id": 401, "result": "Loss", "score": "0-3", "own": 0, "opp": 3, "time": "20:40", "n": 1, "played_at": "2026-10-15 20:40", "playlist": "Ranked 2v2", "playlist_id": 11, "mode": "2v2", "points": 150, "gsa": [0, 0, 1, 0]}]}]}
+        "matches": "@matches_ten"
       },
       "expect": {
         "#home-session-stats .ss-tile:nth-child(1)": "Boost collected 2,640 Champion 2,341",
         "#home-session-stats .ss-tile:nth-child(4)": "Average speed 54 km/h Champion 54 km/h",
-        "#home-session-stats-legend": "Baseline: Champion · 2v2 median",
+        "#home-session-stats-legend": "Champion · 2v2 median",
         "#home-recent-list > :nth-child(1)": "22:21 L 2-4 Ranked 2v2",
         "#home-recent-list > :nth-child(5)": "21:55 L 1-2 Ranked 3v3",
-        "#home-recent-list > :nth-child(6)": null},
-      "count": {"#status-card": 0, "#home-session .hl-chip": 2, "#home-session-stats .ss-tile": 4, "#home-recent-list > li": 5, "#home-strip": 0}
+        "#home-recent-list > :nth-child(8)": "21:10 L 1-4 Ranked 2v2",
+        "#home-recent-list > :nth-child(9)": null},
+      "count": {"#status-card": 0, "#home-session .hl-chip": 2, "#home-session-stats .ss-tile": 4, "#home-recent-list > li": 8, "#home-strip": 0}
+    },
+    "session-two-modes": {
+      "part": "session",
+      "_comment": "a typical active session of two modes, the matches of the list beside it: seven of 2v2 and three of 3v3. Each mode has one line of stats against its own rank's median",
+      "set": {
+        "status": "@watching", "checks": "@checks_ok", "replays_status": "@replays_ok", "update_status": "@update_idle",
+        "sessions": {"ok": true, "sessions": [{"id": 40, "state": "ready"}]}, "matches": "@matches_ten",
+        "session": {
+          "ok": true, "id": 40, "state": "ready", "started_at": "2026-10-15T20:36:00", "date": "Thu 15 Oct, 20:36", "day": "Thu 15 Oct", "matches": 10, "wins": 3, "losses": 7,
+          "target": {"key": "ssl", "label": "SSL"},
+          "mmr": [
+            {"mode": "2v2", "playlist": "Ranked 2v2", "playlist_id": 11, "band_label": "Champion", "rank_label": "Champion III", "before": 1328, "after": 1301, "change": -27},
+            {"mode": "3v3", "playlist": "Ranked 3v3", "playlist_id": 13, "band_label": "Champion", "rank_label": "Champion I", "before": 1093, "after": 1085, "change": -8}],
+          "cards": [
+            {"game_id": 410, "playlist_id": 11, "mode": "2v2", "replay": true, "result": "Loss", "counted": true},
+            {"game_id": 409, "playlist_id": 11, "mode": "2v2", "replay": true, "result": "Loss", "counted": true},
+            {"game_id": 408, "playlist_id": 11, "mode": "2v2", "replay": true, "result": "Win", "counted": true},
+            {"game_id": 407, "playlist_id": 13, "mode": "3v3", "replay": true, "result": "Loss", "counted": true},
+            {"game_id": 406, "playlist_id": 13, "mode": "3v3", "replay": true, "result": "Loss", "counted": true},
+            {"game_id": 405, "playlist_id": 13, "mode": "3v3", "replay": true, "result": "Win", "counted": true},
+            {"game_id": 404, "playlist_id": 11, "mode": "2v2", "replay": true, "result": "Loss", "counted": true},
+            {"game_id": 403, "playlist_id": 11, "mode": "2v2", "replay": true, "result": "Loss", "counted": true},
+            {"game_id": 402, "playlist_id": 11, "mode": "2v2", "replay": true, "result": "Win", "counted": true},
+            {"game_id": 401, "playlist_id": 11, "mode": "2v2", "replay": true, "result": "Loss", "counted": true}],
+          "best": null, "band_strip": [],
+          "stats": {
+            "games": 10, "baseline_label": "Champion III · 2v2 median",
+            "default": ["movement.percent_supersonic_speed", "movement.percent_high_air", "movement.count_powerslide", "movement.percent_low_air"],
+            "groups": [{"key": "movement", "label": "Movement"}],
+            "stats": {
+              "movement.percent_supersonic_speed": {"label": "Percent at supersonic speed", "short": "Supersonic", "unit": "%", "scale": 1.0, "precision": 0, "group": "movement"},
+              "movement.percent_high_air": {"label": "Percent high in the air", "short": "High in the air", "unit": "%", "scale": 1.0, "precision": 0, "group": "movement"},
+              "movement.count_powerslide": {"label": "Powerslides per 5 min", "short": "Powerslides per 5 min", "unit": "", "scale": 1.0, "precision": 0, "group": "movement"},
+              "movement.percent_low_air": {"label": "Percent low in the air", "short": "Low in the air", "unit": "%", "scale": 1.0, "precision": 0, "group": "movement"}},
+            "values": {"movement.percent_supersonic_speed": 13.6432, "movement.percent_high_air": 2.3446, "movement.count_powerslide": 63.3261, "movement.percent_low_air": 37.4213},
+            "counts": {"movement.percent_supersonic_speed": 10, "movement.percent_high_air": 10, "movement.count_powerslide": 10, "movement.percent_low_air": 10},
+            "baseline": {"movement.percent_supersonic_speed": 12.0797, "movement.percent_high_air": 3.8631, "movement.count_powerslide": 45.5782, "movement.percent_low_air": 37.3653},
+            "better": {"movement.percent_supersonic_speed": "higher", "movement.percent_high_air": "higher", "movement.count_powerslide": "higher", "movement.percent_low_air": "higher"},
+            "side": {"movement.percent_supersonic_speed": "neutral", "movement.percent_high_air": "worse", "movement.count_powerslide": "neutral", "movement.percent_low_air": "neutral"},
+            "by_mode": [
+              {"mode": "2v2", "playlist_id": 11, "games": 7, "baseline_label": "Champion III · 2v2 median",
+               "default": ["movement.percent_supersonic_speed", "movement.percent_high_air", "movement.count_powerslide", "movement.percent_low_air"],
+               "groups": [{"key": "movement", "label": "Movement"}],
+               "stats": {
+                 "movement.percent_supersonic_speed": {"label": "Percent at supersonic speed", "short": "Supersonic", "unit": "%", "scale": 1.0, "precision": 0, "group": "movement"},
+                 "movement.percent_high_air": {"label": "Percent high in the air", "short": "High in the air", "unit": "%", "scale": 1.0, "precision": 0, "group": "movement"},
+                 "movement.count_powerslide": {"label": "Powerslides per 5 min", "short": "Powerslides per 5 min", "unit": "", "scale": 1.0, "precision": 0, "group": "movement"},
+                 "movement.percent_low_air": {"label": "Percent low in the air", "short": "Low in the air", "unit": "%", "scale": 1.0, "precision": 0, "group": "movement"}},
+               "values": {"movement.percent_supersonic_speed": 12.6365, "movement.percent_high_air": 2.4181, "movement.count_powerslide": 59.408, "movement.percent_low_air": 37.4189},
+               "counts": {"movement.percent_supersonic_speed": 7, "movement.percent_high_air": 7, "movement.count_powerslide": 7, "movement.percent_low_air": 7},
+               "baseline": {"movement.percent_supersonic_speed": 12.0797, "movement.percent_high_air": 3.8631, "movement.count_powerslide": 45.5782, "movement.percent_low_air": 37.3653},
+               "better": {"movement.percent_supersonic_speed": "higher", "movement.percent_high_air": "higher", "movement.count_powerslide": "higher", "movement.percent_low_air": "higher"},
+               "side": {"movement.percent_supersonic_speed": "neutral", "movement.percent_high_air": "worse", "movement.count_powerslide": "neutral", "movement.percent_low_air": "neutral"}},
+              {"mode": "3v3", "playlist_id": 13, "games": 3, "baseline_label": "Champion I · 3v3 median",
+               "default": ["movement.percent_supersonic_speed", "movement.percent_high_air", "movement.count_powerslide", "movement.percent_low_air"],
+               "groups": [{"key": "movement", "label": "Movement"}],
+               "stats": {
+                 "movement.percent_supersonic_speed": {"label": "Percent at supersonic speed", "short": "Supersonic", "unit": "%", "scale": 1.0, "precision": 0, "group": "movement"},
+                 "movement.percent_high_air": {"label": "Percent high in the air", "short": "High in the air", "unit": "%", "scale": 1.0, "precision": 0, "group": "movement"},
+                 "movement.count_powerslide": {"label": "Powerslides per 5 min", "short": "Powerslides per 5 min", "unit": "", "scale": 1.0, "precision": 0, "group": "movement"},
+                 "movement.percent_low_air": {"label": "Percent low in the air", "short": "Low in the air", "unit": "%", "scale": 1.0, "precision": 0, "group": "movement"}},
+               "values": {"movement.percent_supersonic_speed": 15.992, "movement.percent_high_air": 2.1732, "movement.count_powerslide": 72.4682, "movement.percent_low_air": 37.4268},
+               "counts": {"movement.percent_supersonic_speed": 3, "movement.percent_high_air": 3, "movement.count_powerslide": 3, "movement.percent_low_air": 3},
+               "baseline": {"movement.percent_supersonic_speed": 11.5745, "movement.percent_high_air": 4.2052, "movement.count_powerslide": 47.8891, "movement.percent_low_air": 36.8807},
+               "better": {"movement.percent_supersonic_speed": "higher", "movement.percent_high_air": "higher", "movement.count_powerslide": "higher", "movement.percent_low_air": "higher"},
+               "side": {"movement.percent_supersonic_speed": "better", "movement.percent_high_air": "worse", "movement.count_powerslide": "better", "movement.percent_low_air": "neutral"}}]}}
+      },
+      "expect": {
+        "#home-session .hm-cap": "Last session Thu 15 Oct 7 matches of 2v2, 3 matches of 3v3",
+        "#home-session .hl-chips": "2v2 Champion III 1,301 −27 3v3 Champion I 1,085 −8",
+        "#home-target": "Target rank: SSL Change target",
+        "#home-session-modes > :nth-child(1) .hl-mode-head": "2v2, per match Champion III · 2v2 median",
+        "#home-session-modes > :nth-child(2) .hl-mode-head": "3v3, per match Champion I · 3v3 median",
+        "#home-session-stats-2v2 .ss-tile:nth-child(1)": "Supersonic 13% +1 Champion III 12%",
+        "#home-session-stats-2v2 .ss-tile:nth-child(2)": "High in the air 2.4% −1.5 Champion III 3.9%",
+        "#home-session-stats-3v3 .ss-tile:nth-child(1)": "Supersonic 16% +4 Champion I 12%",
+        "#home-session-stats-3v3 .ss-tile:nth-child(3)": "Powerslides per 5 min 72 +24 Champion I 48"},
+      "count": {"#home-session .hl-chip": 2, "#home-session-modes > *": 2, "#home-session-stats-2v2 .ss-tile": 4, "#home-session-stats-3v3 .ss-tile": 4, "#home-recent-list > li": 8}
+    },
+    "session-three-modes-longest": {
+      "part": "session",
+      "_comment": "the widest words of the card: three modes, the longest rank name in every chip and median, a rank cell of 60 replays, the longest target rank and the four longest tile names of the default set (backpost/stat_list.py DEFAULT_KEYS, short names; the other stats have no value)",
+      "set": {
+        "status": "@watching", "checks": "@checks_ok", "replays_status": "@replays_ok", "update_status": "@update_idle",
+        "sessions": {"ok": true, "sessions": [{"id": 41, "state": "ready"}]}, "matches": "@matches_ten",
+        "session": {
+          "ok": true, "id": 41, "state": "ready", "started_at": "2026-10-15T20:12:00", "date": "Thu 15 Oct, 20:12", "day": "Thu 15 Oct", "matches": 12, "wins": 4, "losses": 8,
+          "target": {"key": "grand-champion", "label": "Grand Champion"},
+          "mmr": [
+            {"mode": "2v2", "playlist": "Ranked 2v2", "playlist_id": 11, "band_label": "Grand Champion", "rank_label": "Grand Champion III", "before": 1798, "after": 1690, "change": -108},
+            {"mode": "3v3", "playlist": "Ranked 3v3", "playlist_id": 13, "band_label": "Grand Champion", "rank_label": "Grand Champion III", "before": 1586, "after": 1571, "change": -15},
+            {"mode": "1v1", "playlist": "Ranked 1v1", "playlist_id": 10, "band_label": "Grand Champion", "rank_label": "Grand Champion III", "before": 1352, "after": 1364, "change": 12}],
+          "cards": [
+            {"game_id": 410, "playlist_id": 11, "mode": "2v2", "replay": true, "result": "Loss", "counted": true},
+            {"game_id": 409, "playlist_id": 11, "mode": "2v2", "replay": true, "result": "Loss", "counted": true},
+            {"game_id": 408, "playlist_id": 11, "mode": "2v2", "replay": true, "result": "Win", "counted": true},
+            {"game_id": 407, "playlist_id": 13, "mode": "3v3", "replay": true, "result": "Loss", "counted": true},
+            {"game_id": 406, "playlist_id": 13, "mode": "3v3", "replay": true, "result": "Loss", "counted": true},
+            {"game_id": 405, "playlist_id": 13, "mode": "3v3", "replay": true, "result": "Win", "counted": true},
+            {"game_id": 404, "playlist_id": 11, "mode": "2v2", "replay": true, "result": "Loss", "counted": true},
+            {"game_id": 403, "playlist_id": 11, "mode": "2v2", "replay": true, "result": "Loss", "counted": true},
+            {"game_id": 402, "playlist_id": 11, "mode": "2v2", "replay": true, "result": "Win", "counted": true},
+            {"game_id": 401, "playlist_id": 11, "mode": "2v2", "replay": true, "result": "Loss", "counted": true},
+            {"game_id": 400, "playlist_id": 10, "mode": "1v1", "replay": true, "result": "Win", "counted": true},
+            {"game_id": 399, "playlist_id": 10, "mode": "1v1", "replay": true, "result": "Loss", "counted": true}],
+          "best": null, "band_strip": [],
+          "stats": {
+            "games": 12, "baseline_label": "Grand Champion III · 2v2 median",
+            "default": ["movement.count_powerslide", "boost.count_stolen_small", "boost.amount_stolen", "positioning.avg_distance_to_ball_no_possession"],
+            "groups": [{"key": "boost", "label": "Boost"}, {"key": "movement", "label": "Movement"}, {"key": "positioning", "label": "Positioning"}],
+            "stats": {
+              "movement.count_powerslide": {"label": "Powerslides per 5 min", "short": "Powerslides per 5 min", "unit": "", "scale": 1.0, "precision": 0, "group": "movement"},
+              "boost.count_stolen_small": {"label": "Small pads stolen per 5 min", "short": "Small pads per 5 min", "unit": "", "scale": 1.0, "precision": 0, "group": "boost"},
+              "boost.amount_stolen": {"label": "Boost stolen per 5 min", "short": "Boost stolen per 5 min", "unit": "", "scale": 1.0, "precision": 0, "group": "boost"},
+              "positioning.avg_distance_to_ball_no_possession": {"label": "Average distance to the ball when the other team has the ball", "short": "Distance, their ball", "unit": "m", "scale": 0.01, "precision": 1, "group": "positioning"}},
+            "values": {"movement.count_powerslide": 63.48, "boost.count_stolen_small": 16.457, "boost.amount_stolen": 556.0475, "positioning.avg_distance_to_ball_no_possession": 3126.9683},
+            "counts": {"movement.count_powerslide": 12, "boost.count_stolen_small": 12, "boost.amount_stolen": 12, "positioning.avg_distance_to_ball_no_possession": 12},
+            "baseline": {"movement.count_powerslide": 45.5782, "boost.count_stolen_small": 14.7074, "boost.amount_stolen": 419.5765, "positioning.avg_distance_to_ball_no_possession": 2631.3025},
+            "better": {"movement.count_powerslide": "higher", "boost.count_stolen_small": "higher", "boost.amount_stolen": "higher", "positioning.avg_distance_to_ball_no_possession": null},
+            "side": {"movement.count_powerslide": "neutral", "boost.count_stolen_small": "better", "boost.amount_stolen": "better", "positioning.avg_distance_to_ball_no_possession": null},
+            "by_mode": [
+              {"mode": "2v2", "playlist_id": 11, "games": 7, "baseline_label": "Grand Champion III · 2v2 median",
+               "default": ["movement.count_powerslide", "boost.count_stolen_small", "boost.amount_stolen", "positioning.avg_distance_to_ball_no_possession"],
+               "groups": [{"key": "boost", "label": "Boost"}, {"key": "movement", "label": "Movement"}, {"key": "positioning", "label": "Positioning"}],
+               "stats": {
+                 "movement.count_powerslide": {"label": "Powerslides per 5 min", "short": "Powerslides per 5 min", "unit": "", "scale": 1.0, "precision": 0, "group": "movement"},
+                 "boost.count_stolen_small": {"label": "Small pads stolen per 5 min", "short": "Small pads per 5 min", "unit": "", "scale": 1.0, "precision": 0, "group": "boost"},
+                 "boost.amount_stolen": {"label": "Boost stolen per 5 min", "short": "Boost stolen per 5 min", "unit": "", "scale": 1.0, "precision": 0, "group": "boost"},
+                 "positioning.avg_distance_to_ball_no_possession": {"label": "Average distance to the ball when the other team has the ball", "short": "Distance, their ball", "unit": "m", "scale": 0.01, "precision": 1, "group": "positioning"}},
+               "values": {"movement.count_powerslide": 59.408, "boost.count_stolen_small": 17.0382, "boost.amount_stolen": 613.8689, "positioning.avg_distance_to_ball_no_possession": 2970.9084},
+               "counts": {"movement.count_powerslide": 7, "boost.count_stolen_small": 7, "boost.amount_stolen": 7, "positioning.avg_distance_to_ball_no_possession": 7},
+               "baseline": {"movement.count_powerslide": 45.5782, "boost.count_stolen_small": 14.7074, "boost.amount_stolen": 419.5765, "positioning.avg_distance_to_ball_no_possession": 2631.3025},
+               "better": {"movement.count_powerslide": "higher", "boost.count_stolen_small": "higher", "boost.amount_stolen": "higher", "positioning.avg_distance_to_ball_no_possession": null},
+               "side": {"movement.count_powerslide": "neutral", "boost.count_stolen_small": "better", "boost.amount_stolen": "better", "positioning.avg_distance_to_ball_no_possession": null}},
+              {"mode": "3v3", "playlist_id": 13, "games": 3, "baseline_label": "Grand Champion III · 3v3 median",
+               "default": ["movement.count_powerslide", "boost.count_stolen_small", "boost.amount_stolen", "positioning.avg_distance_to_ball_no_possession"],
+               "groups": [{"key": "boost", "label": "Boost"}, {"key": "movement", "label": "Movement"}, {"key": "positioning", "label": "Positioning"}],
+               "stats": {
+                 "movement.count_powerslide": {"label": "Powerslides per 5 min", "short": "Powerslides per 5 min", "unit": "", "scale": 1.0, "precision": 0, "group": "movement"},
+                 "boost.count_stolen_small": {"label": "Small pads stolen per 5 min", "short": "Small pads per 5 min", "unit": "", "scale": 1.0, "precision": 0, "group": "boost"},
+                 "boost.amount_stolen": {"label": "Boost stolen per 5 min", "short": "Boost stolen per 5 min", "unit": "", "scale": 1.0, "precision": 0, "group": "boost"},
+                 "positioning.avg_distance_to_ball_no_possession": {"label": "Average distance to the ball when the other team has the ball", "short": "Distance, their ball", "unit": "m", "scale": 0.01, "precision": 1, "group": "positioning"}},
+               "values": {"movement.count_powerslide": 72.4682, "boost.count_stolen_small": 17.7387, "boost.amount_stolen": 590.6625, "positioning.avg_distance_to_ball_no_possession": 3102.087},
+               "counts": {"movement.count_powerslide": 3, "boost.count_stolen_small": 3, "boost.amount_stolen": 3, "positioning.avg_distance_to_ball_no_possession": 3},
+               "baseline": {"movement.count_powerslide": 47.8891, "boost.count_stolen_small": 13.8397, "boost.amount_stolen": 392.2283, "positioning.avg_distance_to_ball_no_possession": 3014.8681},
+               "better": {"movement.count_powerslide": "higher", "boost.count_stolen_small": "higher", "boost.amount_stolen": "higher", "positioning.avg_distance_to_ball_no_possession": null},
+               "side": {"movement.count_powerslide": "better", "boost.count_stolen_small": "better", "boost.amount_stolen": "better", "positioning.avg_distance_to_ball_no_possession": null}},
+              {"mode": "1v1", "playlist_id": 10, "games": 2, "baseline_label": "Grand Champion III · 1v1 median", "baseline_replays": 60,
+               "default": ["movement.count_powerslide", "boost.count_stolen_small", "boost.amount_stolen", "positioning.avg_distance_to_ball_no_possession"],
+               "groups": [{"key": "boost", "label": "Boost"}, {"key": "movement", "label": "Movement"}, {"key": "positioning", "label": "Positioning"}],
+               "stats": {
+                 "movement.count_powerslide": {"label": "Powerslides per 5 min", "short": "Powerslides per 5 min", "unit": "", "scale": 1.0, "precision": 0, "group": "movement"},
+                 "boost.count_stolen_small": {"label": "Small pads stolen per 5 min", "short": "Small pads per 5 min", "unit": "", "scale": 1.0, "precision": 0, "group": "boost"},
+                 "boost.amount_stolen": {"label": "Boost stolen per 5 min", "short": "Boost stolen per 5 min", "unit": "", "scale": 1.0, "precision": 0, "group": "boost"},
+                 "positioning.avg_distance_to_ball_no_possession": {"label": "Average distance to the ball when the other team has the ball", "short": "Distance, their ball", "unit": "m", "scale": 0.01, "precision": 1, "group": "positioning"}},
+               "values": {"movement.count_powerslide": 64.25, "boost.count_stolen_small": 12.5, "boost.amount_stolen": 301.75, "positioning.avg_distance_to_ball_no_possession": 3710.5},
+               "counts": {"movement.count_powerslide": 2, "boost.count_stolen_small": 2, "boost.amount_stolen": 2, "positioning.avg_distance_to_ball_no_possession": 2},
+               "baseline": {"movement.count_powerslide": 52.4, "boost.count_stolen_small": 14.25, "boost.amount_stolen": 365.5, "positioning.avg_distance_to_ball_no_possession": 3588.25},
+               "better": {"movement.count_powerslide": "higher", "boost.count_stolen_small": "higher", "boost.amount_stolen": "higher", "positioning.avg_distance_to_ball_no_possession": null},
+               "side": {"movement.count_powerslide": "neutral", "boost.count_stolen_small": "neutral", "boost.amount_stolen": "worse", "positioning.avg_distance_to_ball_no_possession": null}}]}}
+      },
+      "expect": {
+        "#home-session .hm-cap": "Last session Thu 15 Oct 7 matches of 2v2, 3 matches of 3v3, 2 matches of 1v1",
+        "#home-session .hl-chip:nth-child(1)": "2v2 Grand Champion III 1,690 −108",
+        "#home-target": "Target rank: Grand Champion Change target",
+        "#home-session-modes > :nth-child(3) .hl-mode-head": "1v1, per match Grand Champion III · 1v1 median · 60 replays",
+        "#home-session-stats-1v1 .ss-tile:nth-child(3)": "Boost stolen per 5 min 302 −64 Grand Champion III 366",
+        "#home-session-stats-2v2 .ss-tile:nth-child(4)": "Distance, their ball 29.7 m +3.4 m Grand Champion III 26.3 m"},
+      "count": {"#home-session .hl-chip": 3, "#home-session-modes > *": 3, "#home-session-modes .ss-tile": 12}
     },
     "session-longest-names": {
       "part": "session",
@@ -564,7 +760,7 @@
     },
     "session-mean-of-k-filling": {
       "part": "session",
-      "_comment": "the Session page's answer and words: 3 of the run's 4 games hold stat rows so far (the fill line replaces 'Per game' while more may come), and Demolitions, held by 2 of the 3, says so on its tile. A 60-replay band cell names its count in the legend.",
+      "_comment": "the Session page's answer and words: 3 of the run's 4 games hold stat rows so far (the fill line replaces 'Per match' while more may come), and Demolitions, held by 2 of the 3, says so on its tile. A 60-replay band cell names its count in the legend.",
       "set": {
         "status": "@watching", "checks": "@checks_ok", "replays_status": "@replays_ok", "update_status": "@update_idle",
         "sessions": {"ok": true, "sessions": [{"id": 37, "state": "ready"}]},
@@ -587,11 +783,11 @@
             "fill": {"n": 3, "m": 4, "filling": true}}}
       },
       "expect": {
-        "#home-session-fill": "Stats for 3 of 4 games so far",
-        "#home-session .hl-sub": "Stats for 3 of 4 games so far",
+        "#home-session-fill": "Stats for 3 of 4 matches so far",
+        "#home-session .hl-sub": "Stats for 3 of 4 matches so far",
         "#home-session-stats .ss-tile:nth-child(1)": "Boost collected 2,640 Champion 2,341",
-        "#home-session-stats .ss-tile:nth-child(4)": "Demolitions 1.5 Champion 1 Mean of 2 of 3 games",
-        "#home-session-stats-legend": "Baseline: Champion · 3v3 median · 60 replays"},
+        "#home-session-stats .ss-tile:nth-child(4)": "Demolitions 1.5 Champion 1 Average of 2 of 3 matches",
+        "#home-session-stats-legend": "Champion · 3v3 median · 60 replays"},
       "count": {"#home-session-stats .ss-tile": 4, "#home-session-stats .ss-of": 1, "#home-session .hl-sub": 1}
     },
     "latest-live-no-report": {
@@ -640,6 +836,86 @@
           {"kind": "for", "clock": "3:12 left", "scorer": "Player One", "assister": "Mate One", "speed_kmh": 88.4},
           {"kind": "against", "clock": "0:41 left", "scorer": "Rival Two", "assister": null, "speed_kmh": 90.8}]}}},
       "count": {"#open-latest": 1, "#latest-live": 1, "#latest-live .s-live-head": 1, "#latest-live .s-stats > li": 1, "#latest-live .s-detail > p.hint": 0, "#latest-live .s-live-goals > li": 3}
+    },
+    "session-mixed-modes": {
+      "part": "session",
+      "_comment": "a mixed 2v2 and 3v3 session whose cards hold a replay win, a no-replay win, an abandoned game (all counted), plus a repeated card (again), a non-counted live card (counted false) and a lost card (all skipped)",
+      "set": {
+        "status": "@watching", "checks": "@checks_ok", "replays_status": "@replays_ok", "update_status": "@update_idle",
+        "sessions": {"ok": true, "sessions": [{"id": 38, "state": "ready"}]},
+        "session": {
+          "ok": true, "id": 38, "state": "ready", "started_at": "2025-10-12T19:30:00", "date": "Sun 12 Oct, 19:30", "day": "Sun 12 Oct",
+          "matches": 5, "wins": 3, "losses": 2,
+          "target": {"key": "ssl", "label": "SSL"},
+          "mmr": [
+            {"mode": "2v2", "playlist": "Ranked 2v2", "playlist_id": 11, "band_label": "Champion", "rank_label": "Champion II", "before": 1240, "after": 1252, "change": 12},
+            {"mode": "3v3", "playlist": "Ranked 3v3", "playlist_id": 13, "band_label": "Diamond", "rank_label": "Diamond III", "before": 1050, "after": 1044, "change": -6}
+          ],
+          "cards": [
+            {"game_id": 801, "playlist_id": 11, "mode": "2v2", "replay": true, "result": "Win", "counted": true},
+            {"game_id": null, "match_guid": "LIVE802", "playlist_id": 11, "mode": "2v2", "replay": false, "result": "Win", "counted": true},
+            {"game_id": null, "match_guid": "LIVE803", "playlist_id": 11, "mode": "2v2", "replay": false, "result": "Abandoned", "counted": true},
+            {"game_id": 804, "playlist_id": 13, "mode": "3v3", "replay": true, "result": "Win", "counted": true},
+            {"game_id": 805, "playlist_id": 13, "mode": "3v3", "replay": true, "result": "Loss", "counted": true},
+            {"game_id": 808, "playlist_id": 11, "mode": "2v2", "replay": true, "result": "Win", "again": 801},
+            {"game_id": null, "match_guid": "LIVE806", "playlist_id": 13, "mode": "3v3", "replay": false, "result": "Loss", "counted": false},
+            {"game_id": null, "match_guid": "LIVE807", "playlist_id": 11, "mode": "2v2", "replay": false, "lost": true}
+          ],
+          "best": null, "band_strip": []
+        }
+      },
+      "expect": {
+        "#home-session-body .hm-cap": "Last session Sun 12 Oct 2025 3 matches of 2v2, 2 matches of 3v3",
+        "#home-target": "Target rank: SSL Change target"
+      },
+      "count": {"#home-session .hl-chip": 2, "#home-target-toggle": 1}
+    },
+    "session-one-mode-in-averages": {
+      "part": "session",
+      "_comment": "three modes played, stats of one: the 3v3 matches are an abandoned one and one with no replay, the 1v1 match is short. The stat line names 2v2",
+      "set": {
+        "status": "@watching", "checks": "@checks_ok", "replays_status": "@replays_ok", "update_status": "@update_idle",
+        "sessions": {"ok": true, "sessions": [{"id": 39, "state": "ready"}]},
+        "session": {
+          "ok": true, "id": 39, "state": "ready", "started_at": "2025-10-12T19:30:00", "date": "Sun 12 Oct, 19:30", "day": "Sun 12 Oct",
+          "matches": 6, "wins": 3, "losses": 2,
+          "mmr": [{"mode": "2v2", "playlist": "Ranked 2v2", "playlist_id": 11, "band_label": "Champion", "rank_label": "Champion II", "before": 1240, "after": 1252, "change": 12}],
+          "cards": [
+            {"game_id": 811, "playlist_id": 11, "mode": "2v2", "replay": true, "result": "Win"},
+            {"game_id": 812, "playlist_id": 11, "mode": "2v2", "replay": true, "result": "Win"},
+            {"game_id": 813, "playlist_id": 11, "mode": "2v2", "replay": true, "result": "Loss"},
+            {"game_id": 814, "playlist_id": 13, "mode": "3v3", "replay": true, "result": "Abandoned", "note": "Abandoned, not in your averages"},
+            {"game_id": null, "match_guid": "LIVE815", "playlist_id": 13, "mode": "3v3", "replay": false, "result": "Win", "counted": true},
+            {"game_id": 816, "playlist_id": 10, "mode": "1v1", "replay": true, "result": "Loss", "note": "Not in your averages: under 3:00 of play"}
+          ],
+          "best": null, "band_strip": [],
+          "stats": {
+            "games": 3, "baseline_label": "Champion II · 2v2 median", "default": ["movement.percent_supersonic_speed"],
+            "groups": [{"key": "movement", "label": "Movement"}],
+            "stats": {"movement.percent_supersonic_speed": {"label": "Percent at supersonic speed", "short": "Supersonic", "unit": "%", "scale": 1.0, "precision": 0, "group": "movement"}},
+            "values": {"movement.percent_supersonic_speed": 12.6365}, "counts": {"movement.percent_supersonic_speed": 3},
+            "baseline": {"movement.percent_supersonic_speed": 12.0797}}
+        }
+      },
+      "expect": {
+        "#home-session .hm-cap": "Last session Sun 12 Oct 2025 3 matches of 2v2, 2 matches of 3v3, 1 match of 1v1",
+        "#home-session-modes .hl-mode-head": "2v2, per match Champion II · 2v2 median"
+      }
+    },
+    "session-target-save-refused": {
+      "part": "session",
+      "_comment": "when set_target_rank refuses a save, the Target rank line shows the returned error text and keeps the old target",
+      "set": {
+        "status": "@watching", "checks": "@checks_ok", "replays_status": "@replays_ok", "update_status": "@update_idle",
+        "sessions": {"ok": true, "sessions": [{"id": 38, "state": "ready"}]},
+        "session": "@session",
+        "set_target_rank": {"ok": false, "error": "Could not save target rank."}
+      },
+      "steps": [
+        {"click": "#home-target-toggle", "wait": 150},
+        {"click": "#home-target-row [data-target-rank=\"champion\"]", "wait": 250,
+         "then": {"expect": {"#home-target-err": "Could not save target rank.", "#home-target .tr-line": "Target rank: SSL Change target"}}}
+      ]
     }
   }
 }

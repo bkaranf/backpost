@@ -111,7 +111,13 @@ def test_progress_uses_ranked_playlist_labels():
 def test_game_index_matches_the_engine_thinning():
     sizes = [1, 5, 399, 400, 401, 799, 800, 1000, 1234, 4321, 10000]
     cases = [[min(n, progress.MAX_POINTS), n] for n in sizes] + [[5, None], [400, None], [400, 300], [3, 900]]
-    got = run_ts("surfaces/progressThin.ts", f"out({json.dumps(cases)}.map(([kept, full]) => m.fullIndex(kept, full)));")
+    # points kept beside the even pick: it drops 0, 2 and 701, and holds 1,233 already
+    peaks = [([2, 701], 402), ([0, 1233], 401)]
+    cases += [[kept, 1234, keep] for keep, kept in peaks]
+    got = run_ts("surfaces/progressThin.ts", f"out({json.dumps(cases)}.map(c => m.fullIndex(...c)));")
+    for (keep, kept), idx in zip(peaks, got[-len(peaks):], strict=True):
+        assert idx == progress._thin(list(range(1234)), keep=keep) and len(idx) == kept and set(keep) <= set(idx), keep
+    got = got[:-len(peaks)]
     for n, idx in zip(sizes, got[:len(sizes)], strict=True):
         assert idx == progress._thin(list(range(n))), f"the page names the wrong game of a series of {n}"
     # 400 points of a series of 1,234: the oldest kept point is game 4 (index 3), the newest game 1,234
@@ -119,6 +125,65 @@ def test_game_index_matches_the_engine_thinning():
     # an answer without the count, or a count that does not fit, names the drawn points
     assert got[len(sizes):] == [
         list(range(5)), list(range(400)), list(range(400)), list(range(3))]
+
+
+@pytest.mark.parametrize("n", [401, 500, 1300])
+def test_a_long_stat_trend_draws_each_mean_and_its_peak(tmp_path, monkeypatch, n):
+    """More games than the chart draws: each drawn point from the tenth game on has its own 10-game mean, the line's
+    highest and lowest mean stay, and the page names each drawn point by its true game."""
+    key = "core.score"
+    start = hist.NOW - timedelta(hours=n)
+    every = [{"when": start + timedelta(hours=i), "won": i % 2 == 0, "game_id": i, "key": f"g{i}"} for i in range(n)]
+    values = [300.0 + (i * 37) % 90 + (400 if 200 <= i < 210 else 0) - (250 if 310 <= i < 320 else 0) for i in range(n)]
+    by_match = {r["key"]: {key: v} for r, v in zip(every, values, strict=True)}
+    monkeypatch.setattr(progress, "_playlist_data", lambda con, pid: (None, [], [], every, by_match))
+    con = db.connect(tmp_path / brand.DB_NAME)
+    got = progress.stat_trend(con, "2v2", "all", key, now=hist.NOW)
+    con.close()
+    means = {i: round(sum(values[i - 9:i + 1]) / 10, 2) for i in range(9, n)}
+    game = {int(r["when"].timestamp() * 1000): i for i, r in enumerate(every)}
+    drawn = [game[t] for t, _, _, _ in got["points"]]
+    assert [gid for _, _, _, gid in got["points"]] == drawn
+    assert progress.MAX_POINTS <= len(drawn) <= progress.MAX_POINTS + 2 and drawn[-1] == n - 1
+    assert [(game[t], v) for t, v in got["rolling"]] == [(i, means[i]) for i in drawn if i >= 9]
+    line = [v for _, v in got["rolling"]]
+    assert (min(line), max(line)) == (min(means.values()), max(means.values()))
+    named = run_ts("surfaces/progressThin.ts", f"out(m.fullIndex({len(drawn)}, {got['n']}, {json.dumps(got['keep'])}));")
+    assert named == drawn
+
+
+def test_two_games_at_the_same_time_each_draw_their_own_mean(tmp_path, monkeypatch):
+    """An imported match can hold the same time as another one: each drawn game keeps its own 10-game mean."""
+    key = "core.score"
+    when = [hist.NOW - timedelta(hours=22 - i) for i in range(22)]
+    when[15] = when[14]
+    every = [{"when": t, "won": True, "game_id": i, "key": f"g{i}"} for i, t in enumerate(when)]
+    by_match = {f"g{i}": {key: 100.0 * i} for i in range(22)}
+    monkeypatch.setattr(progress, "_playlist_data", lambda con, pid: (None, [], [], every, by_match))
+    con = db.connect(tmp_path / brand.DB_NAME)
+    got = progress.stat_trend(con, "2v2", "all", key, now=hist.NOW)
+    con.close()
+    means = run_ts("surfaces/progressThin.ts",
+                   f"out(m.alignedMeans({len(got['points'])}, {json.dumps(got['rolling'])}));")
+    # each game scores 100 more than the one before it: the mean of ten is the game's own score less 450
+    assert means == [None] * 9 + [100.0 * i - 450 for i in range(9, 22)]
+
+
+def test_a_long_rank_and_win_rate_line_keep_their_highest_and_lowest_point():
+    start = hist.NOW.astimezone() - timedelta(hours=1300)
+    mmr = [1000 + i % 5 for i in range(1300)]
+    mmr[702], mmr[902] = 1400, 700  # one reading each, both between two points of the even pick
+    readings = [(start + timedelta(hours=i), v, None) for i, v in enumerate(mmr)]
+    series = [v for _, v in progress._rank(11, readings, None, hist.NOW)["series"]]
+    assert len(series) == progress.MAX_POINTS + 2 and (max(series), min(series)) == (1400, 700)
+    # Games 698 to 737 are 40 wins and 899 to 938 are 40 losses, with the other result on each side: one point of the
+    # line reads 100 % and one 0 %, both between two points of the even pick
+    won = [698 <= i < 738 or i == 939 or (i % 2 == 0 and i != 738 and not 899 <= i < 939) for i in range(1300)]
+    every = [{"when": start + timedelta(hours=i), "won": w} for i, w in enumerate(won)]
+    record = progress._record(every, every, 0, 0)
+    game = {int(r["when"].timestamp() * 1000): i for i, r in enumerate(every)}
+    ends = [(v, game[t]) for v, t in zip(record["rolling"], record["rolling_at"], strict=True) if v in (100.0, 0.0)]
+    assert ends == [(100.0, 737), (0.0, 938)]
 
 
 MMR_LINES = [[1270, 1425], [1325, 1390], [1215, 1460], [1300, 1300], [2034, 800]]
@@ -143,7 +208,11 @@ for (const d of [20, 21, 22, 23]) for (let i = 0; i < 40; i++) times.push(day(d,
 const x = i => i * 10;
 const ticks = readingTicks(times, x, 120);
 const one = readingTicks([day(5, 10), day(5, 11), day(5, 12)], x, 120);
-out({dates: {ticks, days: ticks.map(i => new Date(times[i]).getDate()), one, none: readingTicks([], x, 1)},
+// one reading a day for 345 days, 20 Dec 2025 to 29 Nov 2026: a month is wider than the room of a label
+const year = Array.from({length: 345}, (_, i) => new Date(2025, 11, 20 + i, 20).getTime());
+const month = t => `${new Date(t).getMonth() + 1}/${new Date(t).getFullYear()}`;
+const months = readingTicks(year, x, 120, month).map(i => [i, month(year[i])]);
+out({dates: {ticks, months, days: ticks.map(i => new Date(times[i]).getDate()), one, none: readingTicks([], x, 1)},
      mmr: %s.map(v => m.mmrScale(v)), charts: %s.map(([name, args]) => m[name](...args))});
 """ % (json.dumps(MMR_LINES), json.dumps(calls)))
     return lines, values
@@ -288,11 +357,12 @@ def test_better_side_of_every_stat_is_computed_again_from_the_medians_file():
             rho = _spearman(list(range(8)), med)
             coarse = all(float(m).is_integer() for m in med) and abs(med[-1] - med[0]) <= 1
             want[key] = None if coarse else "higher" if rho >= 0.8 and span >= 0.5 else "lower" if rho <= -0.8 and span <= -0.5 else None
-        assert stat_list.better_sides(pid) == want, pid
+        assert {k: stat_list.better_side(pid, k) for k in stat_list.listed_keys()} == want, pid
     # against sense (owner list): speed and supersonic time rise with the rank, slow speed falls; time at zero boost
     # and demolitions taken have no side; fixed core, score and shots are higher in both playlists; behind the ball
     # rises in 2v2
-    two, three = stat_list.better_sides(11), stat_list.better_sides(13)
+    two = {k: stat_list.better_side(11, k) for k in stat_list.listed_keys()}
+    three = {k: stat_list.better_side(13, k) for k in stat_list.listed_keys()}
     for sides in (two, three):
         assert sides["movement.avg_speed"] == sides["movement.time_supersonic_speed"] == "higher"
         assert sides["movement.percent_slow_speed"] == "lower"
@@ -324,7 +394,7 @@ def test_quick_buttons_are_the_top_of_the_ssl_ranking():
     assert [k for k, _ in stat_list.ssl_ranking() if k in stat_list.KEPT_SET] == list(stat_list.KEPT)
     assert stat_list.quick_keys() == list(stat_list.KEPT[:5]) == [
         "movement.percent_supersonic_speed", "movement.percent_high_air", "movement.count_powerslide",
-        "boost.count_stolen_small", "movement.percent_low_air"]
+        "movement.percent_low_air", "boost.count_stolen_small"]
 
 
 def test_the_picker_lists_the_quick_buttons_and_every_stat(tmp_path):
@@ -377,14 +447,14 @@ def _lists_by_hand(pid, rows, values, own, nxt):
 
 
 def _moving_by_hand(con, playlist, range_, band=None):
-    """Both lists computed again from the stored values of the test owner (against `band` or own Champion)."""
+    """Both lists computed again from the stored values of the test owner (against `band` or own Champion II)."""
     from backpost import stat_list
     pid = 11 if playlist == "2v2" else 13
     every = progress._stat_games(con, pid, progress.owner_id(con))
     rows, _ = progress._window(every, range_, hist.NOW.astimezone())
     values = stat_list.owner_match_values(con, [r["key"] for r in every])
-    own_cell = stat_list.band_cell(pid, "champion")
-    base_cell = stat_list.band_cell(pid, band or "champion")
+    own_cell = stat_list.band_cell(pid, "champion-2", averages=True)
+    base_cell = stat_list.band_cell(pid, band or "champion-2", averages=True)
     return _lists_by_hand(pid, rows, values, own_cell, base_cell)
 
 
@@ -401,7 +471,7 @@ def test_the_two_lists_are_computed_again(tmp_path):
     con = db.connect(tmp_path / brand.DB_NAME)
     for playlist, range_ in (("2v2", "90d"), ("2v2", "all"), ("3v3", "all")):
         m = progress.progress(con, playlist, range_, now=hist.NOW)["moving"]
-        assert (m["state"], m["own_label"], m["base_label"], m["top"]) == ("ready", "Champion", "Champion", False), m
+        assert (m["state"], m["own_label"], m["base_label"], m["top"]) == ("ready", "Champion II", "Champion II", False), m
         assert _rows_of(m) == _moving_by_hand(con, playlist, range_), playlist
         for side in ("away", "toward"):
             assert all((r["move"] > 0) == (side == "toward") for r in m[side])
@@ -440,7 +510,7 @@ def test_no_rank_reading_and_the_top_rank(tmp_path, monkeypatch):
 
 
 # The lists over every listed stat. Per stat (by its place in the list), the mean of the 10 games before
-# and of the last 10 in own middle-half widths from the next rank's median: toward from above, away upward, toward from
+# and of the last 10 in own middle-half widths from the own rank's median: toward from above, away upward, toward from
 # below, away downward, and a move of 0.05 width (under the floor)
 SYN_STEPS = ((1.0, 0.2), (0.2, 1.0), (-1.5, -0.5), (-0.3, -0.9), (0.5, 0.45))
 
@@ -449,7 +519,7 @@ def _synthetic(pid=11, games=24):
     """The analysed games (`every`, the range `rows`) and their values (`by_match`) of a made-up owner who holds every
     listed stat in each game; Goals is a whole number in every game (3 before, 1 in the last 10)."""
     from backpost import stat_list
-    own = stat_list.band_cell(pid, "champion")
+    own = stat_list.band_cell(pid, "champion-2", averages=True)
     every = [{"when": hist.NOW - timedelta(hours=games - i), "won": i % 2 == 0, "game_id": 9000 + i, "key": f"syn-{i}"}
              for i in range(games)]
     by_match = {r["key"]: {} for r in every}
@@ -477,7 +547,7 @@ def test_the_lists_over_every_listed_stat(tmp_path):
     every, by_match, own, base = _synthetic()
     assert all(len(v) == len(stat_list.listed_keys()) == 69 for v in by_match.values())
     m = progress.moving(con, 11, every, every, by_match)
-    assert (m["state"], m["own_label"], m["base_label"], m["games"]) == ("ready", "Champion", "Champion", 24), m
+    assert (m["state"], m["own_label"], m["base_label"], m["games"]) == ("ready", "Champion II", "Champion II", 24), m
     assert _rows_of(m) == _lists_by_hand(11, every, by_match, own, base)
     assert m["away"] and m["toward"], m
     listed = {r["key"]: side for side in ("away", "toward") for r in m[side]}
@@ -505,9 +575,9 @@ def test_a_stat_without_its_middle_half_leaves_only_itself(tmp_path, monkeypatch
     first, second = [r[0] for side in _rows_of(whole).values() for r in side][:2]  # Two listed kept stats
     gone = {first: "p25", second: "p75"}
 
-    def cut(pid, band, path=None):
-        cell = {k: dict(v) for k, v in real(pid, band, path).items()}
-        if band == "champion":
+    def cut(pid, band, path=None, *, averages=False):
+        cell = {k: dict(v) for k, v in real(pid, band, path, averages=averages).items()}
+        if band == "champion-2":
             for key, part in gone.items():
                 cell[key][part] = None if key == first else "n/a"
         return cell
@@ -532,6 +602,14 @@ def test_reading_ticks_few_dates_with_room_between(scales):
     assert got["one"] == [0] and got["none"] == [], got
 
 
+def test_a_long_axis_names_no_month_twice(scales):
+    """A range of more than 330 days labels its axis by month: each month once, the last one at the last reading."""
+    months = scales[1]["dates"]["months"]
+    names = [name for _, name in months]
+    assert len(set(names)) == len(names) > 2, months
+    assert months[0] == [0, "12/2025"] and months[-1] == [344, "11/2026"], months
+
+
 def test_progress_and_setup_words_keep_raw_errors_and_technical_names_out():
     states = spec()["states"]
     # plain words in every expected text: no chevron, no middle dot, whole percents
@@ -553,11 +631,11 @@ def test_band_pick_moves_trend_band_block_and_lists(tmp_path):
     con = db.connect(tmp_path / brand.DB_NAME)
     sample_key = stat_list.KEPT[0]
     base = progress.progress(con, "2v2", "90d", now=hist.NOW)
-    assert (base["band"], base["own_band"], base["compare"]) == (None, "champion", "champion")
-    assert base["moving"]["base_band"] == "champion" and base["moving"]["base_label"] == "Champion"
-    for band, label in (("bronze", "Bronze"), ("ssl", "SSL"), ("grand-champion", "Grand Champ")):
+    assert (base["band"], base["own_band"], base["compare"]) == (None, "champion-2", "champion-2")
+    assert base["moving"]["base_band"] == "champion-2" and base["moving"]["base_label"] == "Champion II"
+    for band, label in (("bronze", "Bronze"), ("ssl", "SSL"), ("grand-champion", "Grand Champion"), ("champion-1", "Champion I")):
         p = progress.progress(con, "2v2", "90d", now=hist.NOW, band=band)
-        assert (p["band"], p["own_band"], p["compare"]) == (band, "champion", band)
+        assert (p["band"], p["own_band"], p["compare"]) == (band, "champion-2", band)
         for key in ("rank", "record", "activity", "games", "sessions"):
             assert p[key] == base[key], key
         assert p["moving"]["base_band"] == band and p["moving"]["base_label"] == label and p["moving"]["top"] is False
@@ -566,7 +644,7 @@ def test_band_pick_moves_trend_band_block_and_lists(tmp_path):
         assert trend["band"] == band and trend["bands"][0]["rank"] == label, trend["bands"]
         block = stat_views.band_position(con, "2v2", "90d", now=hist.NOW, band=band)
         assert block["band"] == label and block["state"] == "ready", block["band"]
-    for same in ("champion", None, "nope", 7):
+    for same in ("champion-2", None, "nope", 7):
         p = progress.progress(con, "2v2", "90d", now=hist.NOW, band=same)
         assert p["band"] is None and p["moving"] == base["moving"], same
         assert progress.stat_trend(con, "2v2", "90d", sample_key, now=hist.NOW, band=same)["band"] is None
@@ -582,8 +660,8 @@ def test_moving_uses_picked_rank_or_own_rank_by_default(tmp_path, monkeypatch):
     try:
         default = progress.progress(con, "2v2", "90d", now=hist.NOW)["moving"]
         assert default["state"] == "ready"
-        assert (default["own"], default["base_band"], default["base_label"]) == ("champion", "champion", "Champion")
-        assert _rows_of(default) == _moving_by_hand(con, "2v2", "90d", band="champion")
+        assert (default["own"], default["base_band"], default["base_label"]) == ("champion-2", "champion-2", "Champion II")
+        assert _rows_of(default) == _moving_by_hand(con, "2v2", "90d", band="champion-2")
         picked = progress.progress(con, "2v2", "90d", now=hist.NOW, band="diamond")["moving"]
         assert (picked["state"], picked["base_band"], picked["base_label"]) == ("ready", "diamond", "Diamond")
         assert _rows_of(picked) == _moving_by_hand(con, "2v2", "90d", band="diamond")
@@ -611,17 +689,17 @@ def test_api_sends_the_band_to_page_trend_and_band_block(tmp_path):
     api = app.Api(SimpleNamespace(), root / "reports", root / "config.yaml")
     hist.build(root / brand.DB_NAME)
     own, picked = api.progress("2v2", "all"), api.progress("2v2", "all", "bronze")
-    assert (own["band"], own["band_position"]["band"]) == (None, "Champion")
+    assert (own["band"], own["band_position"]["band"]) == (None, "Champion II")
     assert (picked["band"], picked["band_position"]["band"]) == ("bronze", "Bronze")
     key = stat_list.KEPT[0]
-    assert api.progress_trend("2v2", "all", key)["bands"][0]["rank"] == "Champion"
+    assert api.progress_trend("2v2", "all", key)["bands"][0]["rank"] == "Champion II"
     assert api.progress_trend("2v2", "all", key, "bronze")["bands"][0]["rank"] == "Bronze"
 
 
 def test_compare_row_rows_thin_and_missing_bands(tmp_path, monkeypatch):
-    """`bands`: the eight ranks in ladder order with the cell's replay count; under 50 replays a band has no numbers
-    (its segment is off); 50 to 499 is thin (the count shows). A pick of a band with no numbers draws the page with no
-    band. 1v1 returns the same eight-band row from the band file."""
+    """`bands`: the eight ranks in ladder order; under 50 replays a band has no numbers (its segment is off). The
+    engine alone holds the limit for a count: 499 replays send it, 500 send none. A pick of a band with no numbers draws
+    the page with no band. 1v1 returns the same eight-band row from the band file."""
     import copy
     from backpost import rank_benchmarks, stat_list
     hist.build(tmp_path / brand.DB_NAME)
@@ -629,14 +707,18 @@ def test_compare_row_rows_thin_and_missing_bands(tmp_path, monkeypatch):
     p = progress.progress(con, "3v3", "90d", now=hist.NOW)
     assert [b["key"] for b in p["bands"]] == list(rank_benchmarks.BAND_ORDER)
     assert [b["label"] for b in p["bands"]] == [rank_benchmarks.LABELS[b] for b in rank_benchmarks.BAND_ORDER]
-    assert all(b["numbers"] and b["replays"] >= rank_benchmarks.THIN_REPLAYS for b in p["bands"]), p["bands"]
+    assert all(b["numbers"] for b in p["bands"]), p["bands"]
     data = copy.deepcopy(stat_list.baseline_data())
     data["playlists"]["13"]["bronze"]["n_replays"] = 62
+    data["playlists"]["13"]["silver"]["n_replays"] = 499
+    data["playlists"]["13"]["gold"]["n_replays"] = 500
     data["playlists"]["13"]["ssl"]["n_replays"] = 31
     monkeypatch.setattr(stat_list, "baseline_data", lambda path=None: data)
     q = progress.progress(con, "3v3", "90d", now=hist.NOW)
     rows = {b["key"]: b for b in q["bands"]}
     assert (rows["bronze"]["replays"], rows["bronze"]["numbers"]) == (62, True)
+    assert (rows["silver"]["replays"], rows["silver"]["numbers"]) == (499, True)
+    assert (rows["gold"]["replays"], rows["gold"]["numbers"]) == (None, True)
     assert (rows["ssl"]["replays"], rows["ssl"]["numbers"]) == (31, False)
     thin = progress.progress(con, "3v3", "90d", now=hist.NOW, band="bronze")
     assert thin["compare"] == "bronze"
@@ -665,9 +747,9 @@ def test_1v1_answers_with_its_band_row_and_its_own_top_share(tmp_path):
     assert [(b["key"], b["numbers"]) for b in p["bands"]] == [(b, True) for b in rb.BAND_ORDER]
     assert (p["compare"], p["own_band"], p["band"]) == (own, own, None)
     assert own == "champion"  # the shipped file: the Champion floor 980 is under 1,000
-    # 1,000 MMR in 1v1: between the Champion I floor (980, 0.462 %) and Champion II (1,040, 0.207 %), log-linear
-    assert p["rank"]["value"] == 1000 and p["rank"]["top"]["text"] == "0.35", p["rank"]["top"]
-    assert p["rank"]["top"]["floor"] is False and 0.207 < p["rank"]["top"]["share"] < 0.462
+    # 1,000 MMR in 1v1: between the Champion I floor (980, 0.4458 %) and Champion II (1,040, 0.1959 %), log-linear
+    assert p["rank"]["value"] == 1000 and p["rank"]["top"]["text"] == "0.34", p["rank"]["top"]
+    assert p["rank"]["top"]["floor"] is False and 0.1959 < p["rank"]["top"]["share"] < 0.4458
     assert progress.progress(con, "1v1", "all", now=hist.NOW, band="bronze")["band"] == "bronze"
     con.close()
 
@@ -682,9 +764,9 @@ def test_rank_card_share_follows_the_reading_inside_its_tier(tmp_path, monkeypat
     con = db.connect(tmp_path / brand.DB_NAME)
     p = progress.progress(con, "2v2", "90d", now=hist.NOW)
     assert (p["rank"]["label"], p["rank"]["value"]) == ("Champion II", built["mmr_last"])
-    # the MMR alone reads about 5.8 % (over the Champion II floor share of 4.958 %): the tier keeps it at 4.958 %
-    assert rank_percentile.top_share(11, built["mmr_last"], today=hist.NOW.date()).share * 100 > 5.5
-    assert p["rank"]["top"] == {"share": 4.958, "floor": False, "text": "5.0", "season": 23}, p["rank"]["top"]
+    # the MMR alone reads about 5.5 % (over the Champion II floor share of 4.6073 %): the tier keeps it at 4.6073 %
+    assert rank_percentile.top_share(11, built["mmr_last"], today=hist.NOW.date()).share * 100 > 5
+    assert p["rank"]["top"] == {"share": 4.6073, "floor": False, "text": "4.6", "season": 24}, p["rank"]["top"]
     assert progress.progress(con, "2v2", "90d", now=hist.NOW, band="bronze")["rank"]["top"] == p["rank"]["top"]
     con.execute("DELETE FROM mmr WHERE playlist = 13")
     con.commit()
@@ -723,7 +805,9 @@ def test_engine_sends_the_count_before_thinning():
     record = progress._record(every, every, 1, 1)
     # Settled, the first 39 games hold no mean (a range of 1,000 games takes a window of 40)
     assert record["window"] == 40
-    assert record["rolling_n"] == 961 and len(record["rolling"]) == len(record["rolling_at"]) == progress.MAX_POINTS
+    # the even pick, plus the line's first highest (35 %) and first lowest (32.5 %) point, which that pick lacks
+    assert (record["rolling_n"], len(record["rolling"]), len(record["rolling_at"])) == (961, 402, 402)
+    assert record["rolling_keep"] == [0, 1] and record["rolling"][:2] == [35.0, 32.5]
     short = progress._record(every[:30], every[20:30], 1, 1)
     assert short["rolling_n"] == 10 and len(short["rolling"]) == 10
     # Under 20 games of the playlist no point is the rate of 20 games: no line (the card says when it starts)
@@ -912,7 +996,7 @@ def test_progress_uses_warm_shared_loader_with_no_stat_values_read(tmp_path):
     """When stat_views.owner_games is warm on a file DB, progress.progress and stat_trend run zero stat_values
     statements and match the old owner_match_values reader (and an in-memory DB) key for key across 2v2, 3v3,
     abandoned, short, and non-owner rows. 1v1 keeps its own read: its trend of a stat 1v1 hides answers as before."""
-    from backpost import stat_views, stats_store
+    from backpost import lobby_baseline, stat_views, stats_store
     con = db.connect(tmp_path / brand.DB_NAME)
     mem = db.connect(":memory:")
     key = "movement.percent_supersonic_speed"
@@ -965,6 +1049,8 @@ def test_progress_uses_warm_shared_loader_with_no_stat_values_read(tmp_path):
         con.commit()
         con.backup(mem)
 
+        for pid in (11, 13):  # the lobbies read the other players' values once, in their own memo
+            lobby_baseline.read(con, pid, hist.OWNER, hist.NOW)
         progress._CACHE.clear()
         stat_views._CACHE.clear()
         warm = stat_views.owner_games(con)
@@ -1067,7 +1153,7 @@ def test_rank_card_counts_from_season_start_with_two_readings_after(tmp_path):
         assert rank["since"] == r2.astimezone().date().isoformat()
         assert rank["season_start"] == int(s25.timestamp() * 1000)
         assert [v for _, v in rank["series"]] == [1510, 1441, 1534]
-        assert rank["top"] is None  # season 25 against season 23 table is hidden
+        assert rank["top"] is None  # 6 days into season 25 with no games counter
     finally:
         con.close()
 
@@ -1127,36 +1213,56 @@ def test_rank_card_no_season_start_inside_range(tmp_path):
         assert (rank["value"], rank["first"], rank["delta"], rank["readings"]) == (1490, 1420, 70, 2)
         assert rank["since"] is None
         assert [v for _, v in rank["series"]] == [1420, 1490]
-        assert rank["top"] is not None and rank["top"]["season"] == 23
+        assert rank["top"] is not None and rank["top"]["season"] == 24
+    finally:
+        con.close()
+
+
+def test_a_counter_read_before_the_season_start_does_not_end_the_wait(tmp_path):
+    """Reported fault: last season's counter of 150 is no count of this season's games. "Top X%" waits for a read at
+    or after the start, or for the 14 days of a player with no counter."""
+    from backpost import season_reset
+    start = dict(season_reset.SEASON_CALENDAR)[25]
+    con = db.connect(tmp_path / brand.DB_NAME)
+    try:
+        def top(days):
+            return progress.rank_top(11, 1490, 19, start + timedelta(days=days), con=con, account_id=hist.OWNER)
+
+        db.record_games_counter(con, hist.OWNER, 11, 150, (start - timedelta(seconds=1)).isoformat())
+        assert top(1) is None and top(14) is not None
+        db.record_games_counter(con, hist.OWNER, 11, 150, start.isoformat())
+        assert top(1) is not None
     finally:
         con.close()
 
 
 def test_rank_top_season_rules_and_games_counter(tmp_path):
-    """Top X% across seasons 23, 24 (14-day wait vs stored games counter), and 25 against the season 23 table."""
+    """Top X% across seasons 24, 25 (14-day wait vs stored games counter), and 26 against the season 24 table."""
     from datetime import datetime, timezone
     from backpost import season_reset
     cal = dict(season_reset.SEASON_CALENDAR)
     con = db.connect(tmp_path / brand.DB_NAME)
     try:
-        # Season 25 against season 23 table: hidden
+        # Season 26 against season 24 table: hidden
+        s26 = {"season": 26, "start": cal[25] + timedelta(days=94)}
+        assert progress.rank_top(11, 1490, 19, s26["start"] + timedelta(days=30), con=con, account_id=hist.OWNER,
+                                 season=s26) is None
+        # Season 25, no counter: 20 days after shown, 10 days after hidden
+        shown_20d = progress.rank_top(11, 1490, 19, cal[25] + timedelta(days=20), con=con, account_id=hist.OWNER)
+        assert shown_20d is not None and shown_20d["season"] == 24
+        assert progress.rank_top(11, 1490, 19, cal[25] + timedelta(days=10), con=con, account_id=hist.OWNER) is None
+        # Season 25, stored counter of 9: hidden even 30 days in
+        db.record_games_counter(con, hist.OWNER, 11, 9, (cal[25] + timedelta(days=2)).isoformat())
+        con.commit()
         assert progress.rank_top(11, 1490, 19, cal[25] + timedelta(days=30), con=con, account_id=hist.OWNER) is None
-        # Season 24, no counter: 20 days after shown, 10 days after hidden
-        shown_20d = progress.rank_top(11, 1490, 19, cal[24] + timedelta(days=20), con=con, account_id=hist.OWNER)
-        assert shown_20d is not None and shown_20d["season"] == 23
-        assert progress.rank_top(11, 1490, 19, cal[24] + timedelta(days=10), con=con, account_id=hist.OWNER) is None
-        # Season 24, stored counter of 9: hidden even 30 days in
-        db.record_games_counter(con, hist.OWNER, 11, 9, (cal[24] + timedelta(days=2)).isoformat())
+        # Season 25, stored counter of 10: shown even 5 days in
+        db.record_games_counter(con, hist.OWNER, 11, 10, (cal[25] + timedelta(days=3)).isoformat())
         con.commit()
-        assert progress.rank_top(11, 1490, 19, cal[24] + timedelta(days=30), con=con, account_id=hist.OWNER) is None
-        # Season 24, stored counter of 10: shown even 5 days in
-        db.record_games_counter(con, hist.OWNER, 11, 10, (cal[24] + timedelta(days=3)).isoformat())
-        con.commit()
-        shown_10g = progress.rank_top(11, 1490, 19, cal[24] + timedelta(days=5), con=con, account_id=hist.OWNER)
-        assert shown_10g is not None and shown_10g["season"] == 23
-        # Season 23 against season 23 table: shown
-        shown_s23 = progress.rank_top(11, 1490, 19, cal[23] + timedelta(days=1), con=con, account_id=hist.OWNER)
-        assert shown_s23 is not None and shown_s23["season"] == 23
+        shown_10g = progress.rank_top(11, 1490, 19, cal[25] + timedelta(days=5), con=con, account_id=hist.OWNER)
+        assert shown_10g is not None and shown_10g["season"] == 24
+        # Season 24 against season 24 table: shown
+        shown_s24 = progress.rank_top(11, 1490, 19, cal[24] + timedelta(days=1), con=con, account_id=hist.OWNER)
+        assert shown_s24 is not None and shown_s24["season"] == 24
     finally:
         con.close()
 
@@ -1176,7 +1282,7 @@ def test_rank_card_no_season_and_raising_season_read(tmp_path, monkeypatch, caps
         _seed_rank_world(con, games, [(r1, 1420, 19), (r2, 1490, 19)], playlist_id=11, team_size=2, prefix="sr2")
         _seed_rank_world(con, games, [(r1, 1420, 19), (r2, 1490, 19)], playlist_id=13, team_size=3, prefix="sr3")
         _seed_rank_world(con, games, [(r1, 1160, 19), (r2, 1190, 19)], playlist_id=10, team_size=1, prefix="sr1")
-        # No season from season_reset: behaves as today (age rule keeps season 23 table fresh on 2026-12-20)
+        # No season from season_reset: behaves as today (age rule keeps season 24 table fresh on 2026-12-20)
         monkeypatch.setattr(season_reset, "season_starts", lambda *a, **k: [])
         monkeypatch.setattr(season_reset, "current_season", lambda *a, **k: None)
         no_s = progress.progress(con, "2v2", "30d", now=now)["rank"]
@@ -1346,8 +1452,7 @@ def test_rank_card_all_playlists_counter_isolation_readonly_no_meta_and_single_c
     import sqlite3
     from datetime import datetime, timezone
     from backpost import season_reset
-    cal = dict(season_reset.SEASON_CALENDAR)
-    s24, s25 = cal[24], cal[25]
+    s25 = dict(season_reset.SEASON_CALENDAR)[25]
     now = s25 + timedelta(days=5)
     r1, r2, r3 = s25 - timedelta(days=3), s25 + timedelta(days=1), s25 + timedelta(days=3)
     db_path = tmp_path / "all-pl.db"
@@ -1358,18 +1463,19 @@ def test_rank_card_all_playlists_counter_isolation_readonly_no_meta_and_single_c
             _seed_rank_world(con, games, [(r1, 1510, 19), (r2, 1441, 19), (r3, 1534, 19)],
                              playlist_id=pid, team_size=ts, prefix=pfx)
         # Other playlist (3v3) or other account (ALT) counter must never decide 2v2's Top X%
-        db.record_games_counter(con, hist.OWNER, 13, 10, (s24 + timedelta(days=2)).isoformat())
-        db.record_games_counter(con, hist.ALT, 11, 10, (s24 + timedelta(days=2)).isoformat())
+        # The counters rise, as they do inside one season: a fall is the sign of a new one
+        db.record_games_counter(con, hist.OWNER, 13, 2, (s25 + timedelta(days=2)).isoformat())
+        db.record_games_counter(con, hist.ALT, 11, 2, (s25 + timedelta(days=2)).isoformat())
         con.commit()
-        assert progress.rank_top(11, 1490, 19, s24 + timedelta(days=5), con=con, account_id=hist.OWNER) is None
-        db.record_games_counter(con, hist.OWNER, 13, 2, (s24 + timedelta(days=2)).isoformat())
-        db.record_games_counter(con, hist.ALT, 11, 2, (s24 + timedelta(days=2)).isoformat())
+        assert progress.rank_top(11, 1490, 19, s25 + timedelta(days=20), con=con, account_id=hist.OWNER) is not None
+        db.record_games_counter(con, hist.OWNER, 13, 10, (s25 + timedelta(days=3)).isoformat())
+        db.record_games_counter(con, hist.ALT, 11, 10, (s25 + timedelta(days=3)).isoformat())
         con.commit()
-        assert progress.rank_top(11, 1490, 19, s24 + timedelta(days=20), con=con, account_id=hist.OWNER) is not None
+        assert progress.rank_top(11, 1490, 19, s25 + timedelta(days=5), con=con, account_id=hist.OWNER) is None
         # Exact 14-day boundary through rank_top (no counter on 2v2)
-        assert progress.rank_top(11, 1490, 19, s24 + timedelta(days=14) - timedelta(seconds=1),
+        assert progress.rank_top(11, 1490, 19, s25 + timedelta(days=14) - timedelta(seconds=1),
                                  con=con, account_id=hist.OWNER) is None
-        assert progress.rank_top(11, 1490, 19, s24 + timedelta(days=14),
+        assert progress.rank_top(11, 1490, 19, s25 + timedelta(days=14),
                                  con=con, account_id=hist.OWNER) is not None
         # Each playlist (1v1, 2v2, 3v3) cuts from season start and passes owner_id once to season_starts
         seen_calls = []
@@ -1391,7 +1497,7 @@ def test_rank_card_all_playlists_counter_isolation_readonly_no_meta_and_single_c
         try:
             ro_rank = progress.progress(ro, "2v2", "30d", now=now)["rank"]
             assert (ro_rank["delta"], ro_rank["first"]) == (93, 1441)
-            assert progress.rank_top(11, 1490, 19, s24 + timedelta(days=20),
+            assert progress.rank_top(11, 1490, 19, s25 + timedelta(days=20),
                                      con=ro, account_id=hist.OWNER) is not None
         finally:
             ro.close()

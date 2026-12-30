@@ -61,12 +61,12 @@ def test_missing_replay_notice(tmp_path, monkeypatch, kept_state):
     #     (None only under playback); signed out, the line SIGNED_OUT_START is printed before it returns
     #   the fetcher's first fetch that finds a session after a signed-out one logs "replays: signed in" once
     #     (its log, or print); the fetcher reads epic.session() fresh on every fetch (no restart)
-    #   watcher._signal_app calls app.signal_session(session_id, signed_in=<epic.signed_in()>)
+    #   watcher._signal_app calls app_signal.signal_session(session_id, signed_in=<epic.signed_in()>)
     #   app.session_detail carries no "sign_in" progress prompt when signed out
     # Removed (grep): watcher.NO_SOURCE_LINE, watcher._builtin_fetch, watcher.digest_sessions, focus.sessions,
     # focus.session_rows, focus.digest_session, app.SESSION_SIGN_IN_TEXT, app.SESSION_SIGN_IN_LINE.
     import datetime
-    from backpost import app, config, epic, focus, psynet, replay_fetch
+    from backpost import app, app_signal, config, epic, focus, psynet, replay_fetch
     for mod, name in ((watcher, "NO_SOURCE_LINE"), (watcher, "_builtin_fetch"), (watcher, "digest_sessions"),
                       (focus, "sessions"), (focus, "session_rows"), (focus, "digest_session"),
                       (app, "SESSION_SIGN_IN_TEXT"), (app, "SESSION_SIGN_IN_LINE")):
@@ -101,7 +101,7 @@ def test_missing_replay_notice(tmp_path, monkeypatch, kept_state):
     monkeypatch.setattr(psynet, "match_history", lambda *a, **k: history_calls.append(1) or [])
     monkeypatch.setattr(replay_fetch, "CLOSING", set())
     sent = []
-    monkeypatch.setattr(app, "signal_session",
+    monkeypatch.setattr(app_signal, "signal_session",
                         lambda sid, *a, **k: sent.append((int(sid), k.get("signed_in"))) or True, raising=False)
 
     # Signed out at engine start: the fetcher starts anyway, with one line.
@@ -242,7 +242,7 @@ def test_missing_replay_notice(tmp_path, monkeypatch, kept_state):
     built.match_ended(types.SimpleNamespace(match_guid="RL02", **base))  # RL closed: today's line
     clock[0] += 120
     bline = (f"No replay for the match that ended at {hhmm} - the built-in replay fetch did not get it "
-             f"(Settings > Replays)")
+             f"(Settings > Replay download)")
     assert built.tick(None) == [bline] and bsaid == [bline], bsaid
     early = clock[0]  # a replay first seen before the match ended is not its replay
     clock[0] += 5
@@ -279,37 +279,37 @@ def test_watch_start_order(tmp_path, monkeypatch, kept_state):
             return lambda *a, **k: events.append((name,)) or (0, 0, 0)
         mp.setattr(backfill, "backfill_game_keys", rec("keys"), raising=False)
         mp.setattr(report, "migrate_report_names", rec("migrate"), raising=False)
-        mp.setattr("backpost.fsutil.sweep_temps", rec("sweep"))
+        mp.setattr("backpost.fsutil.sweep_temps",
+                   lambda dirs, **k: events.append(("sweep", [Path(d) for d in dirs])))
         mp.setattr(watcher, "resume_parsed", rec("resume_parsed"))
         # The repair starts on its own thread, after resume_parsed
         mp.setattr(watcher, "repair_unreported",
                    lambda cfg_, con_, log=print: events.append(("repair", threading.current_thread().name)) or [])
-        # The metrics-version recompute runs after _start_live (or in the background child)
-        mp.setattr(backfill, "recompute_metrics", lambda *a, **k: events.append(("recompute",)))
     events = support._run_watch(tmp_path, monkeypatch, folder, lambda n, f: None, setup)
     names = [e[0] for e in events]
     assert names[0] == "live", names
     # migrate_report_names goes with the HTML report, so watch start runs keys and sweep before resume_parsed, no
     # migrate (the clip reconcile left with the clips)
     assert "migrate" not in names, f"watch start still runs migrate_report_names {names}"
-    rest = [n for n in names if n not in ("recompute", "migrate")]
-    assert sorted(rest[1:3]) == ["keys", "sweep"], names
-    assert rest[3] == "resume_parsed", names
+    assert sorted(names[1:3]) == ["keys", "sweep"], names
+    sweep_event = next(e for e in events if e[0] == "sweep")
+    assert sweep_event[1] == [Path("reports"), Path("reports") / "debrief"], sweep_event
+    assert names[3] == "resume_parsed", names
     assert ("repair", "backpost-repair") in events, events
     assert names.index("repair") > names.index("resume_parsed"), names
 
 
-# Synthetic with a known outcome: a 3-game DB, METRICS_VERSION bumped, the run interrupted
-# while game 3 is computed -> games 1-2 are committed; the next start does only game 3, then writes the meta
-# key and runs leaks.recompute once, after the loop.
+# Synthetic with a known outcome: a 3-game DB of an older version, the run (newest match first) interrupted
+# while the oldest game is computed -> the other two are committed; the next start does only the oldest, then writes
+# the meta key and runs leaks.recompute once, after the loop.
 def test_recompute_commits_per_game(tmp_path, monkeypatch, kept_state):
     support, capsys = _take(kept_state, "support capsys")
     import sqlite3
     import pytest
-    from backpost import leaks
+    from backpost import leaks, stats_store
     from backpost.metrics import METRICS
-    new_version = int(backfill.METRICS_VERSION) + 1
-    monkeypatch.setattr(backfill, "METRICS_VERSION", new_version)
+    new_version = "backpost-metrics 3; subtr-actor-py 9.9.9"
+    monkeypatch.setattr(stats_store, "replay_version", lambda: new_version)
     path = tmp_path / brand.DB_NAME
     con = db.connect(path)
     for i in range(3):
@@ -317,16 +317,17 @@ def test_recompute_commits_per_game(tmp_path, monkeypatch, kept_state):
         replay_file.write_bytes(b"x" * 10)
         support._add_game(con, f"2026-09-0{i + 1} 10-00-00", path=str(replay_file))
     con.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
-                (backfill.METRICS_VERSION_KEY, str(new_version - 1)))
+                (backfill.METRICS_VERSION_KEY, "2"))
     con.commit()
     computed, recomputed, stop = [], [], [True]
 
     def compute(frames, player_id):
         computed.append(Path(frames["path"]).name)
         if stop[0] and len(computed) == 3:
-            raise KeyboardInterrupt  # the owner closes the app during game 3
+            raise KeyboardInterrupt  # the owner closes the app during the last game
         return {m: 2.0 for m in METRICS}
     monkeypatch.setattr(backfill, "load_frames", lambda p: {"path": str(p)})
+    support.stand_in_frames(monkeypatch)
     monkeypatch.setattr(backfill, "compute_for", compute)
     monkeypatch.setattr(leaks, "recompute", lambda con, benches: recomputed.append(1))
     with pytest.raises(KeyboardInterrupt):
@@ -336,9 +337,9 @@ def test_recompute_commits_per_game(tmp_path, monkeypatch, kept_state):
     check = sqlite3.connect(path)
     try:
         assert [set(r) for r in check.execute(f"SELECT {cols} FROM games ORDER BY id")] == [
-            {2.0}, {2.0}, {1.0}]  # games 1-2 kept, game 3 untouched
+            {1.0}, {2.0}, {2.0}]  # the two newer games kept, the oldest untouched
         assert check.execute("SELECT value FROM meta WHERE key = ?",
-                             (backfill.METRICS_VERSION_KEY,)).fetchone()[0] != str(new_version)
+                             (backfill.METRICS_VERSION_KEY,)).fetchone()[0] == "2"
     finally:
         check.close()
     assert recomputed == []
@@ -347,12 +348,12 @@ def test_recompute_commits_per_game(tmp_path, monkeypatch, kept_state):
     stop[0] = False
     capsys.readouterr()
     backfill.recompute_metrics(con, {})
-    assert computed == ["g2.replay"], computed  # games already done are skipped
+    assert computed == ["g0.replay"], computed  # games already done are skipped
     assert [set(r) for r in con.execute(f"SELECT {cols} FROM games ORDER BY id")] == [{2.0}] * 3
     assert con.execute("SELECT value FROM meta WHERE key = ?",
-                       (backfill.METRICS_VERSION_KEY,)).fetchone()[0] == str(new_version)
+                       (backfill.METRICS_VERSION_KEY,)).fetchone()[0] == new_version
     assert recomputed == [1]
-    assert f"(version {new_version})" in capsys.readouterr().out
+    assert f"read 1 stored games again ({new_version})" in capsys.readouterr().out
     assert backfill.recompute_metrics(con, {}) is None and recomputed == [1]
     con.close()
 
@@ -453,6 +454,20 @@ def test_queued_historical_file_rechecked_before_processing(tmp_path, monkeypatc
     events = support._run_watch(tmp_path, monkeypatch, folder, lambda n, f: None, setup)
     assert len(calls) >= 3, calls
     assert [e[1] for e in events if e[0] == "process"] == ["locked.replay"]  # back to pending, then once
+
+
+def fake_download(body_fn):
+    """Wrap a fake `(url) -> bytes` into replay_fetch._get's streaming contract `(url, dest, **kw) -> 'saved'`."""
+    def _fake(url, dest, *, batch_stop=None, on_progress=None, **_kw):
+        data = body_fn(url)
+        if batch_stop is not None and batch_stop.is_set():
+            return "abandoned"
+        dest.write(data)
+        dest.flush()
+        if on_progress is not None:
+            on_progress()
+        return "saved"
+    return _fake
 
 
 # The replay fetch never signs in on an unknown Rocket League state. Offline fakes only: epic.session,

@@ -4,7 +4,7 @@ that needs given band medians writes them here; a test of the GC fallback points
 import json
 from itertools import count
 
-from backpost import stat_list
+from backpost import rank_benchmarks, stat_list
 
 BUILT_AT = "2026-11-17T08:50:26+00:00"
 _SEQ = count(1)
@@ -26,6 +26,18 @@ def use(monkeypatch, tmp_path, bands=None, built_at=BUILT_AT):
         path.write_text(json.dumps({"built_at": built_at, "playlists": playlists}), encoding="utf-8")
     monkeypatch.setattr(stat_list, "BASELINE_FILE", path)
     return path
+
+
+def rank_reading(playlist, band="champion"):
+    """The reading (MMR, tier, division) that puts the player in the whole rank `band`: its lowest MMR and no tier, so
+    there is no exact step (rank_benchmarks.current_rank's shape). None for a playlist with no rank thresholds."""
+    floors = rank_benchmarks.thresholds().get(str(playlist))
+    return (floors[band], None, None) if floors else None
+
+
+def own_rank(monkeypatch, band="champion"):
+    """Every playlist's last rank reading is in the whole rank `band`."""
+    monkeypatch.setattr(rank_benchmarks, "current_rank", lambda con, playlist, player_id=None: rank_reading(playlist, band))
 
 
 def shown(values: dict) -> dict:

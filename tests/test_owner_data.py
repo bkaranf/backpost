@@ -12,6 +12,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import threading
 from pathlib import Path
 from types import SimpleNamespace
@@ -53,14 +54,89 @@ def test_user_folders_stay_in_the_sandbox_after_a_test_undoes_its_patches(suppor
 
     def late():  # a thread, as the session worker
         seen.update(local=os.environ.get("LOCALAPPDATA"), roaming=os.environ.get("APPDATA"),
-                    state=frozen.state_dir(), inst=app._inst_dir())
+                    profile=os.environ.get("USERPROFILE"), home=os.environ.get("HOME"),
+                    path_home=Path.home(), state=frozen.state_dir(), inst=app._inst_dir())
     worker = threading.Thread(target=late)
     worker.start()
     worker.join(10)
-    for key in ("local", "roaming", "state", "inst"):
+    for key in ("local", "roaming", "profile", "home", "path_home", "state", "inst"):
         assert _under(seen[key], sandbox), (key, seen[key], "outside the test sandbox")
     if real["LOCALAPPDATA"]:
         assert not _under(seen["state"], Path(real["LOCALAPPDATA"]) / brand.STATE_FOLDER), seen["state"]
+    if real["USERPROFILE"]:
+        assert Path(seen["path_home"]).resolve() != Path(real["USERPROFILE"]).resolve(), seen["path_home"]
+
+
+def test_windows_finds_the_app_data_folders_of_the_scratch_profile_for_a_child_process(support):
+    """The test profile replaces the owner's for each program a test starts, so Windows must find its AppData folders
+    there. Edge does not start when the Local one is missing, and the page tests then draw in another browser."""
+    code = (
+        "import ctypes, uuid\n"
+        "from ctypes import wintypes\n"
+        "for guid in ('F1B32785-6FBA-4FCF-9D55-7B8E7F157091', '3EB685DB-65F9-4CF6-A03A-E3EF65729F3D'):\n"
+        "    out = ctypes.c_wchar_p()\n"
+        "    raw = (ctypes.c_byte * 16).from_buffer_copy(uuid.UUID(guid).bytes_le)\n"
+        "    print(ctypes.windll.shell32.SHGetKnownFolderPath(raw, wintypes.DWORD(0), None, ctypes.byref(out)), out.value)\n"
+    )
+    child = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=60, check=True)
+    profile = support.USER_SANDBOX / "AppData"
+    assert child.stdout.splitlines() == [f"0 {profile / 'Local'}", f"0 {profile / 'Roaming'}"], child.stdout
+
+
+def test_worker_process_onedrive_guard_still_covers_the_controllers_real_profile(tmp_path):
+    """In xdist runs (-n 2), a worker inherits the controller's sandboxed USERPROFILE and popped OneDrive variables.
+    conftest must pass the controller's original values so the worker's backup.run guard still covers the real
+    OneDrive folders rather than only the controller's sandbox."""
+    fake_real_home = tmp_path / "real-owner-home"
+    fake_real_od = tmp_path / "real-onedrive-personal"
+    fake_real_home.mkdir()
+    fake_real_od.mkdir()
+
+    # Simulate controller -> xdist worker: first process imports conftest with the real owner env, then spawns a
+    # second Python process (like an xdist worker) inheriting its mutated os.environ.
+    child_code = (
+        "import json, sys; from pathlib import Path; sys.path.insert(0, 'tests'); import conftest; "
+        "real_home = Path(sys.argv[1]); real_od = Path(sys.argv[2]); "
+        "print(json.dumps({"
+        "'real_profile': conftest.REAL_USER_DIRS['USERPROFILE'], "
+        "'real_od': conftest.REAL_ONEDRIVE['OneDrive'], "
+        "'guards_home_od': conftest._inside_owner_onedrive(real_home / 'OneDrive' / 'BackpostBackup'), "
+        "'guards_env_od': conftest._inside_owner_onedrive(real_od / 'BackpostBackup'), "
+        "}))"
+    )
+    controller_code = (
+        "import os, subprocess, sys; sys.path.insert(0, 'tests'); import conftest; "
+        "r = subprocess.run([sys.executable, '-c', sys.argv[1], sys.argv[2], sys.argv[3]], "
+        "cwd=str(conftest.REPO), env=os.environ, capture_output=True, text=True, check=True); "
+        "print(r.stdout.strip())"
+    )
+    env = {k: v for k, v in os.environ.items()
+           if k not in ("_BACKPOST_TEST_REAL_USER_DIRS", "_BACKPOST_TEST_REAL_ONEDRIVE",
+                        "OneDrive", "OneDriveConsumer", "OneDriveCommercial")}
+    env["USERPROFILE"] = str(fake_real_home)
+    env["HOME"] = str(fake_real_home)
+    env["OneDrive"] = str(fake_real_od)
+    res = subprocess.run(
+        [sys.executable, "-c", controller_code, child_code, str(fake_real_home), str(fake_real_od)],
+        cwd=ROOT, env=env, capture_output=True, text=True, timeout=60, check=True,
+    )
+    got = json.loads(res.stdout.strip().splitlines()[-1])
+    assert Path(got["real_profile"]).resolve() == fake_real_home.resolve(), got
+    assert Path(got["real_od"]).resolve() == fake_real_od.resolve(), got
+    assert got["guards_home_od"] is True and got["guards_env_od"] is True, got
+
+
+def _record_targets(monkeypatch) -> list[Path]:
+    seen: list[Path] = []
+    real_target = backup._abs_target
+
+    def _wrapped(*args, **kwargs):
+        got = real_target(*args, **kwargs)
+        seen.append(got)
+        return got
+
+    monkeypatch.setattr(backup, "_abs_target", _wrapped)
+    return seen
 
 
 def test_backup_never_targets_the_owner_folder(support, monkeypatch, tmp_path):
@@ -70,61 +146,18 @@ def test_backup_never_targets_the_owner_folder(support, monkeypatch, tmp_path):
     home = Path(support.REAL_USER_DIRS["USERPROFILE"] or Path.home())
     src = tmp_path / "backpost.db"
     db.connect(src).close()
-    cfg = SimpleNamespace(backup_dir=None)
-    assert backup.target_dir(cfg) == backup.default_dir() == Path.home() / "OneDrive" / backup.BACKUP_FOLDER
+    cfg = SimpleNamespace(backup_dir=str(home / "OneDrive" / backup.BACKUP_FOLDER))
+    seen = _record_targets(monkeypatch)
     lines = []
     monkeypatch.setattr(backup, "_log", lines.append)
     assert backup.run(cfg, str(src)) is None  # aimed at the sandbox, whose OneDrive folder is missing: no copy
-    assert len(lines) == 1 and str(sandbox / "OneDrive") in lines[0], lines
+    assert seen[-1] == sandbox / "OneDrive" / backup.BACKUP_FOLDER, seen
+    assert lines == ["warning: skipped, the backup folder does not exist"], lines
     assert not (sandbox / "OneDrive").exists()
     own = tmp_path / "OneDrive" / "BackpostBackup"  # a test's own backup_dir is kept as it is
     own.parent.mkdir()
     got = backup.run(SimpleNamespace(backup_dir=str(own)), str(src))
     assert got is not None and _under(got, own) and not _under(got, home / "OneDrive"), got
-
-
-def _home_and_onedrive_vars(monkeypatch, tmp_path, consumer=None, plain=None):
-    """A home folder in tmp_path (no OneDrive in it) and the two OneDrive variables set to `consumer` and `plain`."""
-    home = tmp_path / "home"
-    home.mkdir()
-    monkeypatch.setenv("USERPROFILE", str(home))
-    monkeypatch.setenv("HOME", str(home))
-    for key, value in (("OneDriveConsumer", consumer), ("OneDrive", plain)):
-        if value is None:
-            monkeypatch.delenv(key, raising=False)
-        else:
-            monkeypatch.setenv(key, str(value))
-    return home
-
-
-def test_default_backup_folder_follows_the_folder_onedrive_names(monkeypatch, tmp_path):
-    """OneDrive outside the home folder: the default backup folder and the Settings summary follow the folder the
-    OneDrive variables name, OneDriveConsumer first."""
-    consumer, plain = tmp_path / "D" / "OneDrive - Personal", tmp_path / "E" / "Cloud"
-    consumer.mkdir(parents=True)
-    plain.mkdir(parents=True)
-    home = _home_and_onedrive_vars(monkeypatch, tmp_path, consumer=consumer, plain=plain)
-    assert backup.default_dir() == consumer / backup.BACKUP_FOLDER
-    info = backup.copies_info(SimpleNamespace(backup_dir=None), root=tmp_path)
-    assert info["default_dir"] == str(consumer / backup.BACKUP_FOLDER)
-    assert info["default_in_onedrive"] is True
-    monkeypatch.setenv("OneDriveConsumer", "")  # empty counts as not set
-    assert backup.default_dir() == plain / backup.BACKUP_FOLDER
-    (home / "OneDrive").mkdir()  # the home folder's OneDrive comes first while it exists
-    assert backup.default_dir() == home / "OneDrive" / backup.BACKUP_FOLDER
-    assert not (consumer / backup.BACKUP_FOLDER).exists() and not (plain / backup.BACKUP_FOLDER).exists()
-
-
-def test_default_backup_folder_without_any_onedrive_folder_is_the_home_path(monkeypatch, tmp_path):
-    home = _home_and_onedrive_vars(monkeypatch, tmp_path, consumer=tmp_path / "gone-a", plain=tmp_path / "gone-b")
-    assert backup.default_dir() == home / "OneDrive" / backup.BACKUP_FOLDER
-    info = backup.copies_info(SimpleNamespace(backup_dir=None), root=tmp_path)
-    assert info["default_in_onedrive"] is False
-    assert not (home / "OneDrive").exists()
-    (tmp_path / "rel").mkdir()  # a relative variable is not a OneDrive folder, even where it exists
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.setenv("OneDriveConsumer", "rel")
-    assert backup.default_dir() == home / "OneDrive" / backup.BACKUP_FOLDER
 
 
 def _install_day_backup_folder() -> str:
@@ -137,22 +170,25 @@ def _install_day_backup_folder() -> str:
 
 
 def test_every_owner_onedrive_backup_folder_is_guarded(support, monkeypatch, tmp_path):
-    """The suite's backup.run guard aims each backup folder in the owner's OneDrive at the sandbox: the default
-    folder, the install-day manual folder and any other folder name, both as the default and as an explicit
-    backup_dir. Each one is checked before the call."""
+    """The suite's backup.run guard aims each backup folder in the owner's OneDrive at the sandbox: the folder of the
+    app, the install-day manual folder and any other folder name, both as the saved backup_dir and as the place that an
+    earlier install found (backup.target_dir). Each one is checked before the call."""
     assert getattr(backup.run, "__wrapped__", None) is not None, "backup.run is not guarded in the suite"
     sandbox = support.USER_SANDBOX
     home = Path(support.REAL_USER_DIRS["USERPROFILE"] or Path.home())
     src = tmp_path / "source.db"
     db.connect(src).close()
+    seen = _record_targets(monkeypatch)
     for name in (backup.BACKUP_FOLDER, _install_day_backup_folder(), "AnyOtherFolder"):
         target = home / "OneDrive" / name
         # Checked before any call: without the guard backup.run would write into the owner's OneDrive
         assert support._inside_owner_onedrive(target), target
-        monkeypatch.setattr(backup, "default_dir", lambda target=target: target)
+        monkeypatch.setattr(backup, "_personal_place", lambda target=target: target)
         for cfg_dir in (None, str(target)):
+            seen.clear()
             lines = []
             monkeypatch.setattr(backup, "_log", lines.append)
-            assert backup.run(SimpleNamespace(backup_dir=cfg_dir), str(src)) is None, (name, cfg_dir)
-            assert len(lines) == 1 and str(sandbox / "OneDrive") in lines[0], (name, cfg_dir, lines)
+            assert backup.run(SimpleNamespace(backup=True, backup_dir=cfg_dir), str(src)) is None, (name, cfg_dir)
+            assert seen[-1] == sandbox / "OneDrive" / backup.BACKUP_FOLDER, (name, cfg_dir, seen)
+            assert lines == ["warning: skipped, the backup folder does not exist"], (name, cfg_dir, lines)
     assert not support._inside_owner_onedrive(tmp_path / "OneDrive" / "BackpostBackup")

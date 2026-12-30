@@ -209,7 +209,7 @@ def test_live_only_match_diagnostics_redact_player_names_with_six_tables_empty(t
         state_dir=state, data_dir=data, user_name=user, home=home,
         checks="Lobby: AlphaStriker and BravoKeeper vs CharlieWing\n",
         build_info=tmp_path / "missing-build-info.json",
-    )
+    ).path
     with zipfile.ZipFile(zip_path) as zf:
         members = {name: zf.read(name).decode("utf-8") for name in zf.namelist()}
     for member_name, text in members.items():

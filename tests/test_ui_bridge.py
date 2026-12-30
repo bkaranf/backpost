@@ -9,7 +9,7 @@ import pytest
 # --- surface boundary ---
 # one error boundary per surface (ui/src/SurfaceBoundary.tsx, wrapped in by ui/src/mount.ts in the slot path
 # and the own-root path). tools/ui_boundary.mjs drives the built bundles in a real browser engine: a surface that
-# throws shows the fallback card ("This page hit a fault.", the message as text, "Reload this page"), the other
+# throws shows the fallback card ("This page could not be shown.", the message as text, "Try again"), the other
 # surfaces and the tab bar live on, the button mounts the surface again, an overlay surface draws nothing and does not
 # paint. Reset rule: the button and also new props; one try and one log line per faulting update;
 # a faulted overlay surface draws again at the host's next update.
@@ -33,9 +33,9 @@ def _bridge_timer(name: str) -> int | None:
     return json.loads(run.stdout.strip().splitlines()[-1])
 
 
-def test_set_startup_timer_outlasts_the_shortcut_powershell():
-    """Api.set_startup runs PowerShell with a 30 s limit (app_settings.set_startup); the page's timer must not
-    end first, or a slow start shows "Not saved" while the shortcut is made."""
+def test_set_startup_timer_exceeds_default_bridge_timer():
+    """Api.set_startup writes Startup\\Backpost.lnk via COM and saves startup.json; the page's timer stays well above
+    the default bridge timer so a slow disk write never shows "Not saved" while saving."""
     assert _bridge_timer("set_startup") >= 35000
     assert _bridge_timer("startup") == 8000  # the other calls keep the "*" timer
 
@@ -47,7 +47,7 @@ def test_journal_bridge_methods_require_object_shape():
     assert node, "node is not on PATH"
     url = (ROOT / "ui" / "src" / "bridge.ts").as_uri()
     methods = ("journal_today", "journal_save", "journal_add_name", "journal_rename_name",
-               "journal_remove_name", "journal_stats")
+               "journal_remove_name", "journal_stats", "journal_past")
     script = (
         f"const b = await import({json.dumps(url)});\n"
         f"const methods = {json.dumps(list(methods))};\n"
@@ -86,8 +86,25 @@ def test_tray_check_verdict():
     assert line == "tray: FAIL shown: 10 calls in 12 s in the tray"
     assert tray.judge({"shown": ok, "hidden-start": None}).startswith("tray: FAIL hidden-start: ")
     assert tray.HIDDEN_S == 12.0
-    # the stub answers every method the engine's bridge offers the page (in place of a read of bridge.ts; every
-    # call the drawn pages make: test_ui_bridge_slow.py test_tray_check_verdict)
+    # the stub answers only methods that the window bridge exposes (app.JS_API_METHODS; every call the drawn
+    # pages make: test_ui_bridge_slow.py test_tray_check_verdict)
     from backpost import app
-    offered = {n for n in dir(app.Api) if not n.startswith("_") and callable(getattr(app.Api, n))}
+    offered = set(app.JS_API_METHODS)
     assert set(tray.API_NAMES) <= offered, set(tray.API_NAMES) - offered
+
+
+def test_window_js_api_matches_bridge_methods_and_hides_engine_internals(tmp_path):
+    """_WindowJsApi exposes only the app-window methods declared on ui/src/bridge.ts Api."""
+    from types import SimpleNamespace
+    from backpost import app
+    bridge_text = (ROOT / "ui" / "src" / "bridge.ts").read_text(encoding="utf-8")
+    m = re.search(r"export interface Api \{(.*?)\n\}", bridge_text, re.S)
+    assert m, "Api interface not found in ui/src/bridge.ts"
+    bridge_methods = set(re.findall(r"^\s+([a-z_]+)\(", m.group(1), re.M)) - {"page_close"}
+    assert set(app.JS_API_METHODS) == bridge_methods
+    api = app.Api(SimpleNamespace(), tmp_path / "reports", tmp_path / "config.yaml")
+    facade = app._WindowJsApi(api)
+    exposed = {n for n in dir(facade) if not n.startswith("_") and callable(getattr(facade, n))}
+    assert exposed == bridge_methods
+    for internal in ("warm_after_start", "stop_warm", "run_list", "restart_watching", "restart_if_due", "journal_page"):
+        assert not hasattr(facade, internal), f"internal method {internal} leaked onto _WindowJsApi"

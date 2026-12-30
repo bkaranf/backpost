@@ -5,6 +5,7 @@
     "start": 879.8,
     "length": 2.2,
     "shows": "The podium after a ranked match",
+    "crop": [368, 0, 1552, 992],
     "covers": [
       {"kind": "blur", "box": [16, 24, 328, 232]},
       {
@@ -44,7 +45,8 @@
     "source": "recording.mp4",
     "start": 63.2,
     "length": 3.0,
-    "shows": "Free Play running"
+    "shows": "Free Play running",
+    "crop": [448, 112, 1472, 864]
   },
   {
     "name": "freeplay-paused",
@@ -53,6 +55,7 @@
     "length": 2.0,
     "still_at": 1.8,
     "shows": "Free Play with the game's pause menu up",
+    "crop": [448, 112, 1472, 864],
     "covers": [
       {
         "kind": "name", "box": [97, 950, 323, 60], "name": "kestrel", "shape": "rect",
@@ -67,6 +70,7 @@
     "start": 932.8,
     "length": 2.8,
     "shows": "The cars lined up before a ranked kickoff",
+    "crop": [880, 112, 1040, 592],
     "covers": [
       {"kind": "blur", "box": [16, 16, 384, 192]},
       {
@@ -91,6 +95,7 @@
     "length": 3.0,
     "still_at": 2.5,
     "shows": "The kickoff countdown from 3 to 1",
+    "crop": [912, 112, 1008, 576],
     "covers": [
       {"kind": "blur", "box": [16, 16, 384, 224]},
       {

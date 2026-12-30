@@ -162,7 +162,7 @@ color:var(--color-text-primary);
 }
 [data-ui-surface="matches-list"] .ml-grid{
 display:grid;
-grid-template-columns:44px 70px 90px 110px 90px minmax(0,1fr) 170px;
+grid-template-columns:44px 70px 90px 110px 120px minmax(0,1fr) 170px;
 }
 [data-ui-surface="matches-list"] .ml-grid.ml-no-len{
 grid-template-columns:44px 70px 90px 200px minmax(0,1fr) 170px;
@@ -197,6 +197,8 @@ white-space:nowrap;
 grid-column:1 / -1;
 display:flex;
 align-items:center;
+justify-content:space-between;
+gap:0 12px;
 min-height:40px;
 padding:0 12px;
 background:var(--backpost-page);
@@ -227,12 +229,30 @@ font-weight:var(--font-weight-medium);
 color:var(--color-text-secondary);
 font-variant-numeric:tabular-nums;
 }
+/* the negative margin puts the words, not the padded control, on the Replay column's right edge */
+[data-ui-surface="matches-list"] .ml-open-cell{flex:none;margin-right:-6px}
+[data-ui-surface="matches-list"] .ml-open{
+padding:4px 6px;
+border-radius:var(--radius-inner);
+color:var(--color-text-primary);
+white-space:nowrap;
+text-decoration:underline;
+text-underline-offset:3px;
+}
+@media (hover:hover){
+[data-ui-surface="matches-list"] .ml-open:hover{text-decoration-thickness:2px}
+}
 
 /* rows: 48 px high, 1 px border under each row, padding 0 12px per cell */
 [data-ui-surface="matches-list"] .ml-rows,
 [data-ui-surface="matches-list"] .ml-item{display:grid;grid-template-columns:subgrid;grid-column:1 / -1}
 [data-ui-surface="matches-list"] .ml-item{border-bottom:1px solid var(--color-border)}
 [data-ui-surface="matches-list"] .ml-sess:last-of-type .ml-item:last-child{border-bottom:0}
+[data-ui-surface="matches-list"] .ml-row-cell{
+display:grid;
+grid-template-columns:subgrid;
+grid-column:1 / -1;
+}
 [data-ui-surface="matches-list"] .ml-row{
 display:grid;
 grid-template-columns:subgrid;
@@ -282,9 +302,8 @@ white-space:nowrap;
 }
 [data-ui-surface="matches-list"] .ml-pl{
 color:var(--color-text-primary);
-white-space:nowrap;
-overflow:hidden;
-text-overflow:ellipsis;
+white-space:normal;
+overflow-wrap:anywhere;
 }
 [data-ui-surface="matches-list"] .ml-len{
 color:var(--color-text-secondary);
@@ -313,7 +332,7 @@ color:var(--color-text-primary);
 }
 [data-ui-surface="matches-list"] .ml-hl-usual{margin-left:var(--spacing-1)}
 
-/* replay column: right-aligned; waiting for the file in --color-icon-yellow */
+/* replay column: right-aligned; Replay coming or Reading replay in --color-icon-yellow */
 [data-ui-surface="matches-list"] .ml-rep{
 text-align:right;
 color:var(--color-text-secondary);
@@ -420,6 +439,8 @@ gap:var(--spacing-2);
 }
 [data-ui-surface="matches-rail"] .ml-seg{display:flex}
 [data-ui-surface="matches-rail"] .mr-error{margin:var(--spacing-3) var(--spacing-4) 0}
+/* room for the arc: at full padding and gap the wider button wraps the sentence to a third line and pushes the matches down */
+[data-ui-surface="matches-rail"] .mr-error button[aria-busy="true"]{gap:var(--spacing-1);padding-inline:var(--spacing-2)}
 [data-ui-surface="matches-rail"] .mr-list{
 flex:1;
 min-height:0;

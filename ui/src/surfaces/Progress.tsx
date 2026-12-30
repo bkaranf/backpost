@@ -1,5 +1,5 @@
 // The Progress page: the history of every match of one ranked playlist (backpost/progress.py), live or not. One surface
-// in the app window: [data-ui-surface="progress"] inside #page-progress. The app controller (ui/src/shell/controller.ts)
+// in the app window: [data-ui-surface="progress"] inside #page-progress. The app controller (ui/src/shell/progress.ts)
 // keeps the playlist, the range and the api.progress call and hands the answer over with
 // window.backpostUi.update("progress", props); the surface never calls the bridge and never writes outside its host.
 // Every string from data is React text. Numbers only: no advice text on this page.
@@ -30,9 +30,11 @@ import type {
 } from '../bridge';
 import {VisualKey, type KeyItem} from '../parts/VisualKey';
 import {Ledger, type LedgerCell, type LedgerColumn, type LedgerRow, type LedgerTone} from '../parts/Ledger';
-import {CompareRow, compareNote, pickedRank} from '../parts/CompareRow';
+import {TargetRankBar, targetColourStyle, targetRankKey, targetRankLabel} from '../parts/TargetRankBar';
+import {CompareRow, baseBand, compareNote, pickedRank} from '../parts/CompareRow';
+import {LOBBIES, isLobbies, progressMiddle, theProgressMiddle} from '../parts/lobbies';
 import {statChange} from './change';
-import {fullIndex} from './progressThin';
+import {alignedMeans, fullIndex} from './progressThin';
 import {mmrScale, rateScale, roundScale, roundSteps, trendScale, type Scale} from './progressScale';
 import {
   axisWidth,
@@ -64,11 +66,15 @@ export interface ProgressProps {
   range: string;
   /** A call is in flight: the page keeps the last answer on screen until the new one lands. */
   busy: boolean;
+  /** Changes with the account and the data folder that the answers come from. */
+  source?: number;
   /** The answer for the picked playlist, range and rank was kept in cache (on screen with no wait). */
   kept?: boolean;
   onPlaylist(playlist: string): void;
   onRange(range: string): void;
   onRetry(): void;
+  /** A failed switch put `view` back on the screen: the controller takes its choices back too. */
+  onRevert?(view: DrawnView): void;
   /** The stat picker's list; undefined while asked, null when the call failed. */
   statList?: ProgressStatList | null;
   /** The picked stat key. */
@@ -86,8 +92,14 @@ export interface ProgressProps {
   bandBusy?: boolean;
   /** A click on a rank of the compare row (null: the own rank, the default). */
   onBand?(band: string | null): void;
+  /** Picks a whole target rank (persisted in config.yaml). */
+  onTargetRank?(rank: string): void;
+  /** Error message when saving the target rank failed. */
+  targetError?: string | null;
   /** Replay download state (replays_status.replay_download): off, on, expired, or null before loaded. */
   replayDownload?: ReplayDownloadState | null;
+  /** Click or Enter on a single-game point on the Stat trend chart opens that match. */
+  onOpenMatch?(gameId: number): void;
 }
 
 /** Matches backpost/progress.py MIN_GAMES = 5. */
@@ -101,11 +113,11 @@ export function progressEmptyNote(
 ): string {
   const label = playlistName(playlist);
   if ((totalGames ?? 0) > 0) {
-    return `Play ${plural(need ?? 0, 'more game', 'more games')} of ${label}.`;
+    return `Play ${plural(need ?? 0, 'more match', 'more matches')} of ${label}.`;
   }
   const minGames = typeof need === 'number' && need > 0 ? need : PROGRESS_MIN_GAMES;
-  const base = `Play ${minGames} games of ${label} and your trends show here.`;
-  return replayDownload === 'on' ? `${base} Games played without ${APP_NAME} running count too.` : base;
+  const base = `Play ${minGames} matches of ${label} and your trends show here.`;
+  return replayDownload === 'on' ? `${base} Matches played without ${APP_NAME} running count too.` : base;
 }
 
 /** Local typing for fields not yet in bridge.ts. */
@@ -131,13 +143,12 @@ type BandStatExtra = BandStat & {
   gap_text?: string | null;
   ssl?: number | null;
   ssl_text?: string | null;
-  ssl_word?: string | null;
 };
 
 const playlistName = (playlist: string): string =>
   gameLabel({playlist_id: RANKED_PLAYLIST_ID[playlist] ?? null, mode: playlist}) || playlist;
 const RANGES: [string, string][] = [
-  ['last20', 'Last 20 games'],
+  ['last20', 'Last 20 matches'],
   ['30d', '30 days'],
   ['90d', '90 days'],
   ['all', 'All time'],
@@ -148,7 +159,7 @@ const PLAYLISTS: [string, string][] = [
   ['3v3', '3v3'],
 ];
 const RANGE_WORDS: Record<string, string> = {
-  last20: 'over the last 20 games',
+  last20: 'over the last 20 matches',
   '30d': 'in the last 30 days',
   '90d': 'in the last 90 days',
   all: 'all time',
@@ -180,7 +191,7 @@ export function displayText(value: unknown, info: StatInfo | undefined, mean = f
 }
 
 /** The digits after the decimal point of a shown number ("4.1%" -> 1, "418 /min" -> 0). */
-export const digitsOf = (text: string): number => /\.(\d+)/.exec(text)?.[1]?.length ?? 0;
+const digitsOf = (text: string): number => /\.(\d+)/.exec(text)?.[1]?.length ?? 0;
 
 /** Print a value and its band's two ends one digit finer when a value outside the band prints equal to an end. */
 export function bandInfo(
@@ -288,20 +299,27 @@ function Plot({
   height,
   className,
   draw,
+  onOpenMatch,
 }: {
   label: string;
   height: number;
   className?: string;
   draw(width: number, px: number): Drawn;
+  onOpenMatch?(gameId: number): void;
 }): ReactElement {
   const box = useRef<HTMLDivElement>(null);
   const svg = useRef<SVGSVGElement>(null);
   const read = useRef<HTMLDivElement>(null);
+  const pointerDown = useRef(false);
   const {width, px} = useBox(box);
-  const [at, setAt] = useState<number | null>(null);
-  const drawn = width > 0 ? draw(width, px) : null;
+  const [hoverAt, setHoverAt] = useState<number | null>(null);
+  const [keyAt, setKeyAt] = useState<number | null>(null);
+  const at = hoverAt ?? keyAt;
+  const drawn = useMemo(() => (width > 0 ? draw(width, px) : null), [draw, width, px]);
   const points = drawn?.points ?? [];
+  const xs = useMemo(() => points.map(p => p.x), [points]);
   const on = at !== null ? points[Math.min(at, points.length - 1)] : undefined;
+  const clickable = typeof on?.gameId === 'number' && on.gameId > 0 && !!onOpenMatch;
   const floor = drawn?.floor ?? height;
   useLayoutEffect(() => {
     const el = read.current;
@@ -324,38 +342,81 @@ function Plot({
     if (!rect || points.length === 0) {
       return;
     }
-    const i = nearestPoint(
-      points.map(p => p.x),
-      clientX - rect.left,
-    );
-    setAt(i < 0 ? null : i);
+    const i = nearestPoint(xs, clientX - rect.left);
+    setHoverAt(i < 0 ? null : i);
   };
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
     const n = points.length;
-    const now = at === null ? n - 1 : Math.min(at, n - 1);
-    const next = {ArrowRight: now + 1, ArrowLeft: now - 1, Home: 0, End: n - 1}[event.key];
-    if (event.key === 'Escape') {
-      setAt(null);
+    if ((event.key === 'Enter' || event.key === ' ') && clickable && on?.gameId != null) {
+      event.preventDefault();
+      onOpenMatch?.(on.gameId);
       return;
     }
-    if (next === undefined || n === 0) {
+    if (event.key === 'Escape') {
+      setHoverAt(null);
+      setKeyAt(null);
+      return;
+    }
+    if (n === 0) {
+      return;
+    }
+    const cur = keyAt ?? hoverAt;
+    let target: number | undefined;
+    if (event.key === 'Home') {
+      target = 0;
+    } else if (event.key === 'End') {
+      target = n - 1;
+    } else if (event.key === 'ArrowRight') {
+      target = cur === null ? n - 1 : Math.min(n - 1, cur + 1);
+    } else if (event.key === 'ArrowLeft') {
+      target = cur === null ? n - 1 : Math.max(0, cur - 1);
+    }
+    if (target === undefined) {
       return;
     }
     event.preventDefault();
-    setAt(Math.max(0, Math.min(n - 1, at === null ? n - 1 : next)));
+    setHoverAt(null);
+    setKeyAt(target);
   };
   return (
     <div className={`pg-plot${className ? ` ${className}` : ''}`} ref={box}>
       <div
         className="pg-hit"
+        data-clickable={clickable ? 'true' : undefined}
         tabIndex={points.length > 0 ? 0 : undefined}
         role="group"
-        aria-label="Chart points: the left and right arrows move from point to point"
+        aria-label={
+          onOpenMatch
+            ? 'Chart points: the left and right arrows move from point to point, Enter opens the match'
+            : 'Chart points: the left and right arrows move from point to point'
+        }
         onPointerMove={event => pointAt(event.clientX)}
-        onPointerDown={event => pointAt(event.clientX)}
-        onPointerLeave={() => setAt(null)}
-        onFocus={() => setAt(cur => cur ?? (points.length > 0 ? points.length - 1 : null))}
-        onBlur={() => setAt(null)}
+        onPointerDown={event => {
+          pointerDown.current = true;
+          pointAt(event.clientX);
+        }}
+        onPointerUp={() => {
+          pointerDown.current = false;
+        }}
+        onClick={() => {
+          if (clickable && on?.gameId != null) {
+            onOpenMatch?.(on.gameId);
+          }
+        }}
+        onPointerLeave={() => {
+          pointerDown.current = false;
+          setHoverAt(null);
+        }}
+        onFocus={() => {
+          if (!pointerDown.current) {
+            setKeyAt(cur => cur ?? (points.length > 0 ? points.length - 1 : null));
+          }
+        }}
+        onBlur={() => {
+          pointerDown.current = false;
+          setHoverAt(null);
+          setKeyAt(null);
+        }}
         onKeyDown={onKeyDown}
       >
         <svg
@@ -389,6 +450,7 @@ function Plot({
             <span className="pg-read-v">{on.value}</span>
             {on.note ? <span className="pg-read-n">{on.note}</span> : null}
             <span className="pg-read-l">{on.label}</span>
+            {clickable ? <span className="pg-read-go">Click opens this match</span> : null}
           </div>
         ) : null}
       </div>
@@ -396,7 +458,7 @@ function Plot({
   );
 }
 
-const gameOf = (i: number, n: number): string => `Game ${whole(i + 1)} of ${whole(n)}`;
+const gameOf = (i: number, n: number): string => `Match ${whole(i + 1)} of ${whole(n)}`;
 const fullCount = (full: unknown, drawn: number): number => (isNum(full) && full >= drawn ? full : drawn);
 
 const TREND_H = 112;
@@ -464,16 +526,34 @@ function trendScaleOf(trend: ProgressTrend): Scale {
   return trendScale(rolling.length && band ? [...rolling, band.lo, band.hi] : rolling, trend.info?.unit === '%');
 }
 
-const statTick = (ticks: number[]): ((v: number) => string) => tickText(ticks, (v, d) => num(v, d));
+const statTick = (ticks: number[], unit?: string): ((v: number) => string) => {
+  const fmt = tickText(ticks, (v, d) => num(v, d));
+  const allWhole = ticks.every(t => Number.isInteger(t));
+  return v => {
+    const raw = allWhole ? num(v, 0) : fmt(v).replace(/\.0$/, '');
+    return unit ? withUnit(raw, unit) : raw;
+  };
+};
 
-/** 2-line gutter [rankName, rangeText]; "middle half" and bracket are gone. */
+/** 2-line gutter [rankName, rangeText]; under Your lobbies, whose band is the one line of the average, [name, value]. */
 function gutterOf(b: RankBand, info: StatInfo | undefined, recent?: unknown): string[] {
   const rank = str(b.rank) || str(b.label).replace(/ middle half$/, '');
   const shown = bandInfo(isNum(recent) ? recent * scaleOf(info) : null, b.lo, b.hi, info, true);
+  if (isLobbies(rank)) {
+    return [rank, displayText(b.lo, shown, true)];
+  }
   return [rank, `${displayText(b.lo, {...shown, unit: ''} as StatInfo, true)} to ${displayText(b.hi, shown, true)}`];
 }
 
-function StatChart({trend, label}: {trend: ProgressTrend; label: string}): ReactElement {
+function StatChart({
+  trend,
+  label,
+  onOpenMatch,
+}: {
+  trend: ProgressTrend;
+  label: string;
+  onOpenMatch?(gameId: number): void;
+}): ReactElement {
   const info = trend.info;
   const scale = scaleOf(info);
   const points = (trend.points ?? []).filter(p => Array.isArray(p) && isNum(p[0]) && isNum(p[1]));
@@ -486,21 +566,22 @@ function StatChart({trend, label}: {trend: ProgressTrend; label: string}): React
   const gutter = band ? gutterOf(band, info, trend.recent) : null;
   const latestInfo = band && now ? bandInfo(now[1] * scale, band.lo, band.hi, info, true) : info;
   const latestLabel = now ? statText(now[1], latestInfo, true) : null;
-  const words = `${label} per game, ${trend.playlist}: ${plural(points.length, 'game', 'games')}; rolling 10-game mean now ${
+  const full = fullCount(trend.n, points.length);
+  const index = fullIndex(points.length, full, trend.keep);
+  // The mean of a drawn point runs over the last 10 games of all time, or over fewer near the first game
+  const earlier = fullCount(trend.total, full) - full;
+  const meanName = (game: number): string => `${Math.min(10, earlier + game)}-match average`;
+  const words = `${label} per match, ${trend.playlist}: ${plural(full, 'match', 'matches')}; rolling ${meanName(full)} now ${
     latestLabel ?? DASH
   }${band && gutter ? `; ${gutter[0]} ${gutter[1]}${drawn ? '' : ', off the scale'}` : ''}.`;
-  const means = new Map(rolling.map(p => [p[0], p[1]]));
-  const values = points.map(p => {
-    const m = means.get(p[0]);
-    return isNum(m) ? m * scale : null;
-  });
-  const full = fullCount(trend.n, points.length);
-  const index = fullIndex(points.length, full);
+  const means = alignedMeans(points.length, rolling);
+  const values = means.map(m => (m === null ? null : m * scale));
   return (
     <Plot
       label={words}
       height={STAT_H + X_ROOM}
       className="pg-trend-plot"
+      onOpenMatch={onOpenMatch}
       draw={(width, px) =>
         lineChart(
           {
@@ -508,7 +589,7 @@ function StatChart({trend, label}: {trend: ProgressTrend; label: string}): React
             times: points.map(p => p[0]),
             scale: sc,
             height: STAT_H,
-            axis: statTick(sc.ticks),
+            axis: statTick(sc.ticks, str(info?.unit)),
             band: band ? {lo: band.lo, hi: band.hi} : null,
             strip: drawn,
             gutter,
@@ -516,13 +597,15 @@ function StatChart({trend, label}: {trend: ProgressTrend; label: string}): React
             tone: true,
             latestLabel,
             point: i => {
-              const p = points[i] as [number, number, boolean | null];
-              const mean = means.get(p[0]);
+              const p = points[i] as [number, number, boolean | null, (number | null)?];
+              const mean = means[i];
+              const gid = typeof p[3] === 'number' && p[3] > 0 ? p[3] : null;
               return {
                 value: statText(p[1], info, true),
-                note: isNum(mean) ? `10-game mean ${statText(mean, info, true)}` : undefined,
+                note: isNum(mean) ? `${meanName((index[i] ?? i) + 1)} ${statText(mean, info, true)}` : undefined,
                 label: `${gameOf(index[i] ?? i, full)}, ${when(p[0])}`,
                 at: p[1] * scale,
+                gameId: gid,
               };
             },
           },
@@ -540,7 +623,7 @@ function ActivityChart({buckets, unit}: {buckets: {start: string; games: number}
     const d = parseDay(start);
     return !d ? '' : unit === 'month' ? monthYear(d) : day(d);
   };
-  const label = `Games per ${word}: ${buckets.map(b => `${fmt(b.start)} ${whole(b.games)}`).join(', ')}.`;
+  const label = `Matches per ${word}: ${buckets.map(b => `${fmt(b.start)} ${whole(b.games)}`).join(', ')}.`;
   const most = Math.max(1, ...buckets.map(b => b.games));
   const scale = roundScale([0, most], roundSteps(most).filter(s => Number.isInteger(s)), {floor: 0});
   return (
@@ -565,7 +648,7 @@ function ActivityChart({buckets, unit}: {buckets: {start: string; games: number}
             return {
               x: left + slot * i + slot / 2,
               y: y(b.games),
-              value: plural(b.games, 'game', 'games'),
+              value: plural(b.games, 'match', 'matches'),
               label: name,
               bar: b.games > 0 ? {x: bx(i), y: y(b.games), width: bar, height: tall(b.games)} : undefined,
             };
@@ -662,7 +745,7 @@ function RankCard({data, words: rangeWords, range}: {data: ProgressReply; words:
   if (!rank || !isNum(value)) {
     return (
       <Tile id="pg-rank" title="Rank">
-        <NoData title="No rank reading yet" note={`${APP_NAME} reads your MMR while Rocket League runs.`} />
+        <p className="pg-none-note">Rank not read yet</p>
       </Tile>
     );
   }
@@ -733,7 +816,7 @@ function RecordCard({data, words: rangeWords, range}: {data: ProgressReply; word
   const window = isNum(record.window) && record.window > 0 ? record.window : 20;
   const times = (record.rolling_at ?? []).filter(isNum);
   const full = fullCount(record.rolling_n, rolling.length);
-  const index = fullIndex(rolling.length, full);
+  const index = fullIndex(rolling.length, full, record.rolling_keep);
   const games = isNum(data.games) && data.games >= full ? data.games : full;
   const gameAt = (i: number): string => gameOf((index[i] ?? i) + games - full, games);
   const scale = rateScale(rolling);
@@ -746,19 +829,19 @@ function RecordCard({data, words: rangeWords, range}: {data: ProgressReply; word
         <span>{ownWords(range, rangeWords, data.first)}</span>
       </p>
       {rolling.length === 0 ? (
-        <p className="pg-gap">The line starts at game {whole(window)}.</p>
+        <p className="pg-gap">The line starts at match {whole(window)}.</p>
       ) : (
         <>
           <TopKey
             id="pg-record-key"
             label="Key: Win rate"
             items={[
-              {mark: 'line', tone: 'muted', text: `Last ${whole(window)} games`},
+              {mark: 'line', tone: 'muted', text: `Last ${whole(window)} matches`},
               {mark: 'dot', text: 'Latest'},
             ]}
           />
           <Plot
-            label={`Win rate over the last ${whole(window)} games at each game, ${data.playlist}: now ${progressNumber(
+            label={`Win rate over the last ${whole(window)} matches at each match, ${data.playlist}: now ${progressNumber(
               rolling[rolling.length - 1],
               '%',
             )}.`}
@@ -796,13 +879,13 @@ function ActivityCard({data}: {data: ProgressReply}): ReactElement {
   const live = games - (data.with_replay ?? games);
   const word = unit === 'month' ? 'month' : unit === 'week' ? 'week' : 'day';
   return (
-    <Tile id="pg-activity" title="Games">
+    <Tile id="pg-activity" title="Matches">
       <p className="pg-hero">{whole(games)}</p>
       <p className="pg-sub">
         <span>{plural(sessions, 'session', 'sessions')}</span>
         {live > 0 ? <span>{whole(live)} without a replay</span> : null}
       </p>
-      <TopKey id="pg-activity-key" label="Key: Games" items={[{mark: 'bar', tone: 'muted', text: `Games per ${word}`}]} />
+      <TopKey id="pg-activity-key" label="Key: Matches" items={[{mark: 'bar', tone: 'muted', text: `Matches per ${word}`}]} />
       <ActivityChart buckets={buckets} unit={unit} />
     </Tile>
   );
@@ -868,9 +951,6 @@ export function pickRows(list: ProgressStatList, q: string): PickerRow[] {
   }
   return all.filter(r => `${r.short}\n${r.label}\n${r.key}`.toLowerCase().includes(query));
 }
-
-// a row of the Find a stat list (progress.css .pg-opt)
-const FIND_ROW_PX = 20;
 
 const optId = (key: string): string => `pg-opt-${key.replace(/\./g, '-')}`;
 
@@ -944,16 +1024,27 @@ function StatPicker({
       }
       const bottom = card.getBoundingClientRect().bottom - parseFloat(getComputedStyle(card).paddingBottom || '0');
       const room = Math.floor(bottom - el.getBoundingClientRect().top);
-      // whole rows only: the head, the rows and the two border lines; one row at least, so the list never crosses the
-      // card's edge (the shortest card, the "No <stat> in <range>" text, holds three)
+      const opts = [...el.querySelectorAll<HTMLElement>('.pg-opt')];
+      if (!opts.length) {
+        return;
+      }
+      // whole rows only: the head, the rows as drawn (a long name takes two lines) and the two border lines; one row
+      // at least, so the list never crosses the card's edge (the shortest card, the "No <stat> in <range>" text,
+      // holds three)
       const fixed = (el.querySelector<HTMLElement>('.pg-find-head')?.offsetHeight ?? 0) + 2;
-      const shown = Math.max(1, Math.floor((room - fixed) / FIND_ROW_PX));
-      el.style.maxHeight = `${fixed + shown * FIND_ROW_PX}px`;
+      let total = 0;
+      for (const opt of opts) {
+        if (total > 0 && fixed + total + opt.offsetHeight > room) {
+          break;
+        }
+        total += opt.offsetHeight;
+      }
+      el.style.maxHeight = `${fixed + total}px`;
     };
     fit();
     window.addEventListener('resize', fit);
     return () => window.removeEventListener('resize', fit);
-  }, [open]);
+  }, [open, rows]);
 
   useLayoutEffect(() => {
     if (open && on) {
@@ -1051,8 +1142,7 @@ function StatPicker({
             {rows.length === 0 ? <p className="pg-find-none">No stat fits the search.</p> : null}
             {rows.map(r => {
               const meanText = r.last !== null ? statText(r.last, r.info, true) : DASH;
-              const sameInfo = r.info ? {...r.info, precision: digitsOf(meanText)} : r.info;
-              const chg = r.change !== null ? statChange(r.change, sameInfo) : null;
+              const chg = r.change !== null ? statChange(meanText, statText(r.before, r.info, true), r.info?.unit) : null;
               const chgText = r.change === null ? DASH : (chg ?? 'same');
               const chgClass =
                 r.change === null || chg === null
@@ -1069,6 +1159,7 @@ function StatPicker({
                   id={optId(r.key)}
                   data-stat={r.key}
                   aria-selected={r.key === value}
+                  aria-label={r.short !== r.label ? `${r.label} ${meanText} ${chgText}`.trim() : undefined}
                   key={r.key}
                   onMouseDown={event => event.preventDefault()}
                   onMouseMove={() => setLit(r.key)}
@@ -1177,7 +1268,7 @@ function TrendCard(
           <h2 className="pg-h2">{short || 'Stat trend'}</h2>
         </div>
         <div className="pg-trend-err" role="alert" id="pg-trend-error">
-          <p className="pg-none-h">{statList === null ? "Couldn't load the stat list." : `Couldn't load ${full}.`}</p>
+          <p className="pg-none-h">{statList === null ? "The stat list didn't load." : `${full} didn't load.`}</p>
           <Button
             id="pg-trend-retry"
             variant="secondary"
@@ -1204,6 +1295,8 @@ function TrendCard(
   if (shown && shownId !== view?.id) {
     setGhost(view && motion() ? view : null);
     setView({id: shownId, answer: shown, fade: true});
+  } else if (shown && view && view.answer !== shown) {
+    setView({id: shownId, answer: shown, fade: false});
   }
 
   const tools = (
@@ -1243,7 +1336,7 @@ function TrendCard(
           </p>
           <p className="pg-none-note">
             {a.total > 0
-              ? `All time holds ${plural(a.total, 'game', 'games')} with it.`
+              ? `All time holds ${plural(a.total, 'match', 'matches')} with it.`
               : `No ${playlistName(props.playlist)} replay holds it.`}
           </p>
           {a.total > 0 && props.range !== 'all' && !isGhost ? (
@@ -1269,9 +1362,9 @@ function TrendCard(
           <span className="pg-trend-val" id={id('pg-trend-value')}>
             {recentText}
           </span>
-          {`, mean of your last ${plural(nGames, 'game', 'games')}.`}
+          {`, average of your last ${plural(nGames, 'match', 'matches')}.`}
         </p>
-        <StatChart trend={a} label={aLabel} />
+        <StatChart trend={a} label={aLabel} onOpenMatch={isGhost ? undefined : props.onOpenMatch} />
       </>
     );
   };
@@ -1284,12 +1377,12 @@ function TrendCard(
   ) : (
     <TrendLoading label={`Loading ${full}`} shown={delayedBoxes} list={false} />
   );
-  // Stat click busy (only when not a page/rank switch): keeps aria-busy on .pg-trend-body for stat pick
-  const bodyBusy = !!shown && !lateTrendHold && !isSwitch && (trendBusy || shown !== answer);
+  // Busy on a stat click, and while a late trend holds the line of the choice before: that line is not the new choice's
+  const bodyBusy = !!shown && (lateTrendHold || (!isSwitch && (trendBusy || shown !== answer)));
   return (
     <Card className="pg-card pg-wide pg-trend" id="pg-trend" padding={5} elevation="none">
       <div className="pg-trend-head">
-        <h2 className="pg-h2" title={shownShort !== shownFull ? shownFull : undefined}>
+        <h2 className="pg-h2" aria-label={shownShort !== shownFull ? shownFull : undefined} title={shownShort !== shownFull ? shownFull : undefined}>
           {shownShort}
         </h2>
         {tools}
@@ -1332,21 +1425,37 @@ function gapTone(s: BandStatExtra): LedgerTone {
   return 'none';
 }
 
-function BandLedgerCard({b, bandKey}: {b: BandPosition; bandKey: string}): ReactElement {
+function BandLedgerCard({
+  b,
+  bandKey,
+  onTargetRank,
+  targetError,
+}: {
+  b: BandPosition;
+  bandKey: string;
+  onTargetRank?(rank: string): void;
+  targetError?: string | null;
+}): ReactElement {
   const w = b.words ?? {};
   const band = str(b.band);
-  // With SSL the compared rank (its band key), its median is the fixed SSL column: no second
-  // SSL column; its range and gap stay
-  const rankColumn = bandKey !== 'ssl';
+  const solo = str(b.mode) === '1v1';
+  const hasTarget = !solo;
+  const targetKey = targetRankKey(b.target?.key);
+  const targetLabel = targetRankLabel(targetKey, b.target?.label);
+  // When the compared rank is the same as the target rank, show that rank once; its range and gap stay.
+  // In 1v1 the target column is omitted (stat_views.band_position leaves ssl_cell empty), so the rank column stays.
+  const rankColumn = !hasTarget || bandKey !== targetKey;
   const stats = ((b.stats ?? []) as BandStatExtra[]).filter(s => s && s.key);
   const title = 'Comparison to peers';
   const rankHead = band || 'Rank';
+  // your lobbies have an average and no middle half: no range column and no colour on the gap
+  const ranged = bandKey !== LOBBIES;
   const columns: LedgerColumn[] = [
     {key: 'you', head: 'You'},
     ...(rankColumn ? [{key: 'rank', head: rankHead, colour: 'rank'} as LedgerColumn] : []),
-    {key: 'range', head: `${rankHead} range`, colour: 'rank'},
+    ...(ranged ? [{key: 'range', head: `${rankHead} range`, colour: 'rank'} as LedgerColumn] : []),
     {key: 'gap', head: 'Gap'},
-    {key: 'ssl', head: 'SSL', colour: 'ssl'},
+    ...(hasTarget ? [{key: 'ssl', head: targetLabel, colour: 'ssl'} as LedgerColumn] : []),
   ];
   const rows: LedgerRow[] = stats.map(s => {
     const name = str(s.short) || str(s.label) || s.key;
@@ -1361,7 +1470,7 @@ function BandLedgerCard({b, bandKey}: {b: BandPosition; bandKey: string}): React
         : null;
     const sslText = str(s.ssl_text);
     const sslCell: LedgerCell | null = sslText
-      ? {text: sslText, quiet: true, word: str(s.ssl_word) || 'Same'}
+      ? {text: sslText, quiet: true}
       : null;
     return {
       key: s.key,
@@ -1369,24 +1478,47 @@ function BandLedgerCard({b, bandKey}: {b: BandPosition; bandKey: string}): React
       cells: {
         you: s.mean_text ? {text: s.mean_text, strong: true} : null,
         ...(rankColumn ? {rank: s.median_text ? {text: s.median_text, quiet: true} : null} : {}),
-        range: rangeCell,
+        ...(ranged ? {range: rangeCell} : {}),
         gap: gapCell,
-        ssl: sslCell,
+        ...(hasTarget ? {ssl: sslCell} : {}),
       },
     };
   });
   const notReady =
     fillWord(b.state === 'no_band' ? w.band_no_band : w.band_none, {mode: str(b.mode)}) ||
-    (b.state === 'no_band' ? `No ${str(b.mode)} rank numbers yet.` : 'No games with a read replay in this range.');
+    (b.state === 'no_band' ? `No ${str(b.mode)} rank numbers yet.` : 'No matches with a read replay in this range.');
   return (
-    <Card className="pg-card pg-band-card" id="pg-band" padding={5} elevation="none">
+    <Card className="pg-card pg-band-card" id="pg-band" padding={5} elevation="none" style={targetColourStyle(targetKey)}>
       <h2 className="pg-h2">{title}</h2>
       {b.state === 'ready' && rows.length > 0 ? (
         <>
           <p className="pg-band-sub">
-            Your mean of the last 10 games beside the {band} median. Range: the middle half of {band} players. Gap: how
-            far you are from the median.
+            {(() => {
+              const sample = Math.min(10, Math.max(0, Number(b.games ?? 0)));
+              const n = sample > 0 ? sample : 10;
+              const range = ranged ? ` Range: the middle half of 10-match averages of ${band} players.` : '';
+              return `Your average of the last ${n} ${n === 1 ? 'match' : 'matches'} beside ${theProgressMiddle(band)}.${range} Gap: how far you are from the ${progressMiddle(band)}.`;
+            })()}
           </p>
+          {hasTarget && onTargetRank ? (
+            <TargetRankBar
+              targetKey={targetKey}
+              targetLabel={targetLabel}
+              onPick={onTargetRank}
+              error={targetError}
+              idPrefix="pg-target"
+              className="pg-target"
+            />
+          ) : null}
+          {ranged ? (
+            <p className="pg-band-key" id="pg-band-key">
+              {'Gap: '}
+              <span className="pg-key-pos">green</span>
+              {' or '}
+              <span className="pg-key-neg">red</span>
+              {' is outside the range. White is inside it, or has no better side.'}
+            </p>
+          ) : null}
           <Ledger id="pg-band-table" label={title} columns={columns} rows={rows} rowHeight={48} even />
         </>
       ) : (
@@ -1442,6 +1574,8 @@ function Filled({
           key={`${data.playlist}-${data.range}-${bandKey}`}
           b={data.band_position}
           bandKey={bandKey || str(data.own_band)}
+          onTargetRank={props.onTargetRank}
+          targetError={props.targetError}
         />
       ) : null}
       {data.moving ? (
@@ -1488,8 +1622,9 @@ function Compare({
   const rows = (data.bands ?? []).filter(r => r && r.key);
   const mode = str(data.playlist) || playlist;
   const own = ownBand !== undefined ? ownBand : str(data.own_band) || null;
-  const picked = rows.length > 0 ? pickedRank(rows, pick, own, data.compare) : null;
-  const note = rows.length > 0 ? compareNote(rows, picked, mode) : '';
+  const lobbies = data.lobbies ?? null;
+  const picked = rows.length > 0 ? pickedRank(rows, pick, own, lobbies) : null;
+  const note = rows.length > 0 ? compareNote(rows, picked, mode, '', lobbies) : '';
   return (
     <section className="pg-rank-cmp" id="pg-rank-cmp" aria-labelledby="pg-cmp-l">
       <div className="pg-rc-words">
@@ -1506,6 +1641,7 @@ function Compare({
             picked={picked}
             own={own}
             onPick={key => onBand(key === own ? null : key)}
+            lobbies={lobbies}
           />
         ) : (
           <p className="pg-rc-none" id="pg-cmp-none">
@@ -1549,6 +1685,8 @@ export interface SwitchSync {
   pageLanded: boolean;
   pageIsStateCard: boolean;
   trendLanded: boolean;
+  /** The page answer was kept: it is drawn at once, with no wait for its trend. */
+  kept: boolean;
 }
 
 export interface SwitchMachine {
@@ -1660,7 +1798,9 @@ export function switchMachine(
         pageIsStateCard = info.pageIsStateCard;
         if (info.pageLanded && !pageLanded) {
           pageLanded = true;
-          if (!pageIsStateCard && !info.trendLanded && graceTimer === null) {
+          if (info.kept) {
+            graceDone = true;
+          } else if (!pageIsStateCard && !info.trendLanded && graceTimer === null) {
             graceTimer = clock.set(onGraceEnd, TREND_GRACE_MS);
           }
         }
@@ -1691,7 +1831,7 @@ export function switchMachine(
   };
 }
 
-interface DrawnView {
+export interface DrawnView {
   data: ProgressReply | null;
   playlist: string;
   range: string;
@@ -1707,9 +1847,7 @@ interface RequestTrack {
   isSwitch: boolean;
   dataRef: ProgressReply | null | undefined;
   listRef: ProgressStatList | null | undefined;
-  trendRef: ProgressTrend | null | undefined;
   awaitingList: boolean;
-  seenTrendBusy: boolean;
   trendDone: boolean;
 }
 
@@ -1751,9 +1889,7 @@ export function Progress(props: ProgressProps): ReactElement {
     isSwitch: false,
     dataRef: data,
     listRef: props.statList,
-    trendRef: props.trend,
     awaitingList: false,
-    seenTrendBusy: false,
     trendDone: false,
   });
 
@@ -1776,11 +1912,25 @@ export function Progress(props: ProgressProps): ReactElement {
     });
   }
 
+  // Another account or data folder: a failed load goes back to a page that is kept here, and that page may not be the old
+  // one's. No key on Progress for this: the folder can change by itself, and a key takes the focus from the head's buttons.
+  const sourceRef = useRef(props.source);
+  if (sourceRef.current !== props.source) {
+    sourceRef.current = props.source;
+    frozenRef.current = null;
+    lastGoodRef.current = null;
+    revertDataRef.current = undefined;
+    listForRef.current = '';
+    setReverted(null);
+    machineRef.current.abort(false);
+  }
+
   useEffect(() => {
     const m = machineRef.current!;
     const onHiddenCheck = (): void => {
       const hidden = document.visibilityState === 'hidden' || Boolean(rootRef.current?.closest('[hidden]'));
-      if (hidden) {
+      // A switch that waits keeps its frozen view: ended here, the old numbers would stand under the new playlist's name
+      if (hidden && m.state().phase !== 'wait') {
         m.abort();
       }
     };
@@ -1866,9 +2016,7 @@ export function Progress(props: ProgressProps): ReactElement {
       isSwitch: kind !== 'retry',
       dataRef: data,
       listRef: props.statList,
-      trendRef: props.trend,
       awaitingList: switchingList || prevAwaitingList,
-      seenTrendBusy: false,
       trendDone: false,
     };
     m.click(readTimings(), kind === 'rank' ? 'rank' : 'page');
@@ -1940,32 +2088,32 @@ export function Progress(props: ProgressProps): ReactElement {
     }
     if (props.trendBusy) {
       req.awaitingList = false;
-      req.seenTrendBusy = true;
     }
-    if (!req.awaitingList) {
-      if (noTrendCall) {
-        req.trendDone = true;
-      } else if (!props.trendBusy && (kept || req.seenTrendBusy || props.trend !== req.trendRef)) {
-        req.trendDone = true;
-      }
+    if (!req.awaitingList && (noTrendCall || !props.trendBusy)) {
+      req.trendDone = true;
     }
-    // Error recovery: with a good page on screen, a failed switch keeps the old page and reverts the button
+    // Error recovery: a failed switch goes back to the page on the screen at the click. That page can still fade in at
+    // the click, so it can be newer than the last good page
+    const drawn = frozenRef.current;
+    const back = drawn?.data && drawn.data.ok !== false ? drawn : lastGoodRef.current;
     if (
       nowState.phase === 'wait' &&
       req.pageDone &&
       req.isSwitch &&
       (data === null || data?.ok === false) &&
-      lastGoodRef.current
+      back
     ) {
       revertDataRef.current = data;
-      setReverted(lastGoodRef.current);
+      setReverted(back);
       m.abort(false);
+      props.onRevert?.(back);
       return;
     }
     m.sync({
       pageLanded: req.pageDone,
       pageIsStateCard: isStateCardData(data),
       trendLanded: req.trendDone,
+      kept,
     });
   });
 
@@ -2073,7 +2221,8 @@ export function Progress(props: ProgressProps): ReactElement {
   // the colour follows the drawn answer (its picked band, else the own rank), so a rank click keeps the old colour
   // with the old numbers until the new answer lands; no pick and no own rank: no rank colour
   const drawnRank = filled ? str(filled.band) || str(filled.own_band) || null : null;
-  const activeRank = drawnRank && bandRows.some(r => r.key === drawnRank) ? drawnRank : null;
+  const drawnBase = baseBand(drawnRank);
+  const activeRank = drawnBase && (drawnBase === LOBBIES || bandRows.some(r => r.key === drawnBase)) ? drawnBase : null;
   const rootStyle: CSSProperties = activeRank
     ? ({...CHART_SIZES, '--band-colour': `var(--rank-${activeRank})`} as CSSProperties)
     : CHART_SIZES;
@@ -2103,7 +2252,7 @@ export function Progress(props: ProgressProps): ReactElement {
     bodyNode = (
       <Card className="pg-state" padding={8} elevation="none">
         <p className="pg-state-h" id="pg-error">
-          Couldn't load progress.
+          Progress didn't load.
         </p>
         <Button id="pg-retry" variant="secondary" label="Try again" isDisabled={viewProps.busy} onClick={handleRetry} />
       </Card>
@@ -2121,9 +2270,9 @@ export function Progress(props: ProgressProps): ReactElement {
     bodyNode = (
       <Card className="pg-state" id="pg-range-empty" padding={8} elevation="none">
         <p className="pg-state-h">
-          No {name} games {words}.
+          No {name} matches {words}.
         </p>
-        <p className="pg-state-note">All time holds {plural(answer.total_games ?? 0, 'game', 'games')}.</p>
+        <p className="pg-state-note">All time holds {plural(answer.total_games ?? 0, 'match', 'matches')}.</p>
         <Button
           id="pg-all"
           variant="secondary"
@@ -2167,7 +2316,7 @@ export function Progress(props: ProgressProps): ReactElement {
       <div className="pg-head">
         <p className="pg-cap" id="pg-cap" ref={capRef}>
           <span className="pg-cap-name">{name}</span>
-          {filled ? <span>{plural(filled.games ?? 0, 'game', 'games')}</span> : null}
+          {filled ? <span>{plural(filled.games ?? 0, 'match', 'matches')}</span> : null}
           {dates ? <span>{dates}</span> : null}
         </p>
         <div className="pg-ctrls">
@@ -2175,7 +2324,8 @@ export function Progress(props: ProgressProps): ReactElement {
           <Seg id="pg-rng" label="Time range" attr="rng" options={RANGES} value={shownRange} onPick={handleRange} />
         </div>
       </div>
-      <div className="pg-fade">
+      {/* The Stat trend card holds its last line until a new one comes: the key drops the old account's or folder's */}
+      <div className="pg-fade" key={props.source}>
         {bodyNode !== null ? (
           <div
             className="pg-fade-live"

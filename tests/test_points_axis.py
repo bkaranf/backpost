@@ -11,7 +11,7 @@ REF = {"label": "Champion", "values": {"score": 300}}
 
 @pytest.fixture
 def con(tmp_path, monkeypatch):
-    monkeypatch.setattr(benchmarks, "own_reference", lambda c, playlist: REF if playlist == 13 else None)
+    monkeypatch.setattr(benchmarks, "own_reference", lambda c, playlist, **_: REF if playlist == 13 else None)
     c = db.connect(tmp_path / "backpost.db")
     yield c
     c.close()

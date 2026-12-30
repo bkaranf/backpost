@@ -1,6 +1,6 @@
 // The overlay pill: what the owner reads in one glance over the game, in the 360 x 96 box.
 //   line 1  the result: "Win 3-1" or "Loss 3-4" (the word in the praise or danger colour), then the muted
-//           marks: the mode ("3v3"), "Overtime" and "Ended early"; or "Match abandoned". At its right end
+//           marks: the mode ("3v3"), "Overtime" and "Ended early"; or "Match abandoned". At its right end,
 //           the ring that fills over the pill's 10 s on screen.
 //   line 2  the match's first stat highlight in the line size (label, value, "+7.6 vs your usual"); without one,
 //           the live report's own counts ("2 goals · 3 saves"); else no line 2.
@@ -176,6 +176,7 @@ export function Pill(props: PillProps): ReactElement {
       <div
         id="next"
         className="pl-3"
+        role="note"
         ref={row3}
         hidden={keys.length === 0 && pad === ''}
         data-device={device}

@@ -10,6 +10,7 @@ from pathlib import Path
 from backpost.guids import safe_guid
 from backpost.live import TEAM_FACTS, FreePlaySnapshot, normalize_guid
 from backpost.logutil import warn
+from backpost.opener import front_words
 from backpost.report_fmt import PLAYLIST_MODES as _PLAYLIST_MODES, playlist_label, score_text
 
 # The brand pill, 360 x 96 24 px from the top-right of the 1080p
@@ -176,15 +177,15 @@ def count_gap(metric, ref, shown, ref_shown) -> str | None:
 GC_REF_LABEL = "GC avg"  # The one GC fallback label (debrief.ref_label, report.py, overlay, app)
 
 
-def band_reference(con, playlist):
-    """The owner's own band reference for the live rows, {"label": "<Band> median", "values":
+def band_reference(con, playlist, player_id=None):
+    """The own band reference of the account `player_id` for the live rows, {"label": "<Band> median", "values":
     {metric: median}} (benchmarks.own_reference: the own band's site medians), or None when the band has no
     median for any live metric (the rows then keep the packaged GC benchmark)."""
     if con is None or not isinstance(playlist, int) or isinstance(playlist, bool):
         return None
     from backpost import benchmarks
     try:
-        ref = benchmarks.own_reference(con, playlist)  # The own band, not re-derived here
+        ref = benchmarks.own_reference(con, playlist, player_id=player_id)  # The own band, not re-derived here
     except Exception as exc:  # no thresholds for this playlist, or no readable table: GC as before
         warn("debrief", exc, "band reference", once="band-reference")
         return None
@@ -206,13 +207,16 @@ def _num(value):
 
 def live_headline(rows, result, line, *, solo=False):
     """The live sheet's headline band (formerly the overlay host (ui/src/overlay-host.ts) liveBand), built once here.
-    The sheet shows the exact live counts only, so no stat leads. The line is the result ('Win 3-1' / 'Loss 1-5'), never a
-    diagnosis; the sub is the stat line alone, "" with no stat. {"line", "sub"}. `rows` is kept for the callers'
-    shape. With solo (a 1v1 match) the sub leaves out assists."""
+    The sheet shows the exact live counts only, so no stat leads. The line is the result ('Win 3-1' / 'Loss 1-5' /
+    'Match abandoned'), never a diagnosis; the sub is the stat line alone, "" with no stat. {"line", "sub"}. `rows`
+    is kept for the callers' shape. With solo (a 1v1 match) the sub leaves out assists."""
+    from backpost import matches
     result = result if isinstance(result, dict) else {}
     own, opp = result.get("own"), result.get("opp")
     text = (f"{'Win' if str(result.get('word') or '').lower() == 'win' else 'Loss'} {'' if own is None else _num(own)}-"
             f"{'' if opp is None else _num(opp)}")
+    if result.get("abandoned"):
+        text = matches.ABANDONED_LINE
     stats = line if isinstance(line, dict) else {}
     sub = [f"Score {_num(stats['score'])}"] if stats.get("score") is not None else []
     fields = (("goals", "goal"), ("saves", "save"), ("shots", "shot")) if solo else (
@@ -321,14 +325,15 @@ def lobby_scale(monitor) -> float:
 
 
 def lobby_place(box, monitor):
-    """The lobby's window rect for `box` (LOBBY with the card's height): its right edge at the box's right
-    edge placed as `place` puts the pill (the stage scaled to the screen height, centred), kept on the screen; its
-    top at the stage's 132 px scaled with the screen height; its size at lobby_scale."""
+    """The lobby's window rect for `box` (LOBBY with the card's height): its right edge where `place` puts the
+    pill's (the stage scaled to the screen height and centred; on a screen narrower than 16:9 the stage's right
+    margin from the screen's edge); its top at the stage's 132 px scaled with the screen height; its size at
+    lobby_scale."""
     left, top, width, height = monitor
     scale = lobby_scale(monitor)
     w, h = _round(box[2] * scale), _round(box[3] * scale)
     stage = height / 1080
-    right = min(left + (width - 1920 * stage) / 2 + (box[0] + box[2]) * stage, left + width)
+    right = left + min((width + 1920 * stage) / 2, width) - (1920 - box[0] - box[2]) * stage
     return (_round(max(left, right - w)), _round(top + box[1] * stage), w, h)
 
 
@@ -405,7 +410,8 @@ class DebriefController:
                 self._replace_match(guid)
             self.ended = info
             self._eligible = info.get("playlist") in self.playlists
-            self._expect = not info.get("abandoned")
+            # The owner who left sees no pill; a cancelled match ends with the owner still in it
+            self._expect = not info.get("abandoned") or info.get("no_contest") is True
             if not self._eligible:
                 self.state = "hidden"
                 self.payload, self.path = None, None
@@ -481,9 +487,11 @@ class DebriefController:
             print("debrief: live report skipped: unusable match id", flush=True)
             return
         try:
-            from backpost import debrief, report
+            from backpost import debrief, matches, report
             own, opp = int(info.get("own") or 0), int(info.get("opp") or 0)
-            word = "Win" if own > opp else "Loss"  # Sentence case
+            won = info.get("won")  # The known winner; the score decides only without one
+            cancelled = info.get("no_contest") is True
+            word = None if cancelled else "Win" if (own > opp if won is None else won) else "Loss"  # Sentence case
             early = " · Ended early" if info.get("ended_early") is True else ""
             team, playlist = info.get("owner_team"), info.get("playlist")
             pl_int = playlist if isinstance(playlist, int) and not isinstance(playlist, bool) else None
@@ -494,14 +502,15 @@ class DebriefController:
             data = {"version": 1, "game_id": None, "match_guid": self.match_guid, "live": True,
                     "coaching": "live",  # The live pill, never pending
                     "result": {"word": word, "own": own, "opp": opp, "overtime": bool(info.get("overtime")),
-                               "abandoned": False, "owner_team": team,
+                               "abandoned": cancelled, "owner_team": team,
                                "team_name": report.TEAM_NAMES.get(team)},
                     # The label ("Ranked 2v2") and the id; matches.live_card reads the id back
                     "meta": {"playlist": playlist_label(playlist, mode_label(info.get("mode"), playlist)),
                              "playlist_id": playlist if isinstance(playlist, int) else None,
                              "mode": mode_label(info.get("mode"), playlist), "map": None, "length": None,
                              "ended_at_epoch": int(ended_at) if isinstance(ended_at, (int, float)) else None},
-                    "when": None, "pill_lead": f"{word} {score_text(own, opp)}{early}",
+                    "when": None, "pill_lead": (matches.ABANDONED_LINE if cancelled
+                                                else f"{word} {score_text(own, opp)}{early}"),
                     "pill_fact": pill_fact(line, solo=solo),  # The pill's line 2: the owner's counts
                     "next": None, "verdict": {"line": None, "sub": None},  # No carried-over line 2
                     "goals": [], "goals_for": [],
@@ -697,7 +706,7 @@ class DebriefController:
             self._resume_owed, self._resume_sent = True, False  # RL's main window left while RL stays paused; the host may have deferred
         if not foreground:
             # Nothing on top of another app; state, payload and user_hidden stay as they are.
-            self._hide(reason="foreground", detail=front_desc)
+            self._hide(reason="foreground", detail=front_words(front_desc))
             return
         sheet_open = self.state == "sheet" and not self.user_hidden
         if self._resume_owed and rl_front and not sheet_open and not self._sheet_visible:

@@ -32,11 +32,29 @@ font-variant-numeric:tabular-nums;
    and margin do (the keycaps of keyhint.css, (0,2,0)) */
 :where([data-ui-surface="lobby"]) .lb :where(*){box-sizing:border-box;margin:0;padding:0}
 
+[data-ui-surface="lobby"] .lb-head{
+display:flex;
+align-items:baseline;
+gap:10px;
+min-width:0;
+}
 [data-ui-surface="lobby"] .lb-title{
+flex:1 1 auto;
+min-width:0;
 font:600 var(--fs-body)/var(--lh-body) var(--font-family-body);
 white-space:nowrap;
 overflow:hidden;
+text-overflow:ellipsis;
 }
+[data-ui-surface="lobby"] .lb-mmr{
+flex:none;
+font:500 var(--fs-row)/var(--lh-row) var(--font-family-body);
+font-variant-numeric:tabular-nums;
+white-space:nowrap;
+}
+[data-ui-surface="lobby"] .lb-mmr-up{color:var(--pr)}
+[data-ui-surface="lobby"] .lb-mmr-down{color:var(--dg)}
+[data-ui-surface="lobby"] .lb-mmr-zero{color:var(--color-text-secondary)}
 
 [data-ui-surface="lobby"] .lb-team{
 display:flex;

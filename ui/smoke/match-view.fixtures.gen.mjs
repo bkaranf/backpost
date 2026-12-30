@@ -55,10 +55,10 @@ const TABLE_ROWS = [
   TR('movement.percent_supersonic_speed', 'Percent at supersonic speed', 'Supersonic', '%', '14%', 0.14,
     ['10%', 0.1, '+4'], null, null),
   PCT('movement.percent_high_air', 'Percent high in the air', 'High in the air'),
-  COUNT('movement.count_powerslide', 'Powerslides', 'Powerslides'),
-  COUNT('boost.count_stolen_small', 'Small pads stolen', 'Small pads stolen'),
+  COUNT('movement.count_powerslide', 'Powerslides per 5 min', 'Powerslides per 5 min'),
   PCT('movement.percent_low_air', 'Percent low in the air', 'Low in the air'),
-  COUNT('boost.amount_stolen', 'Boost stolen', 'Boost stolen'),
+  COUNT('boost.count_stolen_small', 'Small pads stolen per 5 min', 'Small pads per 5 min'),
+  COUNT('boost.amount_stolen', 'Boost stolen per 5 min', 'Boost stolen per 5 min'),
   FLAT('movement.avg_powerslide_duration', 'Average powerslide duration', 'Powerslide length', 's', `0.2${NB}s`,
     [`0.15${NB}s`, `+0.05${NB}s`], [`0.18${NB}s`, `+0.02${NB}s`]),
   METRES('positioning.avg_distance_to_mates', 'Average distance to team-mates', 'Distance to mates'),
@@ -256,9 +256,9 @@ function base() {
       ],
       trends: [
         {metric: 'percent_defensive_half', label: 'Time in your half', n: 9, values: [58, 60, 55, 62, 59, 61, 57, 60, 61], shown: [58, 60, 55, 62, 59, 61, 57, 60, 61],
-          text: ['58%', '60%', '55%', '62%', '59%', '61%', '57%', '60%', '61%'], bench: 55, bench_shown: 55, ref: 'Last 9 games; Champion I 55%, dashed', wait: null},
+          text: ['58%', '60%', '55%', '62%', '59%', '61%', '57%', '60%', '61%'], bench: 55, bench_shown: 55, ref: 'Last 9 matches; Champion I 55%, dashed', wait: null},
         {metric: 'percent_behind_ball', label: 'Time behind the ball', n: 3, values: [70, 66, 68], shown: [70, 66, 68], text: ['70%', '66%', '68%'], bench: 71, bench_shown: 71,
-          ref: null, wait: 'Newer stat. 3 games so far. The chart starts at 5.'},
+          ref: null, wait: 'Newer stat. 3 matches so far. The chart starts at 5.'},
       ],
     },
     speed: {
@@ -386,6 +386,23 @@ const platinum = {
     trends: full.positioning.trends.map(t => ({...t, ref: t.ref && t.ref.replace('Champion I', 'Platinum')}))},
   speed: {...full.speed, bars: full.speed.bars.map((b, i) => ({...b, diff_text: ['−9', '+1', '+7'][i], side: ['better', 'neutral', 'better'][i]}))},
 };
+// an own rank with a division (Champion I) and the answer for one of its exact steps: Gold to Grand Champion carry
+// the I, II, III of the second "Compare with" row (matches._rank_block picker `steps`)
+const STEP_RANKS = ['gold', 'platinum', 'diamond', 'champion', 'grand-champion'];
+const STEP_DATES = {from: '2025-06-14', to: '2026-04-29'};
+const rankOf = band => band.replace(/-[123]$/, '');
+const stepAnswer = (used, label, highInTheAir, own = 'champion-1', ownLabel = 'Champion I') => ({
+  rank: {...full.rank, own, own_label: ownLabel, used, used_label: label,
+    picker: PICKER(rankOf(own), rankOf(used)).map(p => (STEP_RANKS.includes(p.band) ? {...p, dates: STEP_DATES,
+      steps: ['I', 'II', 'III'].map((step, i) => ({band: `${p.band}-${i + 1}`, step, label: `${p.label} ${step}`,
+        own: `${p.band}-${i + 1}` === own, used: `${p.band}-${i + 1}` === used, replays: null, dates: STEP_DATES}))} : p))},
+  highlights: HIGHLIGHTS.map(h => (h.band_label ? {...h, band: used, band_label: label} : h)),
+  table: {...full.table, band: used, band_label: label, own_label: ownLabel, rows: full.table.rows.map(r => (r.key === 'movement.percent_high_air'
+    ? FLAT(r.key, r.label, r.short, '%', '12%', highInTheAir, ['11%', '+1']) : r))},
+});
+// a match with Rocket League's own record of it (rank_benchmarks.kickoff_rank): its own rank is the one at kickoff
+const kickoffAnswer = (used, label, highInTheAir) => ({...stepAnswer(used, label, highInTheAir, 'diamond-3', 'Diamond III'),
+  kickoff: {band: 'diamond-3', label: 'Diamond III', before: 1004, after: 1013, change: 9}});
 // a stored row of the old detail version (pending while it is rebuilt; ready for good when its replay
 // file is gone): your series, spans, heat cells and speed bars, no players and no team means
 const flowOld = {...full.flow, players: [], teams: {}};
@@ -472,12 +489,12 @@ const list = {
 
 // ---- the states
 const tab = name => ({click: `#m-tabs [data-tab="${name}"]`});
-const HEAD = {'#m-result': 'Win 3-2', '#m-context': 'Saturday evening Game 3 of 6 2W 1L so far'};
+const HEAD = {'#m-result': 'Win 3-2', '#m-context': 'Saturday evening Match 3 of 6 2W 1L so far'};
 const states = {
   loading: {pending: ['match'], expect: {'#m-skeleton': 'Loading the match', '#m-match': null, '#m-error': null}, count: {'#m-tabs': 0}, attr: {'#m-newer': {disabled: 'true'}, '#m-older': {disabled: 'true'}}},
   'call-fails': {
     fail: ['match'],
-    expect: {'#m-error': "Couldn't open this match. Try again", '#m-match': null, '#m-skeleton': null},
+    expect: {'#m-error': "This match didn't load. Try again", '#m-match': null, '#m-skeleton': null},
     steps: [{fx: {fail: []}, click: '#m-retry', then: {expect: {'#m-result': 'Win 3-2', '#m-error': null}, calls: {match: [[301]]}}}],
   },
   refused: {merge: {match: {ok: false, error: 'Game 301 not found. Try again.'}}, expect: {'#m-error': 'Game 301 not found. Try again', '#m-match': null}},
@@ -489,6 +506,8 @@ const states = {
       '#m-verdict-line': null,
       // the compact scoreboard in the head; no fact line, no scoreboard card lower down
       '#m-facts': null,
+      // no record of the match: no rank at kickoff
+      '#m-kickoff': null,
       // one table per team; your row has a fill, no 'you' pill
       '#m-board .mv-board:nth-of-type(1) tbody tr:nth-child(1)': 'QuietComet MVP 412 2 0 2 3',
       // "Your usual" names the own baseline; the tile shows no median date
@@ -497,13 +516,13 @@ const states = {
       // tabs (outside #tab-overview); highlighted stats stay out.
       // The 13 kept stats in the SSL order, Supersonic (a highlight) left out: 12 rows and the head
       // one short line; the symbols beside the title hold the words (test_match_view_slow.py)
-      '#m-this-game .mv-sect-hint': 'Against your usual (your last 20 2v2 games) and the Champion median.',
+      '#m-this-game .mv-sect-hint': 'Against your usual (your last 20 2v2 matches) and the Champion median.',
       '#m-stat-table .mv-row:nth-child(2)': 'High in the air 12% 10% 11% +1',
       // the checks read the text with each run of spaces as one plain space (the no-break space too)
       '#m-stat-table .mv-row:nth-child(8)': 'Distance to mates 24.0 m 23.0 m 23.5 m +0.5 m',
       '#bench': null, '#bench-title': null,
       '#m-cmp': 'Compare with Bronze Silver Gold Platinum Diamond Champion Grand Champion SSL',
-      '#m-bands [aria-selected="true"]': 'Champion',
+      '#m-bands [aria-checked="true"]': 'Champion',
       '#m-error': null, '#m-skeleton': null,
     },
     attr: {
@@ -523,7 +542,7 @@ const states = {
       {click: '#m-older', leaves: true, then: {calls: {match: [[300]]}}},
     ],
   },
-  loss: {merge: {match: loss}, expect: {'#m-result': 'Loss 1-4', '#m-context': 'Saturday evening Game 4 of 6 2W 2L so far Lost 2 in a row', '#m-verdict-line': null, '#m-facts': null}, attr: {'#m-result > span:first-child': {class: 'mv-l'}}},
+  loss: {merge: {match: loss}, expect: {'#m-result': 'Loss 1-4', '#m-context': 'Saturday evening Match 4 of 6 2W 2L so far Lost 2 in a row', '#m-verdict-line': null, '#m-facts': null}, attr: {'#m-result > span:first-child': {class: 'mv-l'}}},
   overtime: {merge: {match: overtime}, expect: {'#m-result': 'Loss 3-4', '#m-meta': 'Sat 7 Nov', '.mv-flow .mv-axis': '5:00 4:00 3:00 2:00 1:00 0:00'}, count: {'#ov-pins > span': 7}},
   'ended-early': {
     merge: {match: early},
@@ -534,7 +553,7 @@ const states = {
   'replay-pending': {
     merge: {match: pending},
     expect: {'#m-verdict-line': null, '#m-highlights': null, '#m-facts': null,
-      '#m-stat-table .mv-row:nth-child(6)': 'Low in the air 12% 10% 11% +1'},
+      '#m-stat-table .mv-row:nth-child(5)': 'Low in the air 12% 10% 11% +1'},
   },
   'no-replay': {
     merge: {match: noReplay},
@@ -555,7 +574,7 @@ const states = {
   'long-hostile': {
     merge: {match: hostile},
     expect: {
-      '#m-context': `${HOSTILE} ${LONG} Game 3 of 6 2W 1L so far`,
+      '#m-context': `${HOSTILE} ${LONG} Match 3 of 6 2W 1L so far`,
       '#m-verdict-line': null,
       '#m-stat-table .mv-row:nth-child(2) .mv-row-l': HOSTILE,
       '#m-board .mv-board:nth-of-type(2) tbody tr:nth-child(2) th': `${HOSTILE} MVP`,
@@ -574,7 +593,7 @@ const states = {
   },
   'no-rank': {
     merge: {match: noRank},
-    expect: {'#m-this-game .mv-sect-hint': 'Against your usual (your last 20 2v2 games).', '#m-stat-table .mv-row:nth-child(2)': 'Score 412 – 378 +34', '#bench': null, '#bench-title': null},
+    expect: {'#m-this-game .mv-sect-hint': 'Against your usual (your last 20 2v2 matches).', '#m-stat-table .mv-row:nth-child(2)': 'Score 412 – 378 +34', '#bench': null, '#bench-title': null},
     count: {'#m-bands': 0, '#m-cmp': 0, '.mv-band': 0, '#m-stat-table .mv-meter i': 0},
     // no rank numbers: Positioning has two columns, Speed no header and no difference
     steps: [{...tab('positioning'), then: {
@@ -588,15 +607,56 @@ const states = {
     steps: [
       {fx: {merge: {match: platinum}}, click: '#m-bands [data-band="platinum"]', then: {
         calls: {match: [[301, 'platinum']]},
-        expect: {'#m-bands [aria-selected="true"]': 'Platinum',
-          '#m-this-game .mv-sect-hint': 'Against your usual (your last 20 2v2 games) and the Platinum median.'},
-        attr: {'#m-bands [data-band="champion"]': {class: 'backpost-plain backpost-row pg-cmp-own', 'aria-selected': 'false'}},
+        expect: {'#m-bands [aria-checked="true"]': 'Platinum',
+          '#m-this-game .mv-sect-hint': 'Against your usual (your last 20 2v2 matches) and the Platinum median.'},
+        attr: {'#m-bands [data-band="champion"]': {class: 'backpost-plain backpost-row pg-cmp-own', 'aria-checked': 'false'}},
         count: {'#m-skeleton': 0}}, shot: 'platinum'},
       {...tab('positioning'), then: {expect: {'.mv-kv thead': 'Stat You vs Platinum', '.mv-kv tbody tr:nth-child(2)': 'Time behind the ball 68% −5',
         '.mv-speed-head': 'Time You vs Platinum', '.mv-speed-key li:nth-child(1)': 'Slow under 51 km/h 120 s 42% −9'}}, shot: 'platinum-positioning'},
       {fx: {merge: {match: {rank: full.rank, table: full.table, positioning: full.positioning, speed: full.speed}}}, click: '#m-bands [data-band="champion"]', then: {
-        calls: {match: [[301]]}, expect: {'#m-bands [aria-selected="true"]': 'Champion', '.mv-kv thead': 'Stat You vs Champion'}}},
+        calls: {match: [[301]]}, expect: {'#m-bands [aria-checked="true"]': 'Champion', '.mv-kv thead': 'Stat You vs Champion'}}},
     ],
+  },
+  // a click on III of the second row: the engine is asked for that exact step, and the rank number, the words and the
+  // line with the games of the rank follow it; All asks for the whole rank
+  'step-picked': {
+    merge: {match: stepAnswer('champion-1', 'Champion I', ['10%', '+2'])},
+    expect: {'#m-steps': 'All I II III', '#m-steps [aria-checked="true"]': 'I',
+      '#m-stat-table .mv-row:nth-child(2)': 'High in the air 12% 10% 11% +1',
+      '#m-replays': 'Champion I 2v2: ranked matches from June 2025 to April 2026'},
+    attr: {'#m-steps [data-band="champion-1"]': {'aria-label': 'Champion I, your rank', class: 'backpost-plain backpost-row pg-cmp-own'}},
+    steps: [
+      {fx: {merge: {match: stepAnswer('champion-3', 'Champion III', ['9%', '+3'])}}, click: '#m-steps [data-band="champion-3"]', then: {
+        calls: {match: [[301, 'champion-3']]},
+        expect: {'#m-bands [aria-checked="true"]': 'Champion', '#m-steps [aria-checked="true"]': 'III',
+          '#m-stat-table .mv-row:nth-child(2)': 'High in the air 12% 9% 11% +1',
+          '#m-this-game .mv-sect-hint': 'Against your usual (your last 20 2v2 matches) and the Champion III median.',
+          '#m-replays': 'Champion III 2v2: ranked matches from June 2025 to April 2026'}}, shot: 'champion-3'},
+      {fx: {merge: {match: stepAnswer('champion', 'Champion', ['8%', '+4'])}}, click: '#m-steps [data-band="champion"]', then: {
+        calls: {match: [[301, 'champion']]},
+        expect: {'#m-steps [aria-checked="true"]': 'All', '#m-stat-table .mv-row:nth-child(2)': 'High in the air 12% 8% 11% +1'}}},
+    ],
+  },
+  // your rank as the match started: the line under the scoreboard, the own mark and the note name it; a pick leaves the
+  // line and the mark, and its note claims no rank of yours
+  kickoff: {
+    merge: {match: kickoffAnswer('diamond-3', 'Diamond III', ['10%', '+2'])},
+    expect: {'#m-kickoff': 'At kickoff Diamond III 1,004 to 1,013 MMR +9',
+      '#m-replays': 'Diamond III 2v2, your rank at kickoff: ranked matches from June 2025 to April 2026',
+      '#m-this-game .mv-sect-hint': 'Against your usual (your last 20 2v2 matches) and the Diamond III median.'},
+    attr: {'#m-kickoff .mv-kickoff-change': {class: 'mv-kickoff-change mv-w'},
+      '#m-bands [data-band="diamond"]': {'aria-label': 'Diamond, your rank at kickoff', 'aria-checked': 'true'},
+      '#m-steps [data-band="diamond-3"]': {'aria-label': 'Diamond III, your rank at kickoff', 'aria-checked': 'true'}},
+    steps: [{fx: {merge: {match: kickoffAnswer('champion', 'Champion', ['8%', '+4'])}}, click: '#m-bands [data-band="champion"]', then: {
+      calls: {match: [[301, 'champion']]},
+      expect: {'#m-kickoff': 'At kickoff Diamond III 1,004 to 1,013 MMR +9', '#m-replays': 'Champion 2v2: ranked matches from June 2025 to April 2026'},
+      attr: {'#m-bands [data-band="diamond"]': {'aria-label': 'Diamond, your rank at kickoff', 'aria-checked': 'false'}}}, shot: 'champion'}],
+  },
+  // a loss: the drop is red
+  'kickoff-loss': {
+    merge: {match: {...loss, kickoff: {band: 'grand-champion-2', label: 'Grand Champion II', before: 1541, after: 1532, change: -9}}},
+    expect: {'#m-kickoff': 'At kickoff Grand Champion II 1,541 to 1,532 MMR −9'},
+    attr: {'#m-kickoff .mv-kickoff-change': {class: 'mv-kickoff-change mv-l'}},
   },
   voiced: {
     merge: {match: voiced},
@@ -609,7 +669,7 @@ const states = {
       '#tab-overview .mv-flow .mv-axis': '5:00 4:00 3:00 2:00 1:00 0:00',
       // the line's name, the shading, then the scorers under "Goals:" (no "(your team)")
       '#tab-overview .mv-flow .mv-key': 'Your boost Zero boost 12% Goals: Blue QuietComet, Mate One Orange Opp One, Opp Two',
-      '#tab-overview .mv-sect:has(#ov-flow) .mv-sect-hint': 'Your boost all game, 0 to 100. Pins are goals. Shaded: at zero boost.',
+      '#tab-overview .mv-sect:has(#ov-flow) .mv-sect-hint': 'Your boost all match, 0 to 100. Pins are goals. Shaded: at zero boost.',
       '#ov-who [aria-pressed="true"]': 'You',
       '#ov-who': 'You Your team Orange team Other player',
       '#ov-other-list': null, '#ov-who-wait': null,
@@ -622,7 +682,7 @@ const states = {
   // your team's average: one line, no shading, the sub-line and the key name the team
   'flow-team': {
     steps: [{click: '#ov-who [data-who="own-team"]', then: {
-      expect: {'#ov-flow-sub': 'Your team’s average boost all game, 0 to 100. Pins are goals.',
+      expect: {'#ov-flow-sub': 'Your team’s average boost all match, 0 to 100. Pins are goals.',
         '#ov-flow-key': 'Your team’s average boost Goals: Blue QuietComet, Mate One Orange Opp One, Opp Two',
         '#ov-who [aria-pressed="true"]': 'Your team'},
       attr: {'#ov-flow': {'data-who': 'own-team', 'data-zero': '0', 'data-points': String(full.flow.teams.blue.length)}},
@@ -630,7 +690,7 @@ const states = {
   },
   'flow-other-team': {
     steps: [{click: '#ov-who [data-who="other-team"]', then: {
-      expect: {'#ov-flow-sub': 'Orange team’s average boost all game, 0 to 100. Pins are goals.', '#ov-who [aria-pressed="true"]': 'Orange team'},
+      expect: {'#ov-flow-sub': 'Orange team’s average boost all match, 0 to 100. Pins are goals.', '#ov-who [aria-pressed="true"]': 'Orange team'},
       attr: {'#ov-flow': {'data-who': 'other-team', 'data-zero': '0'}},
       count: {'.mv-flow .mv-swatch-zero': 0}}, shot: 'other-team'}],
   },
@@ -642,7 +702,7 @@ const states = {
         count: {'#ov-other-list [role="option"]': 3, '#m-flow #ov-other-list': 1}}, shot: 'open'},
       {click: '#ov-other-list [role="option"]:nth-child(1)', then: {
         expect: {'#ov-other': 'Mate One', '#ov-other-list': null,
-          '#ov-flow-sub': 'Boost of Mate One all game, 0 to 100. Pins are goals. Shaded: at zero boost.',
+          '#ov-flow-sub': 'Boost of Mate One all match, 0 to 100. Pins are goals. Shaded: at zero boost.',
           '#ov-flow-key': 'Boost of Mate One Zero boost Goals: Blue QuietComet, Mate One Orange Opp One, Opp Two'},
         attr: {'#ov-other': {'aria-pressed': 'true', 'aria-expanded': 'false'}, '#ov-who [data-who="you"]': {'aria-pressed': 'false'},
           '#ov-flow': {'data-who': 'player', 'data-zero': '2'}},
@@ -667,7 +727,7 @@ const states = {
     merge: {match: oneVone},
     expect: {'#ov-who': 'You Opp One', '#ov-who [data-who="player"]': 'Opp One'},
     count: {'#ov-who .mv-as-player': 2, '[data-who="own-team"]': 0, '[data-who="other-team"]': 0, '#ov-other': 0},
-    steps: [{click: '#ov-who [data-who="player"]', then: {expect: {'#ov-flow-sub': 'Boost of Opp One all game, 0 to 100. Pins are goals. Shaded: at zero boost.'},
+    steps: [{click: '#ov-who [data-who="player"]', then: {expect: {'#ov-flow-sub': 'Boost of Opp One all match, 0 to 100. Pins are goals. Shaded: at zero boost.'},
       attr: {'#ov-flow': {'data-who': 'player'}, '#ov-who [data-who="player"]': {'aria-pressed': 'true'}}}, shot: 'picked'}],
   },
   'flow-guest': {
@@ -689,8 +749,8 @@ const states = {
       '.mv-kv thead': 'Stat You vs Champion',
       '.mv-kv tbody tr:nth-child(1)': 'Time in your half 61% +6',
       '.mv-kv tbody tr:nth-child(2)': 'Time behind the ball 68% −3',
-      '.mv-trend:nth-child(1)': 'Time in your half Last 9 games; Champion I 55%, dashed 61%',
-      '.mv-trend:nth-child(2)': 'Time behind the ball Newer stat. 3 games so far. The chart starts at 5.',
+      '.mv-trend:nth-child(1)': 'Time in your half Last 9 matches; Champion I 55%, dashed 61%',
+      '.mv-trend:nth-child(2)': 'Time behind the ball Newer stat. 3 matches so far. The chart starts at 5.',
     },
     // the sideways map is React's SVG: one blurred path per cell inside the pitch, no log-scale bar, no picker arrow
     attr: {'#ps-chart': {'data-cells': String(full.positioning.heat_cells.length), 'data-who': 'you'}},
@@ -707,7 +767,7 @@ const states = {
           '#ps-other': 'Opp One',
           '#ps-thirds': 'Offensive 24% Neutral 35% Defensive 41%',
           '.mv-pos-ends': 'Your goal Their goal',
-          '#tab-positioning .mv-sect:nth-child(1) .mv-sect-hint': 'You spent 61% of play in your own half, above the Champion I median of 55%. Each area is shaded by the seconds spent there.',
+          '#tab-positioning .mv-sect:nth-child(1) .mv-sect-hint': 'Opp One spent 83% of play in their own half. Each area is shaded by the seconds spent there.',
           '.mv-kv tbody tr:nth-child(1)': 'Time in your half 61% +6',
         },
         attr: {'#ps-chart': {'data-who': 'player:1', 'data-cells': String(full.positioning.players[2].heat_cells.length)}},
@@ -763,7 +823,7 @@ const states = {
     attr: {'#ps-chart': {'data-cells': String(SHORT_CELLS.length)}},
     count: {'#ps-chart svg path.mv-map-cell': SHORT_CELLS.length, '#ps-key': 0},
   },
-  // a Grand Champion owner: the engine's short band name ("Grand Champ", rank_benchmarks.LABELS) in
+  // a Grand Champion owner: "Grand Champ" from older stored payloads in
   // the tab's sentence, rows and trend reads in full, as the Overview table says it
   'positioning-gc': {
     merge: {match: {positioning: {...full.positioning,
@@ -777,7 +837,7 @@ const states = {
       '.mv-kv thead': 'Stat You vs Grand Champion',
       '.mv-kv tbody tr:nth-child(1)': 'Time in your half 61% +6',
       '.mv-kv tbody tr:nth-child(2)': 'Time behind the ball 68% −3',
-      '.mv-trend:nth-child(1)': 'Time in your half Last 9 games; Grand Champion 55%, dashed 61%',
+      '.mv-trend:nth-child(1)': 'Time in your half Last 9 matches; Grand Champion 55%, dashed 61%',
     },
   },
   // Speed sits under Positioning on the one tab
@@ -799,7 +859,7 @@ const states = {
     expect: {
       '#as-legend': '· Champion 2v2: 60 replays',
       '#as-count': '4 stats in 2 groups · Champion 2v2: 60 replays',
-      '#m-all-stats .mv-sect-hint': "Every stat of this match in the stat site's set. Each row: this match, the Champion 2v2 median, the difference.",
+      '#m-all-stats .mv-sect-hint': 'Every stat of this match. Each row: this match, the Champion 2v2 median, the difference.',
       '#as-groups .mv-as-row[data-key="core.shooting_percentage"]': 'Shooting percentage 67% 50%',
       '#as-groups .mv-as-row[data-key="boost.bpm"]': 'Boost used per minute 402 /min 388 /min',
       '#as-groups .mv-as-row[data-key="boost.time_zero_boost"]': 'Time at zero boost 31.3 s 28.5 s',
@@ -828,7 +888,7 @@ const states = {
     expect: {'.mv-as-players': 'You Opp One', '#as-other': null},
     count: {'.mv-as-player': 2, '[data-who="other"]': 1},
   },
-  newest: {merge: {match: {hero: withHero({newer: null, session_game: 6, session: 'game 6 · 4W 2L'})}}, attr: {'#m-newer': {disabled: 'true'}, '#m-older': {disabled: 'false'}}, expect: {'#m-context': 'Saturday evening Game 6 of 6 4W 2L so far'}},
+  newest: {merge: {match: {hero: withHero({newer: null, session_game: 6, session: 'game 6 · 4W 2L'})}}, attr: {'#m-newer': {disabled: 'true'}, '#m-older': {disabled: 'false'}}, expect: {'#m-context': 'Saturday evening Match 6 of 6 4W 2L so far'}},
   oldest: {
     merge: {match: {hero: withHero({older: null, session_label: null, session_game: null, session_games: null, session: null})}},
     attr: {'#m-newer': {disabled: 'false'}, '#m-older': {disabled: 'true'}},

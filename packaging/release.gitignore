@@ -17,8 +17,8 @@ backpost/static/ui/
 *.db-*
 *.sqlite
 *.replay
-# A run from source: the repository folder is the data folder (settings, lock files, reports, logs, stream
-# recordings, the database copy before an update, the build's packages, playback sandboxes, temporary files)
+# What the app and the build write when this folder is their data folder. tools/run_source.py keeps the data of a
+# source run outside it; `python -m backpost` alone and tools/build_release.py can use it
 /config.yaml
 /config.yaml.bak
 /config.yaml.damaged

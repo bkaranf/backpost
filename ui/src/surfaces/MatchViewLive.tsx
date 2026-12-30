@@ -120,7 +120,7 @@ export function LiveMatch({m, text, replayDownload}: {m: MatchRow; text: MvLiveT
           </p>
           {(m.missing || m.note === REPLAY.none) && (replayDownload === 'off' || replayDownload === 'expired') ? (
             <p id="m-live-tip" className="mv-detail-line mv-replay-tip">
-              Save replays at match end or batch-save recent games in Rocket League (Profile, Match History) for full stats.
+              Save your replays in Rocket League, or turn on replay download in Settings for full stats.
             </p>
           ) : null}
           {sheet ? (
@@ -133,7 +133,7 @@ export function LiveMatch({m, text, replayDownload}: {m: MatchRow; text: MvLiveT
                 ]} />
               ) : null}
               {stats.length > 0 ? (
-                <div className="mv-table mv-live-table" role="table">
+                <div className="mv-table mv-live-table" role="table" aria-label="Live stats">
                   <div className="mv-row mv-row-h" role="row">
                     <span role="columnheader">Stat</span>
                     <span role="columnheader" className="mv-r">

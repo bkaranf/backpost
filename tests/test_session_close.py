@@ -336,7 +336,8 @@ def so_fakes(monkeypatch, gap) -> list[int]:
     monkeypatch.setattr(engine, "_hold", lambda seconds: None)
     monkeypatch.setattr(epic, "session", lambda: {"account_id": SO_ACCOUNT, "access_token": "t", "display_name": "me"})
     monkeypatch.setattr(psynet, "match_history", lambda *a, **k: list(history))
-    monkeypatch.setattr(replay_fetch, "_get", lambda url: b"replay " + url.encode())
+    from helpers_watcher_replay_fetch import fake_download
+    monkeypatch.setattr(replay_fetch, "_get", fake_download(lambda url: b"replay " + url.encode()))
     queued: list[int] = []
     monkeypatch.setattr(watcher, "_queue_close", lambda cfg, con, sid, *a: queued.append(sid))
     monkeypatch.setattr(watcher, "_signal_app", lambda *a, **k: None)

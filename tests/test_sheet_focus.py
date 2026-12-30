@@ -14,14 +14,14 @@ from backpost import debriefwin, opener, overlay
 # Replica S4S: one `_tick_debrief` decides on one foreground observation. The tick reads the foreground
 # twice (overlay.rl_foreground, then opener.foreground_desc after the slow host check); when the first read sees a
 # shell island and the second sees Rocket League, the sheet must stay shown (Rocket League back in front never
-# closes it). A real other app in front still hides it with its name.
+# closes it). A real other app in front still hides it.
 ISLAND = "explorer.exe XamlExplorerHostIslandWindow"
 RL_DESC = "rocketleague.exe BackpostReplicaRL"
 
 
 class FakeController:
     """The controller surface `_tick_debrief` reads: a shown sheet; step() records its foreground arguments and
-    prints the hide line the real controller prints when another app is in front."""
+    prints one line when it hides the sheet."""
 
     def __init__(self):
         self.state = "sheet"
@@ -41,7 +41,7 @@ class FakeController:
         self.steps.append((foreground, front_desc))
         if not foreground and self._visible:
             self._visible = False
-            print(f"debrief: hidden (foreground) {front_desc}", flush=True)
+            print("debrief: hidden (foreground)", flush=True)
 
 
 @pytest.fixture
@@ -98,7 +98,7 @@ def test_island_then_rocket_league_between_reads_keeps_the_sheet(rig, capsys):
     assert rig.board.host_closes == 0
 
 
-def test_island_then_other_app_hides_with_its_name(rig, capsys):
+def test_island_then_other_app_hides_after_its_own_wait(rig, capsys):
     rig.script([False], [ISLAND])
     rig.panel._tick_debrief()
     rig.script([False], ["discord.exe Chrome_WidgetWin_1"])
@@ -107,15 +107,15 @@ def test_island_then_other_app_hides_with_its_name(rig, capsys):
     out = capsys.readouterr().out
     # the other app starts its 1.5 s; one line, nothing hides yet
     assert _hidden_lines(out) == [] and rig.board._visible, out
-    assert out.splitlines() == [overlay.AWAY_LINE.format(desc="discord.exe Chrome_WidgetWin_1",
-                                                         s=overlay.FOREGROUND_HIDE_S)], out
+    assert out.splitlines() == [
+        "debrief: another app in front, hide in 1.5 s unless Rocket League returns"], out
     rig.wait(overlay.FOREGROUND_HIDE_S - 0.1)
     rig.panel._tick_debrief()
     assert rig.board._visible and rig.board.steps[-1] == (True, ""), rig.board.steps
     rig.wait(0.1)
     rig.panel._tick_debrief()
     out = capsys.readouterr().out
-    assert _hidden_lines(out) == ["debrief: hidden (foreground) discord.exe Chrome_WidgetWin_1"], out
+    assert _hidden_lines(out) == ["debrief: hidden (foreground)"], out
     assert not rig.board._visible
     assert rig.board.steps[-1] == (False, "discord.exe Chrome_WidgetWin_1"), rig.board.steps
 
@@ -138,7 +138,7 @@ def test_short_focus_change_keeps_the_surface(rig, capsys):
     out = capsys.readouterr().out
     assert _hidden_lines(out) == [] and rig.board._visible, out
     assert all(step == (True, "") for step in rig.board.steps), rig.board.steps
-    assert out.count("another app in front (claude.exe Chrome_WidgetWin_1)") == 2, out
+    assert out.count("debrief: another app in front, hide in") == 2, out
 
 
 def test_rocket_league_read_again_before_the_hide(rig, capsys):
@@ -176,7 +176,8 @@ def test_rl_description_under_playback_follows_the_connection(rig, capsys, monke
     rig.wait(overlay.FOREGROUND_HIDE_S)
     rig.panel._tick_debrief()
     out = capsys.readouterr().out
-    assert _hidden_lines(out) == [f"debrief: hidden (foreground) {RL_DESC}"], out
+    assert _hidden_lines(out) == ["debrief: hidden (foreground)"], out
+    assert rig.board.steps[-1] == (False, RL_DESC), rig.board.steps
 
 
 def test_failing_foreground_check_counts_as_rocket_league(rig, capsys, monkeypatch):
@@ -193,8 +194,8 @@ def test_failing_foreground_check_counts_as_rocket_league(rig, capsys, monkeypat
 
 # --- sheet focus ---
 # Another desktop app in front at Ctrl+Shift+F8 while Rocket League runs: when the sheet opens and Windows refuses
-# it the focus (`sheet focus call ret=0 err=18`, `sheet focus refused`), the sheet cannot take Esc on its own, so
-# without a global Esc hotkey only the chord closes it.
+# it the focus (`sheet focus call ret=0 err=18`, `sheet focus refused`), the sheet cannot take Esc on its own: without
+# a global Esc hotkey the chord and the sheet's Close still close it.
 #
 # Whatever window is in front at the chord, Esc closes the open sheet; on close the focus goes back to the
 # window that was in front before the open when that was not Rocket League (Rocket League is never forced to the front).
@@ -269,7 +270,7 @@ class FakeEscKey:
 class Page:
     def __init__(self, hwnd):
         self.scripts = []
-        self.native = SimpleNamespace(Handle=SimpleNamespace(ToInt64=lambda: hwnd))
+        self.native = SimpleNamespace(Handle=SimpleNamespace(ToInt64=lambda: hwnd), Invoke=lambda fn: fn())
         self.focus = False
 
     def evaluate_js(self, script):
@@ -278,7 +279,9 @@ class Page:
 
 
 def make_host(monkeypatch, grant, front=RL_HWND, esc=True, esc_ok=True):
+    import sys
     fake = FakeU32(grant, front)
+    monkeypatch.setitem(sys.modules, "System", SimpleNamespace(Action=lambda fn: fn))
     monkeypatch.setattr(debriefwin, "_native_api", lambda: (fake, SimpleNamespace(
         CreateRoundRectRgn=lambda *args: 1, DeleteObject=lambda *args: 1), lambda fn: fn))
     monkeypatch.setattr(debriefwin, "_user32", lambda: fake)
@@ -332,6 +335,34 @@ def drain(h):
 
 
 # ---------------------------------------------------------------- host: the refused open
+def test_refused_focus_restores_the_sheet_to_take_the_front(monkeypatch, tmp_path):
+    """When Windows refuses SetForegroundWindow (as after a controller button), minimize-and-restore
+    (SW_SHOWMINNOACTIVE, SW_RESTORE) gives the sheet the front so Raw Input registers and clicks stay off the game.
+    The run-loop thread holds _lock around form.Invoke so the arrival thread cannot deadlock with the UI thread."""
+    h, fake = make_host(monkeypatch, grant=False, front=RL_HWND)
+    lock_at_invoke = []
+    h.windows["sheet"].native.Invoke = lambda fn: (lock_at_invoke.append(h._lock.locked()), fn())
+
+    def show_window(hwnd, cmd):
+        fake.calls.append(("ShowWindow", hwnd, cmd))
+        if hwnd == SHEET and cmd == 9 and ("ShowWindow", SHEET, 7) in fake.calls:
+            fake.fg = SHEET
+        return 1
+
+    fake.ShowWindow = show_window
+    lines = run(h, *opened(tmp_path, front=RL_HWND))
+    assert lock_at_invoke == [True], lock_at_invoke
+    assert ("ShowWindow", SHEET, 7) in fake.calls and ("ShowWindow", SHEET, 9) in fake.calls, fake.calls
+    assert fake.calls.index(("ShowWindow", SHEET, 7)) < fake.calls.index(("ShowWindow", SHEET, 9)), fake.calls
+    assert "debrief: sheet focused" in lines and "debrief: raw input registered" in lines, lines
+    assert "debrief: sheet focus refused" not in lines, lines
+    assert h.focused is True and h.windows["sheet"].focus is True and not h.esc_key.held
+    assert hints(h.windows["sheet"]) == []
+    del fake.calls[:]
+    close_lines = run(h, "esc")
+    assert fake.fg == RL_HWND and "debrief: focus back to RL" in close_lines, close_lines
+
+
 def test_refused_focus_with_another_app_in_front_still_closes_on_esc(monkeypatch, tmp_path):
     """Another app in front at the chord, Windows refuses the sheet the focus, and Rocket League comes to the front
     meanwhile. The host holds the Esc hotkey (one line, the Esc hint); Esc gives the front back to the prior window
@@ -347,7 +378,7 @@ def test_refused_focus_with_another_app_in_front_still_closes_on_esc(monkeypatch
     del fake.calls[:]
     lines = run(h, "esc hotkey")
     assert ("SetForegroundWindow", OTHER_HWND) in fake.calls and fake.fg == OTHER_HWND, fake.calls
-    assert lines == ["debrief: focus back to claude.exe Chrome_WidgetWin_1"], lines
+    assert lines == ["debrief: focus back to another app"], lines
     assert drain(h) == [debriefwin.ESC_CLOSE] and "sheet" in h.visible, "the close runs on the run loop"
     lines = run(h, debriefwin.ESC_CLOSE)
     assert "sheet" not in h.visible and "pill" in h.visible, h.visible
@@ -402,6 +433,35 @@ def test_refused_focus_without_the_hotkey_keeps_the_old_hint(monkeypatch, tmp_pa
     assert any(debriefwin.FOCUS_HINT in s for s in hints(h.windows["sheet"]))
 
 
+def test_close_on_a_sheet_refused_the_focus_closes_it(monkeypatch, tmp_path):
+    """The sheet takes the mouse without the focus, so its Close is one click away: it closes to the pill and the
+    window in front keeps the front. A blur still closes nothing."""
+    h, fake = make_host(monkeypatch, grant=False, front=RL_HWND)
+    run(h, *opened(tmp_path))
+    assert h.focused is False and h.esc_key.held
+    run(h, "blur")
+    assert "sheet" in h.visible and h.island_blur is False
+    del fake.calls[:]
+    run(h, "esc")  # the page sends its Close as "esc"
+    assert "sheet" not in h.visible and "pill" in h.visible and not h.esc_key.held, h.visible
+    assert fake.fg == RL_HWND and not [c for c in fake.calls if c[0] == "SetForegroundWindow"], fake.calls
+
+
+def test_opening_the_sheet_stops_the_ring_of_the_pill_it_covers(monkeypatch, tmp_path):
+    """The pill page pauses its ring on `hide` (ui/src/overlay-host.ts) and counts the time until that call as shown,
+    so the call comes at the pill's hide, before the sheet's paint and focus."""
+    h, fake = make_host(monkeypatch, grant=True)
+    payload, pill, sheet = opened(tmp_path)
+    run(h, payload, pill, {"op": "pill_timer", "ms": 9000, "total_ms": 10000})
+    del fake.calls[:]
+    h.windows["pill"].evaluate_js = lambda script: fake.calls.append(("pill page", script)) or True
+    run(h, sheet)
+    stops = [i for i, call in enumerate(fake.calls) if call[0] == "pill page" and '{"op": "hide"}' in call[1]]
+    assert len(stops) == 1, fake.calls
+    hidden, shown = fake.calls.index(("ShowWindow", PILL, 0)), fake.calls.index(("ShowWindow", SHEET, 4))
+    assert hidden < stops[0] < shown < fake.calls.index(("SetForegroundWindow", SHEET)), fake.calls
+
+
 def test_esc_close_request_after_the_sheet_closed_does_nothing(monkeypatch, tmp_path):
     h, fake = make_host(monkeypatch, grant=False)
     run(h, *opened(tmp_path), {"op": "hide"})
@@ -420,7 +480,7 @@ def test_granted_focus_hands_back_to_the_app_in_front_at_the_chord(monkeypatch, 
     del fake.calls[:]
     lines = run(h, "esc")
     assert fake.fg == OTHER_HWND and ("SetForegroundWindow", RL_HWND) not in fake.calls, fake.calls
-    assert "debrief: focus back to claude.exe Chrome_WidgetWin_1" in lines, lines
+    assert "debrief: focus back to another app" in lines, lines
     assert "debrief: focus back to RL" not in lines
 
 
@@ -547,7 +607,7 @@ def test_chord_open_carries_the_front_and_unfocused_close_gives_it_back(monkeypa
     capsys.readouterr()
     panel._hotkey_pressed(1)
     assert world.brought == [OTHER_HWND], world.brought
-    assert overlay.FRONT_BACK_LINE.format(desc="claude.exe Chrome_WidgetWin_1") in capsys.readouterr().out
+    assert overlay.FRONT_BACK_LINE.format(desc="another app") in capsys.readouterr().out
 
 
 def test_chord_close_never_moves_rocket_league_or_a_focused_sheet(monkeypatch, tmp_path):

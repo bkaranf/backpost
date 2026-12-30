@@ -322,7 +322,7 @@ def test_pill_count_pauses_while_another_app_is_in_front(tmp_path, monkeypatch, 
     assert not _kinds(rig.step(115.2), "hide")
     assert {"op": "hide", "rl_paused": False} in rig.step(115.3), "9 s after 106.3"
     assert _lines(capsys) == ["debrief: pill shown ready", "debrief: pill on screen (10.0 s left)",
-                              "debrief: hidden (foreground) claude.exe Chrome_WidgetWin_1",
+                              "debrief: hidden (foreground) another app",
                               "debrief: pill shown ready", "debrief: pill on screen again (9.0 s left)",
                               "debrief: hidden (pill timer)"]
 
@@ -456,14 +456,14 @@ def test_host_protocol_and_close_lines(monkeypatch):
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
         host.page_close("blur")
-    assert out.getvalue().splitlines() == ["debrief: blur kept the sheet (front claude.exe Chrome_WidgetWin_1)"]
+    assert out.getvalue().splitlines() == ["debrief: blur kept the sheet (front another app)"]
     assert "sheet" in host.visible and host.island_blur and calls == [], calls
     # Replica scenario S61: the kept blur wakes the run loop so it polls for Rocket League's return
     assert host.ops.get_nowait() is debriefwin.WAKE and host.ops.empty()
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
         host.page_close("esc")
-    assert out.getvalue().splitlines()[0] == "debrief: page close (esc) front claude.exe Chrome_WidgetWin_1"
+    assert out.getvalue().splitlines()[0] == "debrief: page close (esc) front another app"
     assert "sheet" not in host.visible and ("show", "pill") in calls
     # the engine's ops: a timer goes to the pill page; a hide of a shown sheet names itself
     del calls[:]
@@ -486,3 +486,24 @@ def test_engine_keeps_no_stale_timer_for_a_respawned_host():
     panel._send_debrief({"op": "pill_timer", "ms": 9000, "total_ms": 10000})
     assert "pill_timer" not in panel._debrief_ops and "pill" in panel._debrief_ops
     assert any('"pill_timer"' in line for line in sent)
+
+
+def test_pill_ignores_mmr_and_keeps_ten_second_timer(tmp_path, monkeypatch):
+    """Post-match pill shows no MMR, stays 10 s, never extends, never returns, and the host rejects pill_mmr."""
+    from backpost import debriefwin
+    assert debriefwin.parse_line('{"op":"pill_mmr","delta":9}') is None
+
+    # Arriving with under 5 s left: no pill_mmr op, no timer extension, hides at 10 s
+    rig = _board_on_screen(tmp_path, monkeypatch)
+    rig.step(100.0)
+    rig.step(109.7)
+    rig.board.on_message(("mmr", {"match_guid": GUID, "delta": 9}))
+    mid = rig.step(109.7)
+    assert not _kinds(mid, "pill_mmr") and not _kinds(mid, "pill_timer"), mid
+    assert not _kinds(rig.step(109.9), "hide")
+    assert _kinds(rig.step(110.0), "hide")
+
+    # Arriving after the 10 s pill hid: never returns
+    rig.board.on_message(("mmr", {"match_guid": GUID, "delta": -9}))
+    late = rig.step(115.0)
+    assert not _kinds(late, "pill") and not _kinds(late, "pill_mmr") and not _kinds(late, "pill_timer"), late

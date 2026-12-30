@@ -53,12 +53,12 @@ def test_a_mixed_session_card_names_its_playlist_and_the_games_it_leaves_out(con
     legend = _fill(got["words"]["usual_legend"], n=got["n"], mode=got["mode"], games=got["games"], won=got["won"],
                    lost=got["lost"], games_word="games")
     # The window is your last 20 games of the playlist, no 30 days
-    assert legend == "Usual: your mean per game in your last 12 2v2 games before this session. This session: 3 2v2 " \
+    assert legend == "Usual: your average per match in your last 12 2v2 matches before this session. This session: 3 2v2 " \
                      "games with replays, 2 won, 1 lost."
-    assert _left_line(got) == "1 3v3 game is not in this card."
+    assert _left_line(got) == "1 3v3 match is not in this card."
     more = [game(con, at(hours=1.5 - i * 0.1), {SPEED: 1500, BEHIND: 51, GROUND: 30}, playlist=13, n=400 + i)
             for i in range(1)]
-    assert _left_line(stat_views.session_usual(con, ids + more)) == "2 3v3 games are not in this card."
+    assert _left_line(stat_views.session_usual(con, ids + more)) == "2 3v3 matches are not in this card."
 
 
 def test_a_one_playlist_session_leaves_nothing_out_and_the_thin_card_names_the_rest_too(con):
@@ -97,9 +97,7 @@ def test_the_gap_words_name_no_target_and_no_word_says_tonight():
     flat = " ".join(words.values())
     assert not re.search(r"to go|tonight", flat, re.I), flat
     assert (words["usual_under"], words["usual_over"]) == ("{gap} under", "{gap} over")
-    assert words["usual_foot"] == ("toward: between 0 and the band. past: beyond the band. away: the other side of 0. "
-                                   "at the band: within 0.1 of your usual.")
     # the Session card's own thin line (stat_views.USUAL_TEXT) names no 30-day window; debrief.TEXT keeps its old
     # key for the report payloads that carry it
-    assert words["usual_thin"] == "Your usual needs {need} {mode} games before this session. You have {n}."
+    assert words["usual_thin"] == "Your usual needs {need} {mode} matches before this session. You have {n}."
     assert not re.search(r"tonight", " ".join(v for k, v in debrief.TEXT.items() if k.startswith("usual")), re.I)

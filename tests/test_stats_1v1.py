@@ -6,6 +6,7 @@ from datetime import datetime, timedelta
 
 import pytest
 
+import helpers_band_file as band_file
 from backpost import db, debrief_ui, matches, rank_benchmarks, site_stats, stat_list, stat_views, stats_store
 from backpost.metrics import METRICS
 
@@ -125,7 +126,7 @@ def _write_full_1v1_game(con, n=1, *, playlist=10, team_size=1, when=None, assis
 
 
 def _write_baseline(tmp_path, monkeypatch, playlists_block, band_name="champion"):
-    monkeypatch.setattr(rank_benchmarks, "current_band", lambda con, pl, player_id=None: band_name)
+    band_file.own_rank(monkeypatch, band_name)
     path = tmp_path / "site_baseline.json"
     path.write_text(json.dumps({"playlists": playlists_block}), encoding="utf-8")
     monkeypatch.setattr(stat_list, "BASELINE_FILE", path)
@@ -337,7 +338,7 @@ def test_stat_views_1v1_hides_solo_keys_across_owner_games_usual_band_and_record
     assert len(games) == 14
     for g in games:
         assert not (ALL_SOLO_HIDDEN & set(g["values"]))
-        assert "positioning.percent_behind_ball" in g["values"]
+        assert "positioning.avg_distance_to_ball" in g["values"]  # a kept stat
 
     usual = stat_views.session_usual(con, session_ids)
     assert usual is not None and usual["state"] == "ready"

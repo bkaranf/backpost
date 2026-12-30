@@ -3,6 +3,7 @@
 // time zone through the test loader (tests/test_session_closing.py, tests/test_status_chip_time.py).
 import type {TabStatus} from './Shell';
 import {clock} from '../format';
+import {APP_NAME} from './words';
 
 /** The app's one helper for an engine instant as the local clock (format.ts clock: "21:41" or "9:41 PM");
  * the Session header uses it. The engine sends ISO 8601 with its offset (UTC "2030-01-07T19:41:00+00:00" or an older
@@ -27,10 +28,12 @@ export const CHIP_ON = 'On';
 export const CHIP_OFF = 'Off';
 export const CHIP_SETUP_NEEDED = 'Setup needed';
 export const NO_LIVE_STATS = 'No live stats';
-export const WHY_ON = 'On. Rocket League is running. Click to turn Backpost off.';
+export const CHIP_OVERLAY_STOPPED = 'On, overlay stopped';
+export const WHY_ON = `On. Rocket League is running. Click to turn ${APP_NAME} off.`;
 /** Rocket League closed is not Off; the switch stays On (engine half: app_engine.PILL_WHY_RL_CLOSED). */
-export const WHY_RL_CLOSED = 'On. Rocket League is closed.';
-export const WHY_USER_OFF = 'Off. You turned Backpost off. Click to turn it on.';
+export const WHY_RL_CLOSED = `On. Rocket League is closed. Click to turn ${APP_NAME} off.`;
+export const WHY_USER_OFF = `Off. You turned ${APP_NAME} off. Click to turn it on.`;
+export const WHY_OVERLAY_STOPPED = `On. The overlay stopped after a fault. Click to turn ${APP_NAME} off.`;
 export const WHY_SETUP_NEEDED = 'Live match stats are off. Click to open Setup.';
 
 export interface StatusInput {
@@ -42,12 +45,14 @@ export interface StatusInput {
   reason?: unknown;
   fault?: unknown;
   why?: unknown;
+  overlay_stopped?: unknown;
 }
 
 /** Derive the pill's dot tone, label and hover text from Api.status(). The chip reads Off only
  * for the user's Off (hollow dot); watching with Rocket League closed reads On with the green dot; Starting
  * / Stopping (and pill "starting" before the process is read) show busy; live stats down or any other fault shows the
- * yellow dot with its label. Live stats down hovers the engine's own `why`. */
+ * yellow dot with its label. Live stats down hovers the engine's own `why`. An overlay that stopped after faults reads
+ * "On, overlay stopped" with the yellow dot, and the band draws Restart beside the chip. */
 export function tabStatus(s: StatusInput | null | undefined, label: string, statsProblem = false): TabStatus {
   if (s && s.off === true && s.state !== 'stopping') {
     return {ok: false, tone: 'user-off', why: WHY_USER_OFF, text: CHIP_OFF, small: ''};
@@ -66,6 +71,9 @@ export function tabStatus(s: StatusInput | null | undefined, label: string, stat
     }
     if (statsProblem) {
       return {ok: false, tone: 'off', why: WHY_SETUP_NEEDED, text: CHIP_SETUP_NEEDED, small: ''};
+    }
+    if (s.overlay_stopped === true) {
+      return {ok: false, tone: 'fault', why: WHY_OVERLAY_STOPPED, text: CHIP_OVERLAY_STOPPED, small: '', restart: true};
     }
     if (s.reason === 'rl_closed' || s.pill === 'off') {
       return {ok: true, tone: 'on', why: WHY_RL_CLOSED, text: CHIP_ON, small: ''};
@@ -91,10 +99,12 @@ export function tabStatus(s: StatusInput | null | undefined, label: string, stat
 const STARTING = 'Starting';
 const NOT_FAULT: Record<string, 1> = {starting: 1, watching: 1, stopped: 1, paused: 1};
 
-/** The chip's accessible name says the switch first: "On", "Off", or "On: Backpost stopped" when the chip's
- * words are another state's (a fault, Starting, Stopping); aria-pressed says the same switch. A chip that reads On or
- * Off (Rocket League closed reads On) says its label only. */
+/** The chip's accessible name names the app subject first: "Backpost: On", "Backpost: Off", or
+ * "Backpost: Setup needed" / "Backpost: On, Backpost stopped". */
 export function chipName(on: boolean, text: string): string {
   const word = on ? CHIP_ON : CHIP_OFF;
-  return !text ? word : text === CHIP_ON || text === CHIP_OFF ? text : `${word}: ${text}`;
+  if (!text) return `Backpost: ${word}`;
+  if (text === CHIP_SETUP_NEEDED) return `Backpost: ${CHIP_SETUP_NEEDED}`;
+  if (text === CHIP_ON || text === CHIP_OFF || text === CHIP_OVERLAY_STOPPED) return `Backpost: ${text}`;
+  return `Backpost: ${word}, ${text}`;
 }

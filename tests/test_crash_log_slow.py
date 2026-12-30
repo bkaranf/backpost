@@ -56,7 +56,8 @@ def test_a_native_crash_leaves_a_fatal_error_trace_in_the_crash_file(tmp_path):
     assert _run(tmp_path, "clean").returncode == 0  # The next start moves the trace into the crash file
     text = crash.read_text(encoding="utf-8", errors="replace")
     lines = text.splitlines()
-    assert " start exe " in lines[0] and " version " in lines[0] and f" pid " in lines[0], lines[0]
+    # the file name alone: the zip holds this file, and a Portable copy stands in a folder that the player named
+    assert f" start exe {Path(sys.executable).name} version " in lines[0] and " pid " in lines[0], lines[0]
     assert "Fatal Python error" in text and "Current thread" in text, text
     assert f"(from {runs[0].name})" in text and not runs[0].exists()
 

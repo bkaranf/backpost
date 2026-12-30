@@ -9,8 +9,8 @@ import urllib.request
 from types import SimpleNamespace
 
 from backpost import (
-    app, app_settings, brand, config, db, epic, focus, journal, psynet, rank_benchmarks, replay_fetch, timeutil,
-    watcher,
+    app, app_settings, app_signal, brand, config, db, epic, focus, journal, psynet, rank_benchmarks, replay_fetch,
+    timeutil, watcher,
 )
 
 
@@ -56,7 +56,7 @@ def test_session_opens_closes_and_works_without_sign_in_or_network(tmp_path, mon
     rl = [False]
     monkeypatch.setattr("backpost.opener.rl_running", lambda: rl[0])
     monkeypatch.setattr("backpost.opener.rl_running_strict", lambda: rl[0], raising=False)
-    monkeypatch.setattr(app, "signal_session", lambda *a, **k: True, raising=False)
+    monkeypatch.setattr(app_signal, "signal_session", lambda *a, **k: True, raising=False)
 
     started = watcher._start_replay_fetch(cfg, con, demos, None)
     try:
@@ -130,7 +130,7 @@ def test_session_opens_closes_and_works_without_sign_in_or_network(tmp_path, mon
     assert detail["wins"] == 1 and detail["losses"] == 0
     assert rank_benchmarks.current_rank(con, 11) is None
     assert rank_benchmarks.current_band(con, 11) == "champion"
-    assert rank_benchmarks.own_label(con, 11) == "Champion"
+    assert rank_benchmarks.known_own_label(con, 11) is None
 
     # No rank/MMR readings written and zero network calls
     mmr_count = con.execute("SELECT COUNT(*) FROM mmr").fetchone()[0]

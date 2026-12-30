@@ -18,13 +18,22 @@ const str = (value: unknown): string => (typeof value === 'string' ? value : '')
 /** The result in words for a name or a hover (the one copy: Home's mark title uses it too). A lost match is
  * "No result" (Lost.tsx NO_RESULT; this file imports .ts only), never a win or a loss. */
 export function resultWord(m: MatchRow, lost: boolean): string {
-  return lost ? 'No result' : m.result === 'Abandoned' ? 'Abandoned' : m.result === 'Win' ? 'Win' : 'Loss';
+  return lost
+    ? 'No result'
+    : m.result === 'Abandoned'
+      ? 'Abandoned'
+      : m.result === 'Win'
+        ? 'Win'
+        : m.result === 'Loss'
+          ? 'Loss'
+          : m.result === 'Draw'
+            ? 'Draw'
+            : 'No result';
 }
 
-/** The parts of a row's stat highlight line (its text line form): name and value; against the band,
- * the engine's signed difference alone ("+6", "−5", "0"), its side (change.ts highlightSide: the engine's range rule)
- * and the band by name and value ("vs Grand Champ 526"); without a band (1v1) the usual ("Your last 20
- * 42%"). Null when there is no highlight, or neither a band nor a usual (the line is empty). */
+/** The parts of a row's stat highlight line (its text line form): name and value; against your usual first
+ * (your usual average), or against the rank median when no usual exists ("vs Grand Champion 526"). Null when there
+ * is no highlight, or neither a usual nor a band (the line is empty). */
 export interface LineParts {
   name: string;
   value: string;
@@ -43,33 +52,30 @@ export function lineParts(h: StatHighlight | null | undefined): LineParts | null
   }
   const name = str(h.short) || str(h.label);
   const value = str(h.value_text);
-  const d = h.band_diff;
-  const diff = changeText(h.band_diff_text);
-  const hasBand = !!(str(h.band_label) && str(h.band_median_text) && typeof d === 'number' && diff);
-  if (hasBand && !isZeroDiff(d, diff)) {
-    return {name, value, diff, side: highlightSide(h), ref: `vs ${str(h.band_label)} ${str(h.band_median_text)}`, usual: null};
-  }
   const ownDiff = changeText(h.own_diff_text);
   if (str(h.own_mean_text) && typeof h.own_diff === 'number' && ownDiff && !isZeroDiff(h.own_diff, ownDiff)) {
     return {name, value, diff: ownDiff, side: 'usual', ref: `vs your usual ${str(h.own_mean_text)}`, usual: null};
   }
+  const d = h.band_diff;
+  const diff = changeText(h.band_diff_text);
+  const hasBand = !!(str(h.band_label) && str(h.band_median_text) && typeof d === 'number' && diff);
   if (hasBand) {
     return {name, value, diff, side: highlightSide(h), ref: `vs ${str(h.band_label)} ${str(h.band_median_text)}`, usual: null};
   }
   if (str(h.own_mean_text)) {
-    return {name, value, diff: null, side: 'none', ref: null, usual: `Your last 20 ${str(h.own_mean_text)}`};
+    return {name, value, diff: null, side: 'none', ref: null, usual: `Your usual ${str(h.own_mean_text)}`};
   }
   return null;
 }
 
-/** The line as one text, as it shows: the row's hover ("Boost stolen 168 −358 vs Grand Champ 526"). */
+/** The line as one text, as it shows: the row's hover ("Boost stolen 168 −358 vs Grand Champion 526"). */
 export function lineText(h: StatHighlight | null | undefined): string {
   const p = lineParts(h);
   return p ? [p.name, p.value, p.diff, p.diff != null ? p.ref : p.usual].filter(Boolean).join(' ') : '';
 }
 
-/** The line as a screen reader speaks it: "Boost stolen 168, 358 under the Grand Champ median of 526"; a zero
- * "level with the Grand Champ median of 18"; an own-usual fallback "0.03 s under your usual of 0.14 s". Usual only,
+/** The line as a screen reader speaks it: "Boost stolen 168, 358 under the Grand Champion median of 526"; a zero
+ * "level with the Grand Champion median of 18"; an own-usual fallback "0.03 s under your usual of 0.14 s". Usual only,
  * or a difference with no sign: the line as it shows. */
 export function lineSpoken(h: StatHighlight | null | undefined): string {
   const p = lineParts(h);
@@ -92,8 +98,8 @@ export function noteLine(m: MatchRow, lost: boolean, note: string): string {
   return note ? `Ended early · ${note}` : 'Ended early';
 }
 
-/** A Matches table row, in the order it shows: "Win 3-2, 21:14, game 4, Ranked 3v3, Boost stolen 168, 358 under the
- * Grand Champ median of 526". A live-only or lost row reads its note line; a replay row with a note reads its note
+/** A Matches table row, in the order it shows: "Win 3-2, 21:14, match 4, Ranked 3v3, Boost stolen 168, 358 under the
+ * Grand Champion median of 526". A live-only or lost row reads its note line; a replay row with a note reads its note
  * (`note`: Matches.tsx TableRow's note): an abandoned game its note alone, a short game its highlight line, then
  * its note line ("Ended early" before it where the live report set it). */
 export function matchRowName(m: MatchRow, lost: boolean, note: string): string {
@@ -103,14 +109,15 @@ export function matchRowName(m: MatchRow, lost: boolean, note: string): string {
   return [
     [resultWord(m, lost), str(m.score)].filter(Boolean).join(' '),
     str(m.time),
-    m.n != null ? `game ${num(m.n, 0)}` : live ? 'live' : '',
+    m.n != null ? `match ${num(m.n, 0)}` : live ? 'live' : '',
     gameLabel(m),
+    m.overtime ? 'Overtime' : '',
     live || lost ? noteLine(m, lost, note) : spoken || (replayNote ? noteLine(m, lost, replayNote) : ''),
     !live && !lost && spoken && replayNote ? noteLine(m, lost, replayNote) : '',
   ].filter(Boolean).join(', ');
 }
 
-/** A rail item, in the order it shows: "Win 3-2, 21:14, 3v3, game 4". A live-only item reads "Ended early" (when so; a
+/** A rail item, in the order it shows: "Win 3-2, 21:14, 3v3, match 4". A live-only item reads "Ended early" (when so; a
  * lost one's "No result" is its result word) and its note (`note`: Matches.tsx RailItem's note) where a replay item
  * reads its game. */
 export function railRowName(m: MatchRow, lost: boolean, note: string): string {
@@ -121,7 +128,7 @@ export function railRowName(m: MatchRow, lost: boolean, note: string): string {
     str(m.mode),
     !lost && live && m.ended_early ? 'Ended early' : '',
     live ? note : '',
-    !live && m.n != null ? `game ${num(m.n, 0)}` : '',
+    !live && m.n != null ? `match ${num(m.n, 0)}` : '',
   ].filter(Boolean).join(', ');
 }
 

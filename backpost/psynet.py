@@ -20,6 +20,7 @@ import json
 import math
 import os
 import re
+import sqlite3
 import threading
 import time
 import urllib.error
@@ -28,7 +29,7 @@ import urllib.request
 from collections.abc import Mapping
 from pathlib import Path
 
-from backpost import brand
+from backpost import brand, tls
 from backpost.logutil import warn
 
 # dank/rlapi v0.1.29 psynet.go (build table: v0.1.27 7bdd750, v0.1.28 53b6668, v0.1.29 6a742b5)
@@ -65,6 +66,10 @@ _ids_lock = threading.Lock()
 
 class PsyNetError(Exception):
     """A PsyNet call failed (type and message from PsyNet, or the HTTP status)."""
+
+
+class RocketLeagueRunningError(PsyNetError):
+    """Refused to sign in or send a PsyNet request while Rocket League is running."""
 
 
 class GameUpdated(PsyNetError):
@@ -140,7 +145,7 @@ def rlapi_build(version: str, data_dir, now: float | None = None, *,
 
 def _rlapi_get() -> str:
     req = urllib.request.Request(RLAPI_URL, headers={"User-Agent": brand.NAME})
-    with urllib.request.urlopen(req, timeout=30) as resp:
+    with urllib.request.urlopen(req, timeout=30, context=tls.https_context()) as resp:
         raw = resp.read(RLAPI_MAX_BYTES)
     return raw.decode("utf-8", errors="replace")
 
@@ -221,6 +226,8 @@ def _dumps(obj) -> bytes:
 
 
 _VERSION_RE = re.compile(r"\bGPsyonixBuildID[ \t]+(\d+(?:\.\d+)+)(?!\S)")
+_VERSION_CACHE_LOCK = threading.Lock()
+_VERSION_CACHE: dict[str, tuple[int, int, str]] = {}  # path -> (mtime_ns, size, parsed version)
 
 
 def launch_log() -> Path:
@@ -230,15 +237,28 @@ def launch_log() -> Path:
 
 def version(log_path=None, override=None) -> tuple[str, str]:
     """(game version, feature set): the version from Launch.log (as Rockpload reads it), else GAME_VERSION; the
-    feature set from the build table, "" when the version is not in it."""
+    feature set from the build table, "" when the version is not in it. Cached by path, mtime_ns and size."""
+    target = Path(log_path or launch_log())
+    key = str(target)
     ver = GAME_VERSION
     try:
-        text = Path(log_path or launch_log()).read_text(encoding="utf-8", errors="replace")
+        st = target.stat()
+        sig = (st.st_mtime_ns, st.st_size)
+        with _VERSION_CACHE_LOCK:
+            cached = _VERSION_CACHE.get(key)
+        if cached is not None and cached[:2] == sig:
+            ver = cached[2]
+        else:
+            text = target.read_text(encoding="utf-8", errors="replace")
+            m = _VERSION_RE.findall(text)
+            if m:
+                ver = m[-1]
+            with _VERSION_CACHE_LOCK:
+                if len(_VERSION_CACHE) > 32:
+                    _VERSION_CACHE.clear()
+                _VERSION_CACHE[key] = (*sig, ver)
     except OSError:  # silent: no launch log: no version
-        text = ""
-    m = _VERSION_RE.findall(text)
-    if m:
-        ver = m[-1]
+        pass
     entry = builds(override).get(ver)
     return ver, (entry[0] if entry else "")
 
@@ -395,6 +415,8 @@ def _checked_ws_connection():
 
 def _post_json(path: str, params: dict, game_version: str, build_secret: str,
                reported_version: str | None = None) -> dict:
+    if os.environ.get("BACKPOST_REPLICA") == "1":
+        raise PsyNetError("BACKPOST_REPLICA=1 refuses to call PsyNet over the network")
     body = _dumps(params)
     req = urllib.request.Request(f"{BASE_URL}/{path}", data=body, method="POST")
     req.add_header("Content-Type", "application/x-www-form-urlencoded")
@@ -405,7 +427,7 @@ def _post_json(path: str, params: dict, game_version: str, build_secret: str,
     req.add_header("PsySig", psy_sig(body))
     req.add_header("PsyBuildSecret", build_secret)
     try:
-        with urllib.request.urlopen(req, timeout=HTTP_TIMEOUT_S) as resp:
+        with urllib.request.urlopen(req, timeout=HTTP_TIMEOUT_S, context=tls.https_context()) as resp:
             raw = _read_limited(resp, MAX_HTTP_BYTES, path)
             encoding = str(resp.headers.get("Content-Encoding") or "").strip().lower()
             if encoding in ("gzip", "x-gzip"):
@@ -479,7 +501,7 @@ class Rpc:
             "PsyToken": psy_token, "PsySessionID": session_id},
             user_agent_header=f"RL Win/{game_version} gzip", open_timeout=HTTP_TIMEOUT_S,
             ping_interval=None, compression=None, max_size=MAX_WS_BYTES, proxy=None,
-            create_connection=_checked_ws_connection())
+            ssl=tls.context(), create_connection=_checked_ws_connection())
         self._last_ping = time.monotonic()
 
     def close(self) -> None:
@@ -533,6 +555,14 @@ class Rpc:
             return payload.get("Result") or {}
 
 
+def replica_fake() -> str | None:
+    """The fake PsyNet file's path, only in the replica sandbox: BACKPOST_FAKE_PSYNET counts only with
+    BACKPOST_REPLICA=1 (tools/replica.py launch.cmd sets both). None in a normal run."""
+    if os.environ.get("BACKPOST_REPLICA") != "1":
+        return None
+    return (os.environ.get("BACKPOST_FAKE_PSYNET") or "").strip() or None
+
+
 def match_history(account_id: str, access_token: str, display_name: str = "", skills: list | None = None,
                   override=None, auth_cache: dict | None = None, may_sign_in=None) -> list[dict]:
     """The signed-in player's PsyNet match history (20 matches / 30 days):
@@ -543,12 +573,12 @@ def match_history(account_id: str, access_token: str, display_name: str = "", sk
     sets `skills.error` when the list allows it; the history is never lost.
     A version not in the build table (plus `override`) falls back to the newest known build (fallback_entry);
     BuildNotFound or VersionMismatch raises GameUpdated naming the Launch.log build.
-    BACKPOST_FAKE_PSYNET=<json path> (replica) returns the file's entries/skills, or raises its "error"; no PsyNet.
+    The replica sandbox's fake file (replica_fake) gives its entries/skills, or raises its "error"; no PsyNet.
     `auth_cache` (a dict the caller keeps for one close) holds the AuthPlayer answer: a later call skips the
     sign-in and opens the WebSocket with it; a refused WebSocket or request drops it and signs in again once.
     `may_sign_in()` (when given) is asked right before every AuthPlayer and every WebSocket request; False raises
-    PsyNetError("Rocket League running") with nothing sent."""
-    fake = os.environ.get("BACKPOST_FAKE_PSYNET")
+    RocketLeagueRunningError("Rocket League running") with nothing sent."""
+    fake = replica_fake()
     if fake:
         data = json.loads(Path(fake).read_text(encoding="utf-8"))
         if data.get("error"):
@@ -556,6 +586,8 @@ def match_history(account_id: str, access_token: str, display_name: str = "", sk
         if skills is not None:
             skills.extend(data.get("skills") or [])
         return list(data.get("entries") or [])
+    if os.environ.get("BACKPOST_REPLICA") == "1":
+        raise PsyNetError("BACKPOST_REPLICA=1 requires BACKPOST_FAKE_PSYNET; refusing to call PsyNet over the network")
     launch_version = version(override=override)[0]
     entry = builds(override).get(launch_version)
     if entry:
@@ -565,7 +597,7 @@ def match_history(account_id: str, access_token: str, display_name: str = "", sk
 
     def allowed():
         if may_sign_in is not None and not may_sign_in():
-            raise PsyNetError("Rocket League running")
+            raise RocketLeagueRunningError("Rocket League running")
 
     def sign_in() -> dict:
         allowed()
@@ -604,8 +636,8 @@ def match_history(account_id: str, access_token: str, display_name: str = "", sk
             if auth_cache is not None:
                 auth_cache.clear()
             raise GameUpdated(launch_version) from None
-        if not cached or str(exc) == "Rocket League running":
-            if auth_cache is not None and str(exc) != "Rocket League running":
+        if not cached or isinstance(exc, RocketLeagueRunningError):
+            if auth_cache is not None and not isinstance(exc, RocketLeagueRunningError):
                 auth_cache.clear()  # a failed fresh session is not kept
             raise
         auth = sign_in()  # the kept session was refused (expired): one fresh sign-in
@@ -650,8 +682,9 @@ def match_history(account_id: str, access_token: str, display_name: str = "", sk
         rpc.close()
     out = []
     for item in result.get("Matches") or []:
-        match = item.get("Match") or {}
-        if not match.get("MatchGUID"):
+        match = item.get("Match") if isinstance(item, Mapping) else None
+        if not isinstance(match, Mapping) or not match.get("MatchGUID"):
+            _skip_entry(ValueError("no match object, or no id in it"))
             continue
         out.append({"guid": match["MatchGUID"], "replay_url": item.get("ReplayUrl") or "",
                     "start": match.get("RecordStartTimestamp"), "playlist": match.get("Playlist"),
@@ -674,6 +707,10 @@ def _mmr_of(mu) -> int | None:
     return None if mu is None else round(mu * 20 + 100)
 
 
+def _skip_entry(exc: BaseException) -> None:
+    warn("psynet", exc, "malformed match history entry skipped", once="psynet-history-entry")
+
+
 def history_row(entry: Mapping, account: str | None) -> dict | None:
     """One stored psynet_matches row for a match_history entry, or None (no MatchGUID, no Match object). `account`
     is the signed-in account in any form ('Epic:<hex>', 'Epic|<hex>|0' or the bare hex); its player in the entry gives
@@ -684,6 +721,8 @@ def history_row(entry: Mapping, account: str | None) -> dict | None:
     if not guid or match is None:
         return None
     key = guid.replace("-", "").upper()
+    if not key or "\0" in key:  # SQLite's length() stops at a NUL, and its refusal of an empty key undoes every row
+        raise ValueError("no usable MatchGUID")
     raw = str(account or "").strip().lower()
     hexid = raw.split("|")[1] if raw.startswith("epic|") else raw.split(":", 1)[-1]
     owner = None
@@ -726,22 +765,30 @@ _HISTORY_COLS = ("match_key", "guid", "account_id", "playlist", "started_at", "s
 
 def store_history(con, entries, account: str | None) -> int:
     """Upsert every match_history entry into psynet_matches (keyed on the normalised MatchGUID: a second fetch of the
-    same match updates its row, first_seen stays) and commit; returns the count written. Never raises: a failure is
-    one warn line and the history fetch goes on."""
+    same match updates its row, first_seen stays) and commit; returns the count written. A malformed entry is logged
+    and left out. Never raises: a failure is one warn line and the history fetch goes on."""
     from backpost import timeutil
     try:
-        rows = [r for r in (history_row(e, account) for e in entries or [] if isinstance(e, Mapping)) if r]
-        if not rows:
-            return 0
         now = timeutil.now_iso()
         cols = ", ".join(_HISTORY_COLS)
         marks = ", ".join("?" * len(_HISTORY_COLS))
         update = ", ".join(f"{c} = excluded.{c}" for c in _HISTORY_COLS[1:])
-        con.executemany(f"INSERT INTO psynet_matches ({cols}, first_seen, last_seen) VALUES ({marks}, ?, ?) "
-                        f"ON CONFLICT(match_key) DO UPDATE SET {update}, last_seen = excluded.last_seen",
-                        [tuple(r[c] for c in _HISTORY_COLS) + (now, now) for r in rows])
+        written = 0
+        for entry in entries or []:
+            try:
+                row = history_row(entry, account)
+                if row is None:
+                    continue
+                con.execute(f"INSERT INTO psynet_matches ({cols}, first_seen, last_seen) VALUES ({marks}, ?, ?) "
+                            f"ON CONFLICT(match_key) DO UPDATE SET {update}, last_seen = excluded.last_seen",
+                            tuple(row[c] for c in _HISTORY_COLS) + (now, now))
+                written += 1
+            except sqlite3.Error:  # the database, not the entry
+                raise
+            except Exception as exc:
+                _skip_entry(exc)
         con.commit()
-        return len(rows)
+        return written
     except Exception as exc:
         warn("replays", exc, "match history store")
         try:

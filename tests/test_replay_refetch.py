@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from helpers_watcher_replay_fetch import _offline_fetcher
+from helpers_watcher_replay_fetch import _offline_fetcher, fake_download
 from backpost import brand, db, pipeline, psynet, replay_fetch, watcher
 
 G1 = "8C8ED98BFA4E0000216AF8C682C90821"
@@ -210,7 +210,7 @@ def test_one_more_download_then_never_again(tmp_path, monkeypatch):
         def fake_get(url):
             downloads.append(url)
             return b"good replay bytes"
-        monkeypatch.setattr(replay_fetch, "_get", fake_get)
+        monkeypatch.setattr(replay_fetch, "_get", fake_download(fake_get))
         monkeypatch.setattr(psynet, "match_history",
                             lambda *a, **k: [{"guid": G1, "replay_url": "https://replays.invalid/replay-g1"}])
         assert f.fetch_now() == 0 and downloads == [], "control: a recorded guid is not downloaded"
@@ -260,32 +260,11 @@ def _watched(tmp_path, monkeypatch, fetched):
     return con, path, bad
 
 
-# The second parse failure of a fetched file ends set aside.
-def test_process_watched_sets_a_fetched_file_aside(tmp_path, monkeypatch, capsys):
-    con, path, bad = _watched(tmp_path, monkeypatch, fetched=True)
-    try:
-        _is_set_aside(con, path, bad)
-        assert SET_ASIDE_LINE in capsys.readouterr().out.splitlines()
-    finally:
-        con.close()
-
-
-# Without a fetched row the file ends 'skipped' as today.
-def test_process_watched_without_a_fetched_row_skips_as_today(tmp_path, monkeypatch):
-    con, path, bad = _watched(tmp_path, monkeypatch, fetched=False)
-    try:
-        assert path.read_bytes() == ZEROS and not bad.exists()
-        assert _replays(con) == [(path.name, "skipped", PARSE_REASON)]
-        assert _meta(con, f"refetched:{G1}") is None
-    finally:
-        con.close()
-
-
 # After a set-aside in _process_watched the path leaves Watcher.known, so the poll
 # hands the re-downloaded file (same name) out again inside the same watch run. The contrast case has no fetched
 # row: nothing is set aside, the path stays in `known` and a rewritten file is not handed out again.
 @pytest.mark.parametrize("fetched", [True, False])
-def test_poll_hands_the_second_download_out_in_the_same_run(tmp_path, monkeypatch, fetched):
+def test_poll_hands_the_second_download_out_in_the_same_run(tmp_path, monkeypatch, capsys, fetched):
     con, path, bad = _world(tmp_path, fetched=fetched)
     try:
         con.execute("DELETE FROM replays")
@@ -316,9 +295,11 @@ def test_poll_hands_the_second_download_out_in_the_same_run(tmp_path, monkeypatc
         assert w.has_failed(path)
         if fetched:
             _is_set_aside(con, path, bad)
+            assert SET_ASIDE_LINE in capsys.readouterr().out.splitlines()
             assert str(path) not in w.known, "the set-aside path leaves Watcher.known"
             assert polls(2) == [], "nothing to hand out while the .replay name is free"
         else:
+            assert path.read_bytes() == ZEROS and _meta(con, f"refetched:{G1}") is None
             assert _replays(con) == [(path.name, "skipped", PARSE_REASON)] and not bad.exists()
             assert str(path) in w.known
         path.write_bytes(b"second download")  # the fetch renames a new file into the folder under the same name
@@ -327,14 +308,14 @@ def test_poll_hands_the_second_download_out_in_the_same_run(tmp_path, monkeypatc
         con.close()
 
 
-# error:OperationalError and error:OSError rows whose file exists are deleted and
-# counted; a row whose file is gone stays; error:PermissionError stays; the fourth start leaves the row (count 3).
+# Storage-error rows (OperationalError, OSError and relatives such as PermissionError) whose file exists
+# are deleted and counted; a missing file or a non-storage error stays; the fourth start leaves the row (count 3).
 def test_storage_requeue_two_reasons_capped_at_three(tmp_path, capsys):
     folder = tmp_path / "demos"
     folder.mkdir()
-    locked, full, gone, denied = (folder / n for n in ("locked.replay", "full.replay", "gone.replay",
-                                                        "denied.replay"))
-    for p in (locked, full, denied):
+    locked, full, gone, denied, other = (folder / n for n in ("locked.replay", "full.replay", "gone.replay",
+                                                              "denied.replay", "other.replay"))
+    for p in (locked, full, denied, other):
         p.write_bytes(b"x" * 10)
     con = db.connect(tmp_path / brand.DB_NAME)
     try:
@@ -342,14 +323,16 @@ def test_storage_requeue_two_reasons_capped_at_three(tmp_path, capsys):
         _skip(con, full, "error:OSError")
         _skip(con, gone, "error:OSError")
         _skip(con, denied, "error:PermissionError")
-        stay = [("denied.replay", "skipped", "error:PermissionError"), ("gone.replay", "skipped", "error:OSError")]
+        _skip(con, other, "error:ValueError")
+        stay = [("gone.replay", "skipped", "error:OSError"), ("other.replay", "skipped", "error:ValueError")]
         capsys.readouterr()
-        assert watcher._requeue_storage_errors(con) == 2
+        assert watcher._requeue_storage_errors(con) == 3
         assert _replays(con) == stay
         lines = capsys.readouterr().out.splitlines()
-        assert len(lines) == 1 and "2" in lines[0].split(), lines  # one log line with the count
+        assert len(lines) == 1 and "3" in lines[0].split(), lines  # one log line with the count
         assert _meta(con, f"storage_requeued:{locked}") == "1" and _meta(con, f"storage_requeued:{full}") == "1"
-        assert _meta(con, f"storage_requeued:{gone}") is None and _meta(con, f"storage_requeued:{denied}") is None
+        assert _meta(con, f"storage_requeued:{denied}") == "1"
+        assert _meta(con, f"storage_requeued:{gone}") is None and _meta(con, f"storage_requeued:{other}") is None
         for start, count in ((2, "2"), (3, "3")):  # the error is still there at the next starts
             _skip(con, full, "error:OSError")
             assert watcher._requeue_storage_errors(con) == 1, start
@@ -643,7 +626,7 @@ def test_watch_start_short_requeue_keeps_outside_row_untouched(tmp_path, monkeyp
 
 
 # A fresh fetched replay skipped as too short (>= 90 s) in a ready run (or with no run) is freed at the same
-# watch start and read once as a historical file (outputs=False, media=False, never taken as a new file by
+# watch start and read once as a historical file (outputs=False, never taken as a new file by
 # Watcher). One in a run not yet ready stays untouched with no meta key until a later start sees the run ready.
 def test_watch_start_queues_fresh_fetched_short_skips_as_historical(tmp_path, monkeypatch, support):
     from datetime import datetime, timedelta
@@ -705,8 +688,8 @@ def test_watch_start_queues_fresh_fetched_short_skips_as_historical(tmp_path, mo
     assert str(active_file) in known0 and str(active_file) not in hist0
     assert [e for e in events if e[0] == "watched"] == [], events
     processed = sorted(e[1:] for e in events if e[0] == "process")
-    assert processed == [("NORUN001.replay", False, len(ZEROS), False),
-                         ("READY001.replay", False, len(ZEROS), False)], events
+    assert processed == [("NORUN001.replay", False, len(ZEROS)),
+                         ("READY001.replay", False, len(ZEROS))], events
     con = db.connect(tmp_path / brand.DB_NAME)
     try:
         assert _replays(con) == [("ACTIVE001.replay", "skipped", "too short: 120s < 180s")]
@@ -725,7 +708,7 @@ def test_watch_start_queues_fresh_fetched_short_skips_as_historical(tmp_path, mo
     events2 = support._run_watch(tmp_path, monkeypatch, folder, lambda n, f: None, setup=spy_setup)
     assert [e for e in events2 if e[0] == "watched"] == [], events2
     assert [e[1:] for e in events2 if e[0] == "process"] == [
-        ("ACTIVE001.replay", False, len(ZEROS), False)], events2
+        ("ACTIVE001.replay", False, len(ZEROS))], events2
     con = db.connect(tmp_path / brand.DB_NAME)
     try:
         assert _replays(con) == [("NORUN001.replay", "skipped", "too short: 120s < 180s"),
@@ -810,8 +793,8 @@ def test_watch_start_queues_short_skips_of_empty_and_error_runs_once(tmp_path, m
         assert str(held) in known0 and str(held) not in hist0, (held.name, known0, hist0)
     assert [e for e in events if e[0] == "watched"] == [], events
     processed = sorted(e[1:] for e in events if e[0] == "process")
-    assert processed == [("EMPTY001.replay", False, len(ZEROS), False),
-                         ("ERROR001.replay", False, len(ZEROS), False)], events
+    assert processed == [("EMPTY001.replay", False, len(ZEROS)),
+                         ("ERROR001.replay", False, len(ZEROS))], events
     con = db.connect(tmp_path / brand.DB_NAME)
     try:
         assert _replays(con) == [("ANALYSE1.replay", "skipped", "too short: 120s < 180s"),
@@ -833,7 +816,7 @@ def test_watch_start_queues_short_skips_of_empty_and_error_runs_once(tmp_path, m
     events2 = support._run_watch(tmp_path, monkeypatch, folder, lambda n, f: None, setup=spy_setup)
     assert [e for e in events2 if e[0] == "watched"] == [], events2
     assert [e[1:] for e in events2 if e[0] == "process"] == [
-        ("ANALYSE1.replay", False, len(ZEROS), False)], events2
+        ("ANALYSE1.replay", False, len(ZEROS))], events2
     con = db.connect(tmp_path / brand.DB_NAME)
     try:
         assert _replays(con) == [("EMPTY001.replay", "skipped", "too short: 120s < 180s"),

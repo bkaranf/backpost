@@ -3,7 +3,7 @@
 // load never flashes a skeleton, and then for BUSY_MIN_MS at least, so a load that ends just after the shapes came
 // does not flash them off. The css has no wait of its own: this hook is the one mechanism.
 // The wait counts only while the page is on screen. A page's surfaces mount when the page is first shown, and a
-// hidden page's or hidden window's later props wait until it shows (shell/controller.ts update), so a wait counted
+// hidden page's or hidden window's later props wait until it shows (shell/core.ts update), so a wait counted
 // while hidden would put shapes over a list that had come long before. No ref or context tells the hook which page
 // holds it, so it reads what changes the screen: a `hidden` flip on an element that is or holds a surface host (a
 // page, the Matches table or its split) and the window hidden or shown (visibilitychange). Each change drops the

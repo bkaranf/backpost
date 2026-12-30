@@ -259,7 +259,7 @@ def test_the_move_reads_and_writes_in_one_writer_transaction(path):
 
 
 def test_when_the_session_already_has_its_own_row_that_row_wins_and_next_is_dropped(path):
-    caffeine, weed = _name_id(path, "Caffeine"), _name_id(path, "Weed")
+    caffeine, weed = _name_id(path, "Caffeine"), _name_id(path, "Medication")
     _write(path, lambda con: journal.save(con, journal.NEXT_KEY, "substances", [caffeine], DAY - timedelta(hours=1)))
     s1 = _start(path, DAY)
     # the session's own row without a move (an older writer): the clash rule

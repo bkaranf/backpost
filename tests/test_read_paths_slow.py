@@ -1,5 +1,4 @@
-"""The read_paths tests that hold a real database lock, so they wait out the busy timeout. Slow tier: the
-file alone runs over 5 s otherwise (docs/TESTING.md). The shared helpers come from tests/test_read_paths.py."""
+"""A real database lock forces these reads to wait for the busy timeout, so they run in the slow tier."""
 from __future__ import annotations
 import re
 import sqlite3
@@ -9,7 +8,7 @@ from pathlib import Path
 import pytest
 from rulings import JUDGEMENT_WORDS
 from backpost import (
-    app,
+    app_signal,
     brand,
     db,
     focus,
@@ -109,7 +108,7 @@ def test_journal_missing_db_returns_empty_state_and_unreadable_db_returns_error(
     with _exclusive_lock(db_path):
         assert locked_api.journal_today() == {"ok": False, "code": "read", "message": journal.READ_FAULT}
         assert locked_api.journal_stats() == {
-            "ok": False, "code": "read", "message": "Couldn't load the journal stats.",
+            "ok": False, "code": "read", "message": "Journal stats didn't load.",
         }
         assert locked_api.journal_page() == {"ok": False, "code": "read", "message": journal.READ_FAULT}
 
@@ -130,7 +129,7 @@ def test_journal_missing_db_returns_empty_state_and_unreadable_db_returns_error(
 def test_read_callers_each_return_their_own_error_sentence(tmp_path):
     api, db_path = _make_api(tmp_path, create_db=True, with_game=True)
     expected = {
-        "latest_report": (lambda: api.latest_report(), "Your last match didn't load. Try again."),
+        "latest_report": (lambda: api.latest_report(), "Your latest match didn't load. Try again."),
         "matches": (lambda: api.matches(), "Matches didn't load. Try again."),
         "sessions": (lambda: api.run_list(), "Sessions didn't load. Try again."),
         "session": (lambda: api.session(1), "This session didn't load. Try again."),
@@ -216,6 +215,7 @@ def test_roster_returns_ok_false_on_locked_database(tmp_path, monkeypatch):
         "ok": False,
         "error": "Your account didn't load. Try again.",
         "players": [],
+        "saved": [],
         "needs_account": True,
         "account": None,
     }
@@ -251,22 +251,24 @@ def test_overlay_newest_played_game_survives_locked_db_and_recovers(tmp_path, mo
 
         opened: list[int] = []
         opened_ev = threading.Event()
-        monkeypatch.setattr(app, "signal_open", lambda target: (opened.append(target), opened_ev.set(), True)[2])
+        monkeypatch.setattr(app_signal, "signal_open", lambda target: (opened.append(target), opened_ev.set(), True)[2])
 
         ov = overlay.Overlay(reports_dir=reports)
         ov.phase_fn = lambda: "menu"
         ov.open_runner = lambda fn: fn()
-        ov.controller = None  # Off state: exercises _run_debrief -> _tick_off -> _chord_report -> _request_report
+        ov.controller = None  # Off state: exercises _run_debrief -> _tick_off -> _chord_report -> _open_step
         req_done = threading.Event()
-        real_req = ov._request_report
+        real_step = ov._open_step
 
-        def tracked_req():
+        def tracked_step(phase):
+            asked = ov.pending_report is not None
             try:
-                real_req()
+                real_step(phase)
             finally:
-                req_done.set()
+                if asked:
+                    req_done.set()
 
-        ov._request_report = tracked_req
+        ov._open_step = tracked_step
         thread = threading.Thread(target=ov._run_debrief, daemon=True)
         thread.start()
         try:
@@ -427,11 +429,11 @@ def test_stat_views_rev_edge_cases_and_locked_db(tmp_path, monkeypatch):
         orig_read = stat_views._read_games
         monkeypatch.setattr(stat_views, "_read_games", lambda c: (reads.append(1) or orig_read(c)))
         assert len(stat_views.owner_games(con)) == 1 and len(reads) == 1
-        _write_site_stats(con, f"{1:032X}", score=400.0, speed=1650.0)
+        _write_site_stats(con, f"{1:032X}", supersonic=16.5)
         con.commit()
         assert db.stat_values_rev(con) == 2  # two write_stats calls in _write_site_stats: 0 -> 1 -> 2
         updated = stat_views.owner_games(con)
-        assert len(reads) == 2 and updated[0]["values"]["movement.avg_speed"] == 1650.0
+        assert len(reads) == 2 and updated[0]["values"]["movement.percent_supersonic_speed"] == 16.5
     finally:
         con.close()
 

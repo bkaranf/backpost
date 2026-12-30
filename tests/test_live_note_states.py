@@ -137,7 +137,7 @@ def test_live_only_match_with_no_run_state_matches_between_home_and_matches_list
     assert list_row["note"] == home_live["note"]
 
     # Case 2: the match inside a run whose state is NULL: the Matches group has no run state.
-    # Both Home (live_note(con, m)) and match_list (when s.get("run_state") is None) resolve via _run_at.
+    # Home finds the run itself (live_note(con, m)); match_list gives the state its grouping read.
     con.execute("INSERT INTO rl_sessions (started_at, ended_at, state) VALUES (?, ?, NULL)",
                 (RUN_START, RUN_END))
     con.commit()

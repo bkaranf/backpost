@@ -7,7 +7,8 @@ those lines and restarts it on crashes with backoff. `install_stdin_stop` is the
 
 The app also says on the engine's stdin whether its window shows: one ASCII line `shown` or `hidden`, at each
 show and hide and at once to every engine it starts. The engine keeps the last word (`window_hidden`); its
-database compaction waits while the window shows (watcher._loop).
+database compaction waits while the window shows (watcher._loop). The line `overlay` turns an overlay that stopped after
+faults on again (`on_overlay_restart`, set by watch mode).
 """
 from __future__ import annotations
 
@@ -32,13 +33,14 @@ WINDOW = 600.0  # crash window and the uptime that resets the backoff (10 min)
 MAX_CRASHES = 6  # the 6th crash within WINDOW stops restarting
 RING_LINES = 200
 TREE_WAIT = 5.0  # seconds to wait for the job's processes to be gone after a kill
+JOB_FAIL_EXIT_WAIT_S = 0.25  # Windows rejects job assignment while a process is already exiting, before poll() sees it
 LOG_KEEP_DAYS = 30  # engine-*.txt older than this go at each engine start
 LOG_CAP_BYTES = 20 * 1024 * 1024  # A day file at this size takes one cap line, then no more lines that day
 LOG_CAP_LINE = "app: log cap reached (20 MB); lines dropped until tomorrow"
 
 EXIT_CONFIG = 2
 EXIT_LOCKED = 3
-EXIT_DATABASE = 4  # backpost.db failed its quick_check at engine start; terminal, never restarted
+EXIT_DATABASE = 4  # backpost.db failed a quick_check, at the start or later in watch mode; terminal, never restarted
 EXIT_SCHEMA_NEWER = 5  # backpost.db was written by a newer Backpost (db.SchemaNewer); terminal, never restarted
 EXIT_SCHEMA_BACKUP = 6  # The copy before a schema upgrade failed (db.SchemaBackupFailed); terminal
 EXIT_DATABASE_OPEN = 7  # backpost.db could not be opened (disk full, no access, or still locked after the
@@ -55,6 +57,9 @@ _CLOCK_PREFIX = re.compile(r"^\d\d:\d\d:\d\d ")
 # Replays row says "No replays yet" (app_settings.check_replays). Status.replay_folder_missing goes to Api.status().
 FOLDER_MISSING_PREFIX = "replay folder not found: "
 FOLDER_FOUND_PREFIX = "replay folder found: "
+# The overlay's lines (overlay._debrief_fallback, _restart_overlay): off after faults, and on again
+OVERLAY_OFF_END = "; overlay off until restart"
+OVERLAY_ON_LINE = "debrief: overlay on again"
 # A user pause ends when Rocket League starts (Supervisor.auto_resume, called by the tray loop)
 AUTO_RESUME_SOURCE = "Rocket League started"
 AUTO_RESUME_POLL_S = 1.5  # the shortest step between two checks; the tray loop calls every 2 or 5 s
@@ -63,14 +68,17 @@ AUTO_RESUME_POLL_S = 1.5  # the shortest step between two checks; the tray loop 
 STRAY_PAUSE_S = 10.0
 STRAY_RESUME_SOURCE = "paused with no resume control"
 # The user's On/Off switch (the status chip, the tray). Off is the update's held
-# stop (stop(hold=True)) ending in the state "off": start() refuses every start (Retry, the restart after a save, the
+# stop (stop(hold=True)) ending in the state "off": start() refuses every start (Try again, the restart after a save, the
 # update's failure, run()'s first start) until the user's On (turn_on); auto_resume ends only a "paused" state, so a
 # Rocket League start leaves Off alone. The choice is stored (app_settings.on_off_path) and read when the Supervisor
 # is made, so it holds after an app restart, a PC restart and an update.
 SWITCH_SOURCE = "user"
 # Status pill words and grace window when Rocket League runs without a Stats API connection
 NO_LIVE_STATS_LABEL = "No live stats"
-NO_LIVE_STATS_S = 20.0
+NO_LIVE_STATS_S = 20.0  # After live stats were seen in this run of the game: a drop this long is a fault
+# Before the first live stats of a run of the game: it opens its Stats API late in its own start, and the time runs
+# from the process start. A slow PC needs more than the 20 s for that
+NO_LIVE_START_S = 120.0
 PILL_WHY_ON = "Rocket League is running. Backpost reads live stats."
 PILL_WHY_RL_CLOSED = "Rocket League is closed."  # The switch stays On; the UI hover is "On. " + this
 PILL_WHY_USER_OFF = "You turned Backpost off."
@@ -102,6 +110,7 @@ class Status:
     restart_in: float | None = None  # seconds until the pending restart (state "restarting")
     replay_folder_missing: bool = False  # The engine watches, but Rocket League's replay folder is missing
     off: bool = False  # The user's Off stands (Supervisor.status reads it with the state, under one lock)
+    overlay_stopped: bool = False  # The engine watches, but its overlay stopped after faults
 
     @property
     def label(self) -> str:
@@ -109,7 +118,7 @@ class Status:
             return f"Restarting in {max(0, round(self.restart_in or 0))} s"
         return {
             "starting": "Starting", "watching": "On", "off": "Off", "stopping": "Stopping", "paused": "Paused",
-            "locked": f"{brand.NAME} is already open", "config_error": "Configuration error",
+            "locked": f"{brand.NAME} is already open", "config_error": "Settings problem",
             "database_error": "Database damaged",
             "schema_newer": f"Database is from a newer {brand.NAME}",
             "schema_backup_failed": "Database upgrade stopped: no backup",
@@ -127,6 +136,10 @@ def _apply_line(status: Status, line: str, update_state: bool = True) -> None:
         status.replay_folder_missing = True
     elif text.startswith(FOLDER_FOUND_PREFIX):
         status.replay_folder_missing = False
+    elif text.startswith("debrief: ") and text.endswith(OVERLAY_OFF_END):
+        status.overlay_stopped = True
+    elif text == OVERLAY_ON_LINE:
+        status.overlay_stopped = False
     elif text.startswith("watching "):
         status.state = "watching"
     elif text.startswith("live: connected"):
@@ -141,6 +154,7 @@ def _apply_line(status: Status, line: str, update_state: bool = True) -> None:
 # every engine at launch, so the word is in the pipe before the engine's loop starts and its compaction is due.
 _WINDOW_WORDS = {b"shown": "shown", b"hidden": "hidden"}
 window_state: str | None = None
+on_overlay_restart = None  # callable() of the running overlay (Overlay.restart), None with no overlay
 
 
 def window_hidden() -> bool:
@@ -149,14 +163,16 @@ def window_hidden() -> bool:
 
 
 def stdin_line(line: bytes) -> bool:
-    """One line from the app, as bytes: True for `stop`. `shown` and `hidden` set window_state. Any other line
-    (unknown, empty, not ASCII) changes nothing."""
+    """One line from the app, as bytes: True for `stop`. `shown` and `hidden` set window_state; `overlay` calls
+    on_overlay_restart. Any other line (unknown, empty, not ASCII) changes nothing."""
     global window_state
     word = line.strip()
     if word == b"stop":
         return True
     if word in _WINDOW_WORDS:
         window_state = _WINDOW_WORDS[word]
+    elif word == b"overlay" and on_overlay_restart is not None:
+        on_overlay_restart()
     return False
 
 
@@ -251,18 +267,11 @@ def _watch_app(read, close) -> None:
 
 
 # ---------------------------------------------------------------- Job Object (kill on close)
-CREATE_SUSPENDED = 0x00000004
 CREATE_NO_WINDOW = 0x08000000
-
-if sys.platform == "win32":
-    from ctypes import wintypes
-
-    _ntdll = ctypes.WinDLL("ntdll")
-    _ntdll.NtResumeProcess.argtypes = [wintypes.HANDLE]
 
 
 def _new_job(proc, errors: list[OSError] | None = None) -> int | None:
-    """A kill-on-close Job Object holding the suspended `proc` (so every descendant is born inside it).
+    """A kill-on-close Job Object holding `proc`.
     When the app itself runs in a job this one nests (Windows 10+). BREAKAWAY_OK lets a process started with
     CREATE_BREAKAWAY_FROM_JOB outlive the engine; every other descendant stays inside.
     When `errors` is given (called under Supervisor._lock), the OSError is appended for the caller to log
@@ -365,6 +374,10 @@ class Supervisor:
         self._job_warn: OSError | None = None
         self._restart_at: float | None = None
         self._hold = None  # The `still` callable of hold_config_error while the engine is held
+        self.database_damaged = False  # The last engine ended with EXIT_DATABASE; Off and Quit change only the state
+        self.database_damaged_root: Path | None = None  # Data root of the engine run that set database_damaged
+        self.updating = None  # app.run sets it: True while an update installs, and start() then starts nothing
+        self.restoring = None  # Api sets it: True while a backup restore runs, and start() then starts nothing
         self._crashes: list[float] = []
         self._step = 0
         self.session_ending = threading.Event()  # Set when Windows ends the session; no restart after
@@ -376,11 +389,13 @@ class Supervisor:
     # ---------------------------------------------------------------- public
     def start(self, source: str | None = None) -> None:
         """Start the engine (returns at once) unless one runs, a stop is in progress or Quit was called.
-        A user start (Resume, Retry, Restart) also resets the crash history. `source` names the resume in
+        A user start (Resume, Try again, Restart) also resets the crash history. `source` names the resume in
         the line `app: resumed (<source>)`, written only when an engine start begins; any call ends a user pause.
         While the user's Off stands no start runs (one line says so); only turn_on ends it. An Off that lands
         between the first check and the launch is checked again under the lock that launches (and before a held
-        settings problem is shown), so no start slips past it."""
+        settings problem is shown), so no start slips past it. An update that installs refuses a start the same way,
+        with one line: its end starts the engine (_App._update_ends), or the new version does. So does a backup restore
+        (Api.restore_backup)."""
         with self._lock:
             self._auto_armed = False
             off = self._off
@@ -398,7 +413,8 @@ class Supervisor:
             self._hold = None
         with self._lock:
             late_off = self._off and not (self._quit or self._active or self._stopping)
-            if self._quit or self._active or self._stopping or self._off:
+            waits = self._waits()  # Under the lock: the stop of the update or the restore takes it next
+            if self._quit or self._active or self._stopping or self._off or waits:
                 gen = None
             else:
                 self._gen += 1
@@ -409,15 +425,25 @@ class Supervisor:
         if gen is None:
             if late_off:
                 self._log(f"app: engine not started ({source or 'start'}): Off")
+            elif waits:
+                self._log(f"app: engine not started ({source or 'start'}): {waits}")
             return
         if source:
             self._log(f"app: resumed ({source})")
         threading.Thread(target=self._run, args=(gen,), name="backpost-engine-runner", daemon=True).start()
 
+    def _waits(self) -> str | None:
+        """Why no engine may start now, in the words of the log line; None: it may."""
+        if self.updating is not None and self.updating():
+            return "an update installs"
+        if self.restoring is not None and self.restoring():
+            return "a backup restore runs"
+        return None
+
     def hold_config_error(self, text: str, still=None) -> None:
         """Show `text` as a config error without starting the engine (state config_error, last line
         `text`). `still` is an optional callable giving the problem text while it stands: every later start()
-        (Retry, Restart watching, the tray) asks it and stays held until it answers None. While Off the state
+        (Try again, Restart watching, the tray) asks it and stays held until it answers None. While Off the state
         stays "off" (the chip reads only Off); the user's On asks `still` and shows the error then."""
         with self._lock:
             if self._quit or self._active or self._stopping:
@@ -430,10 +456,10 @@ class Supervisor:
 
     def stop(self, timeout: float = 30.0, source: str | None = None, hold: bool = False) -> None:
         """Cancel any pending restart, send `stop`, wait up to `timeout`, then kill the job -> paused.
-        `source` marks a user pause: the line `app: paused (<source>)`, and the pause ends when Rocket League
-        starts (auto_resume). Quit and the update stop pass no source. `hold` (the update's stop) keeps the
-        paused state; any other paused state ends after STRAY_PAUSE_S (auto_resume). While the user's Off
-        stands the stop ends in "off" (no pause line, nothing armed)."""
+        `source` gives the line `app: paused (<source>)`, and the pause ends when Rocket League starts (auto_resume).
+        Quit and the update stop pass no source. `hold` (the stop of an update or of a backup restore) keeps the
+        paused state until its caller starts the engine again; any other paused state ends after STRAY_PAUSE_S
+        (auto_resume). While the user's Off stands the stop ends in "off" (no pause line, nothing armed)."""
         if source and not self.is_off():
             self._log(f"app: paused ({source})")
         with self._stop_lock:
@@ -464,7 +490,7 @@ class Supervisor:
                     self._paused_at, self._held = self.clock(), hold
                     self._status.rl_connected = False
                     self._status.restart_in = None
-        if source:
+        if source and not hold:
             up = self._rl_answer()  # Rocket League already running: the pause holds until it closes and starts again
             with self._lock:
                 if gen == self._gen and not self._quit and self._status.state == "paused":
@@ -540,9 +566,10 @@ class Supervisor:
         locked and crashed states are never resumed (only "paused" with the pause armed). True: a start was asked.
         With no pause control left, any "paused" state from a stop (not held, not Quit, no start or stop in
         progress) ends after STRAY_PAUSE_S without a Rocket League check: `app: resumed (paused with no resume
-        control)`. The state before the first start (_paused_at None) is left to run()'s own start."""
+        control)`. The state before the first start (_paused_at None) is left to run()'s own start. While an update or
+        a backup restore runs nothing is asked: start() would refuse it at each tick of the loop, with a line each."""
         with self._lock:
-            if self._quit or self._status.state != "paused":
+            if self._quit or self._status.state != "paused" or self._waits():
                 return False
             now = self.clock()
             stray = (not self._held and not self._active and not self._stopping and self._paused_at is not None
@@ -611,11 +638,30 @@ class Supervisor:
                     engine = None if self._stopping else self._engine
             if engine is None or word is None:
                 return
-            try:
-                engine.proc.stdin.write(word.encode("ascii") + b"\n")
-                engine.proc.stdin.flush()
-            except (OSError, ValueError) as exc:
-                warn("app", exc, "engine window state", once="app-engine-window")
+            self._write_line(engine, word, "engine window state")
+
+    @staticmethod
+    def _write_line(engine: _Engine, word: str, what: str) -> None:
+        """One line on the engine's stdin, under _window_lock."""
+        try:
+            engine.proc.stdin.write(word.encode("ascii") + b"\n")
+            engine.proc.stdin.flush()
+        except (OSError, ValueError) as exc:
+            warn("app", exc, what, once=f"app-{what}")
+
+    def restart_overlay(self) -> bool:
+        """Ask the running engine for its overlay again. The engine itself, and a live match with it, goes on. The
+        status changes when the engine says the overlay is on. False: no engine runs or its overlay did not stop."""
+        with self._lock:
+            engine = None if self._stopping else self._engine
+            if engine is None or not self._status.overlay_stopped:
+                return False
+
+        def tell() -> None:
+            with self._window_lock:
+                self._write_line(engine, "overlay", "engine overlay restart")
+        threading.Thread(target=tell, name="backpost-engine-overlay", daemon=True).start()
+        return True
 
     def status(self) -> Status:
         with self._lock:
@@ -630,31 +676,33 @@ class Supervisor:
 
     # ---------------------------------------------------------------- engine runs
     def _launch(self) -> tuple[_Engine | None, str, bool]:
-        """Start the engine suspended, put it in its job, resume it. Called under self._lock (no logging).
-        Returns (engine, error, terminal); terminal marks a setup error that no retry fixes."""
+        """Start the engine and put it in its kill-on-close job (None if it exited before assignment). Called under
+        self._lock (no logging). Returns (engine, error, terminal); terminal marks a setup error that no retry fixes."""
         # BACKPOST_APP_PID names this app process, the only one the engine lets take the foreground
-        # (app._allow_foreground)
+        # (app_signal._allow_foreground)
         env = dict(os.environ, PYTHONUNBUFFERED="1", PYTHONIOENCODING="utf-8", BACKPOST_APP_PID=str(os.getpid()))
         spawn = self._popen or subprocess.Popen
         try:
-            proc = spawn(self.cmd, cwd=str(self.cwd), env=env, stdin=subprocess.PIPE,
+            launch_cwd = Path(self.cwd).resolve()
+            proc = spawn(self.cmd, cwd=str(launch_cwd), env=env, stdin=subprocess.PIPE,
                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                         creationflags=CREATE_SUSPENDED | CREATE_NO_WINDOW)
+                         creationflags=CREATE_NO_WINDOW)
         except OSError as exc:
             return None, f"app: engine start failed: {exc}", True
-        # Residual risk (lead-accepted): an app death between CREATE_SUSPENDED and the job assignment orphans the suspended engine.
         job_errors: list[OSError] = []
         job = _new_job(proc, job_errors)
-        if not job or _ntdll.NtResumeProcess(int(proc._handle)) != 0:
-            if job:
-                _terminate_job(job)
-                winjob.close(job)
-            proc.kill()
-            proc.wait()
-            if job_errors:
-                self._job_warn = job_errors[0]
-            return None, "app: engine start failed: no job object", False
+        if not job:
+            end = time.monotonic() + JOB_FAIL_EXIT_WAIT_S
+            while proc.poll() is None and time.monotonic() < end:
+                time.sleep(0.01)
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait()
+                if job_errors:
+                    self._job_warn = job_errors[0]
+                return None, "app: engine start failed: no job object", False
         engine = _Engine(proc, job)
+        engine.cwd = launch_cwd
         engine.reader = threading.Thread(target=self._drain, args=(engine,), name="backpost-engine-output",
                                          daemon=True)
         engine.reader.start()
@@ -732,8 +780,9 @@ class Supervisor:
                     self._status.state, self._active = "stopped", False
                     return
                 job_warn = None
-                if not self.cwd.is_dir():  # A missing data root is a setup error, never a crash
-                    engine, error, terminal = None, f"{self.cwd} not found: choose a data folder in Settings", True
+                launch_cwd = Path(self.cwd)
+                if not launch_cwd.is_dir():  # A missing data root is a setup error, never a crash
+                    engine, error, terminal = None, f"{launch_cwd} not found: choose a data folder in Settings", True
                 else:
                     self._job_warn = None
                     engine, error, terminal = self._launch()
@@ -743,6 +792,9 @@ class Supervisor:
                 self._restart_at = None
                 self._status.state, self._status.rl_connected, self._status.restart_in = "starting", False, None
                 self._status.replay_folder_missing = False  # The new engine says it again
+                self.database_damaged = False
+                self.database_damaged_root = None
+                self._status.overlay_stopped = False
             if job_warn is not None:
                 warn("app", job_warn, "job object")
             if engine is not None:  # Each new engine (a crash restart too) hears the window's state at once
@@ -772,8 +824,10 @@ class Supervisor:
                 if code == EXIT_CONFIG:
                     self._status.state, self._active = "config_error", False
                     return
-                if code == EXIT_DATABASE:  # last_line is the engine's backup line; the owner restores by hand
+                if code == EXIT_DATABASE:  # last_line is the engine's backup line; the player restores in Settings or data folder
                     self._status.state, self._active = "database_error", False
+                    self.database_damaged = True
+                    self.database_damaged_root = getattr(engine, "cwd", launch_cwd)
                     return
                 if code in SCHEMA_EXITS:  # last_line is the engine's reason line; a restart would refuse again
                     self._status.state, self._active = SCHEMA_EXITS[code], False
@@ -815,15 +869,23 @@ class JournalApi:
         from backpost import journal
         return (self._journal_now or journal.local_now)()
 
-    def _journal_read(self, fn):
+    def _journal_db(self, change):
+        """(the database that a page's edit goes to, None), or (None, the reply that refuses the edit)."""
+        return self._db_path(), None
+
+    def _journal_read(self, fn, db=None):
+        """fn(con) on a read-only connection, or None on a fault. All its queries see one state of the database: a game
+        or a replay stored meanwhile can't pair one account's entries with another's games, and shows as new at the next
+        poll (games_mark)."""
         from backpost import journal
         timeout = getattr(self, "_read_timeout", journal.READ_TIMEOUT_S)
         try:
-            con = journal.open_read(self._db_path(), timeout=timeout)
+            con = journal.open_read(db or self._db_path(), timeout=timeout)
         except Exception as exc:
             warn("app", exc, "journal read", once="app-journal-read")
             return None
         try:
+            con.execute("BEGIN")
             return fn(con)
         except Exception as exc:
             warn("app", exc, "journal read")
@@ -831,11 +893,12 @@ class JournalApi:
         finally:
             con.close()
 
-    def _journal_write(self, fn):
-        """(result, None) after a commit, or (None, the error reply) for a refused change or a fault."""
+    def _journal_write(self, fn, db):
+        """(result, None) after a commit in `db`, or (None, the error reply) for a refused change or a fault."""
         from backpost import journal
+        from backpost.db import close_unwritten
         try:
-            con = journal.open_write(self._db_path())
+            con = journal.open_write(db)
         except Exception as exc:
             warn("app", exc, "journal write", once="app-journal-write")
             return None, {"ok": False, "code": "save", "message": journal.SAVE_FAULT}
@@ -851,7 +914,7 @@ class JournalApi:
             warn("app", exc, "journal write")
             return None, {"ok": False, "code": "save", "message": journal.SAVE_FAULT}
         finally:
-            con.close()
+            close_unwritten(con)  # The Journal page stays open beside the damage message
 
     def _journal_enabled(self) -> bool:
         loader = getattr(self, "_cfg_or_none", None)
@@ -863,11 +926,19 @@ class JournalApi:
         cfg = loader() if callable(loader) else None
         return bool(getattr(cfg, "journal_reminders", True)) if cfg is not None else True
 
+    def _configured_player_ids(self) -> list[str] | None:
+        """The accounts picked in Setup, or None when none is configured."""
+        loader = getattr(self, "_cfg_or_none", None)
+        cfg = loader() if callable(loader) else None
+        ids = getattr(cfg, "player_ids", None) if cfg is not None else None
+        return list(ids) if ids else None
+
     def journal_today(self):
         """This play session's entry (or NEXT_KEY when no session is open), the list of names, the mood words,
         the enabled flag, and the Setup dot (lit only when Rocket League ran in this session while the entry is
-        incomplete, and Journal + reminders are on). With no database file yet: a blank NEXT_KEY entry, ok True.
-        A fault on an existing database: {"ok": False, "message": "Couldn't read the journal."}."""
+        incomplete, and Journal + reminders are on), and games_mark (journal.games_mark). With no database file yet:
+        a blank NEXT_KEY entry and no mark, ok True.
+        A fault on an existing database: {"ok": False, "message": "The Journal didn't load."}."""
         from backpost import journal
         now = self._journal_clock()
         enabled = self._journal_enabled()
@@ -882,14 +953,17 @@ class JournalApi:
                     "entry": journal.entry(con, key, reminders=reminders), "names": journal.names(con),
                     "moods": list(journal.MOODS),
                     "dot": journal.setup_dot(con, key, reminders=reminders, enabled=enabled),
-                    "last_sleep": _last_sleep(con, key)}
+                    "last_sleep": _last_sleep(con, key), "games_mark": journal.games_mark(con)}
         return self._journal_read(read) or {"ok": False, "code": "read", "message": journal.READ_FAULT}
 
-    def journal_save(self, field, value):
+    def journal_save(self, field, value, change=0):
         """Set one field of this play session's entry (or NEXT_KEY with no session open): "mood" 1-5, "substances"
         None / ["none"] / [ids], "sleep" 0-16 in 0.5; None removes the pick. The reply holds the entry as stored;
-        a fault holds the stored entry unchanged."""
+        a fault holds the stored entry unchanged. `change`: the page's number of the data folder (_journal_db)."""
         from backpost import journal
+        db, moved = self._journal_db(change)
+        if moved:
+            return moved
         now = self._journal_clock()
         enabled = self._journal_enabled()
         reminders = enabled and self._journal_reminders()
@@ -897,33 +971,37 @@ class JournalApi:
             # One writer transaction from the session read on: a session that ends meanwhile is never written
             con.execute("BEGIN IMMEDIATE")
             return journal.save(con, journal.session_of(con, now), field, value, now, reminders=reminders)
-        out, error = self._journal_write(write)
+        out, error = self._journal_write(write, db)
         if error is None:
             return {"ok": True, "enabled": enabled, "entry": out}
         stored = self._journal_read(
-            lambda con: journal.entry(con, journal.session_of(con, now), reminders=reminders))
+            lambda con: journal.entry(con, journal.session_of(con, now), reminders=reminders), db)
         return {**error, "enabled": enabled, "entry": stored}
 
-    def _journal_names_reply(self, fn):
+    def _journal_names_reply(self, fn, change):
         from backpost import journal
-        out, error = self._journal_write(fn)
-        listed = self._journal_read(journal.names)
+        db, moved = self._journal_db(change)
+        if moved:
+            return moved
+        out, error = self._journal_write(fn, db)
+        listed = self._journal_read(journal.names, db)
         return {"ok": True, "names": listed} if error is None else {**error, "names": listed}
 
-    def journal_add_name(self, name):
+    def journal_add_name(self, name, change=0):
         from backpost import journal
-        return self._journal_names_reply(lambda con: journal.add_name(con, name))
+        return self._journal_names_reply(lambda con: journal.add_name(con, name), change)
 
-    def journal_rename_name(self, name_id, name):
+    def journal_rename_name(self, name_id, name, change=0):
         from backpost import journal
-        return self._journal_names_reply(lambda con: journal.rename_name(con, name_id, name))
+        return self._journal_names_reply(lambda con: journal.rename_name(con, name_id, name), change)
 
-    def journal_remove_name(self, name_id):
+    def journal_remove_name(self, name_id, change=0):
         from backpost import journal
-        return self._journal_names_reply(lambda con: journal.remove_name(con, name_id))
+        return self._journal_names_reply(lambda con: journal.remove_name(con, name_id), change)
 
     def journal_stats(self, playlist=None, range_="90d"):
-        """The journal stats over all ranked playlists for `range_` (journal.stats); {"ok": False, ...} on a fault.
+        """The journal stats over all ranked playlists for `range_` (journal.stats) and the games_mark they were read
+        at; {"ok": False, ...} on a fault.
         `playlist` is optional (None for all ranked playlists, or "1v1"/"2v2"/"3v3"/playlist id)."""
         from backpost import journal, matches
         if playlist is None:
@@ -934,14 +1012,32 @@ class JournalApi:
                 pid = by_name[playlist] if playlist in by_name else int(playlist)
             except (TypeError, ValueError) as exc:
                 warn("app", exc, "journal stats playlist")
-                return {"ok": False, "code": "read", "message": "Couldn't load the journal stats."}
+                return {"ok": False, "code": "read", "message": "Journal stats didn't load."}
         if not Path(self._db_path()).is_file():
             return {"ok": True, "enabled": self._journal_enabled(), **journal.empty_stats(pid, str(range_))}
         now = self._journal_clock()
-        out = self._journal_read(lambda con: journal.stats(con, pid, str(range_), now))
+        pids = self._configured_player_ids()
+        out = self._journal_read(lambda con: {"games_mark": journal.games_mark(con),
+                                              **journal.stats(con, pid, str(range_), now, player_ids=pids)})
         if out is None:
-            return {"ok": False, "code": "read", "message": "Couldn't load the journal stats."}
+            return {"ok": False, "code": "read", "message": "Journal stats didn't load."}
         return {"ok": True, "enabled": self._journal_enabled(), **out}
+
+    def journal_past(self, session=None, way="at"):
+        """One page of the past entries (journal.past) and the games_mark it was read at. The page asks only while its
+        list is open; nothing is read while the Journal is off. `session` and `way` name the page (journal.past)."""
+        from backpost import journal
+        if not self._journal_enabled():
+            return {"ok": True, "enabled": False, **journal.empty_past()}
+        if not Path(self._db_path()).is_file():
+            return {"ok": True, "enabled": True, **journal.empty_past()}
+        now = self._journal_clock()
+        pids = self._configured_player_ids()
+        out = self._journal_read(lambda con: {"games_mark": journal.games_mark(con),
+                                              **journal.past(con, session, str(way), now, player_ids=pids)})
+        if out is None:
+            return {"ok": False, "code": "read", "message": journal.READ_FAULT}
+        return {"ok": True, "enabled": True, **out}
 
     def journal_page(self, range_="90d"):
         """The Journal page in one answer: this play session's entry (or NEXT_KEY when no session is open),
@@ -965,6 +1061,8 @@ class JournalApi:
                 "stats": journal.empty_stats(None, span),
             }
 
+        pids = self._configured_player_ids()
+
         def read(con):
             key = journal.session_of(con, now)
             return {
@@ -976,7 +1074,7 @@ class JournalApi:
                 "dot": journal.setup_dot(con, key, reminders=reminders, enabled=enabled),
                 "last_sleep": _last_sleep(con, key),
                 "reminders": reminders,
-                "stats": journal.stats(con, None, span, now),
+                "stats": journal.stats(con, None, span, now, player_ids=pids),
             }
         return self._journal_read(read) or {"ok": False, "code": "read", "message": journal.READ_FAULT}
 

@@ -109,13 +109,18 @@ export function trendScale(values: number[], percent: boolean): Scale {
 
 /** The date labels of a per-reading axis, as reading indexes: the first reading; between it and the last, the first
  * reading of a day that is at least `room` px from the label before and from the last reading; the last reading
- * (a label of the last day found between moves there). No day twice. `x` places a reading index in px. */
-export function readingTicks(times: number[], x: (i: number) => number, room: number): number[] {
+ * (a label of the last day found between moves there). No day twice. `x` places a reading index in px. `day` is the
+ * label a time prints, so an axis that names months prints no month twice. */
+export function readingTicks(
+  times: number[],
+  x: (i: number) => number,
+  room: number,
+  day: (t: number) => string = t => new Date(t).toDateString(),
+): number[] {
   const n = times.length;
   if (n === 0) {
     return [];
   }
-  const day = (t: number): string => new Date(t).toDateString();
   const out = [0];
   for (let i = 1; i < n - 1; i++) {
     const at = out[out.length - 1] as number;

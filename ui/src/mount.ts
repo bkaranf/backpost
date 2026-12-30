@@ -6,17 +6,24 @@
 // window.backpostUi (owns, update, ids) is the one way in for both, so a test page can hand any surface its props.
 // In both paths the surface sits in its own SurfaceBoundary (ui/src/SurfaceBoundary.tsx), so a fault in one
 // surface shows that surface's fallback and leaves the shell and the other surfaces drawn.
-import {createElement, useSyncExternalStore, type ComponentType, type ReactElement} from 'react';
+import {createElement, memo, useSyncExternalStore, type ComponentType, type ReactElement, type ReactNode} from 'react';
 import {createRoot, type Root} from 'react-dom/client';
 import type {BackpostUi} from './bridge';
 import {SurfaceBoundary, type FaultView} from './SurfaceBoundary';
-import {SurfaceTheme, THEME_MODE, THEME_NAME} from './theme';
+import {PlainTheme, THEME_MODE, THEME_NAME} from './plainTheme';
 
 /** The fallback card of an app surface. The app entry hands ui/src/FaultCard.tsx
  * at module load; the overlay hands none (its surfaces are quiet), so its bundle carries no Astryx component. */
 let faultView: FaultView | undefined;
 export function setFaultView(view: FaultView): void {
   faultView = view;
+}
+
+/** The element around a surface. The app entry hands ui/src/theme.tsx at module load, whose context its Astryx components
+ * read; the overlay keeps the plain element, so its bundle carries no theme code. */
+let surfaceTheme: ComponentType<{children?: ReactNode}> = PlainTheme;
+export function setSurfaceTheme(theme: ComponentType<{children?: ReactNode}>): void {
+  surfaceTheme = theme;
 }
 
 interface Surface {
@@ -55,7 +62,7 @@ export function register<P extends object>(id: string, component: ComponentType<
 
 /** The surface inside its theme and its own error boundary: one boundary per surface id. */
 function drawn(id: string, surface: Surface, props: object): ReactElement {
-  return createElement(SurfaceTheme, null,
+  return createElement(surfaceTheme, null,
     createElement(SurfaceBoundary, {id, quiet: surface.quiet, resetKey: props, fallback: surface.quiet ? undefined : faultView},
       surface.render(props)));
 }
@@ -116,13 +123,14 @@ export function useProps<P extends object>(id: string): P | null {
   return useSyncExternalStore(go => subscribe(id, go), () => propsOf(id)) as P | null;
 }
 
-/** A surface's host inside the shell's tree: the host element, themed, and the surface once it has props. */
-export function Slot({id, className}: {id: string; className?: string}): ReactElement {
+/** A surface's host inside the shell's tree: the host element, themed, and the surface once it has props.
+ * Memoized so a shell re-render skips hidden or unchanged slots until their own props update. */
+export const Slot = memo(function Slot({id, className}: {id: string; className?: string}): ReactElement {
   const props = useSyncExternalStore(go => subscribe(id, go), () => propsOf(id));
   const surface = surfaces.get(id);
   return createElement('div', {'data-ui-surface': id, 'data-astryx-theme': THEME_NAME, 'data-theme': THEME_MODE, className},
     surface && props ? drawn(id, surface, props) : null);
-}
+});
 
 const api: BackpostUi = {owns, update, ids: () => [...surfaces.keys()], props: propsOf};
 

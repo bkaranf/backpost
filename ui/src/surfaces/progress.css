@@ -10,7 +10,7 @@ border:1px solid var(--color-border);
 border-radius:var(--radius-element);
 background:var(--color-background-surface);
 }
-[data-ui-surface] .pg-seg [role="tab"]{
+[data-ui-surface] .pg-seg :is([role="tab"],[role="radio"]){
 display:inline-flex;
 align-items:center;
 height:30px;
@@ -32,12 +32,13 @@ box-shadow:inset 0 0 0 1px var(--color-border-emphasized);
 display:flex;
 flex-wrap:wrap;
 justify-content:flex-end;
-align-items:center;
+align-items:flex-start;
 flex:1 0 100%;
 gap:var(--spacing-2) 12px;
 margin:18px 0 16px;
 }
 [data-ui-surface] .pg-cmp-l{
+padding-top:10px;
 font-size:var(--fs-row);
 line-height:var(--lh-row);
 font-weight:var(--font-weight-medium);
@@ -51,7 +52,7 @@ border-radius:10px;
 padding:4px;
 gap:2px;
 }
-[data-ui-surface] .pg-bands [role="tab"]{
+[data-ui-surface] .pg-bands [role="radio"]{
 height:auto;
 padding:6px 12px;
 border-radius:7px;
@@ -61,15 +62,16 @@ line-height:var(--lh-row);
 font-weight:var(--font-weight-semibold);
 color:var(--cmp-col,var(--color-text-secondary));
 }
-[data-ui-surface] .pg-bands [role="tab"][aria-selected="true"]{
+[data-ui-surface] .pg-bands [role="radio"][aria-checked="true"]{
 background-color:var(--color-background-surface);
 color:var(--cmp-col,var(--color-text-primary));
 box-shadow:inset 0 0 0 1px var(--color-border-emphasized);
 }
-[data-ui-surface] .pg-bands [role="tab"].pg-cmp-own{
---cmp-own:color-mix(in srgb, var(--cmp-col) 20%, transparent);
-background-image:linear-gradient(var(--cmp-own),var(--cmp-own));
-color:color-mix(in srgb, var(--cmp-col) 70%, var(--color-text-primary));
+[data-ui-surface] .pg-bands [role="radio"].pg-cmp-own{
+box-shadow:inset 0 -2px 0 color-mix(in srgb, var(--cmp-col) 75%, transparent);
+}
+[data-ui-surface] .pg-bands [role="radio"].pg-cmp-own[aria-checked="true"]{
+box-shadow:inset 0 0 0 1px var(--color-border-emphasized), inset 0 -2px 0 color-mix(in srgb, var(--cmp-col) 75%, transparent);
 }
 [data-ui-surface] .pg-cmp-dot{
 flex:none;
@@ -77,6 +79,20 @@ width:8px;
 height:8px;
 border-radius:50%;
 background:currentColor;
+}
+[data-ui-surface] .pg-cmp-stack{
+display:flex;
+flex-direction:column;
+align-items:flex-end;
+gap:var(--spacing-2);
+flex:none;
+}
+[data-ui-surface] .pg-cmp-second{
+display:flex;
+gap:var(--spacing-2);
+}
+[data-ui-surface] :is(.pg-steps,.pg-lobbies) [role="radio"]{
+padding:4px 12px;
 }
 [data-ui-surface] .pg-cmp-note{
 flex:1 0 100%;
@@ -165,14 +181,14 @@ text-wrap:balance;
 /* ---- The rank row under Rank, Win rate and Games: title and line left on the cards' edge, the buttons right,
    the replay note under the buttons; with no rank numbers a grey line stands where the buttons would be */
 [data-ui-surface="progress"] .pg{
-/* the rank buttons (.pg-bands: 4 px padding, a 6 px + row line + 6 px tab, 1 px edges) */
+/* the rank buttons (.pg-bands: 4 px padding, a 6 px + row line + 6 px button, 1 px edges) */
 --pg-bands-h:calc(2 * 4px + 2 * 6px + var(--lh-row) + 2px);
 --pg-rank-cmp-h:max(var(--lh-title) + var(--spacing-1) + var(--lh-caption), var(--pg-bands-h));
 }
 [data-ui-surface="progress"] .pg-rank-cmp{
 display:flex;
 flex-wrap:wrap;
-align-items:center;
+align-items:flex-start;
 justify-content:space-between;
 gap:var(--spacing-2) var(--spacing-5);
 min-width:0;
@@ -339,6 +355,7 @@ stroke-linejoin:round;
 
 /* ---- hover readout */
 [data-ui-surface="progress"] .pg-hit{position:relative;border-radius:var(--radius-inner);cursor:crosshair;touch-action:pan-y}
+[data-ui-surface="progress"] .pg-hit[data-clickable="true"]{cursor:pointer}
 [data-ui-surface="progress"] .pg-hit:focus{outline:none}
 [data-ui-surface="progress"] .pg-hit:focus-visible{
 outline:var(--focus-outline-width,2px) var(--focus-outline-style,solid) var(--focus-outline-color);
@@ -363,6 +380,7 @@ pointer-events:none;
 }
 [data-ui-surface="progress"] .pg-read-v{font-size:var(--fs-row);line-height:var(--lh-row);font-weight:var(--font-weight-semibold);color:var(--color-text-primary)}
 [data-ui-surface="progress"] :is(.pg-read-n,.pg-read-l){font-size:var(--fs-caption);line-height:var(--lh-caption);font-weight:var(--font-weight-medium);color:var(--color-text-secondary)}
+[data-ui-surface="progress"] .pg-read-go{margin-top:4px;padding-top:4px;border-top:1px solid var(--color-border);font-size:var(--fs-caption);line-height:var(--lh-caption);font-weight:var(--font-weight-semibold);color:var(--color-text-primary)}
 
 /* ---- Items 1, 2, 5: Stat trend head, 5 segmented buttons, Find a stat */
 [data-ui-surface="progress"] .pg-trend-head{
@@ -494,7 +512,7 @@ grid-template-columns:minmax(0,1fr) 72px 64px 72px;
 align-items:center;
 gap:12px;
 flex:none;
-height:20px;
+min-height:28px;
 padding:0 var(--spacing-2);
 font-size:var(--fs-row);
 line-height:var(--lh-row);
@@ -504,7 +522,7 @@ cursor:pointer;
 }
 [data-ui-surface="progress"] .pg-opt.pg-lit{background:var(--backpost-hover)}
 [data-ui-surface="progress"] .pg-opt[aria-selected="true"] .pg-opt-l{font-weight:var(--font-weight-semibold)}
-[data-ui-surface="progress"] .pg-opt-l{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+[data-ui-surface="progress"] .pg-opt-l{min-width:0;white-space:normal;overflow-wrap:anywhere}
 [data-ui-surface="progress"] .pg-opt-val{text-align:right;font-weight:var(--font-weight-semibold);white-space:nowrap}
 [data-ui-surface="progress"] .pg-opt-spark{display:block;width:64px;height:20px}
 [data-ui-surface="progress"] .pg-opt-spark polyline{
@@ -534,11 +552,19 @@ stroke-linejoin:round;
 
 /* ---- You and <rank> ledger card */
 [data-ui-surface="progress"] .pg-band-sub{
-margin:4px 0 18px;
+margin:4px 0 8px;
 font-size:var(--fs-row);
 line-height:var(--lh-row);
 color:var(--color-text-secondary);
 }
+[data-ui-surface="progress"] .pg-band-key{
+margin:0 0 14px;
+font-size:var(--fs-caption);
+line-height:var(--lh-caption);
+color:var(--color-text-secondary);
+}
+[data-ui-surface="progress"] .pg-key-pos{color:var(--pr);font-weight:var(--font-weight-semibold)}
+[data-ui-surface="progress"] .pg-key-neg{color:var(--dg);font-weight:var(--font-weight-semibold)}
 
 /* ---- Moving (two stacked plain Ledger tables) */
 [data-ui-surface="progress"] .pg-moving{gap:0}

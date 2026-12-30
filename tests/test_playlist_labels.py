@@ -12,7 +12,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from backpost import app, brand, db, debrief_ui, matches, report_fmt, stat_list, stats_store
+from backpost import app, brand, db, debrief_ui, matches, report_fmt, site_stats, stat_list, stats_store
 from backpost.metrics import METRICS
 
 REPO = Path(__file__).resolve().parents[1]
@@ -28,7 +28,7 @@ CASES = [
     (22, "3v3", "Tournament 3v3"), (34, "2v2", "Auto Tournament 2v2"), (22, None, "Tournament"),
     (6, "2v2", "Private Match 2v2"), (6, "other", "Private Match"),
     (27, None, "Ranked Hoops 2v2"), (28, None, "Ranked Rumble 3v3"),
-    (99, "3v3", "Playlist 99 3v3"), (99, None, "Playlist 99"), (None, "2v2", "2v2"), (None, None, ""),
+    (99, "3v3", "Other 3v3"), (99, None, "Other"), (None, "2v2", "2v2"), (None, None, ""),
 ]
 
 
@@ -185,6 +185,8 @@ def _stats(con, gid, keys):
     key = stats_store.match_key_for_game(con, gid)
     stats_store.write_stats(con, key, [{"player": OWNER, "key": k, "value": 1.0, "is_owner": True, "team": 0,
                                         "name": "Owner"} for k in keys], "subtr", "v1")
+    stats_store.write_stats(con, key, [{"player": stats_store.MATCH_PLAYER, "key": stat_list.PLAY, "value": 300.0}],
+                            site_stats.SOURCE, "v1")
 
 
 def test_progress_stat_list_follows_the_playlist(tmp_path, monkeypatch):

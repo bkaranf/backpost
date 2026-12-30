@@ -19,7 +19,7 @@ from backpost import brand  # The replay words
 # The one set of empty-state strings. The app reads them through the Api (match detail, match
 # list, Home); the overlay host (ui/src/overlay-host.ts) reads a payload's `empty` and otherwise keeps these same values as its defaults (the
 # committed overlay payload fixtures stay unchanged).
-EMPTY = {"no_goals": "No goals", "no_goals_yet": "No goals yet", "no_goals_against": "No goals against",
+EMPTY = {"no_goals": "No goals", "no_goals_against": "No goals against",
          # The match view's line under a part with no data (MatchView.tsx Flow, Boost, Positioning, Speed:
          # "Speed not available" over it); never a replay state word (the match view opens a read replay only)
          "no_replay": "The replay has no data for this.", "no_matches": "No matches yet"}
@@ -27,36 +27,29 @@ EMPTY = {"no_goals": "No goals", "no_goals_yet": "No goals yet", "no_goals_again
 # Every report sentence the overlay (the overlay host (ui/src/overlay-host.ts)) and the app (the app controller (ui/src/shell/controller.ts)) print, beside EMPTY. Both
 # travel in the payloads (`text` / `empty`); `{name}` fields are filled where the value is only known on the page
 # (the goal being replayed), and game_model formats the rest per game (clean_sheet).
-TEXT = {"report_ready": "Report ready",
-        # The live pill's status until the report exists (brand.REPLAY_COMING, matches.LIVE_NOTE)
+TEXT = {# The live pill's status until the report exists (brand.REPLAY_COMING, matches.LIVE_NOTE)
         "replay_pending": brand.REPLAY_COMING,
         # The verdict line of an abandoned game (the only verdict line)
         "abandoned": "Match abandoned. It stays off your record.",
         "tag_for": "Your team", "tag_against": "Against",
         "clean_sheet": "You made {saves}",
-        "last": "your last {n}: {value}", "last_label": "your last {n}",
-        "gc_label": GC_REF_LABEL,
+        "last": "your last {n}: {value}",
         # The stat views (backpost/stat_views.py): Session's "your usual", Progress's band position and highest
         "usual_title": "This session and your usual",
-        "usual_legend": "Usual: your mean per game in the {n} {mode} games of the 30 days before. Shaded: your usual "
-                        "range (one standard deviation). Dots: the matches of this session, green won, red lost.",
+        "usual_legend": "Usual: your average per match in the {n} {mode} matches of the 30 days before. Shaded: your "
+                        "usual range. Dots: the matches of this session, green won, red lost.",
         "usual_thin": "Your usual needs {need} {mode} matches from the 30 days before. You have {n}.",
         "usual_tonight": "This session", "usual_usual": "Usual", "usual_change": "Change",
         "new_highest": "New highest",
         "band_title": "You and {band}", "band_rank": "your rank band",
-        "band_legend": "Shaded: the middle half of {band} {mode} players (25th to 75th percentile). Tick: their "
-                       "median. Dot: your mean over {n} games.",
+        "band_legend": "Shaded: the middle half of 10-match averages of {band} {mode} players. "
+                       "Tick: their median. Dot: your average over {n} matches.",
         "band_above": "above", "band_middle": "in the middle half", "band_below": "below", "band_of": "of {n} stats",
         "band_place_above": "Above the middle half", "band_place_middle": "In the middle half",
         "band_place_below": "Below the middle half", "band_range": "{band} {lo} to {hi}",
         "band_more": "Show all {n} stats", "band_less": "Show fewer stats",
-        "band_none": "No analysed {mode} game in this range.",
-        "band_no_band": "Your rank band has no {mode} baseline yet.",
-        "records_title": "Your highest",
-        "records_caption": "best single game of every analysed match, {n} games since {since}",
-        "records_next": "Next best {value}", "records_session": "This session",
-        "records_rest": "Every other stat", "records_all": "All",
-        "records_none": "No analysed {mode} game yet."}
+        "band_none": "No analysed {mode} match in this range.",
+        "band_no_band": "Your rank band has no {mode} baseline yet."}
 
 # The payload uses the design's short key; storage retains the metric's canonical key.
 _METRIC_KEYS = {"percent_supersonic": "percent_supersonic_speed"}
@@ -194,16 +187,21 @@ def _number(key, value, *, reference=False) -> str:
 
 
 def _own_band(con, game):
-    """The owner's own band reference for the game's playlist, or None (the rows then stay on the GC
-    avg)."""
-    return benchmarks.own_reference(con, game["playlist_id"])
+    """The own band reference of the game's account for its playlist (the rank at kickoff when known, else the
+    newest reading), or None (the rows then stay on the GC avg)."""
+    kickoff = rank_benchmarks.kickoff_rank(con, game["playlist_id"], game.get("player_id"), game.get("match_guid"))
+    ref = benchmarks.own_reference(con, game["playlist_id"], band=kickoff["band"] if kickoff else None,
+                                   player_id=game.get("player_id"))
+    if ref is not None and kickoff is not None:
+        return {**ref, "own_label": kickoff["label"], "rank_known": True}
+    return ref
 
 
 def _references(con, game, cfg, refs=True):
     """(benchmarks, own band) of one game, read once for its rows and its Home stat cards."""
     if not refs:
         return {}, None
-    return benchmarks.load(cfg, con=con), _own_band(con, game)
+    return benchmarks.load(cfg, con=con, player_id=game["player_id"]), _own_band(con, game)
 
 
 def reference(con, game, cfg=None, references=None) -> dict:
@@ -215,11 +213,6 @@ def reference(con, game, cfg=None, references=None) -> dict:
         return {"label": band["label"], "legend": f"{band['label']} · {mode} median",
                 "mode": rank_benchmarks.PLAYLIST_LABELS.get(game["playlist_id"])}
     return {"label": GC_REF_LABEL, "legend": GC_REF_LABEL, "mode": None}
-
-
-def this_game_rows(con, game, cfg, *, refs=True, references=None) -> list[dict]:
-    """The overlay's 5 "This game" rows (label, value, reference, your last N) for the app and the overlay."""
-    return [{**row, "line": safe(row["line"])} for row in _rows(con, game, cfg, refs=refs, references=references)]
 
 
 def _rows(con, game, cfg, *, refs=True, references=None):
@@ -283,8 +276,9 @@ def _rows(con, game, cfg, *, refs=True, references=None):
 def stat_cards(con, game, cfg=None, *, rows=None, references=None) -> list[dict]:
     """The "This game" rows as the app's Home stat cards: {label, value, ref, ref_label, ref_legend, bar, tick, delta},
     delta being the gap of the value and the reference as shown (report.shown_gap; a small count
-    "<value> vs <ref>"). With the own band's medians: ref is that median, ref_label the band, ref_mode
-    2v2/3v3."""
+    "<value> vs <ref>"). With a comparison band's medians: ref is that median, ref_label the band,
+    ref_band its rank key (a whole band such as "grand-champion", or an exact step such as "champion-1"), ref_mode the
+    playlist's label (rank_benchmarks.PLAYLIST_LABELS). Without a band's medians neither field is there."""
     benches, band = references if references is not None else _references(con, game, cfg)
     cards = []
     for row in rows if rows is not None else _rows(con, game, cfg, references=(benches, band)):
@@ -295,8 +289,9 @@ def stat_cards(con, game, cfg=None, *, rows=None, references=None) -> list[dict]
             delta = report.shown_gap(metric, shown, row["ref"]) if value is not None and row["ref"] else None
             cards.append({"label": row["label"], "site_key": row.get("site_key"), "value": shown,
                           "ref": row["ref"] or "–",  # The rows' 1 dp (overlay parity)
-                          "ref_label": band["label"], "ref_legend": row["ref_legend"],
+                          "ref_label": band["label"], "ref_band": band["band"], "ref_legend": row["ref_legend"],
                           "ref_mode": rank_benchmarks.PLAYLIST_LABELS.get(game["playlist_id"]),
+                          "ref_known": bool(band.get("rank_known", True)),
                           "bar": row["bar"] or 0, "tick": row["tick"] or 0, "delta": delta or "–"})
             continue
         bench = benches.get(metric, {}).get(game["playlist_id"])
@@ -321,16 +316,18 @@ def _usual_values(con: sqlite3.Connection, game: dict) -> tuple[dict[str, float]
     return site, highlights.own_values(con, game, site) if site else {}
 
 
-def sheet_moved(con: sqlite3.Connection, game: dict, *, values=None) -> dict | None:
-    """The sheet's two lists "Moved toward SSL" and "Moved away from SSL" — this game against the last 20 available
-    values per stat on this playlist, largest move first, up to SHEET_MOVED_MAX rows each. The rest appear on one
-    line "About the same as your usual". A stat without an SSL median is in no list and not on that line.
-    1v1 has no SSL side at all: None (the sheet keeps its 13-stat block)."""
+def sheet_moved(con: sqlite3.Connection, game: dict, *, values=None, target_rank: str | None = None) -> dict | None:
+    """The sheet's two lists "Moved the way <target> sits" and "Moved away from <target>" — this game against the
+    last 20 available values per stat on this playlist, largest move first, up to SHEET_MOVED_MAX rows each.
+    Default target is SSL. A row that crossed the target median says so (`past_ssl`). A stat without a target
+    median is in no list and on no line. 1v1 has no target side at all: None."""
     from backpost import highlights, stat_views
     pid = game.get("playlist_id")
     tsize = game.get("team_size")
     if stat_list.is_solo(pid, tsize) or pid is None:
         return None
+    target = rank_benchmarks.target_rank_info(target_rank)
+    target_key, target_label = target["key"], target["label"]
     mode = rank_benchmarks.PLAYLIST_LABELS.get(pid) or (f"{tsize}v{tsize}" if tsize else "match")
     this_vals, earlier = values if values is not None else _usual_values(con, game)
     if not this_vals:
@@ -344,13 +341,16 @@ def sheet_moved(con: sqlite3.Connection, game: dict, *, values=None) -> dict | N
     # As in the match table, the heading counts the longest history; each row needs its own minimum.
     n = max(map(len, earlier.values()), default=0)
     head = {"mode": mode, "n": n, "need": stat_views.USUAL_MIN,
-            "toward_label": "Moved toward SSL", "away_label": "Moved away from SSL",
+            "target_rank": target_key, "target_label": target_label,
+            "toward_label": f"Moved the way {target_label} sits", "away_label": f"Moved away from {target_label}",
+            "also_toward_label": f"Also moved toward {target_label}",
+            "also_away_label": f"Also moved away from {target_label}",
             "same_label": "About the same as your usual"}
     if n < stat_views.USUAL_MIN:
         return {**head, "state": "thin",
-                "text": f"Your usual needs {stat_views.USUAL_MIN} games of {mode}. You have {n}.",
-                "toward": [], "away": [], "same": []}
-    ssl_cell = stat_list.band_cell(pid, "ssl")
+                "text": f"Your usual needs {stat_views.USUAL_MIN} matches of {mode}. You have {n}.",
+                "toward": [], "away": [], "also_toward": [], "also_away": [], "same": []}
+    ssl_cell = stat_list.band_cell(pid, target_key)
     toward, away, same = [], [], []
     for key in stat_list.KEPT:
         val = this_vals.get(key)
@@ -371,34 +371,53 @@ def sheet_moved(con: sqlite3.Connection, game: dict, *, values=None) -> dict | N
         z = abs(val - u_mean) / sd
         scale = stat_views._scale(key)
         p = stat_views._precision(key, val, u_mean)
+        ssl_text = stat_views._text(key, ssl_med, p)
         row = {"key": key, "label": stat_list.full_name(key), "short": stat_list.short_name(key),
                "unit": w.get("unit") or "",
                "value": highlights._shown(w, val), "value_text": highlights.number_text(w, val),
                "usual": highlights._shown(w, u_mean, mean=True), "usual_text": highlights.number_text(w, u_mean, mean=True),
                "change": change, "change_text": highlights.diff_text(w, change),
-               "ssl": round(ssl_med * scale, 4), "ssl_text": stat_views._text(key, ssl_med, p),
+               "ssl": round(ssl_med * scale, 4), "ssl_text": ssl_text,
+               # Two equal shown numbers are not "past" each other
+               "past_ssl": (stat_views._past_ssl(val, u_mean, ssl_med)
+                            and ssl_text != stat_views._text(key, val, p)),
                "ssl_word": stat_views._ssl_word(val, ssl_med), "z": round(z, 3), "side": side}
         (toward if side == "toward" else away).append(row)
     toward.sort(key=lambda r: (-r["z"], r["key"]))
     away.sort(key=lambda r: (-r["z"], r["key"]))
-    rest = [{k: r[k] for k in ("key", "label", "short")} for r in toward[SHEET_MOVED_MAX:] + away[SHEET_MOVED_MAX:]]
+
+    def names(rows):
+        return [{k: r[k] for k in ("key", "label", "short")} for r in rows[SHEET_MOVED_MAX:]]
     return {**head, "state": "ready", "text": None,
-            "toward": toward[:SHEET_MOVED_MAX], "away": away[:SHEET_MOVED_MAX], "same": same + rest}
+            "toward": toward[:SHEET_MOVED_MAX], "away": away[:SHEET_MOVED_MAX],
+            "also_toward": names(toward), "also_away": names(away), "same": same}
 
 
-def _session(con, game_id):
+def _session(con, game_id, cfg=None):
     """The sheet's session line of the Rocket League run holding the game: "Session", then
-    the app's wording "Game N" and from game 2 "2W 1L so far"; None outside every run."""
+    the app's wording "Match N" and from match 2 "2W 1L so far"; None outside every run.
+    Uses report.session_counts so the sheet and the match page always agree."""
+    from backpost import matches, report
     rows = focus.run_rows(con, game_id)
-    current = next((i for i, row in enumerate(rows, 1) if row["id"] == game_id), None)
-    if current is None:
+    game_row = next((row for row in rows if row["id"] == game_id), None)
+    if game_row is None:
         return None
-    from backpost import matches
-    abandoned = matches.abandoned_ids(con)  # An abandoned game is in no W-L count
-    rows = [row for row in rows[:current] if row["id"] not in abandoned]
-    wins = sum(bool(row["won"]) for row in rows)
-    losses = len(rows) - wins
-    line = f"Session \u00b7 Game {current}"
+    windows = focus.session_windows(con)
+    when = focus.try_local(game_row.get("played_at"))
+    run = focus.run_holding(windows, when) if when is not None else None
+    tracked = matches.tracked_playlists(cfg)
+    live_rows = []
+    if run is not None:
+        live_rows = [
+            m for m in focus.run_live_only(con, run["started_at"], run["ended_at"])
+            if focus.run_holding(windows, m["ended_at"]) is run and m["playlist_id"] in tracked
+        ]
+    abandoned = matches.abandoned_ids(con)
+    got = report.session_counts(rows, game_id, abandoned, live=live_rows)
+    if got is None:
+        return None
+    current, wins, losses, _streak = got
+    line = f"Session \u00b7 Match {current}"
     if current > 1:
         line += f" \u00b7 {wins}W {losses}L so far"
     return {"game": current, "wins": wins, "losses": losses, "line": line}
@@ -471,7 +490,7 @@ def _safe_strings(value):
     return walk(value)
 
 
-def _model(con, game_id, frames=None, cfg=None, *, derived=None, detail=None):
+def _model(con, game_id, frames=None, cfg=None, *, derived=None, detail=None, include_stat_cards: bool = False):
     cur = con.cursor()
     cur.row_factory = sqlite3.Row
     row = cur.execute("SELECT * FROM games WHERE id = ?", (game_id,)).fetchone()
@@ -526,24 +545,27 @@ def _model(con, game_id, frames=None, cfg=None, *, derived=None, detail=None):
              "won": None if abandoned or own == opp or game["won"] is None else bool(game["won"]),
              "abandoned": abandoned,
              "verdict": verdict(game, players, abandoned=abandoned),
-             # The five "This game" rows left the sheet; Home keeps its stat cards (same rows)
+             # The five "This game" rows left the sheet; only Home requests stat_cards (include_stat_cards=True)
              "goals": goals, "rows": [],
-             "stat_cards": stat_cards(con, game, cfg, references=references),
+             "stat_cards": stat_cards(con, game, cfg, references=references) if include_stat_cards else [],
              "ref": reference(con, game, cfg, references),
              "empty": dict(EMPTY), "text": _game_text(game)}
     context = {"game": game, "headers": headers, "length": length, "series": series}
     return model, context
 
 
-def game_model(con, game_id, frames=None, cfg=None, *, derived=None, detail=None) -> dict:
+def game_model(con, game_id, frames=None, cfg=None, *, derived=None, detail=None,
+               include_stat_cards: bool = False) -> dict:
     """The one report model of a game, every field the overlay sheet and the app
     (Home, Overview) show: result, abandoned, pending (always False), lead (always None), verdict,
-    goals (every goal, for and against, match order, each with its shared `num`), rows (this game), stat_cards, ref
+    goals (every goal, for and against, match order, each with its shared `num`), rows (this game), stat_cards
+    (computed only when `include_stat_cards=True`, used by Home), ref
     (the reference label), empty and text. frames=None reads the replay, False skips it.
     debrief.build, matches.match_detail and the app's Home card only add their own fields to it. Derived =
     report_data.derived of the caller's frames, so the frame helpers run once; None computes here. `detail` (with
     frames=False) is the stored match_store detail of matches.match_detail: the frame parts without a parse."""
-    return _model(con, game_id, frames, cfg, derived=derived, detail=detail)[0]
+    return _model(con, game_id, frames, cfg, derived=derived, detail=detail,
+                  include_stat_cards=include_stat_cards)[0]
 
 
 def build(con, game_id, frames=None, cfg=None, *, derived=None) -> dict:
@@ -575,7 +597,7 @@ def build(con, game_id, frames=None, cfg=None, *, derived=None) -> dict:
             "goals": goals,
             "goals_for": goals_for,
             "clean_sheet": {"saves": int(game["saves"] or 0)} if game["opp_score"] == 0 else None,
-            "rows": model["rows"], "series": context["series"], "session": _session(con, game_id),
+            "rows": model["rows"], "series": context["series"], "session": _session(con, game_id, cfg=cfg),
             "hotkeys": {"report": format_hotkey(getattr(cfg, "overlay_hotkey_report", "ctrl+shift+r")),
                         "hide": format_hotkey(getattr(cfg, "overlay_hotkey_toggle", "ctrl+shift+f8"))},
             "empty": model["empty"],  # The overlay's empty-state strings travel with the payload
@@ -590,12 +612,19 @@ def build(con, game_id, frames=None, cfg=None, *, derived=None) -> dict:
     values = None
     try:
         values = _usual_values(con, game)
-        data["moved"] = sheet_moved(con, game, values=values)
+        src_path = getattr(cfg, "_source_path", None)
+        if src_path:
+            from backpost import config as cfg_mod
+            target_rank = cfg_mod.target_rank_at(src_path)
+        else:
+            target_rank = getattr(cfg, "target_rank", None)
+        data["moved"] = sheet_moved(con, game, values=values, target_rank=target_rank)
     except Exception as exc:
         warn("debrief", exc, "sheet moved read")
         data["moved"] = None
     site, own = values or (None, None)
-    data["highlights"] = stat_highlights(con, game, site=site, own=own)
+    ko = rank_benchmarks.kickoff_rank(con, game["playlist_id"], game.get("player_id"), game.get("match_guid"))
+    data["highlights"] = stat_highlights(con, game, site=site, own=own, band=ko["band"] if ko else None)
     data["voice"] = None  # The key stays null for the pages (empty until the UI stream)
     return _safe_strings(data)
 
@@ -608,25 +637,80 @@ def write(payload, reports_dir="reports", name=None) -> Path:
     return path
 
 
-# Lighting and weather variants use the same arena display name.
+# The game's map codes (a replay's MapName without its "_P") and their arena names. The source is the map table of the
+# RLBot project (github.com/RLBot/python-interface, rlbot/utils/maps.py). A longer code wins, so every light, weather
+# and event variant ("eurostadium_snownight") has the name of its arena.
 _ARENAS = {
-    "stadium": "DFH Stadium",
+    "arc": "Starbase ARC",
+    "bb": "Champions Field",
+    "beach": "Salty Shores",
+    "chn_stadium": "Forbidden Temple",
+    "cs": "Champions Field",
+    "cs_hw": "Rivals Arena",
     "eurostadium": "Mannfield",
-    "trainstation": "Urban Central",
-    "uf": "Beckwith Park",
+    "farm": "Farmstead",
+    "ff": "Estadio Vida",
+    "fni_stadium": "Forbidden Temple",
+    "haunted_trainstation": "Urban Central",
+    "hoopsstadium": "Dunk House",
+    "hoopsstreet": "The Block",
+    "ko_calavera": "Calavera",
+    "ko_carbon": "Carbon",
+    "ko_quadron": "Quadron",
+    "labs_4v4_arena15_blackout": "Midnight Metro",
+    "labs_4v4_arena15_eurostadium": "Mannfield",
+    "labs_4v4_arena15_retro": "Sunset Dunes",
+    "labs_basin": "Basin",
+    "labs_circlepillars": "Pillars",
+    "labs_corridor": "Corridor",
+    "labs_cosmic": "Cosmic",
+    "labs_doublegoal": "Double Goal",
+    "labs_galleon": "Galleon",
+    "labs_holyfield": "Loophole",
+    "labs_holyfield_space": "Holyfield",
+    "labs_octagon": "Octagon",
+    "labs_octagon_b2b": "Roadblock",
+    "labs_pillarglass": "Hourglass",
+    "labs_pillarheat": "Barricade",
+    "labs_pillarwings": "Colossus",
+    "labs_underpass": "Underpass",
+    "labs_utopia": "Utopia Retro",
+    "mall": "Boostfield Mall",
+    "music": "Neon Fields",
     "neotokyo": "Neo Tokyo",
+    "outlaw": "Deadeye Canyon",
+    "paname": "Parc de Paris",
+    "park": "Beckwith Park",
+    "shattershot": "Core 707",
+    "stadium": "DFH Stadium",
+    "street": "Sovereign Heights",
+    "swoosh": "Champions Field",
+    "throwbackhockey": "Throwback Stadium",
+    "throwbackstadium": "Throwback Stadium",
+    "trainstation": "Urban Central",
+    "uf": "Futura Garden",
+    "underwater": "AquaDome",
+    "utopiastadium": "Utopia Coliseum",
+    "wasteland": "Wasteland",
+    "woods": "Drift Woods",
 }
-_VARIANTS = {"day", "night", "dusk", "dawn", "rainy", "stormy", "foggy", "standard"}
+# The first, uneven form of three arenas has the bare code and its own name; the ranked form has a longer code
+_FIRST_FORMS = {"arc": "Arctagon", "neotokyo": "Tokyo Underpass", "wasteland": "Badlands", "wasteland_night": "Badlands"}
 
 
 def arena_name(map_name) -> str | None:
-    """Display a replay MapName, prettifying unknown codes and omitting absent ones."""
+    """The arena of a replay's MapName; a code that is not in the table is made readable, an absent one is None."""
     if not map_name or not str(map_name).strip():
         return None
     code = re.sub(r"_p$", "", str(map_name).strip(), flags=re.I)
-    parts = code.lower().split("_")
-    if parts[0] in _ARENAS and all(part in _VARIANTS for part in parts[1:]):
-        return _ARENAS[parts[0]]
+    low = code.lower()
+    if low in _FIRST_FORMS:
+        return _FIRST_FORMS[low]
+    parts = low.split("_")
+    for end in range(len(parts), 0, -1):
+        name = _ARENAS.get("_".join(parts[:end]))
+        if name is not None:
+            return name
     name = re.sub(r"([A-Z]+)([A-Z][a-z])", r"\1 \2", code)
     name = re.sub(r"([a-z0-9])([A-Z])", r"\1 \2", name)
     return " ".join(name.replace("_", " ").split()).title() or None

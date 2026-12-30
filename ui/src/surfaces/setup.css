@@ -41,19 +41,15 @@ letter-spacing:-0.01em;
 color:var(--color-text-primary);
 }
 
-/* ---- the two parts: one column, and from 1200 px two columns of 3 to 2. The columns
-   always end level, within 1 px: the last card of the shorter column stretches to the shared bottom; check rows
-   stay packed at the top (so a single row does not float in the middle) while a one-row card keeps it centred */
-[data-ui-surface="setup"] .su-cols{display:grid;grid-template-columns:minmax(0,1fr);gap:var(--spacing-4);align-items:stretch}
-[data-ui-surface="setup"] .su-col{display:flex;flex-direction:column;gap:var(--spacing-4);min-width:0}
-[data-ui-surface="setup"] .su-col > .su-card:last-child{flex:1 1 auto}
-[data-ui-surface="setup"] .su-col > .su-card:last-child > :last-child{flex:1 1 auto}
-[data-ui-surface="setup"] .su-col > .su-card:last-child > .su-rows{align-content:start}
-[data-ui-surface="setup"] .su-col > .su-card:last-child > .su-jr-row{align-content:center}
-[data-ui-surface="setup"] .su-col > .su-card:last-child > .su-sk,
-[data-ui-surface="setup"] .su-col > .su-card:last-child > .su-wait{display:flex;flex-direction:column;justify-content:center}
+/* ---- the parts in one column: the summary line, Checks, Your account, the Journal row. From 1200 px the last two
+   share one row at equal widths and end level: the grid stretches the shorter card, and the Journal's one row sits
+   in the middle of its room. A card that stands alone (no account known, or the Journal off) takes the full row:
+   auto-fit drops the empty track, and 440 px holds the page to two */
+[data-ui-surface="setup"] :is(.su-cols,.su-col){display:flex;flex-direction:column;gap:var(--spacing-4);min-width:0}
 @media (min-width:1200px){
-[data-ui-surface="setup"] .su-cols{grid-template-columns:minmax(0,3fr) minmax(0,2fr)}
+[data-ui-surface="setup"] .su-pair{display:grid;grid-template-columns:repeat(auto-fit,minmax(440px,1fr))}
+[data-ui-surface="setup"] .su-pair .su-jr-row{flex:1 1 auto;align-content:center}
+[data-ui-surface="setup"] .su-pair > #journal-row > .su-sk{flex:1 1 auto;justify-content:center}
 }
 
 /* ---- Setup's short Journal row */
@@ -158,6 +154,7 @@ white-space:nowrap;
 [data-ui-surface="setup"] .hm-warn > .su-word{color:var(--color-text-warning)}
 /* The Stats API row's Turn on and the reply, in the text column under the row's lines */
 [data-ui-surface="setup"] .su-row > .su-row-btns{grid-column:2 / -1;margin-top:var(--spacing-2)}
+[data-ui-surface="setup"] .su-row > .su-row-pair{gap:var(--spacing-4)}
 [data-ui-surface="setup"] .su-row > .su-note{grid-column:2 / -1;margin-top:var(--spacing-2);font-size:var(--fs-caption);line-height:var(--lh-caption)}
 [data-ui-surface="setup"] .su-row > .su-note.hm-plain{padding-left:0}
 /* a failure keeps its mark in the row's mark column */
@@ -199,8 +196,47 @@ border-radius:var(--radius-inner);
 @media (hover:hover){
 [data-ui-surface="setup"] .su-about-tog:hover{text-decoration-thickness:2px}
 }
-/* ---- Your account: a hint, then one button per player, wrapping; the outcome line under them */
+/* ---- Your account: a hint, then one button per player or checkboxes in Change mode; the outcome line under them */
 [data-ui-surface="setup"] #you-card > .su-detail{margin:0}
 [data-ui-surface="setup"] .su-you{display:flex;flex-wrap:wrap;gap:var(--spacing-2);margin:0;padding:0;list-style:none}
 [data-ui-surface="setup"] .su-you > li{min-width:0;max-width:100%}
 [data-ui-surface="setup"] #you-card > .su-note.hm-plain{padding-left:0;color:var(--color-text-primary)}
+[data-ui-surface="setup"] .su-checks{display:flex;flex-direction:column;gap:var(--spacing-2);margin:0;padding:0;list-style:none}
+[data-ui-surface="setup"] .su-check-row{
+display:flex;
+align-items:center;
+gap:var(--spacing-3);
+cursor:pointer;
+font-size:var(--fs-row);
+line-height:var(--lh-row);
+}
+[data-ui-surface="setup"] .su-checkbox{
+width:16px;
+height:16px;
+margin:0;
+flex:none;
+accent-color:var(--color-text-primary);
+cursor:pointer;
+}
+[data-ui-surface="setup"] .su-checkbox:disabled{cursor:default;opacity:var(--backpost-disabled-opacity)}
+[data-ui-surface="setup"] .su-check-name{font-weight:var(--font-weight-semibold);color:var(--color-text-primary);overflow-wrap:anywhere}
+[data-ui-surface="setup"] .su-check-src{font-size:var(--fs-caption);line-height:var(--lh-caption);color:var(--color-text-secondary)}
+
+/* ---- Optional card (Controller button) */
+[data-ui-surface="setup"] .su-opt-rows{display:flex;flex-direction:column}
+[data-ui-surface="setup"] .su-opt-row{
+display:grid;
+grid-template-columns:minmax(0,1fr) auto;
+column-gap:var(--spacing-4);
+row-gap:var(--spacing-2);
+align-items:center;
+padding:var(--spacing-3) 0;
+}
+[data-ui-surface="setup"] .su-opt-row:first-child{padding-top:var(--spacing-1)}
+[data-ui-surface="setup"] .su-opt-row:last-child{padding-bottom:var(--spacing-1)}
+[data-ui-surface="setup"] .su-opt-row + .su-opt-row{border-top:1px solid var(--color-border)}
+[data-ui-surface="setup"] .su-opt-text{display:flex;flex-direction:column;min-width:0}
+[data-ui-surface="setup"] .su-opt-acts{display:inline-flex;align-items:center;gap:var(--spacing-4);flex:none}
+[data-ui-surface="setup"] .su-opt-dismiss{white-space:nowrap}
+[data-ui-surface="setup"] .su-opt-dismiss:disabled{opacity:var(--backpost-disabled-opacity);cursor:default}
+[data-ui-surface="setup"] .su-opt-row > .su-note{grid-column:1 / -1;padding-left:0;font-size:var(--fs-caption);line-height:var(--lh-caption)}

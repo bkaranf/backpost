@@ -25,11 +25,18 @@ from pathlib import Path
 
 import pytest
 
-# The OneDrive variables name the owner's real OneDrive folders. They are saved for the backup.run guard and removed
-# process-wide before any product module is imported, so no test (and no child it starts) can follow them into a real
-# OneDrive folder.
+# The OneDrive variables name the owner's real OneDrive folders. They are saved once in the controller under a private
+# env var so xdist workers and child pytest runs still guard those real folders, and removed process-wide before any
+# product module is imported, so no test (and no child it starts) can follow them into a real OneDrive folder.
 ONEDRIVE_VARS = ("OneDrive", "OneDriveConsumer", "OneDriveCommercial")
-REAL_ONEDRIVE = {key: os.environ.pop(key, None) for key in ONEDRIVE_VARS}
+_REAL_ONEDRIVE_ENV = "_BACKPOST_TEST_REAL_ONEDRIVE"
+if _REAL_ONEDRIVE_ENV in os.environ:
+    REAL_ONEDRIVE = json.loads(os.environ[_REAL_ONEDRIVE_ENV])
+    for _key in ONEDRIVE_VARS:
+        os.environ.pop(_key, None)
+else:
+    REAL_ONEDRIVE = {key: os.environ.pop(key, None) for key in ONEDRIVE_VARS}
+    os.environ[_REAL_ONEDRIVE_ENV] = json.dumps(REAL_ONEDRIVE)
 
 import backpost
 
@@ -154,15 +161,31 @@ def real_git_first(environ=None, which=shutil.which):
 
 
 real_git_first()
-# The installed app runs beside the suite (%LOCALAPPDATA%\Backpost: app.key, settings.json, epic.tokens;
-# %APPDATA% Startup shortcut). Process-wide, not per test: a daemon thread (session worker) that
-# outlives its test's monkeypatch still resolves here, never in the owner's folders. Per test _isolated_localappdata
-# narrows LOCALAPPDATA further. REAL_USER_DIRS keeps the owner's values for the guards' own checks only.
-REAL_USER_DIRS = {key: os.environ.get(key) for key in ("LOCALAPPDATA", "APPDATA", "USERPROFILE")}
+# Redirect the profile for the whole process. A worker or child process can outlive its test's monkeypatch and
+# must not reach the installed app's folders. Each test narrows LOCALAPPDATA further with _isolated_localappdata.
+# Only the guards use REAL_USER_DIRS. A private environment variable passes it to xdist workers so the backup.run
+# guard still covers the real OneDrive folder.
+_REAL_USER_DIRS_ENV = "_BACKPOST_TEST_REAL_USER_DIRS"
+if _REAL_USER_DIRS_ENV in os.environ:
+    REAL_USER_DIRS = json.loads(os.environ[_REAL_USER_DIRS_ENV])
+else:
+    REAL_USER_DIRS = {key: os.environ.get(key) for key in ("LOCALAPPDATA", "APPDATA", "USERPROFILE", "HOME")}
+    os.environ[_REAL_USER_DIRS_ENV] = json.dumps(REAL_USER_DIRS)
+# Preserve Playwright's installed browser cache before redirecting LOCALAPPDATA and USERPROFILE to USER_SANDBOX.
+if not os.environ.get("PLAYWRIGHT_BROWSERS_PATH") and REAL_USER_DIRS["LOCALAPPDATA"]:
+    _pw_browsers = Path(REAL_USER_DIRS["LOCALAPPDATA"]) / "ms-playwright"
+    if _pw_browsers.is_dir():
+        os.environ["PLAYWRIGHT_BROWSERS_PATH"] = str(_pw_browsers)
 USER_SANDBOX = Path(made_temp("backpost-test-user-"))
 for _key, _sub in (("LOCALAPPDATA", "Local"), ("APPDATA", "Roaming")):
     (USER_SANDBOX / _sub).mkdir()
     os.environ[_key] = str(USER_SANDBOX / _sub)
+# Windows builds a known folder of a child process from its USERPROFILE and reports ERROR_FILE_NOT_FOUND when the
+# directory is missing. Without AppData\Local, Edge refuses to start, and the page tests draw in Chromium instead.
+for _sub in ("Downloads", "AppData/Local", "AppData/Roaming"):
+    (USER_SANDBOX / _sub).mkdir(parents=True)
+os.environ["USERPROFILE"] = str(USER_SANDBOX)
+os.environ["HOME"] = str(USER_SANDBOX)
 
 def stale_bundle_refusal(root):
     """The one line that refuses the run when the built ui bundle (backpost/static/ui)
@@ -231,11 +254,10 @@ _HEAVY = {}  # the controller's release of its heavy run mark (BACKPOST_HEAVY_HE
 
 
 def heavy_check(config, root=REPO):
-    """The heavy checks of an agent's pytest run (tools/heavy.py pytest_guard), before its workers start: above -n 2
-    it refuses the run at once, also inside another heavy run; else it waits while free memory is under the floor and
-    says why, and refuses the run at the wait limit. A run inside a heavy run skips the floor.
-    Returns the release function, or None: no mark (inside a heavy run, --collect-only, or a tree without
-    tools/heavy.py, such as the public tree)."""
+    """The memory floor check of an agent's pytest run (tools/heavy.py pytest_guard), before its workers start: it
+    waits while free memory is under the floor and says why, and refuses the run at the wait limit. A run inside a
+    heavy run skips the floor. Returns the release function, or None: no mark (inside a heavy run, --collect-only, or
+    a tree without tools/heavy.py, such as the public tree)."""
     tool = Path(root) / "tools" / "heavy.py"
     if not tool.is_file() or config.getoption("collectonly", False):
         return None
@@ -298,21 +320,24 @@ def pytest_runtest_setup(item):
 
 from backpost import brand, config, db, leaks, metrics, pipeline, replay
 from backpost.benchmarks import Benchmark
-from backpost.metrics import METRICS, active_seconds, compute_all
+from backpost.metrics import METRICS, active_seconds
 from backpost.replay import qualify
 from backpost.watcher import Watcher
+
+
+def compute_all(frames: dict) -> dict[str, dict[str, float | None]]:
+    """Test helper: remote_id -> {metric: value} for every player on the rosters."""
+    return metrics._compute(frames)
 
 
 def _norm(path) -> str:
     return os.path.normcase(os.path.abspath(str(path)))
 
 
-# The OneDrive backup folder follows %USERPROFILE% (never isolated process-wide: git and Path.home() read it).
-# Without a guard, a test calling backup.run could write test database stamps into the real OneDrive backup folder
-# (where backup.run keeps only the KEEP newest, pushing out real backups). It is wrapped for the whole run; a test that
-# patches the function itself still wins, and its undo returns here. Every target inside the real OneDrive folder is
-# redirected, whatever the subfolder is called (nightly and manual backup folders both lie there, so no name check).
-# The folders the saved OneDrive variables named at process start (REAL_ONEDRIVE) are guarded the same way.
+# Defense-in-depth backup.run guard: even though %USERPROFILE% and %HOME% point at USER_SANDBOX process-wide, a test
+# passing an explicit path under the owner's real OneDrive (REAL_USER_DIRS or REAL_ONEDRIVE) is still redirected here
+# so no test can write stamps into or prune backups from the real OneDrive folder. A test that patches backup.run
+# itself still wins, and its undo returns here.
 from backpost import backup as _backup_mod
 def onedrive_guard_roots(home, saved) -> tuple:
     """The normalised folders the backup.run guard covers: <home>\\OneDrive and each saved OneDrive variable's folder
@@ -332,7 +357,7 @@ def _inside_owner_onedrive(path) -> bool:
     """True when `path` is one of the owner's OneDrive folders (onedrive_guard_roots of the real home and
     REAL_ONEDRIVE) or lies inside one."""
     norm = _norm(path)
-    roots = onedrive_guard_roots(REAL_USER_DIRS["USERPROFILE"] or Path.home(), REAL_ONEDRIVE)
+    roots = onedrive_guard_roots(REAL_USER_DIRS["USERPROFILE"] or REAL_USER_DIRS["HOME"] or Path.home(), REAL_ONEDRIVE)
     return any(norm == root or norm.startswith(root.rstrip(os.sep) + os.sep) for root in roots)
 
 
@@ -346,11 +371,12 @@ class _BackupCfg:
         return getattr(self._cfg, name)
 
 
-def _sandboxed_backup_run(cfg, *args, **kwargs):
+def _sandboxed_backup_run(cfg, db_path, *args, **kwargs):
     """backup.run, but a cfg aimed anywhere inside the owner's OneDrive is aimed at the sandbox instead."""
-    if _inside_owner_onedrive(_backup_mod._abs_target(cfg)):
+    target = _backup_mod._abs_target(cfg, Path(db_path).resolve().parent)
+    if target is not None and _inside_owner_onedrive(target):
         cfg = _BackupCfg(cfg)
-    return _real_backup_run(cfg, *args, **kwargs)
+    return _real_backup_run(cfg, db_path, *args, **kwargs)
 
 
 _sandboxed_backup_run.__wrapped__ = _real_backup_run
@@ -393,7 +419,7 @@ ALT_ID = "Epic:" + "1" * 32
 ALT_HEX = ALT_ID.split(":", 1)[1]
 
 # The placeholder Epic ID the owner-derived fixtures (owner_restart_repair.json, owner_runs.sql, owner_rows.sql,
-# touches.json, ballchasing.json) carry instead of the owner's.
+# ballchasing.json) carry instead of the owner's.
 # Fixtures read next to a real replay map it back to the replay's owner (OWNER_ID) at read time.
 PLACEHOLDER_HEX = "0" * 32
 PLACEHOLDER_ID = f"Epic:{PLACEHOLDER_HEX}"
@@ -416,8 +442,6 @@ G83 = FIXTURES / "g83.replay"
 REPLAYS = [FIXTURES / "sample.replay", FIXTURES / "sample2.replay"]
 
 SAMPLE2 = Path(__file__).parent / "fixtures" / "sample2.replay"
-
-TOUCH_LABELS = Path(__file__).parent / "fixtures" / "touches.json"
 
 RECORDED_OWNER_ID = DEMO_ID  # the recorded matches carry the demo owner
 
@@ -482,11 +506,6 @@ def _touch_frames(name):
         _TOUCH_FRAMES[name] = load_frames(_TOUCH_REPLAYS[name])
     return _TOUCH_FRAMES[name]
 
-@lru_cache(maxsize=None)
-def _touch_detect(name):
-    from backpost.touches import detect
-    return detect(_touch_frames(name))
-
 # The owner's recorded matches (real scoreboard numbers) and their loaders are private data:
 # tests/live_recordings_private.py, left out of the public tree with the recordings. The public tree binds none of
 # them, so a public test that reads one fails (support has no such name); only private tests read them.
@@ -529,16 +548,17 @@ def _run_watch(tmp_path, monkeypatch, folder, growth, setup=None):
     of the run (the fetch start, the retention guard, the idle checkpoint, the notice) answers the same on any PC.
     A test that needs another answer sets its own fake in `setup` (it runs after these)."""
     import types
-    from backpost import backfill, db, epic, leaks, opener, overlay, pipeline, replay_fetch, watcher
+    from backpost import backfill, db, epic, leaks, opener, overlay, pipeline, replay_fetch, replay_share, watcher
     monkeypatch.chdir(tmp_path)  # sandbox cwd-relative ./reports and backpost.db
     events = []
     monkeypatch.setattr(replay_fetch.ReplayFetcher, "start", lambda self: self)  # no fetch thread
     monkeypatch.setattr(epic.KeepAlive, "start", lambda self: self)  # no Epic keep-alive thread
+    monkeypatch.setattr(replay_share.Sharer, "start", lambda self: self)  # no replay share thread
     monkeypatch.setattr(epic, "_load", lambda: None)  # no stored sign-in is read
     monkeypatch.setattr(opener, "_processes", lambda: list(WATCH_PROCESSES))  # no process snapshot
     monkeypatch.setattr(overlay, "set_dpi_awareness", lambda: None)
     monkeypatch.setattr(overlay, "start", lambda cfg: None)
-    monkeypatch.setattr(backfill, "recompute_metrics", lambda con, b: None)
+    monkeypatch.setattr(backfill, "StoredReads", lambda con, b: types.SimpleNamespace(waiting=False))
     monkeypatch.setattr(leaks, "recompute_if_changed", lambda con, b: None)
 
     class FakeClient:
@@ -558,8 +578,7 @@ def _run_watch(tmp_path, monkeypatch, folder, growth, setup=None):
         setup(monkeypatch, events)
 
     def process(cfg, con, path, **kw):
-        events.append(("process", Path(path).name, kw.get("outputs"), Path(path).stat().st_size,
-                       kw.get("media", True)))
+        events.append(("process", Path(path).name, kw.get("outputs"), Path(path).stat().st_size))
         return pipeline.GameResult(1, True, "")
     monkeypatch.setattr(pipeline, "process_game", process)
     sleeps = []
@@ -570,6 +589,7 @@ def _run_watch(tmp_path, monkeypatch, folder, growth, setup=None):
         if len(sleeps) >= 6:
             raise KeyboardInterrupt
     monkeypatch.setattr(watcher.time, "sleep", sleep)
+    monkeypatch.setattr(watcher, "_sleep_interruptible", lambda s, **_k: sleep(s))
     cfg = types.SimpleNamespace(toast=False, live=True)
     con = db.connect(tmp_path / brand.DB_NAME)
     try:
@@ -722,7 +742,14 @@ def _three_v_three_db(tmp_path, n=6):
     con.close()
     return ids
 
+def stand_in_frames(monkeypatch):
+    """The new read of a stored game takes the frames of a stand-in parser, which have no header and no play."""
+    from backpost import backfill
+    monkeypatch.setattr(backfill, "_check_frames", lambda game, frames: None)
+
 def _tolerance(fixture: str, name: str) -> float:
+    if name == "percent_behind_ball":
+        return 0.003  # lost ball frames or predicted car frames (replay.load_frames) show here first
     return 0.15 if fixture == "sample2.replay" and name in SAMPLE2_BOOST else 0.10
 
 def scripted_stream(guid):
@@ -884,8 +911,14 @@ def support(replay_cache):
 
 @pytest.fixture(autouse=True)
 def _isolated_localappdata(tmp_path_factory, monkeypatch):
-    """Keep the owner's real LOCALAPPDATA (Backpost/epic.tokens) out of every test."""
+    """Keep the owner's real LOCALAPPDATA (Backpost/epic.tokens) out of every test. A run that a test leaves closing is
+    not followed any more: the process-wide writer of replay_progress never reaches the next test's folder. Each test has
+    that tracker new, because an engine stop ends it for its process."""
+    from backpost import replay_progress
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path_factory.mktemp("localappdata")))
+    monkeypatch.setattr(replay_progress, "TRACKER", replay_progress.Tracker())
+    yield
+    replay_progress.TRACKER.discard_all()
 
 
 # The PC's real Rocket League Launch.log and the live rlapi build table stay out of every test. Process-wide, set
@@ -922,17 +955,35 @@ if _band_psynet_mod is not None:
     RLAPI_URLS.add(_band_psynet_mod.RLAPI_URL)
 RLAPI_GUARD_HITS: list = []
 _REAL_OPENER_OPEN = _urllib_request.OpenerDirector.open
+_REAL_HTTP_DO_OPEN = _urllib_request.AbstractHTTPHandler.do_open
+
+
+from urllib.parse import urlparse as _urlparse
+
+_LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 
 
 def _rlapi_guarded_open(self, fullurl, *args, **kwargs):
-    target = str(getattr(fullurl, "full_url", fullurl)).split("#", 1)[0].split("?", 1)[0]
+    raw = str(getattr(fullurl, "full_url", fullurl))
+    target = raw.split("#", 1)[0].split("?", 1)[0]
     if target in RLAPI_URLS:
         RLAPI_GUARD_HITS.append(target)
         pytest.fail(f"real rlapi GET is blocked in tests: {target}")
     return _REAL_OPENER_OPEN(self, fullurl, *args, **kwargs)
 
 
+def _guarded_http_do_open(self, http_class, req, **http_conn_args):
+    raw = str(getattr(req, "full_url", req))
+    target = raw.split("#", 1)[0].split("?", 1)[0]
+    parsed = _urlparse(raw)
+    if parsed.scheme in ("http", "https") and (parsed.hostname or "").lower() not in _LOOPBACK_HOSTS:
+        RLAPI_GUARD_HITS.append(target)
+        pytest.fail(f"real outbound HTTP request is blocked in tests: {target}")
+    return _REAL_HTTP_DO_OPEN(self, http_class, req, **http_conn_args)
+
+
 _urllib_request.OpenerDirector.open = _rlapi_guarded_open
+_urllib_request.AbstractHTTPHandler.do_open = _guarded_http_do_open
 
 
 def rlapi_guard_check():
@@ -1024,7 +1075,7 @@ def _stub_replay_env(tmp_path, monkeypatch, *, against):
                 team_size=3 if against else 2, duration_s=300.0, won=0 if against else 1,
                 own_score=1, opp_score=against, active_seconds=290.0)
     goals = (3120, 3900, 4800) if against else ()  # 104.0 s against, 130.0 s for, 160.0 s against
-    monkeypatch.setattr(pipeline.backfill, "_process", lambda p, cfg: (dict(game), "", _stub_frames(goals)))
+    monkeypatch.setattr(pipeline.backfill, "_process", lambda p, cfg, **_kw: (dict(game), "", _stub_frames(goals)))
     monkeypatch.setattr(pipeline.backfill, "game_line", lambda *a, **k: "")
     monkeypatch.setattr(pipeline.bm, "load", lambda cfg: {})
     monkeypatch.setattr(pipeline.leaks, "recompute", lambda *a, **k: None)
@@ -1074,7 +1125,7 @@ def _g83_history_db(tmp_path, monkeypatch):
         inserted = db.insert_game(con, row)
         con.execute("UPDATE games SET id = ? WHERE id = ?", (gid, inserted))
     con.commit()  # no focus row (no mission)
-    result = pipeline.process_game(cfg, con, G83, outputs=False, media=False)
+    result = pipeline.process_game(cfg, con, G83, outputs=False)
     assert result.game_id == 83
     return con, 83, cfg, load_frames(G83)
 
@@ -1164,7 +1215,7 @@ def _overlay_app_parity(con, gid, cfg, frames, reports):
     # No coach line on either surface
     assert not {"pending", "lead"} & set(model), sorted(model)
     assert sheet["verdict"]["line"] is None and sheet["voice"] is None and sheet["next"] is None, sheet["verdict"]
-    assert sheet["coaching"] == "none" and detail["priority"] is None and detail["voice"] is None
+    assert sheet["coaching"] == "none" and "priority" not in detail and "voice" not in detail
     assert not re.search(r"\bGoal \d+: ", sheet["pill_lead"]), sheet["pill_lead"]
     return detail, sheet
 
@@ -1318,3 +1369,98 @@ def _fresh_session_state():
     _reset_watcher_session_state()
     yield
     _reset_watcher_session_state()
+
+
+import subprocess as _subprocess
+from backpost import wincom as _wincom_mod
+
+# Process-wide Task Scheduler guard, installed once when conftest loads (so monkeypatch.undo() and modules that
+# bind subprocess.run as a default argument at import, such as tools/band_pull_runner.py, stay guarded).
+# Every refusal is also appended to TASK_GUARD_HITS so a product `except` or background thread cannot hide it.
+TASK_GUARD_HITS: list[str] = []
+_REAL_SUBPROCESS_RUN = _subprocess.run
+
+
+def _guarded_subprocess_run(argv, *args, **kwargs):
+    first = str(list(argv)[0] if not isinstance(argv, str) else argv.split()[0]).strip('"')
+    if Path(first).name.lower() in ("schtasks", "schtasks.exe"):
+        msg = f"test reached real schtasks without a fake: {argv}"
+        TASK_GUARD_HITS.append(msg)
+        raise AssertionError(msg)
+    return _REAL_SUBPROCESS_RUN(argv, *args, **kwargs)
+
+
+def _make_task_com_guard(name: str):
+    def _fail(*args, **kwargs):
+        msg = f"test reached real Task Scheduler COM ({name}) without a fake: {args}"
+        TASK_GUARD_HITS.append(msg)
+        raise AssertionError(msg)
+    return _fail
+
+
+_subprocess.run = _guarded_subprocess_run
+for _task_fn in ("get_task_xml", "register_task_xml", "delete_task"):
+    setattr(_wincom_mod, _task_fn, _make_task_com_guard(_task_fn))
+
+
+def task_guard_check() -> None:
+    """Fail when the Task Scheduler guard refused a call since the last check (also when an `except` hid it)."""
+    hits = list(TASK_GUARD_HITS)
+    TASK_GUARD_HITS.clear()
+    if hits:
+        pytest.fail(f"real Task Scheduler call is blocked in tests ({len(hits)} refused): {hits[0]}")
+
+
+@pytest.fixture
+def task_scheduler_guard():
+    """The Task Scheduler guard's hit list and check, for a test of the guard itself."""
+    return types.SimpleNamespace(hits=TASK_GUARD_HITS, check=task_guard_check)
+
+
+@pytest.fixture(autouse=True)
+def _check_task_scheduler_guard():
+    yield
+    task_guard_check()
+
+
+import functools as _functools
+from backpost import watcher as _watcher_mod
+
+# Process-wide watcher working-folder guard: watcher.run deletes reports/index.html and sweeps temp files relative to
+# cwd, so refusing calls from the checkout root keeps an unisolated test from touching reports in the checkout.
+_REPO_NORM = _norm(REPO.resolve())
+_REAL_WATCHER_RUN = _watcher_mod.run
+WATCHER_CWD_GUARD_HITS: list[str] = []
+
+
+@_functools.wraps(_REAL_WATCHER_RUN)
+def _guarded_watcher_run(*args, **kwargs):
+    cwd = Path.cwd().resolve()
+    if _norm(cwd) == _REPO_NORM:
+        msg = f"watcher.run called with cwd at checkout root {cwd}: call monkeypatch.chdir(tmp_path) first"
+        WATCHER_CWD_GUARD_HITS.append(msg)
+        pytest.fail(msg)
+    return _REAL_WATCHER_RUN(*args, **kwargs)
+
+
+_watcher_mod.run = _guarded_watcher_run
+
+
+def watcher_cwd_guard_check() -> None:
+    """Fail when the watcher cwd guard refused a call since the last check (also when a thread or `except` hid it)."""
+    hits = list(WATCHER_CWD_GUARD_HITS)
+    WATCHER_CWD_GUARD_HITS.clear()
+    if hits:
+        pytest.fail(f"watcher.run at checkout root is blocked in tests ({len(hits)} refused): {hits[0]}")
+
+
+@pytest.fixture
+def watcher_cwd_guard():
+    """The watcher cwd guard's hit list and check, for a test of the guard itself."""
+    return types.SimpleNamespace(hits=WATCHER_CWD_GUARD_HITS, check=watcher_cwd_guard_check)
+
+
+@pytest.fixture(autouse=True)
+def _check_watcher_cwd_guard():
+    yield
+    watcher_cwd_guard_check()

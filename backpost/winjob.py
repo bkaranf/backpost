@@ -1,4 +1,4 @@
-"""Kill-on-close Windows Job Objects: one ctypes home for game_guard, app_engine, overlay and debriefwin.
+"""Kill-on-close Windows Job Objects: one ctypes home for app_engine and overlay.
 
 Every call raises OSError (ctypes.WinError) on failure except `active` (0) and `close` (best effort); each caller
 maps that to its own contract."""
@@ -11,9 +11,7 @@ from ctypes import wintypes
 KILL_ON_JOB_CLOSE = 0x00002000
 BREAKAWAY_OK = 0x00000800  # Only a child started with CREATE_BREAKAWAY_FROM_JOB leaves
 _BASIC_ACCOUNTING_CLASS = 1
-_PROCESS_ID_LIST_CLASS = 3
 _EXTENDED_LIMIT_CLASS = 9
-_ERROR_MORE_DATA = 234
 
 
 class BasicLimits(ctypes.Structure):
@@ -87,24 +85,6 @@ def active(job) -> int:
                                           None):
         return 0
     return acct.ActiveProcesses
-
-
-def pids(job) -> list[int]:
-    """Process ids in `job`, growing the buffer while descendants outgrow it; raises OSError."""
-    capacity = 16
-    while True:
-        class ProcessIds(ctypes.Structure):
-            _fields_ = [("assigned", wintypes.DWORD), ("count", wintypes.DWORD),
-                        ("ids", ctypes.c_size_t * capacity)]
-
-        info = ProcessIds()
-        if _k32.QueryInformationJobObject(job, _PROCESS_ID_LIST_CLASS, ctypes.byref(info), ctypes.sizeof(info),
-                                          None):
-            return list(info.ids[:info.count])
-        error = ctypes.get_last_error()
-        if error != _ERROR_MORE_DATA:
-            raise ctypes.WinError(error)
-        capacity = max(capacity * 2, info.assigned)
 
 
 def terminate(job) -> None:

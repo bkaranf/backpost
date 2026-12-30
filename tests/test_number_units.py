@@ -44,8 +44,9 @@ const dec = v => v === 'nan' ? NaN : v === 'inf' ? Infinity : v === '-inf' ? -In
 const now = new Date(2026, 10, 26, 9, 0);
 const d = new Date(2026, 10, 25, 10, 52);
 const thisYear = new Date(new Date().getFullYear(), 0, 5, 18, 30);
-const speed = {label: 'Average speed', unit: 'km/h', scale: 0.036, precision: 0, group: 'movement'};
-const pct = {label: 'Supersonic', unit: '%', scale: 1, precision: 0, group: 'movement'};
+// two means of a whole-number stat as the change tables print them, and the change beside them
+const shown = (v, unit) => m.withUnit(m.num(v, 0, {mean: true}), unit);
+const change = (now, before, unit) => c.statChange(shown(now, unit), shown(before, unit), unit);
 out({
   num: cases.map(([v, p, mean]) => m.num(dec(v), dec(p), {mean})),
   signed: [m.signed(4, 0), m.signed(-12, 0), m.signed(0.4, 0), m.signed(0, 0, {zero: '±'}), m.signed(4.25, 1),
@@ -54,8 +55,8 @@ out({
          m.withUnit(m.DASH, 'km/h'), m.withUnit('3', ''), m.withUnit('3', null), m.withUnit(m.num(54.3, 0), 'km/h')],
   dates: [m.dateShort('2026-11-25', now), m.dateShort(d.getTime(), now), m.dateShort(null, now), m.dateTime(NaN, now),
           m.dateShort('no date', now), m.dateShort(thisYear), m.dateTime(thisYear)],
-  change: [c.statChange(-12 / 0.036, speed), c.statChange(4.2, pct), c.statChange(0.3, pct), c.statChange(1.5, undefined),
-           c.signedNumber(20), c.signedNumber(-9), c.signedNumber(0), c.signOf(-1), c.changeText('-2%'),
+  change: [change(54.3, 66.2, 'km/h'), change(41.2, 37, '%'), change(12.4, 11.6, ''), change(3, 2.6, ''),
+           c.signedNumber(20), c.signedNumber(-9), c.signedNumber(0), c.changeText('-2%'),
            c.changeText('−12 km/h')],
   score: {
     sep: m.SCORE_SEP,
@@ -142,9 +143,10 @@ def test_dates_in_ui_text(ui):
 
 
 def test_change_goes_through_the_one_form(ui):
-    """change.ts: a stat change at the registry precision with its unit after a no-break space; a percent change bare;
-    null when it rounds to nothing; the rank chip's sign; an engine text kept as written."""
-    assert ui["change"] == [f"{MINUS}12{NBSP}km/h", "+4", None, "+1.5", "+20", f"{MINUS}9", "±0", MINUS, f"{MINUS}2",
+    """change.ts: a stat change between two shown means with its unit after a no-break space; a percent change bare;
+    null when the two read the same; the rank chip's sign; an engine text kept as written."""
+    # the change of two shown numbers: 11.6 and 12.4 both read "12", so there is none; "3" against "2.6" is +0.4
+    assert ui["change"] == [f"{MINUS}12{NBSP}km/h", "+4", None, "+0.4", "+20", f"{MINUS}9", "±0", f"{MINUS}2",
                             f"{MINUS}12 km/h"]
 
 

@@ -151,8 +151,8 @@ def test_secret_lines_are_never_stored_parsed_or_printed(tmp_path, capsys):
     r = launchlog.parse_lines(LOG_LINES)
     assert not any(s in repr(r) for s in SECRETS), repr(r)
     con = db.connect(path)
-    launchlog.store(con, launchlog.read_folder(folder), rule=stand_in_rule)
-    launchlog.store(con, launchlog.read_folder(folder), rule=stand_in_rule)
+    launchlog.store(con, launchlog._read_logs(folder)[0], rule=stand_in_rule)
+    launchlog.store(con, launchlog._read_logs(folder)[0], rule=stand_in_rule)
     text = table_text(con)
     con.close()
     assert "2026-08-26T16:37:48" in text  # the tables were read
@@ -209,9 +209,9 @@ def test_read_folder_reads_the_log_and_the_backups_and_nothing_else(tmp_path):
               ["Log: Log file open, 25/08/2026 03:45:10"] + LOG_LINES[1:8])
     write_log(tmp_path / "notes.txt", LOG_LINES)
     (tmp_path / "BugReports").mkdir()
-    results = launchlog.read_folder(tmp_path)
+    results, _ = launchlog._read_logs(tmp_path)
     assert sorted(r.log_key for r in results) == ["2026-08-25T03:45:10", "2026-08-26T10:41:27"]
-    assert launchlog.read_folder(tmp_path / "missing") == []
+    assert launchlog._read_logs(tmp_path / "missing")[0] == []
 
 
 def test_read_never_writes_in_the_game_folder(tmp_path):
@@ -264,10 +264,10 @@ def test_reading_the_same_log_twice_or_after_the_game_renamed_it_adds_no_row(tmp
     folder.mkdir()
     write_log(folder / "Launch.log", LOG_LINES)
     con = db.connect(tmp_path / "t.db")
-    launchlog.store(con, launchlog.read_folder(folder), rule=stand_in_rule)
-    second = launchlog.store(con, launchlog.read_folder(folder), rule=stand_in_rule)
+    launchlog.store(con, launchlog._read_logs(folder)[0], rule=stand_in_rule)
+    second = launchlog.store(con, launchlog._read_logs(folder)[0], rule=stand_in_rule)
     os.rename(folder / "Launch.log", folder / "Launch-backup-2026.08.26-10.41.27.log")
-    third = launchlog.store(con, launchlog.read_folder(folder), rule=stand_in_rule)
+    third = launchlog.store(con, launchlog._read_logs(folder)[0], rule=stand_in_rule)
     assert second["queues"] == 0 and third["queues"] == 0
     assert con.execute("SELECT COUNT(*) FROM launchlog_queues").fetchone()[0] == 2
     con.close()
@@ -278,9 +278,9 @@ def test_a_later_read_of_a_grown_log_adds_only_the_new_queue_rows(tmp_path):
     folder.mkdir()
     write_log(folder / "Launch.log", LOG_LINES[:12])  # the match started, no result line yet
     con = db.connect(tmp_path / "t.db")
-    first = launchlog.store(con, launchlog.read_folder(folder), rule=stand_in_rule)
+    first = launchlog.store(con, launchlog._read_logs(folder)[0], rule=stand_in_rule)
     write_log(folder / "Launch.log", LOG_LINES)
-    second = launchlog.store(con, launchlog.read_folder(folder), rule=stand_in_rule)
+    second = launchlog.store(con, launchlog._read_logs(folder)[0], rule=stand_in_rule)
     assert (first["queues"], second["queues"]) == (1, 1)
     assert [r[0] for r in con.execute("SELECT line_no FROM launchlog_queues ORDER BY line_no")] == [8, 19]
     assert con.execute("SELECT COUNT(*) FROM launchlog_matches").fetchone()[0] == 0
@@ -374,10 +374,6 @@ def test_queue_row_rounds_shown_mmr_to_2_places():
     assert row["mmr_shown"] == 1217.67 and row["mmr_raw"] == 55.88347  # 1217.6694 shown; the raw value stays exact
 
 
-def test_queue_row_refuses_a_block_with_no_post_divide_mmr():
-    assert launchlog.queue_row(_queue(post=None)) is None
-
-
 @pytest.mark.parametrize("value", [0.0, 0, -1.5, float("nan"), float("inf"), float("-inf"), 200.0001, 1e9])
 def test_queue_row_refuses_a_value_outside_0_to_200_or_not_finite(value):
     assert launchlog.queue_row(_queue(post=value)) is None
@@ -389,19 +385,15 @@ def test_queue_row_keeps_the_range_ends_0_excluded_200_included(value):
     assert row["mmr_raw"] == float(value) and isinstance(row["mmr_raw"], float)
 
 
-@pytest.mark.parametrize("value", [True, "55.412", b"55.412", [55.412]])
+@pytest.mark.parametrize("value", [None, True, "55.412", b"55.412", [55.412]])
 def test_queue_row_refuses_a_value_that_is_not_a_real_number(value):
     assert launchlog.queue_row(_queue(post=value)) is None
 
 
-@pytest.mark.parametrize("playlists", [(), None, ("11",), (True,)])
-def test_queue_row_refuses_a_queue_with_no_playlist_or_a_bad_id(playlists):
+@pytest.mark.parametrize("playlists", [(11, 13), (), None, ("11",), (True,)])
+def test_queue_row_refuses_a_queue_with_several_playlists(playlists):
+    # The log gives ONE value for the queue and does not say which playlist it is for; bad/empty lists are refused too.
     assert launchlog.queue_row(_queue(playlists=playlists)) is None
-
-
-def test_queue_row_refuses_a_queue_with_several_playlists():
-    # The log gives ONE value for the queue and does not say which playlist it is for.
-    assert launchlog.queue_row(_queue(playlists=(11, 13))) is None
 
 
 def test_queue_row_keeps_a_party_record_and_the_row_holds_the_pre_divide_value(tmp_path):

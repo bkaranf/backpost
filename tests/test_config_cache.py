@@ -201,6 +201,24 @@ def test_park_line_prints_once_per_process(tmp_path, monkeypatch, capsys):
     assert len(lines) == 1, lines
 
 
+def test_an_unknown_key_prints_one_line_per_process_and_never_its_value(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(config, "_unknown_said", set())
+    path = tmp_path / "config.yaml"
+    path.write_text(_cfg_text("Epic:me", 49200, "overlay_hotkey_togle: ctrl+f7\nballchasing_tokn: made-up-secret\n"
+                              "'D:\\Replays\\someone': 1\n7: 2\ntoast: true\nplayer_name: Someone\n"),
+                    encoding="utf-8")
+    capsys.readouterr()
+    for _ in range(3):
+        config.load(path)
+    lines = capsys.readouterr().out.splitlines()
+    assert lines == ["config: a line that is no setting (line ignored)",
+                     "config: unknown key ballchasing_tokn (key ignored)",
+                     "config: unknown key overlay_hotkey_togle (key ignored)"], lines
+    path.write_text(_cfg_text("Epic:me", 49200, "sheet_pat: y\n"), encoding="utf-8")  # a later edit
+    config.load(path)
+    assert capsys.readouterr().out.splitlines() == ["config: unknown key sheet_pat (key ignored)"]
+
+
 class _ReadKeys(dict):
     """A parsed config.yaml that records each key a reader asks for (get, [], in)."""
 
@@ -241,3 +259,4 @@ def test_every_key_of_the_example_file_is_read_by_the_loader(monkeypatch):
     assert config.hotkeys_at(example) is not None
     keys = set(yaml.safe_load(example.read_text(encoding="utf-8")))
     assert keys and keys <= asked, f"keys no reader takes: {sorted(keys - asked)}"
+    assert asked <= config.KNOWN_KEYS, f"keys the log would call unknown: {sorted(asked - config.KNOWN_KEYS)}"

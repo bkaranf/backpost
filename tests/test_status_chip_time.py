@@ -5,7 +5,7 @@ One rule for the app's clock times, end to end:
   session's times on the local clock of the PC's zone, for both stored forms the database holds (UTC '+00:00' and a
   local offset);
 - the status pill (tabStatus.tabStatus) never shows a close time: when Rocket League is closed it reads "On" with
-  tone "on" and hover text "On. Rocket League is closed.", and Api.status() sends no rl_closed_at.
+  tone "on" and hover text WHY_RL_CLOSED ("On. Rocket League is closed. Click to turn Backpost off."), and Api.status() sends no rl_closed_at.
 
 Both halves run in a fixed zone: the engine in a Python child with TZ in the C runtime form, the page in node with the
 IANA name. Both zones differ from UTC and from each other, so a pass never depends on the host's zone.
@@ -141,7 +141,7 @@ def test_session_header_local_clock_and_pill_never_shows_close_time(tmp_path, zo
         assert shown["bare"]["header"] == bare and shown["live"]["header"] == live, (zone, form, shown)
         for kind in ("bare", "live"):
             pill = shown[kind]["chip"]
-            assert pill == {"ok": True, "tone": "on", "why": "On. Rocket League is closed.",
+            assert pill == {"ok": True, "tone": "on", "why": "On. Rocket League is closed. Click to turn Backpost off.",
                             "text": "On", "small": ""}, (zone, form, kind, pill)
         # the stored clock text (UTC 15:07, -04:00 18:36) is never shown in these zones
         stored = FORMS[form][2][11:16]
@@ -177,7 +177,7 @@ def test_pill_states_and_unreadable_session_clock():
     assert got["on"] == {"ok": True, "tone": "on", "text": "On", "small": "",
                          "why": "On. Rocket League is running. Click to turn Backpost off."}
     assert got["rlClosed"] == {"ok": True, "tone": "on", "text": "On", "small": "",
-                               "why": "On. Rocket League is closed."}
+                               "why": "On. Rocket League is closed. Click to turn Backpost off."}
     assert got["userOff"] == {"ok": False, "tone": "user-off", "text": "Off", "small": "",
                               "why": "Off. You turned Backpost off. Click to turn it on."}
     assert got["starting"] == {"ok": False, "tone": "busy", "text": "Starting", "small": "", "why": ""}

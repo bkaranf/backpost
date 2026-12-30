@@ -43,20 +43,12 @@ for (const kind of ['page', 'side-right', 'fade']) {
   await tick();
   out['reduce-' + kind] = {plays: r.got.length, doneAtOnce: r.done(), animation: r.h.animation, resolved};
 }
-{ const e1 = el(), e2 = el(); let done = 0; m.enterAll([e1, e2], 'section', () => done++); out.reduceList = {plays: e1.calls.length + e2.calls.length, done}; }
 reduce = false;
 // the end: the callback fires once when the move ends, finished resolves, the handle holds no animation
 { const r = run('page'); const before = r.done(); r.e.calls[0].finish(); await tick(); out.ends = {before, after: r.done(), animation: r.h.animation}; }
 // cancel: the animation is cancelled once, the callback fires once, a second cancel does nothing
 { const r = run('page'); const had = r.h.animation !== null; r.h.cancel(); r.h.cancel(); await tick();
   out.cancel = {had, cancelled: r.e.cancelled, done: r.done(), after: r.h.animation}; }
-// a list: the first six one --dur-stagger apart, the rest with the sixth; one handle; onDone after the last
-{ const items = Array.from({length: 8}, el); let done = 0; const h = m.enterAll(items, 'section', () => done++);
-  out.list = {delays: items.map(i => i.calls[0].opts.delay), fills: items.map(i => i.calls[0].opts.fill), doneEarly: done};
-  items.slice(0, 7).forEach(i => i.calls[0].finish()); await tick(); out.list.doneAfter7 = done;
-  items[7].calls[0].finish(); await tick(); out.list.doneAfter8 = done;
-  const again = Array.from({length: 3}, el); const h2 = m.enterAll(again, 'fade'); h2.cancel();
-  out.list.cancelled = again.map(i => i.cancelled); }
 // token reads: seconds, a bad value and a missing token fall back
 tokens = {...TOKENS, '--dur-page': '.3s', '--dur-fast': 'soon'};
 out.seconds = run('page').got[0].opts.duration;
@@ -205,7 +197,6 @@ def test_reduced_motion_plays_nothing_and_the_callbacks_fire_at_once():
     o = out()
     for kind in ("reduce-page", "reduce-side-right", "reduce-fade"):
         assert o[kind] == {"plays": 0, "doneAtOnce": 1, "animation": None, "resolved": True}, (kind, o[kind])
-    assert o["reduceList"] == {"plays": 0, "done": 1}, o["reduceList"]
     assert o["swapReduced"] == {"moving": False, "order": ["now"], "done": 1, "transitions": 0, "sheets": 0}, o["swapReduced"]
     assert o["noMatchMedia"] is False
 
@@ -216,14 +207,6 @@ def test_the_callback_fires_once_at_the_end_or_on_cancel():
     assert o["cancel"] == {"had": True, "cancelled": 1, "done": 1, "after": None}, o["cancel"]
     assert o["zero"] == {"plays": 0, "animation": None, "done": 1}, o["zero"]
     assert o["none"] == [None, None] and o["noneDone"] == 2
-
-
-def test_a_list_arrives_staggered_six_deep():
-    lst = out()["list"]
-    assert lst["delays"] == [0, 30, 60, 90, 120, 150, 150, 150], lst
-    assert lst["fills"] == ["none"] + ["backwards"] * 7, "a waiting item is invisible, not drawn and then hidden"
-    assert (lst["doneEarly"], lst["doneAfter7"], lst["doneAfter8"]) == (0, 0, 1), lst
-    assert lst["cancelled"] == [1, 1, 1], "one cancel ends every item"
 
 
 def test_swap_is_a_view_transition_of_the_page_area_only():

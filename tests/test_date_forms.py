@@ -4,7 +4,7 @@ forms): 'Wed 25 Nov', 'Wed 25 Nov 10:52'; 12-hour and month first: 'Wed, Nov 25'
 'Wed, Nov 25, 10:52 AM'; the year only when it is not this year. The session label keeps the part of the day for two
 sessions on one day."""
 import json
-from datetime import datetime
+from datetime import datetime, timezone
 
 import pytest
 
@@ -28,6 +28,54 @@ FORMS = {
             ["Sat, Feb 28", "Sat, Feb 28, 12:00 PM", "12:00 PM"],
             ["Thu, Feb 29, 2024", "Thu, Feb 29, 2024, 11:59 PM", "11:59 PM"]],
 }
+
+
+
+# --- stored times: page reads stay fast, and each written form keeps the full parser's answer ---
+# (a replay header Date in UTC, the local time shown in the pinned UTC-5/UTC-4 zone), around both 2026 clock changes
+CLOCK_CHANGES = [("2026-03-08 06-59-59", "2026-03-08T01:59:59-05:00"), ("2026-03-08 07-00-00", "2026-03-08T03:00:00-04:00"),
+                 ("2026-11-01 05-30-00", "2026-11-01T01:30:00-04:00"), ("2026-11-01 06-30-00", "2026-11-01T01:30:00-05:00")]
+READ = "2026-10-05T02:02:04+00:00"
+# (the stored text, parse_stored as UTC, try_local as UTC, the strptime calls of both); None: no time is read
+ODD_STAMPS = [
+    ("2026-02-30 02-02-04", None, None, 0), ("2025-02-29 02-02-04", None, None, 0), ("2026-13-05 02-02-04", None, None, 0),
+    ("2026-10-05 24-00-00", None, None, 2), ("2026-10-05 23-60-00", None, None, 2), ("2026-10-05 23-59-60", None, None, 2),
+    ("2026-10-05 02-02-04 x", None, None, 1), ("not: a time", None, None, 0),
+    (" 2026-10-05 02-02-04 ", READ, READ, 1), ("２０２６-10-05 02-02-04", READ, READ, 2),  # spaces around, wide digits
+    ("2026-10-5 2-2-4", None, READ, 1), ("2026-10-05  02-02-04", None, READ, 1),  # only try_local reads a loose header
+    (" 2026-10-04T22:02:04-04:00 ", READ, READ, 0)]
+
+
+@pytest.fixture
+def slow_parses(monkeypatch):
+    """The texts given to strptime, the slow parser that a normal stamp must not reach."""
+    seen = []
+
+    class Counting(datetime):
+        @classmethod
+        def strptime(cls, text, form):
+            seen.append(text)
+            return datetime.strptime(text, form)
+
+    monkeypatch.setattr(timeutil, "datetime", Counting)
+    return seen
+
+
+def test_a_header_date_keeps_its_instant_across_both_clock_changes(dst_zone, slow_parses):
+    assert [timeutil.try_local(text).isoformat() for text, _ in CLOCK_CHANGES] == [shown for _, shown in CLOCK_CHANGES]
+    assert [timeutil.parse_stored(text).isoformat() for text, _ in CLOCK_CHANGES] == [
+        "2026-03-08T06:59:59+00:00", "2026-03-08T07:00:00+00:00", "2026-11-01T05:30:00+00:00", "2026-11-01T06:30:00+00:00"]
+    assert slow_parses == []
+
+
+def test_an_odd_stamp_reads_as_the_full_parser_reads_it(slow_parses):
+    got = []
+    for text, *_ in ODD_STAMPS:
+        slow_parses.clear()
+        times = [when and when.astimezone(timezone.utc).isoformat()
+                 for when in (timeutil.parse_stored(text), timeutil.try_local(text))]
+        got.append((text, *times, len(slow_parses)))
+    assert got == ODD_STAMPS
 
 
 @pytest.fixture
@@ -96,7 +144,6 @@ def test_playback_reads_this_year_from_the_recording(tmp_path, monkeypatch):
     2027 on): the headless replay sets debrief._now to the recording's wall time, as it does live._ledger_now, and
     gives the clock back after the run."""
     import gzip
-    from backpost import playback
     wall = datetime(2026, 10, 15, 20, 42).timestamp()
     rec = tmp_path / "streams" / "2026-10-15 20-42 13 AABBCCDD.jsonl.gz"
     rec.parent.mkdir()
@@ -106,9 +153,10 @@ def test_playback_reads_this_year_from_the_recording(tmp_path, monkeypatch):
              {"kind": "end", "reason": "ended", "messages": 0}]
     with gzip.open(rec, "wt", encoding="utf-8", newline="\n") as fh:
         fh.write("".join(json.dumps(line) + "\n" for line in lines))
+    from helpers_playback import replay_headless
     seen, real = [], debrief._now
     monkeypatch.setattr(app.Api, "matches", lambda self, *a, **k: seen.append(debrief._now()) or {"ok": True})
-    playback.replay_headless(rec, tmp_path / "run")
+    replay_headless(rec, tmp_path / "run")
     assert seen == [datetime.fromtimestamp(wall)], "the year of the recording, not of today"
     assert debrief._now is real, "the clock is given back"
 

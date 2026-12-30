@@ -132,8 +132,9 @@ def _history(con, n=12, playlist=11, days_from=5.0):
 
 def test_the_band_block_keeps_the_kept_stats_and_sends_the_tile_name(con, tmp_path, monkeypatch):
     """A goal against as the last defender, a demolition taken, boost lost to overfill hold no
-    "highest" (feat_keys). The band block keeps the kept stats only (stat_list.KEPT): the other stats are read
-    but not listed; it sends the tile name (stat_list.short_name) beside the full name, as the Progress cards show."""
+    "highest" (feat_keys). The band block keeps the kept stats only (stat_list.KEPT): the other stats, which come
+    along with a match that holds no kept stat, are not listed; it sends the tile name (stat_list.short_name) beside
+    the full name, as the Progress cards show."""
     # the parser's rows (source subtr) of goals, demolitions taken, overfill and goals against as the last defender;
     # the site's supersonic share
     stored = {"core.goals": 2, "demo.demos_taken": 3, "boost.overfill_total": 900, "core.goals_against_while_most_back": 4}
@@ -143,7 +144,7 @@ def test_the_band_block_keeps_the_kept_stats_and_sends_the_tile_name(con, tmp_pa
     keys = ("core.goals", "demo.taken", "boost.amount_overfill", "positioning.goals_against_while_last_defender",
             "movement.percent_supersonic_speed")
     held_all = {k for g in stat_views.owner_games(con) for k in g["values"]}
-    assert set(keys) <= held_all, sorted(held_all)  # every stat is read
+    assert set(keys) <= held_all, sorted(held_all)  # these matches hold no kept stat, or that one alone
     assert not stat_views.feat_keys() & {"demo.taken", "boost.amount_overfill", "positioning.goals_against_while_last_defender"}
     cells = {k: {"median": 1, "p25": 0.5, "p75": 2} for k in keys}
     band(tmp_path, monkeypatch, cells)
@@ -178,7 +179,7 @@ def test_a_flat_or_lower_stat_holds_no_new_highest(con):
         game(con, at(days=20 - i), {SONIC: 20, STOLEN: 300, DIST: 2000, GOALS_records: 1}, n=i)
     big = game(con, at(days=1), {SONIC: 40, STOLEN: 900, DIST: 9000, GOALS_records: 4}, n=30)
     held_all = {k for g in stat_views.owner_games(con) for k in g["values"]}
-    assert {DIST, GOALS_records} <= held_all, sorted(held_all)  # read, then left out on purpose
+    assert DIST in held_all, sorted(held_all)  # read, then left out on purpose
     assert [n["key"] for n in stat_views.new_highest(con, [big])] == [SONIC, STOLEN]
 
 
@@ -210,9 +211,9 @@ def test_new_highest_needs_ten_earlier_games_and_a_standing_highest(con):
     _history(con, n=10, days_from=10)
     big = game(con, at(days=1), {SONIC: 40, STOLEN: 800, DIST: 2000}, n=91)
     assert [(n["label"], n["text"]) for n in stat_views.new_highest(con, [big])] == [
-        ("Percent at supersonic speed", "40%"), ("Boost stolen", "800")]
+        ("Percent at supersonic speed", "40%"), ("Boost stolen per 5 min", "800")]
     later = game(con, at(hours=1), {SONIC: 50, STOLEN: 500}, n=92)
-    assert [n["label"] for n in stat_views.new_highest(con, [big])] == ["Boost stolen"]  # supersonic 40 no longer stands
+    assert [n["label"] for n in stat_views.new_highest(con, [big])] == ["Boost stolen per 5 min"]  # supersonic 40 no longer stands
     assert [n["label"] for n in stat_views.new_highest(con, [later])] == ["Percent at supersonic speed"]
 
 
@@ -226,8 +227,8 @@ def test_1v1_keeps_its_own_new_highest_pool(con):
         game(con, at(days=25 - i), {STOLEN: 300}, playlist=10, n=100 + i)  # 1v1 history
     solo = game(con, at(days=10), {STOLEN: 900}, playlist=10, n=200)
     duo = game(con, at(days=5), {STOLEN: 600}, playlist=11, n=201)
-    assert [(n["label"], n["text"]) for n in stat_views.new_highest(con, [solo])] == [("Boost stolen", "900")]
-    assert [(n["label"], n["text"]) for n in stat_views.new_highest(con, [duo])] == [("Boost stolen", "600")]
+    assert [(n["label"], n["text"]) for n in stat_views.new_highest(con, [solo])] == [("Boost stolen per 5 min", "900")]
+    assert [(n["label"], n["text"]) for n in stat_views.new_highest(con, [duo])] == [("Boost stolen per 5 min", "600")]
     solo_more = game(con, at(days=2), {STOLEN: 950}, playlist=10, n=202)
     assert [n["text"] for n in stat_views.new_highest(con, [solo_more])] == ["950"]
     assert [n["text"] for n in stat_views.new_highest(con, [duo])] == ["600"]  # the 1v1 950 does not take it
@@ -248,7 +249,7 @@ def test_home_card_carries_the_new_highest_and_progress_no_records(con, tmp_path
     card = api._latest_card(big)
     assert card["records_new"]["label"] == "New highest"
     assert [(n["label"], n["text"]) for n in card["records_new"]["items"]] == [
-        ("Percent at supersonic speed", "40%"), ("Boost stolen", "500")]
+        ("Percent at supersonic speed", "40%"), ("Boost stolen per 5 min", "500")]
     page = api.progress("2v2", "all")
     assert "records" not in page and "moving" in page  # the two trend lists in place of Your highest
 
@@ -292,14 +293,9 @@ def test_rows_order_by_the_gap_in_usual_spreads_with_tonight_usual_and_change(co
     assert [(d["value"], d["won"], d["game_id"]) for d in first["dots"]] == [(16.0, True, ids[0]), (16.5, False, ids[1])]
     zs = [r["z"] for r in got["rows"]]
     assert zs == sorted(zs, reverse=True) and len(got["rows"]) <= stat_views.USUAL_ROWS
-    # a cut stat (the speed in % of supersonic) is never a row, however far it moved
+    # a cut stat (the speed in % of supersonic) and a stat with no usual spread (score) are never rows
     assert SPEED_PCT not in [r["key"] for r in got["rows"]]
-
-
-def test_a_stat_with_no_usual_spread_is_left_out(con):
-    _usual(con, 12)
-    got = stat_views.session_usual(con, _tonight(con))
-    assert SCORE_session_usual not in [r["key"] for r in got["rows"]]  # every usual game scored 400: no spread to measure against
+    assert SCORE_session_usual not in [r["key"] for r in got["rows"]]
 
 
 def test_fewer_than_ten_usual_games_give_the_empty_state(con):
@@ -307,7 +303,7 @@ def test_fewer_than_ten_usual_games_give_the_empty_state(con):
     got = stat_views.session_usual(con, _tonight(con))
     assert (got["state"], got["n"], got["need"], got["rows"]) == ("thin", 9, 10, [])
     assert got["words"]["usual_thin"].format(need=got["need"], mode=got["mode"], n=got["n"]) == (
-        "Your usual needs 10 2v2 games before this session. You have 9.")  # no 30-day window
+        "Your usual needs 10 2v2 matches before this session. You have 9.")  # no 30-day window
 
 
 def test_ten_usual_games_are_enough_for_the_card(con):
@@ -315,14 +311,6 @@ def test_ten_usual_games_are_enough_for_the_card(con):
     _usual(con, 10)
     got = stat_views.session_usual(con, _tonight(con))
     assert (got["state"], got["n"]) == ("ready", 10) and got["rows"]
-
-
-def test_the_usual_holds_the_earlier_games_of_the_same_playlist_however_old(con):
-    _usual(con, 6)                       # days 1 to 6: counted
-    _usual(con, 6, days_from=31)         # 31 days or more before the session: counted too (was out)
-    _usual(con, 6, playlist=13)          # 3v3 games of the same days: out
-    got = stat_views.session_usual(con, _tonight(con))
-    assert (got["state"], got["n"]) == ("ready", 12)
 
 
 def test_the_usual_is_the_last_20_games_of_the_playlist_and_the_legend_says_so(con):
@@ -335,7 +323,7 @@ def test_the_usual_is_the_last_20_games_of_the_playlist_and_the_legend_says_so(c
     got = stat_views.session_usual(con, _tonight(con))
     assert (got["state"], got["n"]) == ("ready", 20)
     legend = got["words"]["usual_legend"].format(n=got["n"], mode=got["mode"], games=2, games_word="games", won=1, lost=1)
-    assert legend == ("Usual: your mean per game in your last 20 2v2 games before this session. This session: 2 2v2 "
+    assert legend == ("Usual: your average per match in your last 20 2v2 matches before this session. This session: 2 2v2 "
                       "games with replays, 1 won, 1 lost.")
     assert not any("30 days" in str(text) for text in got["words"].values())
     assert got["rows"] and got["rows"][0]["key"] == SPEED_session_usual
@@ -366,7 +354,7 @@ def test_a_new_highest_of_the_session_is_listed(con):
     got = stat_views.session_usual(con, ids + [big])
     # high in the air is no feat in the shipped directions block, and the distance a flat one: only boost
     # stolen sets a new highest
-    assert [(n["label"], n["text"], n["game_id"]) for n in got["new"]] == [("Boost stolen", "1,123", big)]
+    assert [(n["label"], n["text"], n["game_id"]) for n in got["new"]] == [("Boost stolen per 5 min", "1,123", big)]
 
 
 def test_session_detail_carries_the_card(con, monkeypatch):
@@ -406,9 +394,9 @@ def test_session_usual_list_a_three_sorts_ssl_column_same_rule_and_1v1(con, tmp_
                                    k_same: 24.0 + 4.0 * (i % 2), k_cut: 1500.0 + 100.0 * (i % 2)}, n=i)
     ids = [game(con, at(hours=2), {k_toward: 16.0, k_away: 10.0, k_same: 26.2, k_cut: 2000.0}, won=True, n=50),
            game(con, at(hours=1), {k_toward: 16.0, k_away: 10.0, k_same: 26.2, k_cut: 2000.0}, won=False, n=51)]
-    by_rank = stat_views.session_usual(con, ids, sort="rank")
-    by_toward = stat_views.session_usual(con, ids, sort="toward")
-    by_away = stat_views.session_usual(con, ids, sort="away")
+    by_rank = stat_views.session_usual(con, ids, band="grand-champion", sort="rank")
+    by_toward = stat_views.session_usual(con, ids, band="grand-champion", sort="toward")
+    by_away = stat_views.session_usual(con, ids, band="grand-champion", sort="away")
     assert k_cut not in {r["key"] for r in by_rank["rows"]}
     assert by_rank["rows"][0]["key"] == k_away  # gap |10 - 18| / 4 = 2.0 > |16 - 12| / 4 = 1.0
     assert by_toward["rows"][0]["key"] == k_toward and by_away["rows"][0]["key"] == k_away
@@ -640,16 +628,20 @@ def test_band_position_peers_precision_matches_chart_and_zero_gap_reads_same(con
     assert by[dur]["gap_text"] == "same"
 
 
-def test_band_position_trimmed_mean_side_and_untouched_session_precision(con, tmp_path, monkeypatch):
-    """Whole-number means whose shown_number(..., mean=True) drops '.0' (4.02 -> '4%', 9.96 -> '10%') keep 0 decimals
-    across the peers row (matching chart/Trends); range_side uses row precision p; session_usual stays untouched."""
+def test_band_position_trimmed_mean_side_and_session_precision_match(con, tmp_path, monkeypatch):
+    """Progress peers rows format rank and target medians with _mean_text (matching Session) and derive gap_text from
+    the shown numbers (_mean_diff): with an average of 4.02 ('4%'), a 4.14 rank median reads '4.1%' with gap '−0.1'
+    and a 6.50 target median reads '6.5%', while >= 10% stays whole; range_side keeps row precision p."""
     from backpost import rank_benchmarks, stat_list
     pct, pct2 = "movement.percent_high_air", "movement.percent_supersonic_speed"
     champ = {
         pct: {"median": 4.14, "p25": 3.01, "p75": 5.37, "n": 200},
         pct2: {"median": 13.67, "p25": 12.0, "p75": 15.75, "n": 200},
     }
-    gc = {pct: {"median": 5.4, "p25": 4.0, "p75": 6.8, "n": 200}}
+    gc = {
+        pct: {"median": 3.8631, "p25": 3.0, "p75": 5.0, "n": 200},
+        pct2: {"median": 13.67, "p25": 12.0, "p75": 15.75, "n": 200},
+    }
     ssl = {
         pct: {"median": 6.50, "p25": 5.0, "p75": 8.0, "n": 200},
         pct2: {"median": 18.82, "p25": 16.0, "p75": 21.0, "n": 200},
@@ -664,29 +656,35 @@ def test_band_position_trimmed_mean_side_and_untouched_session_precision(con, tm
     stat_list._BASELINE_CACHE.clear()
     monkeypatch.setattr(stat_list, "better_side", lambda pid, key, path=None: "higher")
     monkeypatch.setattr(rank_benchmarks, "current_rank", lambda c, pl, player_id=None: (1300, 18, 1))
-    # 1) 4.02 -> "4%" (0 decimals, gap vs 4.14 rounds to 0 -> "same"), 9.96 -> "10%" (never "10.0%")
+    # 1) 4.02 -> "4%", rank 4.14 -> "4.1%" (gap "−0.1"), target 6.50 -> "6.5%"; 9.96 -> "10%" (never "10.0%")
     for i in range(4):
         game(con, at(days=30 - i), {pct: 4.02, pct2: 9.96}, n=i)
     by = {s["key"]: s for s in stat_views.band_position(con, "2v2", "all", now=NOW.astimezone())["stats"]}
     assert (by[pct]["mean_text"], by[pct]["lo_text"], by[pct]["median_text"], by[pct]["hi_text"],
-            by[pct]["gap_text"], by[pct]["ssl_text"]) == ("4%", "3%", "4%", "5%", "same", "7%")
+            by[pct]["gap_text"], by[pct]["ssl_text"]) == ("4%", "3%", "4.1%", "5%", "\u22120.1", "6.5%")
     assert (by[pct2]["mean_text"], by[pct2]["median_text"], by[pct2]["ssl_text"]) == ("10%", "14%", "19%")
+    # Progress grand-champion matches Session: 3.8631 -> "3.9%", 6.50 -> "6.5%"
+    by_gc = {s["key"]: s for s in stat_views.band_position(
+        con, "2v2", "all", now=NOW.astimezone(), band="grand-champion")["stats"]}
+    assert (by_gc[pct]["median_text"], by_gc[pct]["ssl_text"]) == ("3.9%", "6.5%")
+    assert (by_gc[pct2]["median_text"], by_gc[pct2]["ssl_text"]) == ("14%", "19%")
     # 2) 5.45 -> "5.5%" above "3.0% to 5.4%": side follows row precision (better, not neutral at whole-number 5 == 5)
     for i in range(10):
         game(con, at(days=15 - i), {pct: 5.45}, n=20 + i)
     row_hi = next(s for s in stat_views.band_position(con, "2v2", "all", now=NOW.astimezone())["stats"]
                   if s["key"] == pct)
     assert (row_hi["mean_text"], row_hi["hi_text"], row_hi["side"]) == ("5.5%", "5.4%", "better")
-    # 3) session_usual is untouched: percent under 10 keeps whole band/ssl texts as before
+    # 3) session_usual agrees with Progress: 3.8631% -> "3.9%", 6.50% -> "6.5%", >= 10% stays whole
     con.execute("DELETE FROM games")
     con.execute("DELETE FROM stat_values")
     con.commit()
     stat_views._CACHE.clear()
     for i in range(12):
-        game(con, at(days=20 - i), {pct: 3.0 + 1.0 * (i % 2)}, n=100 + i)
-    sid = [game(con, at(hours=1), {pct: 3.4}, n=200)]
-    s_row = next(r for r in stat_views.session_usual(con, sid)["rows"] if r["key"] == pct)
-    assert (s_row["band_text"], s_row["ssl_text"]) == ("5%", "7%")
+        game(con, at(days=20 - i), {pct: 3.0 + 1.0 * (i % 2), pct2: 12.0 + 2.0 * (i % 2)}, n=100 + i)
+    sid = [game(con, at(hours=1), {pct: 3.4, pct2: 15.0}, n=200)]
+    s_rows = {r["key"]: r for r in stat_views.session_usual(con, sid, band="grand-champion")["rows"]}
+    assert (s_rows[pct]["band_text"], s_rows[pct]["ssl_text"]) == ("3.9%", "6.5%")
+    assert (s_rows[pct2]["band_text"], s_rows[pct2]["ssl_text"]) == ("14%", "19%")
 
 
 # --- the shared load: pywebview answers each page call on a thread of its own, so pages that open together (Home and

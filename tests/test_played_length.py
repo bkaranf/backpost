@@ -79,8 +79,8 @@ def test_one_duration_on_home_and_the_match_view(tmp_path, monkeypatch):
 
 
 def test_play_time_is_the_percent_base(tmp_path):
-    """The site's play time stays the time base of the per-minute and percent stats. That it is no All stats row
-    (it read as a third length, "Play time 294 s"): test_match_view.py::test_stat_list_lists_the_site_set_with_its_words."""
+    """The site's play time stays the time base of the per-minute, per-five-minute and percent stats. That it is no
+    All stats row (it read as a third length, "Play time 294 s"): test_match_view.py::test_stat_list_lists_the_site_set_with_its_words."""
     con = db.connect(tmp_path / brand.DB_NAME)
     try:
         gid = _game(con, tmp_path / "played.replay")

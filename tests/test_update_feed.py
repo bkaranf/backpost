@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import hashlib
 import importlib.util
+import json
 import subprocess
 import sys
 import types
@@ -14,7 +15,7 @@ import pytest
 
 from backpost import app as rapp
 from backpost import update_feed
-from helpers_release_packages import downloads, package, package_bytes
+from helpers_release_packages import describe, downloads, indexes, package, tagged
 
 ROOT = Path(__file__).resolve().parent.parent
 REAL_REPO = "https://github.com/someone/backpost"
@@ -24,15 +25,20 @@ PLACEHOLDER_REPO = f"https://github.com/{PLACEHOLDER_OWNER}/backpost"
 
 
 @pytest.fixture
-def fake_velopack(monkeypatch):
-    """A velopack stand-in: records each UpdateManager source and GithubSource; check_for_updates finds nothing."""
-    seen = {"managers": [], "github": []}
+def fake_velopack(tmp_path, monkeypatch):
+    """Stand-ins for velopack.UpdateManager and update_feed.prepare_github_feed; no network."""
+    seen = {"managers": [], "github": [], "stages": []}
     mod = types.ModuleType("velopack")
 
-    class GithubSource:
-        def __init__(self, repo_url, access_token=None, prerelease=False):
-            self.repo_url, self.access_token, self.prerelease = repo_url, access_token, prerelease
-            seen["github"].append(self)
+    def fake_prepare(repo_url, token=None):
+        stage_dir = tmp_path / f"gh-stage-{len(seen['github'])}"
+        stage_dir.mkdir(parents=True, exist_ok=True)
+        (stage_dir / update_feed.INDEX).write_bytes(b'{"Assets":[]}')
+        rec = types.SimpleNamespace(repo_url=repo_url, token=token, stage_dir=stage_dir)
+        seen["github"].append(rec)
+        stage = update_feed.GitHubStage(stage_dir, {})
+        seen["stages"].append(stage)
+        return stage
 
     class UpdateManager:
         def __init__(self, source=None, options=None, locator=None):
@@ -41,8 +47,9 @@ def fake_velopack(monkeypatch):
         def check_for_updates(self):
             return None
 
-    mod.GithubSource, mod.UpdateManager = GithubSource, UpdateManager
+    mod.UpdateManager = UpdateManager
     monkeypatch.setitem(sys.modules, "velopack", mod)
+    monkeypatch.setattr(update_feed, "prepare_github_feed", fake_prepare)
     return seen
 
 
@@ -51,13 +58,22 @@ def test_env_feed_wins_over_everything(tmp_path, monkeypatch):
     monkeypatch.setattr(update_feed, "GITHUB_REPO", REAL_REPO)
     local = tmp_path / "releases"
     local.mkdir()
+    (local / update_feed.INDEX).write_bytes(b'{"Assets":[]}')
     assert update_feed.choose(str(tmp_path / "env"), str(local)) == ("folder", str(tmp_path / "env"))
 
 
-def test_existing_local_folder_comes_before_github(tmp_path, monkeypatch):
+def test_a_local_folder_with_an_index_comes_before_github(tmp_path, monkeypatch):
+    """Without its index a folder offers no version, and each check in it fails: a PC with an empty `releases` folder
+    would stay on its version for good."""
     monkeypatch.setattr(update_feed, "GITHUB_REPO", REAL_REPO)
     local = tmp_path / "releases"
     local.mkdir()
+    assert update_feed.choose(None, str(local)) == ("github", REAL_REPO)
+    (local / "RELEASES").write_bytes(b"")
+    (local / update_feed.INDEX).mkdir()
+    assert update_feed.choose(None, str(local)) == ("github", REAL_REPO), "an index is a file"
+    (local / update_feed.INDEX).rmdir()
+    (local / update_feed.INDEX).write_bytes(b'{"Assets":[]}')
     assert update_feed.choose(None, str(local)) == ("folder", str(local))
 
 
@@ -79,11 +95,14 @@ def test_the_shipped_address_checks_github_when_no_folder(tmp_path):
     assert update_feed.choose(None, str(tmp_path / "releases")) == ("github", update_feed.GITHUB_REPO)
 
 
-def test_source_gives_folder_string_or_github_source(fake_velopack, tmp_path):
-    assert update_feed.source(("folder", str(tmp_path))) == str(tmp_path)
-    gh = update_feed.source(("github", REAL_REPO))
-    assert gh.repo_url == REAL_REPO and gh.prerelease is False and gh.access_token is None
-    assert update_feed.source(("none", "why")) is None
+def test_open_source_gives_folder_github_stage_or_none(fake_velopack, tmp_path):
+    assert update_feed.open_source(("folder", str(tmp_path))) == (str(tmp_path), None)
+    src, stage = update_feed.open_source(("github", REAL_REPO))
+    assert stage is not None and src == str(stage.stage_dir)
+    assert fake_velopack["github"][0].repo_url == REAL_REPO and fake_velopack["github"][0].token is None
+    stage.cleanup()
+    assert not stage.stage_dir.exists()
+    assert update_feed.open_source(("none", "why")) == (None, None)
 
 
 # ---------------------------------------------------------------- Updater.check
@@ -97,7 +116,7 @@ def test_updater_check_with_placeholder_and_no_folder_makes_no_manager(tmp_path,
     assert not u.ready()
 
 
-def test_a_folder_created_later_wins_at_the_next_check(tmp_path, monkeypatch, fake_velopack):
+def test_an_index_that_appears_later_wins_at_the_next_check(tmp_path, monkeypatch, fake_velopack):
     monkeypatch.setattr(update_feed, "GITHUB_REPO", REAL_REPO)
     feed = tmp_path / "releases"
     lines = []
@@ -105,10 +124,16 @@ def test_a_folder_created_later_wins_at_the_next_check(tmp_path, monkeypatch, fa
     u.check()
     feed.mkdir()
     u.check()
-    first, second = fake_velopack["managers"]
-    assert getattr(first, "repo_url", None) == REAL_REPO, first
-    assert second == str(feed), second
-    assert lines == [f"app: update: check 1 (github {REAL_REPO})", f"app: update: check 2 (feed {feed})"], lines
+    (feed / update_feed.INDEX).write_bytes(b'{"Assets":[]}')
+    u.check()
+    first, second, third = fake_velopack["managers"]
+    assert [g.repo_url for g in fake_velopack["github"]] == [REAL_REPO] * 2
+    assert first == str(fake_velopack["stages"][0].stage_dir)
+    assert second == str(fake_velopack["stages"][1].stage_dir)
+    assert all(not st.stage_dir.exists() for st in fake_velopack["stages"]), "temp stages cleaned up"
+    assert third == str(feed), third
+    assert lines == [f"app: update: check 1 (github {REAL_REPO})", f"app: update: check 2 (github {REAL_REPO})",
+                     f"app: update: check 3 (feed {feed})"], lines
 
 
 def test_missing_env_feed_never_falls_through_to_github(tmp_path, monkeypatch, fake_velopack):
@@ -134,6 +159,35 @@ def test_network_error_is_one_log_line_and_no_ready(tmp_path, monkeypatch, fake_
     assert lines[1:] == ["app: update check failed: OSError: network down"], lines
 
 
+def test_a_denied_local_folder_is_a_failed_check_and_the_next_one_runs(tmp_path, monkeypatch, fake_velopack):
+    """Windows can deny the look for the index. The check fails like any other: one log line, the manual check's own
+    answer, no check on GitHub in its place, and the periodic check goes on."""
+    monkeypatch.setattr(update_feed, "GITHUB_REPO", REAL_REPO)
+    monkeypatch.setattr(rapp.frozen, "is_frozen", lambda: True)
+    denied, real = [True], Path.stat
+
+    def blocked_stat(self, *args, **kwargs):
+        if self.name == update_feed.INDEX and denied:
+            raise PermissionError(13, "Access is denied")
+        return real(self, *args, **kwargs)
+    monkeypatch.setattr(Path, "stat", blocked_stat)
+    lines = []
+    u = rapp.Updater(feed=str(tmp_path / "releases"), log=lines.append)
+    answer = u.check_now()
+    assert (answer["ok"], answer["state"]) == (False, "error") and u.check_failed, answer
+    waits = []
+
+    def wait(seconds):  # the pause between two periodic checks: access comes back, then the app stops
+        waits.append(seconds)
+        denied.clear()
+        return len(waits) == 2
+    monkeypatch.setattr(u.stopped, "wait", wait)
+    u._loop()
+    assert lines == ["app: update check failed: PermissionError: [Errno 13] Access is denied"] * 2 + [
+        f"app: update: check 3 (github {REAL_REPO})"], lines
+    assert len(fake_velopack["managers"]) == 1 and not u.check_failed
+
+
 # ---------------------------------------------------------------- build_release.github_stage
 @pytest.fixture
 def br(tmp_path, monkeypatch):
@@ -150,33 +204,26 @@ def br(tmp_path, monkeypatch):
 
 
 def _fake_pack(folder: Path, pid: str) -> dict[str, bytes]:
+    """What `pack` leaves for 0.1.7 in a folder that started from the feed's newest package, 0.1.6: both packages, and
+    indexes that name both. Returns the bytes of each file."""
     folder.mkdir(parents=True)
-    full = package(folder / f"{pid}-0.1.7-full.nupkg", "0.1.7").read_bytes()
-    setup, portable = (p.read_bytes() for p in downloads(folder, pid, "0.1.7"))
-    files = {
-        "releases.win.json": b'{"Assets": []}',
-        "assets.win.json": b"[]",
-        "RELEASES": b"abc BackpostApp-0.1.7-full.nupkg 3",
-        f"{pid}-0.1.7-full.nupkg": full,
-        f"{pid}-0.1.7-delta.nupkg": b"delta 7",
-        f"{pid}-0.1.6-full.nupkg": package_bytes("0.1.6"),  # an older full: not this release's
-        f"{pid}-win-Setup.exe": setup,
-        f"{pid}-win-Portable.zip": portable,
-        "SHA256SUMS.txt": (hashlib.sha256(setup).hexdigest().encode("ascii")
-                           + f"  {pid}-win-Setup.exe\n".encode("ascii")
-                           + hashlib.sha256(portable).hexdigest().encode("ascii")
-                           + f"  {pid}-win-Portable.zip\n".encode("ascii")),
-        "notes.txt": b"not a release file",
-    }
-    for name, data in files.items():
-        (folder / name).write_bytes(data)
-    return files
+    full, delta, older = (f"{pid}-{part}.nupkg" for part in ("0.1.7-full", "0.1.7-delta", "0.1.6-full"))
+    package(folder / full, "0.1.7")
+    (folder / delta).write_bytes(b"delta 7")
+    package(folder / older, "0.1.6")
+    indexes(folder, full, delta, older)
+    (folder / "SHA256SUMS.txt").write_bytes("".join(
+        f"{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.name}\n"
+        for p in (folder / full, folder / delta, *downloads(folder, pid, "0.1.7"))).encode("ascii"))
+    (folder / "notes.txt").write_bytes(b"not a release file")
+    return {p.name: p.read_bytes() for p in folder.iterdir()}
 
 
 def test_github_stage_copies_the_release_files_and_writes_the_command(br, tmp_path, monkeypatch):
     monkeypatch.setattr(update_feed, "GITHUB_REPO", REAL_REPO)
     pid = br.PACK_ID
     files = _fake_pack(tmp_path / "staging", pid)
+    describe(br, tmp_path / "staging", "0.1.7")
     out = tmp_path / "github"
     names = br.github_stage(tmp_path / "staging", out, feed=tmp_path / "feed", onedir=tmp_path / "onedir")
     dest = out / "0.1.7"
@@ -187,14 +234,82 @@ def test_github_stage_copies_the_release_files_and_writes_the_command(br, tmp_pa
     sums = (dest / br.SHA256SUMS).read_text(encoding="utf-8")  # the staged list holds Portable's line
     assert f"{hashlib.sha256(files[portable]).hexdigest()}  {portable}\n" in sums, sums
     assert {p.name for p in dest.iterdir()} == expected | {br.GITHUB_UPLOAD_NOTE, br.RELEASE_NOTES}
-    for name in expected:
+    for name in expected - {"RELEASES", "releases.win.json"}:
         assert (dest / name).read_bytes() == files[name], name
-    command = (dest / br.GITHUB_UPLOAD_NOTE).read_text(encoding="utf-8").strip()
-    assert command.startswith("vpk upload github "), command
-    assert f"--repoUrl {REAL_REPO}" in command and "--tag v0.1.7" in command
-    assert f'--outputDir "{dest.resolve()}"' in command and '--releaseName "Backpost 0.1.7"' in command
-    assert "--publish" not in command and "--pre" not in command, command
-    assert sorted(p.name for p in (tmp_path / "staging").iterdir()) == sorted(files), "staging untouched"
+    command = (dest / br.GITHUB_UPLOAD_NOTE).read_text(encoding="utf-8")
+    assert command == br.github_upload_command(dest.resolve(), "0.1.7", names) + "\n", command
+    left = {p.name: p.read_bytes() for p in (tmp_path / "staging").iterdir() if p.is_file()}
+    assert left == files, "staging untouched"
+
+
+def test_the_staged_indexes_name_only_the_packages_of_the_release(br, tmp_path):
+    """The build starts from the feed's newest package, so its indexes also name 0.1.6. The GitHub release holds no
+    such file. The staged indexes keep the layout that vpk writes: only the entries of 0.1.6 go."""
+    pid, staging = br.PACK_ID, tmp_path / "staging"
+    files = _fake_pack(staging, pid)
+    describe(br, staging, "0.1.7")
+    br.github_stage(staging, tmp_path / "out", feed=tmp_path / "feed", onedir=tmp_path / "onedir")
+    dest = tmp_path / "out" / "0.1.7"
+    full, delta = f"{pid}-0.1.7-full.nupkg", f"{pid}-0.1.7-delta.nupkg"
+    built = json.loads(files["releases.win.json"])["Assets"]
+    assert [a["FileName"] for a in built] == [full, delta, f"{pid}-0.1.6-full.nupkg"]
+    alone = tmp_path / "alone"  # the same release, built into a folder with no older package
+    alone.mkdir()
+    for name in (full, delta):
+        (alone / name).write_bytes(files[name])
+    indexes(alone, full, delta)
+    for name in ("RELEASES", "releases.win.json"):
+        assert (dest / name).read_bytes() == (alone / name).read_bytes() != files[name], name
+
+
+@pytest.mark.parametrize("name, spoil, why", [
+    ("releases.win.json", lambda text: text.replace("0.1.7-full", "0.1.5-full"), "does not name .*-0.1.7-full.nupkg$"),
+    ("releases.win.json", lambda text: text.replace("0.1.7-delta", "0.1.5-delta"),
+     "does not name .*-0.1.7-delta.nupkg$"),
+    ("releases.win.json", lambda text: "[]", "does not name .*-0.1.7-full.nupkg, .*-0.1.7-delta.nupkg$"),
+    ("RELEASES", lambda text: text.replace("0.1.7-full", "0.1.5-full"), "does not name .*-0.1.7-full.nupkg$"),
+    ("releases.win.json", lambda text: text[:-1], "unreadable releases.win.json: JSONDecodeError"),
+    ("releases.win.json", lambda text: text.replace("[{", "[null,{"), "releases.win.json: .* an entry names no file"),
+    ("releases.win.json", lambda text: text.replace("[{", '[{"Version":"0.1.6"},{'),
+     "releases.win.json: .* an entry names no file"),
+    ("RELEASES", lambda text: text + "\n0123 BackpostApp-0.1.6-full.nupkg", "unreadable RELEASES: .* a row is not"),
+    ("RELEASES", lambda text: text + "\n0123", "unreadable RELEASES: .* a row is not"),
+], ids=["no full", "no delta", "no list", "RELEASES without the full", "cut off", "null entry", "entry without a file",
+        "RELEASES row without a size", "RELEASES row without a file"])
+def test_github_stage_refuses_an_index_without_its_own_packages(br, tmp_path, name, spoil, why):
+    """An app reads the index to find the release: one that does not name it offers no update."""
+    staging = tmp_path / "staging"
+    _fake_pack(staging, br.PACK_ID)
+    index = staging / name
+    index.write_text(spoil(index.read_text(encoding="utf-8")), encoding="utf-8")
+    describe(br, staging, "0.1.7")
+    with pytest.raises(SystemExit, match=f"github-stage: refuse.*{why}"):
+        br.github_stage(staging, tmp_path / "out", feed=tmp_path / "feed", onedir=tmp_path / "onedir")
+    assert not (tmp_path / "out").exists(), "refused before anything is staged"
+
+
+def test_the_staged_index_drops_an_older_row_with_another_line_ending(br, tmp_path):
+    staging = tmp_path / "staging"
+    files = _fake_pack(staging, br.PACK_ID)
+    older, own = files["RELEASES"][3:].split(b"\n")
+    (staging / "RELEASES").write_bytes(own + b"\n" + older + b"\r\n")
+    describe(br, staging, "0.1.7")
+    br.github_stage(staging, tmp_path / "out", feed=tmp_path / "feed", onedir=tmp_path / "onedir")
+    assert (tmp_path / "out" / "0.1.7" / "RELEASES").read_bytes() == own + b"\n"
+
+
+def test_github_stage_takes_only_the_build_of_the_tag(br, tmp_path):
+    """The checkout may be past the tag: github-stage runs no tests, so it asks only for the tag."""
+    staging, kw = tmp_path / "staging", {"feed": tmp_path / "feed", "onedir": tmp_path / "onedir"}
+    _fake_pack(staging, br.PACK_ID)
+    describe(br, staging, "0.1.7")
+    tagged(br, "0123abcde")
+    with pytest.raises(SystemExit, match="built from 16448a5da, the tag v0.1.7 is on 0123abcde"):
+        br.github_stage(staging, tmp_path / "out", **kw)
+    assert not (tmp_path / "out").exists()
+    asked = []
+    br.commit_of = lambda rev, root=None: asked.append(rev) or "16448a5da".ljust(40, "0")
+    assert br.github_stage(staging, tmp_path / "out", **kw) and "HEAD" not in asked, asked
 
 
 def test_github_stage_refuses_the_placeholder_feed_address(br, tmp_path, monkeypatch):
@@ -214,10 +329,12 @@ def test_github_stage_without_optional_files(br, tmp_path):
     staging = tmp_path / "staging"
     staging.mkdir()
     setup, portable = f"{pid}-win-Setup.exe", f"{pid}-win-Portable.zip"
-    (staging / "releases.win.json").write_bytes(b"releases.win.json")
-    package(staging / f"{pid}-0.1.9-full.nupkg", "0.1.9")
-    (staging / br.SHA256SUMS).write_text("".join(f"{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.name}\n"
-                                                 for p in downloads(staging, pid, "0.1.9")), encoding="utf-8")
+    indexes(staging, package(staging / f"{pid}-0.1.9-full.nupkg", "0.1.9").name)
+    (staging / "RELEASES").unlink()
+    (staging / "assets.win.json").unlink()
+    downloads(staging, pid, "0.1.9")
+    br.write_sha256sums("0.1.9", staging)
+    describe(br, staging, "0.1.9")
     names = br.github_stage(staging, tmp_path / "out", feed=tmp_path / "feed", onedir=tmp_path / "onedir")
     assert names == [f"{pid}-0.1.9-full.nupkg", f"{pid}-win-Setup.exe", portable, br.SHA256SUMS,
                      "releases.win.json"], names
@@ -241,6 +358,7 @@ def test_github_stage_refuses_the_default_feed(br, tmp_path):
 
 def test_github_stage_never_overwrites_a_staged_version(br, tmp_path):
     _fake_pack(tmp_path / "staging", br.PACK_ID)
+    describe(br, tmp_path / "staging", "0.1.7")
     kw = {"feed": tmp_path / "feed", "onedir": tmp_path / "onedir"}
     br.github_stage(tmp_path / "staging", tmp_path / "out", **kw)
     with pytest.raises(SystemExit, match="already holds files"):
@@ -252,21 +370,24 @@ TEST_REPO = "https://github.com/tester/backpost-test"
 SENTINEL_TOKEN = "test-feed-token-sentinel-99"
 
 
-def test_env_github_url_returns_github_choice_with_and_without_token(tmp_path, monkeypatch, fake_velopack):
+def test_env_github_url_returns_github_choice_and_passes_token_arg(tmp_path, monkeypatch, fake_velopack):
     monkeypatch.setattr(update_feed, "GITHUB_REPO", REAL_REPO)
     local = tmp_path / "releases"
     local.mkdir()
+    (local / update_feed.INDEX).write_bytes(b'{"Assets":[]}')
     # Env GitHub URL wins over an existing local folder and normalizes trailing slash.
     choice = update_feed.choose(TEST_REPO + "/", str(local))
     assert choice == ("github", TEST_REPO)
 
-    monkeypatch.delenv(update_feed.TOKEN_ENV, raising=False)
-    gh_no_tok = update_feed.source(choice)
-    assert gh_no_tok.repo_url == TEST_REPO and gh_no_tok.access_token is None and gh_no_tok.prerelease is False
+    src_env, stage_env = update_feed.open_source(choice)
+    assert stage_env is not None and src_env == str(stage_env.stage_dir)
+    assert fake_velopack["github"][-1].repo_url == TEST_REPO and fake_velopack["github"][-1].token is None
+    stage_env.cleanup()
 
-    monkeypatch.setenv(update_feed.TOKEN_ENV, SENTINEL_TOKEN)
-    gh_tok = update_feed.source(choice)
-    assert gh_tok.repo_url == TEST_REPO and gh_tok.access_token == SENTINEL_TOKEN and gh_tok.prerelease is False
+    src_pub, stage_pub = update_feed.open_source(choice, token="")
+    assert stage_pub is not None and src_pub == str(stage_pub.stage_dir)
+    assert fake_velopack["github"][-1].repo_url == TEST_REPO and fake_velopack["github"][-1].token == ""
+    stage_pub.cleanup()
 
 
 @pytest.mark.parametrize("bad_url", [
@@ -298,9 +419,9 @@ def test_bad_env_feed_url_is_refused_with_one_log_line_and_no_network(bad_url, t
     def boom(*a, **k):
         raise AssertionError(f"network/velopack called for refused URL {bad_url!r}: {a!r} {k!r}")
 
-    mod.GithubSource = boom
     mod.UpdateManager = boom
     monkeypatch.setitem(sys.modules, "velopack", mod)
+    monkeypatch.setattr(update_feed, "prepare_github_feed", boom)
 
     choice = update_feed.choose(bad_url, str(tmp_path / "releases"))
     assert choice[0] == "none" and "refused" in choice[1], choice
@@ -323,7 +444,7 @@ def test_token_never_appears_in_describe_logs_or_error_text(tmp_path, monkeypatc
     lines = []
     u = rapp.Updater(feed=str(tmp_path / "releases"), log=lines.append, env_feed=TEST_REPO)
     u.check()
-    assert len(fake_velopack["github"]) == 1 and fake_velopack["github"][0].access_token == SENTINEL_TOKEN
+    assert len(fake_velopack["github"]) == 1 and fake_velopack["github"][0].token is None
     assert len(lines) == 2 and all(SENTINEL_TOKEN not in ln for ln in lines), lines
     assert "[REDACTED]" in lines[1]
 
@@ -346,7 +467,7 @@ def test_public_path_ignores_token_env_and_stays_unchanged(tmp_path, monkeypatch
         u.check()
         assert len(fake_velopack["github"]) == 1
         gh = fake_velopack["github"][0]
-        assert gh.repo_url == REAL_REPO and gh.access_token is None and gh.prerelease is False
+        assert gh.repo_url == REAL_REPO and gh.token == ""
         assert lines == [f"app: update: check 1 (github {REAL_REPO})"]
 
 
@@ -361,26 +482,29 @@ def test_github_upload_command_and_stage_with_test_repo(br, tmp_path, monkeypatc
     monkeypatch.setenv("GITHUB_TOKEN", SENTINEL_TOKEN)
     monkeypatch.setenv(update_feed.TOKEN_ENV, SENTINEL_TOKEN)
     monkeypatch.setattr(update_feed, "GITHUB_REPO", REAL_REPO)
-    default_cmd = br.github_upload_command(tmp_path / "dest", "0.2.1")
-    expected_default = (f'vpk upload github --outputDir "{tmp_path / "dest"}" --repoUrl {REAL_REPO} '
-                        '--token $env:GITHUB_TOKEN --releaseName "Backpost 0.2.1" --tag v0.2.1')
-    assert default_cmd == expected_default
-    assert SENTINEL_TOKEN not in default_cmd
+    dest = tmp_path / "it's dest"
+    names = ["BackpostApp-0.2.1-full.nupkg", "assets.win.json", "releases.win.json"]
+    quoted = str(dest).replace("'", "''")
+    expected = (f"Set-Location -LiteralPath '{quoted}'; gh release create v0.2.1 --repo someone/backpost --verify-tag "
+                f"--draft --latest=false --title 'Backpost 0.2.1' --notes-file '{quoted}\\release-notes.md' "
+                f"'{quoted}\\BackpostApp-0.2.1-full.nupkg' '{quoted}\\releases.win.json'")
+    assert br.github_upload_command(dest, "0.2.1", names) == expected
 
     monkeypatch.setattr(update_feed, "GITHUB_REPO", PLACEHOLDER_REPO)
-    cmd = br.github_upload_command(tmp_path / "dest", "0.2.1", repo=TEST_REPO + "/")
-    assert f"--repoUrl {TEST_REPO} " in cmd
-    assert "--token $env:GITHUB_TOKEN" in cmd
-    assert SENTINEL_TOKEN not in cmd
+    assert br.github_upload_command(dest, "0.2.1", names, repo=TEST_REPO + "/") == expected.replace(
+        "someone/backpost", "tester/backpost-test")
 
     with pytest.raises(ValueError, match="invalid GitHub repository address"):
-        br.github_upload_command(tmp_path / "dest", "0.2.1", repo="http://github.com/tester/backpost-test")
+        br.github_upload_command(dest, "0.2.1", names, repo="http://github.com/tester/backpost-test")
 
     _fake_pack(tmp_path / "staging", br.PACK_ID)
+    describe(br, tmp_path / "staging", "0.1.7")
     out = tmp_path / "github"
     br.github_stage(tmp_path / "staging", out, feed=tmp_path / "feed", onedir=tmp_path / "onedir", repo=TEST_REPO)
     written = (out / "0.1.7" / br.GITHUB_UPLOAD_NOTE).read_text(encoding="utf-8").strip()
-    assert f"--repoUrl {TEST_REPO} " in written and "--token $env:GITHUB_TOKEN" in written
+    assert "--repo tester/backpost-test " in written and SENTINEL_TOKEN not in written
+    notes = (out / "0.1.7" / br.RELEASE_NOTES).read_text(encoding="utf-8")
+    assert f"({TEST_REPO}/releases/download/v0.1.7/BackpostApp-win-Setup.exe)" in notes, notes
 
     with pytest.raises(SystemExit, match="invalid repository address"):
         br.github_stage(tmp_path / "staging", tmp_path / "bad_out",

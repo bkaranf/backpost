@@ -8,8 +8,8 @@ import sys
 
 
 def _velopack() -> None:
-    # Updates are applied only from Home's "Restart to update", after the engine has stopped:
-    # never automatically at start-up, where a second launch could replace files under a running engine.
+    # Updates install either from "Restart to update" (Home, Setup, or Settings) or when the game and window are closed,
+    # after the engine has stopped: never automatically at start-up, where a second launch could replace files under a running engine.
     try:
         import velopack
     except ImportError:
@@ -24,7 +24,7 @@ STARTUP_NAMES = ("Backpost.lnk",)
 
 
 def _remove_startup(*_args) -> None:
-    """Uninstall: drop our Start-with-Windows shortcut (it points at the stub being removed). The data root and
+    """Uninstall: drop our Start-with-Windows shortcut (it opens a program of the install being removed). The data root and
     the state folder %LOCALAPPDATA%\\Backpost are never touched. Literal names only."""
     from pathlib import Path
     appdata = os.environ.get("APPDATA")
@@ -40,7 +40,8 @@ def _remove_startup(*_args) -> None:
 
 def _uninstall(*_args) -> None:
     """Velopack's before-uninstall hook: the Startup shortcut, then the nightly backup task
-    (backup.uninstall_tasks: literal names, 10 s per schtasks run; no database, no backup folder). Never raises."""
+    (backup.uninstall_tasks: this install's task only, COM on normal installs, 10 s limit for the replica hook; no
+    database, no backup folder). Never raises."""
     _remove_startup()
     try:
         from backpost import backup  # here, not at the top: the other hooks stay fast
@@ -65,7 +66,7 @@ CRASH_ROLL_BYTES = 1024 * 1024  # a crash file over this at start becomes crash-
 _crash_file = None  # the open run file: faulthandler writes to it until the process ends
 
 # On Windows faulthandler also writes "Windows fatal exception" for an exception that a caller handles (for
-# example an RPC error 0x800706BA that COM catches, or an access violation that a library catches; Python 3.12
+# example an RPC error 0x800706BA that COM catches, or an access violation that a library catches; Python 3.15
 # ignores only the MSC and .NET codes and has no switch for the rest). So the traces of one process go to its own run
 # file crash-<stem>-<pid>.run.txt. A normal exit empties that file (the process lived on: every trace in it was of a
 # handled exception) and writes one line with the size dropped. A run file of a process that is gone holds a real
@@ -165,7 +166,7 @@ def _crash_log() -> None:
             pass  # no build_info.json (dev): "unknown"
         pid = os.getpid()
         with open(path, "a", encoding="utf-8") as head:
-            head.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} start exe {sys.executable} version {version} "
+            head.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} start exe {Path(sys.executable).name} version {version} "
                        f"pid {pid}\n")
         fh = open(folder / f"crash-{stem}-{pid}{_RUN_SUFFIX}", "a", encoding="utf-8")
         faulthandler.enable(fh, all_threads=True)

@@ -1,8 +1,9 @@
 // The error boundary around one surface. mount.ts wraps every surface in one (the slot path and the own-root
 // path), one boundary per surface id, so a fault in one page leaves the shell (title bar, tab bar, message bars) and
 // every other surface alive.
-// - An app surface shows its fallback: an Astryx Card (role="alert") with "This page hit a fault.", the error
-//   message as plain React text, and a "Reload this page" button that resets the boundary and mounts the surface again.
+// - An app surface shows its fallback: an Astryx Card (role="alert") with "This page could not be shown.", the error
+//   message behind a Details disclosure, a "Copy diagnostics" button, and a "Try again" button that resets the boundary
+//   and mounts the surface again.
 //   The card is ui/src/FaultCard.tsx, handed in as `fallback` (the
 //   app entry gives it to mount.ts setFaultView), so this file, which the overlay bundle loads, imports no Astryx
 //   component. The app entry sets the card before its first surface draws, so every app surface has it.
@@ -79,7 +80,7 @@ export class SurfaceBoundary extends Component<SurfaceBoundaryProps, SurfaceBoun
     }
   }
 
-  /** Clears the fault and mounts the surface again (the "Reload this page" button). */
+  /** Clears the fault and mounts the surface again (the "Try again" button). */
   reset = (): void => {
     this.setState(state => ({failed: false, error: null, attempt: state.attempt + 1}));
   };

@@ -1,10 +1,10 @@
-"""Every numeric stat of the subtr-actor stat modules into the stat table (source 'subtr').
+"""Every numeric stat of the subtr-actor stat modules the app shows into the stat table (source 'subtr').
 
-One call per replay: subtr_actor.get_summed_stats(path) (57 modules; about 4 to 8 s and 90 to 155 MB per replay on
-1.4.0). That call holds the GIL for its whole run (a probe: a 1 ms ticker thread got 2 ticks in 7 s), so in the
-engine it never runs on the watcher, live or overlay threads: start() hands the game to one child process at idle
-priority, one game at a time. The call takes a path, so the replay is parsed again (subtr has no parsed-replay object
-to reuse).
+One call per replay: subtr_actor.get_summed_stats(path, module_names=MODULES) (about 0.1 to 0.25 s; every module
+the parser has takes 0.5 to 0.75 s). That call holds the GIL for its whole run, so a new replay, which can arrive
+while Rocket League runs, never makes it on the watcher, live or overlay threads: start() hands the game to one child
+process at idle priority, one game at a time. The call takes a path, so the replay is parsed again (subtr has no
+parsed-replay object to reuse).
 
 Rows: one per (player, key). A player row has the replay.remote_id_str form ('Epic:<hex>', the games/matches form);
 the owner's rows carry is_owner (games.player_id). A team row is 'team:0' / 'team:1', a match row 'match'
@@ -32,9 +32,11 @@ from backpost import stats_store
 from backpost.logutil import warn
 
 SOURCE = "subtr"
+MODULES = ("boost", "core", "demo", "powerslide")  # every module stat_list.SUBTR_FORMS and match_store read
 DISABLE_ENV = "BACKPOST_NO_SUBTR_STATS"  # "1": start() spawns nothing (the test suite sets it; a test clears it)
 TEAM_PARTS = (("team_zero", 0), ("team_one", 1))
 IDLE_PRIORITY_CLASS = 0x40
+CHILD_TIMEOUT_S = 60.0  # Bound on one child game reply; a hung parser is killed instead of blocking the queue
 
 
 class SummedError(Exception):
@@ -43,13 +45,14 @@ class SummedError(Exception):
 
 # ---------- the parser ----------
 
-def summed(path) -> dict:
-    """subtr_actor.get_summed_stats of one replay file (never the snapshot call). A panic inside the Rust parser is
-    a SummedError too; the engine's stop (KeyboardInterrupt, SystemExit) passes."""
+def summed(path, modules=MODULES) -> dict:
+    """subtr_actor.get_summed_stats of one replay file (never the snapshot call); `modules` None is every module the
+    parser has. A panic inside the Rust parser is a SummedError too; the engine's stop (KeyboardInterrupt, SystemExit)
+    passes."""
     import subtr_actor
     from backpost.replay import _parser_panic
     try:
-        return subtr_actor.get_summed_stats(str(path))
+        return subtr_actor.get_summed_stats(str(path), module_names=None if modules is None else list(modules))
     except Exception as exc:
         raise SummedError(f"summed stats of {path}: {type(exc).__name__}: {exc}") from exc
     except BaseException as exc:
@@ -58,13 +61,13 @@ def summed(path) -> dict:
         raise SummedError(f"summed stats of {path}: {type(exc).__name__}: {exc}") from exc
 
 
-@lru_cache(maxsize=1)
-def source_version() -> str:
-    """'subtr-actor-py <version>; modules <n> <sha256[:8] of the sorted module names>'."""
+@lru_cache(maxsize=2)
+def source_version(modules=MODULES) -> str:
+    """'subtr-actor-py <version>; modules <n> <sha256[:8] of the sorted module names>' (None: every module)."""
     from importlib import metadata
     import subtr_actor
     parser = next((d.version for d in metadata.distributions(name="subtr-actor-py")), "unknown")
-    names = sorted(str(n) for n in subtr_actor.get_stats_module_names())
+    names = sorted(str(n) for n in (subtr_actor.get_stats_module_names() if modules is None else modules))
     digest = hashlib.sha256("\n".join(names).encode("utf-8")).hexdigest()[:8]
     return f"subtr-actor-py {parser}; modules {len(names)} {digest}"
 
@@ -221,8 +224,9 @@ def _game(con: sqlite3.Connection, game_id: int):
 
 
 def write_for_game(con: sqlite3.Connection, game_id: int, summary: dict | None = None,
-                   loader: Callable[[str], dict] = summed) -> int:
-    """Parse the game's replay (or take `summary`) and replace its 'subtr' rows, in one savepoint; no commit.
+                   loader: Callable[[str], dict] = summed, *, read: tuple[list[dict], dict] | None = None) -> int:
+    """Parse the game's replay (or take `summary`, or `read`: what rows_from_summed gave) and replace its 'subtr' rows,
+    in one savepoint; no commit. A file read here that is not shown to hold the game's match is a ParseError.
     Prints one summary line. Returns the rows written; 0 for no games row or no match key."""
     row = _game(con, game_id)
     key = stats_store.match_key_for_game(con, game_id)
@@ -230,9 +234,12 @@ def write_for_game(con: sqlite3.Connection, game_id: int, summary: dict | None =
         print(f"subtr stats: game {game_id}: no games row or match key, nothing written", flush=True)
         return 0
     path, owner, played_at = row
-    if summary is None:
+    if read is None and summary is None:
+        from backpost import backfill as stored_games
         summary = loader(path)
-    rows, report = rows_from_summed(summary, owner)
+        stored_games.check_stored_match(stored_games.stored_match(con, game_id),
+                                        *stored_games.match_identity(summary.get("replay_meta")))
+    rows, report = read or rows_from_summed(summary, owner)
     written = stats_store.write_stats(con, key, rows, SOURCE, source_version(), played_at=played_at,
                                       roster_game_id=game_id)
     skipped = ", ".join(f"{k} {n}" for k, n in sorted(report["skipped"].items())) or "none"
@@ -343,8 +350,11 @@ class _Child:
         return self._proc.exitcode
 
     def run(self, db_path: str, game_id: int) -> int:
-        """Send one game to the child and return its status code (0, 1 or 2); raises EOFError/OSError if it died."""
+        """Send one game to the child and return its status code (0, 1 or 2); raises EOFError/OSError if it died,
+        or TimeoutError if the child does not reply within CHILD_TIMEOUT_S."""
         self._conn.send((db_path, game_id))
+        if not self._conn.poll(CHILD_TIMEOUT_S):
+            raise TimeoutError(f"game {game_id}: child pid {self.pid} timed out after {CHILD_TIMEOUT_S:g}s")
         _got_id, code = self._conn.recv()
         return int(code)
 
@@ -394,12 +404,14 @@ def _child_failed(kind: str, text: str) -> None:
     warn("replay_stats", ChildFailed(text), "subtr child", once=f"subtr-child-{kind}")
 
 
-def _finish_child(child, game_id: int, started: float, last_code: int, *, died: bool) -> None:
+def _finish_child(child, game_id: int, started: float, last_code: int, *, died: bool,
+                  kill_now: bool = False) -> None:
     global _current, _last
     try:
         if died:
             child.close()
-            child.join(10)
+            if not kill_now:
+                child.join(10)
             if child.exitcode is None:
                 child.kill()
                 child.join(2)
@@ -460,7 +472,8 @@ def _run_queue() -> None:
         except Exception as exc:
             if not isinstance(exc, (EOFError, OSError)):
                 _child_failed("queue", f"game {game_id}: {type(exc).__name__}: {exc}")
-            _finish_child(child, game_id, started, last_code, died=True)
+            _finish_child(child, game_id, started, last_code, died=True,
+                          kill_now=isinstance(exc, TimeoutError))
             child = None
             continue
         last_code = code

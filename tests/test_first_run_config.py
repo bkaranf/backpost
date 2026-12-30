@@ -46,9 +46,8 @@ def test_default_config_loads_with_no_account(tmp_path):
     config.write_default(path)
     cfg = config.load(path)
     assert cfg.player_ids == [] and cfg.player_id == ""
-    assert cfg.backup is None, "the default leaves the backup key out (no task registered, none removed)"
-    text = config.bootstrap_text()
-    assert "\nbackup:" not in text and "# backup:" in text
+    # With no `backup` key the file would read as one from before 0.2.9, whose OneDrive copies turn backup on
+    assert (cfg.backup, cfg.backup_dir) == (False, None)
     # a missing file loads the same way (the engine on an empty root), and nothing is written
     missing = tmp_path / "none" / "config.yaml"
     assert config.load(missing).player_ids == [] and not missing.exists()
@@ -117,7 +116,7 @@ def _root_with_live_match(tmp_path) -> tuple[Path, Path]:
 def test_pick_account_saves_through_the_validated_path_and_refuses_an_unknown_id(tmp_path, local, monkeypatch, capsys):
     root, cfg_path = _root_with_live_match(tmp_path)
     sup = _Sup()
-    api = rapp.Api(sup, root / "reports", cfg_path, check_env=lambda: {})
+    api = rapp.Api(sup, root / "reports", cfg_path, check_env=lambda: {"documents": tmp_path / "Documents"})
     monkeypatch.setattr(api, "run_checks", lambda: None)
     saves: list = []
     real_save = app_settings.save_text
@@ -183,6 +182,6 @@ def test_retired_keys_load_silently_and_survive_a_save(tmp_path, local, capsys, 
 
 def test_settings_page_loads_with_no_account(tmp_path, local):
     root, cfg_path = _root_with_live_match(tmp_path)
-    api = rapp.Api(SimpleNamespace(), root / "reports", cfg_path, check_env=lambda: {})
+    api = rapp.Api(SimpleNamespace(), root / "reports", cfg_path, check_env=lambda: {"documents": tmp_path / "Documents"})
     reply = api.settings()
     assert reply["error"] is None and reply["form"]["player_ids"] == []

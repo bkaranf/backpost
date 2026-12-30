@@ -25,8 +25,8 @@ const ENGINE_URL = (() => {
 let engineLoad: Promise<ChartEngine> | null = null;
 
 /** The chart engine: chart.js is loaded once, by the first one that asks. A load that fails is forgotten (its script
- * tag leaves), so the next chart (the fault card's "Reload this page") tries again. The fault names the file, not its
- * full address: the card shows it, and the install folder holds the Windows user name. */
+ * tag leaves), so the next chart that shows (another tab or match) tries again. The fault names the file, not its full
+ * address: it goes to the console, and the install folder holds the Windows user name. */
 function loadEngine(): Promise<ChartEngine> {
   const ready = window.backpostChartEngine;
   if (ready) {
@@ -154,11 +154,12 @@ interface ChartProps {
 
 /** One ECharts drawing in a box whose size the stylesheet sets; it follows the box when the window changes. A chart
  * takes no click: its hover shows the value under the pointer (the tooltip; on the match flow also BoostChart's line).
- * The box is drawn at once; the drawing comes when the engine is there (the first chart that shows loads it). An
- * engine that does not load is this surface's fault: the boundary shows its card. */
+ * The box is drawn at once; the drawing comes when the engine is there (the first chart that shows loads it). A failed
+ * engine load, init, or draw shows an inline "Chart unavailable." message so the match numbers stay visible. */
 export function Chart({id, className, label, build, style, facts}: ChartProps): ReactElement {
   const box = useRef<HTMLDivElement>(null);
   const chart = useRef<EChartsType | null>(null);
+  const logged = useRef(false);
   const [engine, setEngine] = useState<ChartEngine | null>(() => window.backpostChartEngine ?? null);
   const [fault, setFault] = useState<unknown>(null);
   useEffect(() => {
@@ -176,27 +177,59 @@ export function Chart({id, className, label, build, style, facts}: ChartProps): 
   }, [engine]);
   useEffect(() => {
     const el = box.current;
-    if (!el || !engine) {
+    if (!el || !engine || fault !== null) {
       return undefined;
     }
-    const made = engine.init(el, null, {renderer: 'svg'});
-    chart.current = made;
-    const watch = new ResizeObserver(() => made.resize());
-    watch.observe(el);
+    let made: EChartsType | null = null;
+    let watch: ResizeObserver | null = null;
+    try {
+      made = engine.init(el, null, {renderer: 'svg'});
+      chart.current = made;
+      watch = new ResizeObserver(() => {
+        try {
+          made?.resize();
+        } catch (err) {
+          setFault(err ?? new Error('chart resize failed'));
+        }
+      });
+      watch.observe(el);
+    } catch (err) {
+      setFault(err ?? new Error('chart init failed'));
+      return undefined;
+    }
     return () => {
-      watch.disconnect();
-      made.dispose();
+      watch?.disconnect();
+      try {
+        made?.dispose();
+      } catch (err) {
+        // This runs while the chart goes away, so there is no box left to show the fault in: it goes to the log
+        console.error('MatchViewChart dispose fault:', err);
+      }
       chart.current = null;
     };
-  }, [engine]);
+  }, [engine, fault]);
   useEffect(() => {
     const el = box.current;
-    if (el && chart.current) {
-      chart.current.setOption({animation: false, ...build(palette(el))}, true);
+    if (el && chart.current && fault === null) {
+      try {
+        chart.current.setOption({animation: false, ...build(palette(el))}, true);
+      } catch (err) {
+        setFault(err ?? new Error('chart draw failed'));
+      }
     }
-  }, [build, engine]);
+  }, [build, engine, fault]);
+  useEffect(() => {
+    if (fault !== null && !logged.current) {
+      logged.current = true;
+      console.error('MatchViewChart fault:', fault);
+    }
+  }, [fault]);
   if (fault !== null) {
-    throw fault;
+    return (
+      <div id={id} className={`mv-chart mv-chart-error${className ? ` ${className}` : ''}`} role="status" style={style}>
+        Chart unavailable.
+      </div>
+    );
   }
   const data = Object.fromEntries(Object.entries(facts ?? {}).map(([name, value]) => [`data-${name}`, String(value)]));
   return <div id={id} className={`mv-chart${className ? ` ${className}` : ''}`} role="img" aria-label={label} data-chart="" style={style} ref={box} {...data} />;
@@ -249,7 +282,7 @@ export function boostOption(p: Palette, series: [number, number | null][], lengt
         lineStyle: {color: p.quiet, width: 1.5, join: 'round'},
         itemStyle: {color: p.quiet},
         areaStyle: area ? {color: p.quiet, opacity: 0.16} : undefined,
-        markArea: zero && zero.length > 0 ? {silent: true, itemStyle: {color: p.strong, opacity: 0.55}, data: zero.map(span => [{xAxis: num(span[0])}, {xAxis: num(span[1])}])} : undefined,
+        markArea: zero && zero.length > 0 ? {silent: true, itemStyle: {color: '#676F82', opacity: 1}, data: zero.map(span => [{xAxis: num(span[0])}, {xAxis: num(span[1])}])} : undefined,
         markLine: {silent: true, symbol: 'none', label: {show: false}, data: marks},
       },
     ],

@@ -3,7 +3,7 @@
 Backpost is distributed under the GNU General Public License, version 3 (GPL-3.0; see `LICENSE`). It includes and uses
 the third-party parts below. Each part keeps its own licence. Licence texts on this page are copied unchanged from the
 files named with each text (the installed Python packages, the npm packages of `ui/package-lock.json` and the Python
-3.12 runtime; where a package ships no licence file, the licence file of the project's official repository or package
+3.15 runtime; where a package ships no licence file, the licence file of the project's official repository or package
 page, named with the text). In the licence texts, lines longer than 120 columns are wrapped; the words are unchanged.
 
 Backpost is not affiliated with or endorsed by Psyonix or Epic Games. Rocket League and Psyonix are trademarks of
@@ -12,7 +12,7 @@ Psyonix LLC; Epic Games is a trademark of Epic Games, Inc.
 Contents:
 1. Code ported into Backpost
 2. Data credits
-3. Component list (all 50 components of the app and the installer; numbers of components that left the build are
+3. Component list (all 51 components of the app and the installer; numbers of components that left the build are
    not reused)
 4. Provenance and licence notes
 5. Notice text not complete
@@ -266,8 +266,10 @@ SOFTWARE.
 ## 2. Data credits
 
 Backpost ships data files built from public sources. Backpost is not affiliated with or endorsed by ballchasing.com,
-rlstats.net or Esports Tales. The app does not connect to these sites: the files are built offline and
-ship with each release.
+rlstats.net or Psyonix. The files are built offline and ship with each release; the app does not connect to these
+sites for them. When you turn on **Share ranked replays**, Backpost sends your upload key to ballchasing.com to
+check your upload limit. It checks the limit before uploads and sends your key with each new ranked replay. Both calls
+require Backpost to be **On** and Rocket League to be closed ([PRIVACY.md](PRIVACY.md)).
 
 - **ballchasing.com**: the rank-band baseline (`backpost/site_baseline.json`) is built from the computed stats of
   public ranked replays on ballchasing.com. Reference values in `backpost/benchmarks.json` are ballchasing.com
@@ -275,18 +277,22 @@ ship with each release.
   The shown stats use ballchasing.com's stat names and units.
 - **rlstats.net**: the rank thresholds in `backpost/rank_thresholds.json` (rlstats.net/distribution, with a
   comparison against strafe.com tier minimums) and the tier MMR boundaries in `backpost/rank_distribution.json`.
-- **Esports Tales**: the Season 23 rank distribution shares in `backpost/rank_distribution.json` (esportstales.com,
-  combined with rlstats.net tier MMR boundaries).
+- **Psyonix**: the Season 24 rank distribution shares in `backpost/rank_distribution.json` (the Rocket Rundown page,
+  rocketleague.com/rundown, combined with rlstats.net tier MMR boundaries).
 
 Data provenance and attribution notes are in section 4.
 
 ## 3. Component list
 
 What ships: the PyInstaller folder of `packaging/backpost.spec` (both EXEs, the Python runtime, the packages below,
-all of `backpost/static/`, the shipped data files and this page) and the Velopack installer. The list was checked
-against a build of that spec (the files of the folder and PyInstaller's module list) and the minified UI bundle, and
-again on 2026-11-26 against an installed build (the top-level packages of its PYZ archive, the run-time
-hooks inside its EXEs, the crate source paths inside its Rust binaries and its UI bundle). Status: "text" = the licence
+all of `backpost/static/`, the shipped data files and this page) and the Velopack installer. The current build
+checks the runtime and pinned package versions against this list.
+
+Earlier checks compared the list with a build folder, PyInstaller's module list and the minified UI bundle.
+The check on 2026-11-26 covered an earlier installed build, not the current package. It covered the top-level
+packages in its PYZ archive, the runtime hooks in its EXEs, the crate source paths in its Rust binaries and its UI bundle.
+
+Status: "text" = the licence
 text is in section 6; "see section 5" = a part of the notice text is not complete; "attributed" = source credits in
 section 2, provenance in section 4; "none needed" = the licence asks for no notice. Components that left the build: pywin32 (#30), invariant (#46),
 css-mediaquery (#47), loose-envify and js-tokens (#48, a build-time transform only), the Lucide static icons (#50, the old pages draw no
@@ -294,21 +300,24 @@ icon any more) and the rank emblems (#51).
 
 ### Python runtime and binaries
 
-- **#1** Python runtime (`python312.dll`, `python3.dll`, standard library, `*.pyd`). Version: 3.12.10. Licence: PSF-2.0.
+- **#1** Python runtime (`python315.dll`, `python3.dll`, standard library, `*.pyd`). Version: 3.15.3. Licence: PSF-2.0.
   Status: text (Python `LICENSE.txt`).
 - **#2** Microsoft Distributable Code (`VCRUNTIME140.dll`, `VCRUNTIME140_1.dll`). Licence: Microsoft terms. Status: text
   (in Python `LICENSE.txt`).
 - **#3** bzip2 (`_bz2.pyd`). Version: 1.0.8. Licence: BSD-style. Status: text (in Python `LICENSE.txt`).
 - **#4** libffi (`libffi-8.dll`). Version: 3.4.4. Licence: MIT. Status: text (in Python `LICENSE.txt`).
-- **#5** OpenSSL (`libcrypto-3.dll`, `libssl-3.dll`). Version: 3.0.16. Licence: Apache-2.0. Status: text (in Python
+- **#5** OpenSSL (`libcrypto-3.dll`, `libssl-3.dll`). Version: 3.5.10. Licence: Apache-2.0. Status: text (in Python
   `LICENSE.txt`; settled, section 4).
-- **#6** SQLite (`sqlite3.dll`, `_sqlite3.pyd`). Version: 3.49.1. Licence: public domain. Status: text (none needed).
-- **#7** zlib (inside `python312.dll`). Version: 1.3.1. Licence: Zlib. Status: text (Python incorporated software).
-- **#53** xz / liblzma (`_lzma.pyd`). Version: 5.2.5. Licence: public domain (liblzma). Status: text (none needed).
-- **#54** libmpdec (`_decimal.pyd`). Version: 2.5.1. Licence: BSD-2-Clause. Status: text (Python incorporated software).
-- **#55** expat (`pyexpat.pyd`). Version: 2.7.1. Licence: MIT. Status: text (Python incorporated software).
+- **#6** SQLite (`sqlite3.dll`, `_sqlite3.pyd`). Version: 3.53.4. Licence: public domain. Status: text (none needed).
+- **#7** zlib-ng (inside `python315.dll`, zlib API `1.3.1.zlib-ng`). Version: 2.2.5. Licence: Zlib. Status: text
+  (Python incorporated software).
+- **#63** zstd (`_zstd.pyd` and CPython `compression.zstd` bindings from pyzstd). Version: 1.6.0. Licence: BSD-3-Clause
+  OR GPL-2.0 (BSD-3-Clause used; bindings BSD-3-Clause). Status: text (Python incorporated software).
+- **#53** xz / liblzma (`_lzma.pyd`). Version: 5.8.1.1. Licence: 0BSD (liblzma). Status: text (none needed).
+- **#54** libmpdec (`_decimal.pyd`). Version: 4.0.0. Licence: BSD-2-Clause. Status: text (Python incorporated software).
+- **#55** expat (`pyexpat.pyd`). Version: 2.11.0. Licence: MIT. Status: text (Python incorporated software).
 - **#56** Other code incorporated in CPython (Mersenne Twister, WIDE sockets, http.cookies, xmlrpc, SipHash24, dtoa,
-  cfuhash, audioop, asyncio from uvloop). Version: 3.12.10. Licence: BSD, MIT and permissive notices. Status: text
+  cfuhash, mimalloc, GUS, asyncio from uvloop). Version: 3.15.3. Licence: BSD, MIT and permissive notices. Status: text
   (Python incorporated software).
 - **#8** PyInstaller bootloader and its loader modules (`pyimod01` to `pyimod04`, `pyiboot01_bootstrap`). Version:
   6.22.3. Licence: GPL-2.0-or-later with the Bootloader Exception. Status: text (no notice needed under the exception).
@@ -342,10 +351,10 @@ icon any more) and the rank emblems (#51).
 - **#21** typing_extensions. Version: 4.16.0. Licence: PSF-2.0. Status: text.
 - **#22** pystray. Version: 0.19.5. Licence: LGPL-3.0. Status: text, settled (section 4).
 - **#23** six. Version: 1.17.0. Licence: MIT. Status: text.
-- **#25** PyYAML. Version: 6.0.3. Licence: MIT. Status: text.
-- **#57** libyaml (inside PyYAML's `_yaml.pyd`). Version: 0.2.5. Licence: MIT. Status: text.
+- **#25** PyYAML. Version: 6.0.5. Licence: MIT. Status: text.
+- **#57** libyaml (inside PyYAML's `_yaml.cp315-win_amd64.pyd`). Version: 0.2.6. Licence: MIT. Status: text.
 - **#26** websockets. Version: 17.2. Licence: BSD-3-Clause. Status: text.
-- **#28** subtr-actor-py (`subtr_actor.pyd`) and its Rust crates. Version: 1.4.0. Licence: MIT; crates: MIT, Apache-2.0,
+- **#28** subtr-actor-py (`subtr_actor.pyd`) and its Rust crates. Version: 3.2.0. Licence: MIT; crates: MIT, Apache-2.0,
   BSD-2-Clause, BSD-3-Clause, Unicode-3.0. Status: text (section "Rust crates").
 - **#33** Rockpload port (section 1). Version: 2f6ce9a. Licence: Apache-2.0. Status: text (section 1).
 - **#34** rlapi port (section 1). Version: v0.1.27. Licence: MIT. Status: text (section 1).
@@ -382,7 +391,14 @@ This section lists licence and data-provenance notes for shipped components.
 
 The 8 rank emblem PNG files (bronze to ssl, "(c) Psyonix", from the Rocket League Wiki) and their `SOURCE.txt` are
 removed from `backpost/static/app/ranks/`. The match view draws its own chip with the band code. Backpost ships no
-game art.
+extracted game art or rank icons (the Settings preview clips below are short recorded gameplay footage).
+
+### Settings preview clips
+
+`backpost/static/previews/` ships five short muted video clips and five still frames (`countdown`, `freeplay`,
+`freeplay-paused`, `lineup`, `podium`, as `.mp4` and `.jpg`) inside the package. They are recorded Rocket League
+gameplay footage with player names covered by invented names (`tools/preview_clips.json`), used in Settings to show
+what the overlay settings do.
 
 ### Settled: pystray (LGPL-3.0) in the frozen build
 
@@ -401,14 +417,14 @@ pystray under LGPL-3.0 section 4.
 
 The bundled static data files (#52: `site_baseline.json`, `rank_thresholds.json`, `benchmarks.json`,
 `rank_distribution.json`) are precomputed summaries derived from public data published by ballchasing.com,
-rlstats.net and Esports Tales. They are built offline and shipped with each release; the app does not
-contact those sites. Each source's own terms apply to its published data. Source credits are in section 2.
+rlstats.net and Psyonix. They are built offline and shipped with each release; the app does not
+contact those sites for them. Each source's own terms apply to its published data. Source credits are in section 2.
 
 ### Settled: OpenSSL
 
-The version resource of the shipped `libcrypto-3.dll` and `libssl-3.dll` names "The OpenSSL Toolkit" 3.0.16,
-"Copyright 1998-2025 The OpenSSL Authors. All rights reserved." CPython's licence page (`Doc/license.rst` of
-v3.12.10, section "OpenSSL") says that the Apache License 2.0 applies to OpenSSL 3.0 and later. The Apache-2.0 text in
+The version resource of the shipped `libcrypto-3.dll` and `libssl-3.dll` names "The OpenSSL Toolkit" 3.5.10,
+"Copyright 1998-2026 The OpenSSL Authors. All rights reserved." CPython's licence page (`Doc/license.rst` of
+v3.15.3, section "OpenSSL") says that the Apache License 2.0 applies to OpenSSL 3.0 and later. The Apache-2.0 text in
 Python's `LICENSE.txt` (section 6) is that licence.
 
 ### Settled: proxy_tools licence
@@ -441,9 +457,9 @@ section 3 come from the package or crate metadata.
 
 ## 6. Licence texts
 
-### Python 3.12 runtime (#1 to #5)
+### Python 3.15 runtime (#1 to #5)
 
-Python's `LICENSE.txt`. It also holds the Microsoft Distributable Code terms, the bzip2 and libffi notices and an
+Python's LICENSE.txt (CPython 3.15.3). It also holds the Microsoft Distributable Code terms, the bzip2 and libffi notices and an
 Apache-2.0 text.
 
 ```
@@ -532,10 +548,8 @@ grants Licensee a nonexclusive, royalty-free, world-wide license to reproduce,
 analyze, test, perform and/or display publicly, prepare derivative works,
 distribute, and otherwise use Python alone or in any derivative version,
 provided, however, that PSF's License Agreement and PSF's notice of copyright,
-i.e., "Copyright (c) 2001, 2002, 2003, 2004, 2005, 2006, 2007, 2008, 2009, 2010,
-2011, 2012, 2013, 2014, 2015, 2016, 2017, 2018, 2019, 2020, 2021, 2022, 2023 Python Software Foundation;
-All Rights Reserved" are retained in Python alone or in any derivative version
-prepared by Licensee.
+i.e., "Copyright (c) 2001 Python Software Foundation; All Rights Reserved"
+are retained in Python alone or in any derivative version prepared by Licensee.
 
 3. In the event Licensee prepares a derivative work that is based on
 or incorporates Python or any part thereof, and wants to make
@@ -834,6 +848,37 @@ CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,
 TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
 SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
+BSD License
+
+For Zstandard software
+
+Copyright (c) Meta Platforms, Inc. and affiliates. All rights reserved.
+
+Redistribution and use in source and binary forms, with or without modification,
+are permitted provided that the following conditions are met:
+
+ * Redistributions of source code must retain the above copyright notice, this
+   list of conditions and the following disclaimer.
+
+ * Redistributions in binary form must reproduce the above copyright notice,
+   this list of conditions and the following disclaimer in the documentation
+   and/or other materials provided with the distribution.
+
+ * Neither the name Facebook, nor Meta, nor the names of its contributors may
+   be used to endorse or promote products derived from this software without
+   specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND
+ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
+WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR
+ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES
+(INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
+LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON
+ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
 
                                  Apache License
                            Version 2.0, January 2004
@@ -1093,71 +1138,16 @@ Government shall have only "Restricted Rights" as defined in Clause
 authors grant the U.S. Government and others acting in its behalf
 permission to use and distribute the software in accordance with the
 terms specified in this license.
-
-Copyright (c) 1993-1999 Ioi Kim Lam.
-Copyright (c) 2000-2001 Tix Project Group.
-Copyright (c) 2004 ActiveState
-
-This software is copyrighted by the above entities
-and other parties.  The following terms apply to all files associated
-with the software unless explicitly disclaimed in individual files.
-
-The authors hereby grant permission to use, copy, modify, distribute,
-and license this software and its documentation for any purpose, provided
-that existing copyright notices are retained in all copies and that this
-notice is included verbatim in any distributions. No written agreement,
-license, or royalty fee is required for any of the authorized uses.
-Modifications to this software may be copyrighted by their authors
-and need not follow the licensing terms described here, provided that
-the new terms are clearly indicated on the first page of each file where
-they apply.
-
-IN NO EVENT SHALL THE AUTHORS OR DISTRIBUTORS BE LIABLE TO ANY PARTY
-FOR DIRECT, INDIRECT, SPECIAL, INCIDENTAL, OR CONSEQUENTIAL DAMAGES
-ARISING OUT OF THE USE OF THIS SOFTWARE, ITS DOCUMENTATION, OR ANY
-DERIVATIVES THEREOF, EVEN IF THE AUTHORS HAVE BEEN ADVISED OF THE
-POSSIBILITY OF SUCH DAMAGE.
-
-THE AUTHORS AND DISTRIBUTORS SPECIFICALLY DISCLAIM ANY WARRANTIES,
-INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE, AND NON-INFRINGEMENT.  THIS SOFTWARE
-IS PROVIDED ON AN "AS IS" BASIS, AND THE AUTHORS AND DISTRIBUTORS HAVE
-NO OBLIGATION TO PROVIDE MAINTENANCE, SUPPORT, UPDATES, ENHANCEMENTS, OR
-MODIFICATIONS.
-
-GOVERNMENT USE: If you are acquiring this software on behalf of the
-U.S. government, the Government shall have only "Restricted Rights"
-in the software and related documentation as defined in the Federal 
-Acquisition Regulations (FARs) in Clause 52.227.19 (c) (2).  If you
-are acquiring the software on behalf of the Department of Defense, the
-software shall be classified as "Commercial Computer Software" and the
-Government shall have only "Restricted Rights" as defined in Clause
-252.227-7013 (c) (1) of DFARs.  Notwithstanding the foregoing, the
-authors grant the U.S. Government and others acting in its behalf
-permission to use and distribute the software in accordance with the
-terms specified in this license. 
-
-----------------------------------------------------------------------
-
-Parts of this software are based on the Tcl/Tk software copyrighted by
-the Regents of the University of California, Sun Microsystems, Inc.,
-and other parties. The original license terms of the Tcl/Tk software
-distribution is included in the file docs/license.tcltk.
-
-Parts of this software are based on the HTML Library software
-copyrighted by Sun Microsystems, Inc. The original license terms of
-the HTML Library software distribution is included in the file
-docs/license.html_lib.
 ```
 
-### Python incorporated software (#5, #7, #54, #55, #56)
+### Python incorporated software (#5, #7, #54, #55, #56, #63)
 
-From CPython's `Doc/license.rst` at tag v3.12.10 (github.com/python/cpython), section "Licenses and Acknowledgements
-for Incorporated Software", copied unchanged except for these cuts, each marked `[...]` in the text: the sections for
-code that does not ship in this build (the test-only modules asynchat, asyncore, test_epoll and the C14N test suite;
-the BSD-only kqueue code of `select`; the `trace` and `uu` modules, which are not in the build) and the body of the
-Apache License 2.0 in the OpenSSL section, which is the same text as in Python's `LICENSE.txt` above. The libffi
-notice is kept although Python's `LICENSE.txt` above holds a newer libffi notice.
+From CPython's `Doc/license.rst` at tag v3.15.3 (github.com/python/cpython), section "Licenses and Acknowledgements
+for Incorporated Software", plus `Modules/expat/COPYING`, `zlib-ng` 2.2.5 `LICENSE.md`, and `zstd` 1.6.0 `LICENSE`.
+Copied unchanged except for these cuts, each marked `[...]` in the text: the sections for code that does not ship in
+this build (the test-only C14N test suite, the BSD-only kqueue code of `select`, the `trace`, `profiling` and Pixi
+sections) and the body of the Apache License 2.0 in the OpenSSL section, which is the same text as in Python's
+`LICENSE.txt` above. The libffi notice is kept although Python's `LICENSE.txt` above holds a newer libffi notice.
 
 ```
 Licenses and Acknowledgements for Incorporated Software
@@ -1398,10 +1388,10 @@ expat
 -----
 
 The :mod:`pyexpat <xml.parsers.expat>` extension is built using an included copy of the expat
-sources unless the build is configured ``--with-system-expat``::
+sources unless the build is configured ``--with-system-expat`` (Modules/expat/COPYING)::
 
-  Copyright (c) 1998, 1999, 2000 Thai Open Source Software Center Ltd
-                                 and Clark Cooper
+  Copyright (c) 1998-2000 Thai Open Source Software Center Ltd and Clark Cooper
+  Copyright (c) 2001-2025 Expat maintainers
 
   Permission is hereby granted, free of charge, to any person obtaining
   a copy of this software and associated documentation files (the
@@ -1453,14 +1443,12 @@ sources unless the build is configured ``--with-system-libffi``::
    DEALINGS IN THE SOFTWARE.
 
 
-zlib
-----
+zlib and zlib-ng
+----------------
 
-The :mod:`zlib` extension is built using an included copy of the zlib
-sources if the zlib version found on the system is too old to be
-used for the build::
+The Windows :mod:`zlib` extension in Python 3.15.3 is built with zlib-ng 2.2.5 (zlib API 1.3.1.zlib-ng; LICENSE.md)::
 
-  Copyright (C) 1995-2011 Jean-loup Gailly and Mark Adler
+  (C) 1995-2024 Jean-loup Gailly and Mark Adler
 
   This software is provided 'as-is', without any express or implied
   warranty.  In no event will the authors be held liable for any damages
@@ -1479,9 +1467,6 @@ used for the build::
      misrepresented as being the original software.
 
   3. This notice may not be removed or altered from any source distribution.
-
-  Jean-loup Gailly        Mark Adler
-  jloup@gzip.org          madler@alumni.caltech.edu
 
 
 cfuhash
@@ -1561,35 +1546,30 @@ library unless the build is configured ``--with-system-libmpdec``::
 [...]
 
 
-Audioop
--------
+mimalloc
+--------
 
-The audioop module uses the code base in g771.c file of the SoX project.
-https://sourceforge.net/projects/sox/files/sox/12.17.7/sox-12.17.7.tar.gz
+MIT License::
 
-   This source code is a product of Sun Microsystems, Inc. and is provided
-   for unrestricted use.  Users may copy or modify this source code without
-   charge.
+   Copyright (c) 2018-2025 Microsoft Corporation, Daan Leijen
 
-   SUN SOURCE CODE IS PROVIDED AS IS WITH NO WARRANTIES OF ANY KIND INCLUDING
-   THE WARRANTIES OF DESIGN, MERCHANTIBILITY AND FITNESS FOR A PARTICULAR
-   PURPOSE, OR ARISING FROM A COURSE OF DEALING, USAGE OR TRADE PRACTICE.
+   Permission is hereby granted, free of charge, to any person obtaining a copy
+   of this software and associated documentation files (the "Software"), to deal
+   in the Software without restriction, including without limitation the rights
+   to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+   copies of the Software, and to permit persons to whom the Software is
+   furnished to do so, subject to the following conditions:
 
-   Sun source code is provided with no support and without any obligation on
-   the part of Sun Microsystems, Inc. to assist in its use, correction,
-   modification or enhancement.
+   The above copyright notice and this permission notice shall be included in all
+   copies or substantial portions of the Software.
 
-   SUN MICROSYSTEMS, INC. SHALL HAVE NO LIABILITY WITH RESPECT TO THE
-   INFRINGEMENT OF COPYRIGHTS, TRADE SECRETS OR ANY PATENTS BY THIS SOFTWARE
-   OR ANY PART THEREOF.
-
-   In no event will Sun Microsystems, Inc. be liable for any lost revenue
-   or profits or other special, indirect and consequential damages, even if
-   Sun has been advised of the possibility of such damages.
-
-   Sun Microsystems, Inc.
-   2550 Garcia Avenue
-   Mountain View, California  94043
+   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+   IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+   FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+   AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+   LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+   OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+   SOFTWARE.
 
 
 asyncio
@@ -1619,32 +1599,134 @@ which is distributed under the MIT license::
   LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
   OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
   WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+
+Global Unbounded Sequences (GUS)
+--------------------------------
+
+The file :file:`Python/qsbr.c` is adapted from FreeBSD's "Global Unbounded
+Sequences" safe memory reclamation scheme in
+`subr_smr.c <https://github.com/freebsd/freebsd-src/blob/main/sys/kern/subr_smr.c>`_.
+The file is distributed under the 2-Clause BSD License::
+
+  Copyright (c) 2019,2020 Jeffrey Roberson <jeff@FreeBSD.org>
+
+  Redistribution and use in source and binary forms, with or without
+  modification, are permitted provided that the following conditions
+  are met:
+  1. Redistributions of source code must retain the above copyright
+     notice unmodified, this list of conditions, and the following
+     disclaimer.
+  2. Redistributions in binary form must reproduce the above copyright
+     notice, this list of conditions and the following disclaimer in the
+     documentation and/or other materials provided with the distribution.
+
+  THIS SOFTWARE IS PROVIDED BY THE AUTHOR "AS IS" AND ANY EXPRESS OR
+  IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES
+  OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED.
+  IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY DIRECT, INDIRECT,
+  INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT
+  NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+  DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+  THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+  (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF
+  THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+
+Zstandard bindings and zstd 1.6.0
+---------------------------------
+
+Zstandard bindings in :file:`Modules/_zstd` and :file:`Lib/compression/zstd`
+are based on code from the
+`pyzstd library <https://github.com/Rogdham/pyzstd/>`_, copyright Ma Lin and
+contributors. The pyzstd code is distributed under the 3-Clause BSD License::
+
+  Copyright (c) 2020-present, Ma Lin and contributors.
+  All rights reserved.
+
+  Redistribution and use in source and binary forms, with or without
+  modification, are permitted provided that the following conditions are met:
+
+  1. Redistributions of source code must retain the above copyright notice, this
+     list of conditions and the following disclaimer.
+
+  2. Redistributions in binary form must reproduce the above copyright notice,
+     this list of conditions and the following disclaimer in the documentation
+     and/or other materials provided with the distribution.
+
+  3. Neither the name of the copyright holder nor the names of its
+     contributors may be used to endorse or promote products derived from
+     this software without specific prior written permission.
+
+  THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+  AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+  IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+  DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+  FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+  DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+  SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+  CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+  OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+  OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+The bundled zstd C library 1.6.0 inside `_zstd.pyd` is dual-licensed under
+BSD-3-Clause OR GPL-2.0 (BSD-3-Clause used; facebook/zstd tag v1.6.0 `LICENSE`)::
+
+  BSD License
+
+  For Zstandard software
+
+  Copyright (c) Meta Platforms, Inc. and affiliates. All rights reserved.
+
+  Redistribution and use in source and binary forms, with or without modification,
+  are permitted provided that the following conditions are met:
+
+   * Redistributions of source code must retain the above copyright notice, this
+     list of conditions and the following disclaimer.
+
+   * Redistributions in binary form must reproduce the above copyright notice,
+     this list of conditions and the following disclaimer in the documentation
+     and/or other materials provided with the distribution.
+
+   * Neither the name Facebook, nor Meta, nor the names of its contributors may
+     be used to endorse or promote products derived from this software without
+     specific prior written permission.
+
+  THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND
+  ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
+  WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+  DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR
+  ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES
+  (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
+  LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON
+  ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+  (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+  SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### SQLite 3.49.1 (#6)
+### SQLite 3.53.4 (#6)
 
 SQLite is in the public domain (https://www.sqlite.org/copyright.html). No licence text or notice is needed.
 
-### xz / liblzma 5.2.5 (#53)
+### xz / liblzma 5.8.1.1 (#53)
 
-From the `COPYING` file of XZ Utils at tag v5.2.5 (github.com/tukaani-project/xz), first part. Only liblzma ships.
+From the `COPYING` file of XZ Utils at tag v5.8.1 (github.com/tukaani-project/xz), first part. Only liblzma ships.
 
 ```
 XZ Utils Licensing
 ==================
 
     Different licenses apply to different files in this package. Here
-    is a rough summary of which licenses apply to which parts of this
-    package (but check the individual files to be sure!):
+    is a summary of which licenses apply to which parts of this package:
 
-      - liblzma is in the public domain.
+      - liblzma is under the BSD Zero Clause License (0BSD).
 ```
 
 ### PyInstaller (#8, #9)
 
 `pyinstaller-6.22.3.dist-info/licenses/COPYING.txt`: the bootloader is under the GPL with the Bootloader Exception
-(no obligation on the app); the run-time hooks are under the Apache License 2.0. The installed EXEs
-hold three run-time hooks, all from PyInstaller itself (`PyInstaller/hooks/rthooks.dat`): `pyi_rth_inspect`,
+(no obligation on the app); the run-time hooks are under the Apache License 2.0. The installed `.pkg` archives
+beside the EXEs hold three run-time hooks, all from PyInstaller itself (`PyInstaller/hooks/rthooks.dat`): `pyi_rth_inspect`,
 `pyi_rth_multiprocessing` and `pyi_rth_pkgutil`. No run-time hook of pyinstaller-hooks-contrib 2026.8 ships (its
 `rthooks.dat` names only modules that the build does not hold); its other hooks run only at build time.
 
@@ -3624,7 +3706,7 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-### PyYAML 6.0.3 (#25)
+### PyYAML 6.0.5 (#25)
 
 ```
 Copyright (c) 2017-2021 Ingy döt Net
@@ -4509,10 +4591,10 @@ THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.OTHERWISE, ARIS
 THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-### libyaml 0.2.5 (#57)
+### libyaml 0.2.6 (#57)
 
-PyYAML's `_yaml.pyd` is built with libyaml 0.2.5 (`yaml._yaml.get_version_string()`). The text is the `License`
-file of libyaml at tag 0.2.5 (https://github.com/yaml/libyaml).
+PyYAML's `_yaml.cp315-win_amd64.pyd` is built with libyaml 0.2.6 (`yaml._yaml.get_version_string()`). The text is the `License`
+file of libyaml at tag 0.2.6 (https://github.com/yaml/libyaml).
 
 ```
 Copyright (c) 2017-2020 Ingy döt Net
@@ -4537,9 +4619,9 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### subtr-actor-py 1.4.0 (#28)
+### subtr-actor-py 3.2.0 (#28)
 
-The wheel holds no licence file. At tag v1.4.0 the project's repository (https://github.com/rlrml/subtr-actor)
+The wheel holds no licence file. At tag v3.2.0 the project's repository (https://github.com/rlrml/subtr-actor)
 declares MIT in `Cargo.toml` (`license = "MIT"`, used by the `subtr-actor-py` crate in `python/Cargo.toml`), in
 `python/pyproject.toml` and in its README ("## License", "MIT"); the wheel's metadata also says MIT, author Ivan
 Malison. The repository's only licence file at that tag is `js/LICENSE` (the project's JavaScript package, same
@@ -4583,10 +4665,11 @@ The Rust crates inside `velopack.pyd` (mark P), inside the Velopack EXEs `Update
   the crates of the SBOM that Velopack's `Cargo.lock` at tag 1.2.161
   (https://raw.githubusercontent.com/velopack/velopack/1.2.161/Cargo.lock) also gives to the EXEs (the crates of
   Velopack's own library), plus zstd-sys from that `Cargo.lock`.
-- S: the dependency closure of `subtr-actor-py` in the project's `Cargo.lock` at tag v1.4.0, plus the crates of the
-  Rust standard library whose source paths are in the file (rustc-demangle 0.1.28, hashbrown 0.17.1).
+- S: the wheel's SBOM (`subtr_actor_py-3.2.0.dist-info/sboms/subtr-actor-py.cyclonedx.json`; its own crate
+  `subtr-actor` 3.2.0 is part of #28), plus the crates of the Rust standard library whose source paths
+  are in the file (rustc-demangle 0.1.28, hashbrown 0.17.1).
 
-The SBOM and the `Cargo.lock` lists can hold build-time crates (macros, build scripts) that do not ship.
+The SBOM and `Cargo.lock` lists can hold build-time crates (macros, build scripts) that do not ship.
 
 Each entry gives: the crate and its version; where it is (P, E, S); the licence of the crate's `Cargo.toml`; the
 licence Backpost uses (where a crate offers a choice, Backpost takes MIT, then ISC, then Zlib; licences joined by AND
@@ -4599,8 +4682,8 @@ crate (in its entry) go with that text. In the texts below, lines longer than 12
 unchanged.
 
 The crates that Backpost uses under the Apache License 2.0 (fs_at 0.2.1, pretty-bytes-rust 0.3.0, ring 0.17.14,
-target-lexicon 0.13.4 and 0.13.5, zopfli 0.8.3) hold no `NOTICE` file in their crate packages (the source listings of
-those versions on docs.rs, read 2026-11-26), so no NOTICE text applies to them.
+target-lexicon 0.13.5, zopfli 0.8.3) hold no `NOTICE` file in their crate packages (the source listings of those
+versions on docs.rs, read 2026-11-26), so no NOTICE text applies to them.
 
 The zstd C library 1.5.7 (#61) is part of the zstd-sys crate (`zstd/LICENSE`, text L27). Its source offers
 BSD-3-Clause or GPL-2.0; Backpost uses BSD-3-Clause.
@@ -4614,35 +4697,31 @@ anstream 1.0.0 [E] MIT OR Apache-2.0; used: MIT (M1)
   Copyright (c) Individual contributors
 anstyle 1.0.14 [E] MIT OR Apache-2.0; used: MIT (M1)
   Copyright (c) Individual contributors
-anyhow 1.0.100 [S] MIT OR Apache-2.0; used: MIT (M1)
-  no copyright line in the licence file; Cargo.toml authors: David Tolnay
-anyhow 1.0.104 [PE] MIT OR Apache-2.0; used: MIT (M1)
+anyhow 1.0.104 [PES] MIT OR Apache-2.0; used: MIT (M1)
   no copyright line in the licence file; Cargo.toml authors: David Tolnay
 arc-swap 1.9.2 [P] MIT OR Apache-2.0; used: MIT (M1)
   Copyright (c) 2017 arc-swap developers
-autocfg 1.5.0 [S] Apache-2.0 OR MIT; used: MIT (M1)
+autocfg 1.5.1 [S] Apache-2.0 OR MIT; used: MIT (M1)
   Copyright (c) 2018 Josh Stone
 base64 0.23.1 [PE] MIT OR Apache-2.0; used: MIT (M1)
   Copyright (c) 2025 Alice Maz, Marshall Pierce
 bitflags 2.13.2 [PE] MIT OR Apache-2.0; used: MIT (M1)
   Copyright (c) 2014 The Rust Project Developers
-bitter 0.9.0 [S] MIT; used: MIT (M1)
+bitter 0.9.1 [S] MIT; used: MIT (M1)
   no copyright line in the licence file; Cargo.toml authors: Nick Babcock
-  licence file from: repository https://raw.githubusercontent.com/nickbabcock/bitter/v0.9.0/LICENSE.txt
+  licence file from: repository https://raw.githubusercontent.com/nickbabcock/bitter/v0.9.1/LICENSE.txt
 block-buffer 0.12.1 [PE] MIT OR Apache-2.0; used: MIT (M1)
   Copyright (c) 2018-2025 The RustCrypto Project Developers
-boxcars 0.12.0 [S] MIT; used: MIT (M1)
+boxcars 0.13.1 [S] MIT; used: MIT (M1)
   no copyright line in the licence file; Cargo.toml authors: Nick Babcock
-  licence file from: repository https://raw.githubusercontent.com/nickbabcock/boxcars/v0.12.0/LICENSE.txt
+  licence file from: repository https://raw.githubusercontent.com/nickbabcock/boxcars/v0.13.1/LICENSE.txt
 bumpalo 3.20.3 [PE] MIT OR Apache-2.0; used: MIT (M1)
   Copyright (c) 2019 Nick Fitzgerald
 bytes 1.12.1 [PE] MIT; used: MIT (M1)
   Copyright (c) 2018 Carl Lerche
 cc 1.4.7 [PE] MIT OR Apache-2.0; used: MIT (M1)
   Copyright (c) 2014 Alex Crichton
-cfg-if 1.0.4 [S] MIT OR Apache-2.0; used: MIT (M1)
-  Copyright (c) 2014 Alex Crichton
-cfg-if 1.0.5 [PE] MIT OR Apache-2.0; used: MIT (M1)
+cfg-if 1.0.5 [PES] MIT OR Apache-2.0; used: MIT (M1)
   Copyright (c) 2014 Alex Crichton
 chacha20 0.10.2 [PE] MIT OR Apache-2.0; used: MIT (M1)
   Copyright (c) 2019-2026 The RustCrypto Project Developers
@@ -4654,6 +4733,8 @@ clap_lex 1.1.1 [E] MIT OR Apache-2.0; used: MIT (M1)
   Copyright (c) Individual contributors
 const-oid 0.10.2 [PE] Apache-2.0 OR MIT; used: MIT (M1)
   Copyright (c) 2020-2026 The RustCrypto Project Developers
+core_detect 1.0.0 [S] MIT/Apache-2.0; used: MIT (M1)
+  Copyright (c) 2017-2020 The Rust Project Developers
 cpufeatures 0.3.1 [PE] MIT OR Apache-2.0; used: MIT (M1)
   Copyright (c) 2020-2026 The RustCrypto Project Developers
 crc32fast 1.5.2 [PE] MIT OR Apache-2.0; used: MIT (M1)
@@ -4675,7 +4756,7 @@ digest 0.11.3 [PE] MIT OR Apache-2.0; used: MIT (M1)
   Copyright (c) 2017 Artyom Pavlov
 displaydoc 0.2.7 [PE] MIT OR Apache-2.0; used: MIT (M1)
   no copyright line in the licence file; Cargo.toml authors: Jane Lusby
-encoding_rs 0.8.35 [S] (Apache-2.0 OR MIT) AND BSD-3-Clause; used: MIT AND BSD-3-Clause (L2, L3, M1)
+encoding_rs 0.8.42 [S] (Apache-2.0 OR MIT) AND BSD-3-Clause; used: MIT AND BSD-3-Clause (L2, L3, M1)
   Copyright © WHATWG (Apple, Google, Mozilla, Microsoft).
   Copyright Mozilla Foundation
 equivalent 1.0.2 [PE] Apache-2.0 OR MIT; used: MIT (M1)
@@ -4684,7 +4765,7 @@ erased-serde 0.4.10 [S] MIT OR Apache-2.0; used: MIT (M1)
   no copyright line in the licence file; Cargo.toml authors: David Tolnay
 fast_image_resize 6.1.0 [E] MIT OR Apache-2.0; used: MIT (M1)
   Copyright (c) 2021 Kirill Kuzminykh
-fastrand 2.3.0 [S] Apache-2.0 OR MIT; used: MIT (M1)
+fastrand 2.5.0 [S] Apache-2.0 OR MIT; used: MIT (M1)
   no copyright line in the licence file; Cargo.toml authors: Stjepan Glavina
 fdeflate 0.3.7 [E] MIT OR Apache-2.0; used: MIT (M1)
   no copyright line in the licence file; Cargo.toml authors: The image-rs Developers
@@ -4718,8 +4799,8 @@ getrandom 0.4.3 [PE] MIT OR Apache-2.0; used: MIT (M1)
   Copyright (c) 2014 The Rust Project Developers
 gif 0.14.2 [E] MIT OR Apache-2.0; used: MIT (M1)
   Copyright (c) 2015 nwin
-glam 0.31.0 [S] MIT OR Apache-2.0; used: MIT (M1)
-  no copyright line in the licence file; Cargo.toml authors: Cameron Hart
+glam 0.34.1 [S] MIT OR Apache-2.0; used: MIT (M1)
+  no copyright line in LICENSE-MIT; LICENSE-APACHE: Copyright 2020 Cameron Hart
 glob 0.3.4 [PE] MIT OR Apache-2.0; used: MIT (M1)
   Copyright (c) 2014 The Rust Project Developers
 hashbrown 0.17.1 [PES] MIT OR Apache-2.0; used: MIT (M1)
@@ -4756,55 +4837,47 @@ image 0.25.10 [E] MIT OR Apache-2.0; used: MIT (M1)
   no copyright line in the licence file; Cargo.toml authors: The image-rs Developers
 indexmap 2.14.2 [PE] Apache-2.0 OR MIT; used: MIT (M1)
   Copyright (c) 2016--2017
-indoc 2.0.7 [S] MIT OR Apache-2.0; used: MIT (M1)
-  no copyright line in the licence file; Cargo.toml authors: David Tolnay
 intl-memoizer 0.5.3 [E] Apache-2.0 OR MIT; used: MIT (M1)
   Copyright 2017 Mozilla
 intl_pluralrules 7.0.2 [E] Apache-2.0/MIT; used: MIT (M1)
   no copyright line found; Cargo.toml authors: Kekoa Riggin, Zibi Braniecki
   no licence file in the crate package or in its repository (tags and HEAD tried)
-itoa 1.0.17 [S] MIT OR Apache-2.0; used: MIT (M1)
-  no copyright line in the licence file; Cargo.toml authors: David Tolnay
-itoa 1.0.18 [PE] MIT OR Apache-2.0; used: MIT (M1)
+itoa 1.0.18 [PES] MIT OR Apache-2.0; used: MIT (M1)
   no copyright line in the licence file; Cargo.toml authors: David Tolnay
 jobserver 0.1.35 [PE] MIT OR Apache-2.0; used: MIT (M1)
   Copyright (c) 2014 Alex Crichton
 lazy_static 1.5.0 [PE] MIT OR Apache-2.0; used: MIT (M1)
   Copyright (c) 2010 The Rust Project Developers
-libc 0.2.180 [S] MIT OR Apache-2.0; used: MIT (M1)
-  Copyright (c) 2014-2020 The Rust Project Developers
 libc 0.2.189 [PE] MIT OR Apache-2.0; used: MIT (M1)
   Copyright (c) The Rust Project Developers
-linkme 0.3.36 [S] MIT OR Apache-2.0; used: MIT (M1)
+libc 0.2.191 [S] MIT OR Apache-2.0; used: MIT (M1)
+  Copyright (c) The Rust Project Developers
+linkme 0.3.37 [S] MIT OR Apache-2.0; used: MIT (M1)
   no copyright line in the licence file; Cargo.toml authors: David Tolnay
-linkme-impl 0.3.36 [S] MIT OR Apache-2.0; used: MIT (M1)
+linkme-impl 0.3.37 [S] MIT OR Apache-2.0; used: MIT (M1)
   no copyright line in the licence file; Cargo.toml authors: David Tolnay
 litemap 0.8.3 [PE] Unicode-3.0; used: Unicode-3.0 (L4)
   Copyright © 2020-2024 Unicode, Inc.
-log 0.4.29 [S] MIT OR Apache-2.0; used: MIT (M1)
-  Copyright (c) 2014 The Rust Project Developers
-log 0.4.34 [PE] MIT OR Apache-2.0; used: MIT (M1)
+log 0.4.34 [PES] MIT OR Apache-2.0; used: MIT (M1)
   Copyright (c) 2014 The Rust Project Developers
 log-panics 2.1.0 [PE] MIT/Apache-2.0; used: MIT (M1)
   Copyright (c) 2016 The rust-log-panics Developers
-matrixmultiply 0.3.10 [S] MIT/Apache-2.0; used: MIT (M1)
+matrixmultiply 0.3.11 [S] MIT/Apache-2.0; used: MIT (M1)
   Copyright (c) 2016 - 2023 Ulrik Sverdrup "bluss"
   Copyirhgt (c) 2018 R. Janis Goldschmidt
   Copyright (c) 2021 DutchGhost [constparse.rs]
-memchr 2.7.6 [S] Unlicense OR MIT; used: MIT (M1)
-  Copyright (c) 2015 Andrew Gallant
-memchr 2.8.3 [PE] Unlicense OR MIT; used: MIT (M1)
+memchr 2.8.3 [PES] Unlicense OR MIT; used: MIT (M1)
   Copyright (c) 2015 Andrew Gallant
 memmap2 0.9.11 [E] MIT OR Apache-2.0; used: MIT (M1)
   Copyright (c) 2020 Yevhenii Reizner
   Copyright (c) 2015 Dan Burkert
-memoffset 0.9.1 [S] MIT; used: MIT (M1)
-  Copyright (c) 2017 Gilad Naaman
 miniz_oxide 0.9.1 [PE] MIT OR Zlib OR Apache-2.0; used: MIT (M1)
   Copyright 2013-2014 RAD Game Tools and Valve Software
   Copyright 2010-2014 Rich Geldreich and Tenacious Software LLC
   Copyright (c) 2017 Frommi
   Copyright (c) 2017-2024 oyvindln
+multiversion_no_op 1.0.0 [S] Apache-2.0 OR MIT; used: MIT (M1)
+  Copyright Mozilla Foundation
 ndarray 0.17.2 [S] MIT OR Apache-2.0; used: MIT (M1)
   Copyright (c) 2015 - 2021 Ulrik Sverdrup "bluss",
   Jim Turner,
@@ -4816,15 +4889,13 @@ num-complex 0.4.6 [S] MIT OR Apache-2.0; used: MIT (M1)
   Copyright (c) 2014 The Rust Project Developers
 num-conv 0.2.2 [PE] MIT OR Apache-2.0; used: MIT (M1)
   Copyright (c) Jacob Pratt
-num-integer 0.1.46 [S] MIT OR Apache-2.0; used: MIT (M1)
+num-integer 0.1.47 [S] MIT OR Apache-2.0; used: MIT (M1)
   Copyright (c) 2014 The Rust Project Developers
 num-traits 0.2.19 [S] MIT OR Apache-2.0; used: MIT (M1)
   Copyright (c) 2014 The Rust Project Developers
-numpy 0.27.1 [S] BSD-2-Clause; used: BSD-2-Clause (L7)
+numpy 0.30.0 [S] BSD-2-Clause; used: BSD-2-Clause (L7)
   Copyright (c) 2017, Toshiki Teramura
-once_cell 1.21.3 [S] MIT OR Apache-2.0; used: MIT (M1)
-  no copyright line in the licence file; Cargo.toml authors: Aleksey Kladov
-once_cell 1.21.4 [PE] MIT OR Apache-2.0; used: MIT (M1)
+once_cell 1.21.4 [PES] MIT OR Apache-2.0; used: MIT (M1)
   no copyright line in the licence file; Cargo.toml authors: Aleksey Kladov
 oneshot 0.2.1 [E] MIT OR Apache-2.0; used: MIT (M1)
   no copyright line in the licence file; Cargo.toml authors: Linus Färnstrand
@@ -4834,55 +4905,47 @@ pastey 0.2.3 [S] MIT OR Apache-2.0; used: MIT (M1)
   no copyright line in the licence file; Cargo.toml authors: Aditya Kumar, David Tolnay
 percent-encoding 2.3.2 [PE] MIT OR Apache-2.0; used: MIT (M1)
   Copyright (c) 2013-2025 The rust-url developers
-phf 0.13.1 [S] MIT; used: MIT (M1)
+phf 0.14.0 [S] MIT; used: MIT (M1)
   Copyright (c) 2014-2022 Steven Fackler, Yuki Okushi
-phf_generator 0.13.1 [S] MIT; used: MIT (M1)
+phf_generator 0.14.0 [S] MIT; used: MIT (M1)
   Copyright (c) 2014-2022 Steven Fackler, Yuki Okushi
-phf_macros 0.13.1 [S] MIT; used: MIT (M1)
+phf_macros 0.14.0 [S] MIT; used: MIT (M1)
   Copyright (c) 2014-2022 Steven Fackler, Yuki Okushi
-phf_shared 0.13.1 [S] MIT; used: MIT (M1)
+phf_shared 0.14.0 [S] MIT; used: MIT (M1)
   Copyright (c) 2014-2022 Steven Fackler, Yuki Okushi
 png 0.18.1 [E] MIT OR Apache-2.0; used: MIT (M1)
   Copyright (c) 2015 nwin
-portable-atomic 1.13.1 [S] Apache-2.0 OR MIT; used: MIT (M1)
-  no copyright line in the licence file; Cargo.toml authors: none named
-portable-atomic-util 0.2.5 [S] Apache-2.0 OR MIT; used: MIT (M1)
-  no copyright line in the licence file; Cargo.toml authors: none named
 potential_utf 0.1.6 [PE] Unicode-3.0; used: Unicode-3.0 (L4)
   Copyright © 2020-2024 Unicode, Inc.
 powerfmt 0.2.0 [PE] MIT OR Apache-2.0; used: MIT (M1)
   Copyright (c) 2023 Jacob Pratt et al.
 pretty-bytes-rust 0.3.0 [E] Apache-2.0; used: Apache-2.0 (L8)
   no copyright line in the licence file; Cargo.toml authors: Patrick Desjardins
-proc-macro2 1.0.106 [S] MIT OR Apache-2.0; used: MIT (M1)
+proc-macro2 1.0.107 [PES] MIT OR Apache-2.0; used: MIT (M1)
   no copyright line in the licence file; Cargo.toml authors: David Tolnay, Alex Crichton
-proc-macro2 1.0.107 [PE] MIT OR Apache-2.0; used: MIT (M1)
-  no copyright line in the licence file; Cargo.toml authors: David Tolnay, Alex Crichton
-pyo3 0.27.2 [S] MIT OR Apache-2.0; used: MIT (M1)
-  Copyright (c) 2023-present PyO3 Project and Contributors.  https://github.com/PyO3
 pyo3 0.29.2 [P] MIT OR Apache-2.0; used: MIT (M1)
   Copyright (c) 2023-present PyO3 Project and Contributors.  https://github.com/PyO3
-pyo3-build-config 0.27.2 [S] MIT OR Apache-2.0; used: MIT (M1)
+pyo3 0.30.1 [S] MIT OR Apache-2.0; used: MIT (M1)
   Copyright (c) 2023-present PyO3 Project and Contributors.  https://github.com/PyO3
 pyo3-build-config 0.29.2 [P] MIT OR Apache-2.0; used: MIT (M1)
   Copyright (c) 2023-present PyO3 Project and Contributors.  https://github.com/PyO3
-pyo3-ffi 0.27.2 [S] MIT OR Apache-2.0; used: MIT (M1)
+pyo3-build-config 0.30.1 [S] MIT OR Apache-2.0; used: MIT (M1)
   Copyright (c) 2023-present PyO3 Project and Contributors.  https://github.com/PyO3
 pyo3-ffi 0.29.2 [P] MIT OR Apache-2.0; used: MIT (M1)
   Copyright (c) 2023-present PyO3 Project and Contributors.  https://github.com/PyO3
+pyo3-ffi 0.30.1 [S] MIT OR Apache-2.0; used: MIT (M1)
+  Copyright (c) 2023-present PyO3 Project and Contributors.  https://github.com/PyO3
 pyo3-log 0.13.4 [P] Apache-2.0 OR MIT; used: MIT (M1)
   Copyright (c) 2017 arc-swap developers
-pyo3-macros 0.27.2 [S] MIT OR Apache-2.0; used: MIT (M1)
-  Copyright (c) 2023-present PyO3 Project and Contributors.  https://github.com/PyO3
 pyo3-macros 0.29.2 [P] MIT OR Apache-2.0; used: MIT (M1)
   Copyright (c) 2023-present PyO3 Project and Contributors.  https://github.com/PyO3
-pyo3-macros-backend 0.27.2 [S] MIT OR Apache-2.0; used: MIT (M1)
+pyo3-macros 0.30.1 [S] MIT OR Apache-2.0; used: MIT (M1)
   Copyright (c) 2023-present PyO3 Project and Contributors.  https://github.com/PyO3
 pyo3-macros-backend 0.29.2 [P] MIT OR Apache-2.0; used: MIT (M1)
   Copyright (c) 2023-present PyO3 Project and Contributors.  https://github.com/PyO3
-quote 1.0.45 [S] MIT OR Apache-2.0; used: MIT (M1)
-  no copyright line in the licence file; Cargo.toml authors: David Tolnay
-quote 1.0.47 [PE] MIT OR Apache-2.0; used: MIT (M1)
+pyo3-macros-backend 0.30.1 [S] MIT OR Apache-2.0; used: MIT (M1)
+  Copyright (c) 2023-present PyO3 Project and Contributors.  https://github.com/PyO3
+quote 1.0.47 [PES] MIT OR Apache-2.0; used: MIT (M1)
   no copyright line in the licence file; Cargo.toml authors: David Tolnay
 rand 0.10.3 [PE] MIT OR Apache-2.0; used: MIT (L9, M1)
   copyright assignment is required to contribute to the Rand project.
@@ -4913,9 +4976,7 @@ rustc-demangle 0.1.27 [P] MIT/Apache-2.0; used: MIT (M1)
   Copyright (c) 2014 Alex Crichton
 rustc-demangle 0.1.28 [ES] MIT/Apache-2.0; used: MIT (M1)
   Copyright (c) 2014 Alex Crichton
-rustc-hash 2.1.1 [S] Apache-2.0 OR MIT; used: MIT (M1)
-  no copyright line in the licence file; Cargo.toml authors: The Rust Project Developers
-rustc-hash 2.1.3 [E] Apache-2.0 OR MIT; used: MIT (M1)
+rustc-hash 2.1.3 [ES] Apache-2.0 OR MIT; used: MIT (M1)
   no copyright line in the licence file; Cargo.toml authors: The Rust Project Developers
 rustls 0.23.45 [PE] Apache-2.0 OR ISC OR MIT; used: MIT (M1)
   Copyright (c) 2016 Joseph Birr-Pixton <jpixton@gmail.com>
@@ -4923,28 +4984,23 @@ rustls-pki-types 1.15.1 [PE] MIT OR Apache-2.0; used: MIT (M1)
   Copyright (c) 2023 Dirkjan Ochtman <dirkjan@ochtman.nl>
 rustls-webpki 0.103.15 [PE] ISC; used: ISC (L16)
   Copyright 2015 Brian Smith.
-rustversion 1.0.22 [S] MIT OR Apache-2.0; used: MIT (M1)
+rustversion 1.0.23 [PES] MIT OR Apache-2.0; used: MIT (M1)
   no copyright line in the licence file; Cargo.toml authors: David Tolnay
-rustversion 1.0.23 [PE] MIT OR Apache-2.0; used: MIT (M1)
-  no copyright line in the licence file; Cargo.toml authors: David Tolnay
+scopeguard 1.2.0 [S] MIT OR Apache-2.0; used: MIT (M1)
+  Copyright (c) 2016-2019 Ulrik Sverdrup "bluss" and scopeguard developers
 semver 1.0.28 [PE] MIT OR Apache-2.0; used: MIT (M1)
   no copyright line in the licence file; Cargo.toml authors: David Tolnay
-serde 1.0.228 [S] MIT OR Apache-2.0; used: MIT (M1)
+serde 1.0.229 [PES] MIT OR Apache-2.0; used: MIT (M1)
   no copyright line in the licence file; Cargo.toml authors: Erick Tryzelaar, David Tolnay
-serde 1.0.229 [PE] MIT OR Apache-2.0; used: MIT (M1)
+serde_core 1.0.229 [PES] MIT OR Apache-2.0; used: MIT (M1)
   no copyright line in the licence file; Cargo.toml authors: Erick Tryzelaar, David Tolnay
-serde_core 1.0.228 [S] MIT OR Apache-2.0; used: MIT (M1)
-  no copyright line in the licence file; Cargo.toml authors: Erick Tryzelaar, David Tolnay
-serde_core 1.0.229 [PE] MIT OR Apache-2.0; used: MIT (M1)
-  no copyright line in the licence file; Cargo.toml authors: Erick Tryzelaar, David Tolnay
-serde_derive 1.0.228 [S] MIT OR Apache-2.0; used: MIT (M1)
-  no copyright line in the licence file; Cargo.toml authors: Erick Tryzelaar, David Tolnay
-serde_derive 1.0.229 [PE] MIT OR Apache-2.0; used: MIT (M1)
-  no copyright line in the licence file; Cargo.toml authors: Erick Tryzelaar, David Tolnay
-serde_json 1.0.149 [S] MIT OR Apache-2.0; used: MIT (M1)
+serde_derive 1.0.229 [PES] MIT OR Apache-2.0; used: MIT (M1)
   no copyright line in the licence file; Cargo.toml authors: Erick Tryzelaar, David Tolnay
 serde_json 1.0.151 [PE] MIT OR Apache-2.0; used: MIT (M1)
   no copyright line in the licence file; Cargo.toml authors: Erick Tryzelaar, David Tolnay
+serde_json 1.0.154 [S] MIT OR Apache-2.0; used: MIT (M1)
+  no copyright line in the licence file; no authors in Cargo.toml (1.0.151 names Erick Tryzelaar, David
+  Tolnay)
 sha1 0.11.0 [PE] MIT OR Apache-2.0; used: MIT (M1)
   Copyright (c) 2016-2026 The RustCrypto Project Developers
   Copyright (c) 2016 Artyom Pavlov
@@ -4959,9 +5015,11 @@ shlex 2.0.1 [PE] MIT OR Apache-2.0; used: MIT (M1)
   Copyright (c) 2015 Nicholas Allegra (comex).
 simd-adler32 0.3.10 [PE] MIT; used: MIT (M1)
   Copyright (c) [2021] [Marvin Countryman]
+simdutf8 0.1.5 [S] MIT OR Apache-2.0; used: MIT (M1)
+  no copyright line in the licence file; Cargo.toml authors: Hans Kratz
 simplelog 0.12.2 [PE] MIT OR Apache-2.0; used: MIT (M1)
   Copyright (c) 2015 Victor Brekenfeld
-siphasher 1.0.2 [S] MIT/Apache-2.0; used: MIT (L17)
+siphasher 1.0.4 [S] MIT OR Apache-2.0; used: MIT (L17, M1)
   Copyright 2012-2016 The Rust Project Developers.
   Copyright 2016-2026 Frank Denis.
 smallvec 1.16.1 [PE] MIT OR Apache-2.0; used: MIT (M1)
@@ -4977,27 +5035,25 @@ subtle 2.6.1 [PE] BSD-3-Clause; used: BSD-3-Clause (L18)
   Copyright (c) 2016-2024 Isis Agora Lovecruft. All rights reserved.
 syn 1.0.109 [PE] MIT OR Apache-2.0; used: MIT (M1)
   no copyright line in the licence file; Cargo.toml authors: David Tolnay
-syn 2.0.117 [S] MIT OR Apache-2.0; used: MIT (M1)
-  no copyright line in the licence file; Cargo.toml authors: David Tolnay
-syn 2.0.119 [PE] MIT OR Apache-2.0; used: MIT (M1)
+syn 2.0.119 [PES] MIT OR Apache-2.0; used: MIT (M1)
   no copyright line in the licence file; Cargo.toml authors: David Tolnay
 syn 3.0.6 [PE] MIT OR Apache-2.0; used: MIT (M1)
   no copyright line in the licence file; Cargo.toml authors: David Tolnay
+syn 3.0.9 [S] MIT OR Apache-2.0; used: MIT (M1)
+  no copyright line in the licence file; Cargo.toml authors: David Tolnay
 synstructure 0.14.0 [PE] MIT; used: MIT (M1)
   Copyright 2016 Nika Layzell
-target-lexicon 0.13.4 [S] Apache-2.0 WITH LLVM-exception; used: Apache-2.0 WITH LLVM-exception (L19)
-  no copyright line in the licence file; Cargo.toml authors: Dan Gohman
-target-lexicon 0.13.5 [P] Apache-2.0 WITH LLVM-exception; used: Apache-2.0 WITH LLVM-exception (L19)
+target-lexicon 0.13.5 [PS] Apache-2.0 WITH LLVM-exception; used: Apache-2.0 WITH LLVM-exception (L19)
   no copyright line in the licence file; Cargo.toml authors: Dan Gohman
 termcolor 1.4.1 [PES] Unlicense OR MIT; used: MIT (M1)
   Copyright (c) 2015 Andrew Gallant
-thiserror 2.0.18 [S] MIT OR Apache-2.0; used: MIT (M1)
-  no copyright line in the licence file; Cargo.toml authors: David Tolnay
 thiserror 2.0.20 [PE] MIT OR Apache-2.0; used: MIT (M1)
   no copyright line in the licence file; Cargo.toml authors: David Tolnay
-thiserror-impl 2.0.18 [S] MIT OR Apache-2.0; used: MIT (M1)
+thiserror 2.0.21 [S] MIT OR Apache-2.0; used: MIT (M1)
   no copyright line in the licence file; Cargo.toml authors: David Tolnay
 thiserror-impl 2.0.20 [PE] MIT OR Apache-2.0; used: MIT (M1)
+  no copyright line in the licence file; Cargo.toml authors: David Tolnay
+thiserror-impl 2.0.21 [S] MIT OR Apache-2.0; used: MIT (M1)
   no copyright line in the licence file; Cargo.toml authors: David Tolnay
 time 0.1.45 [E] MIT/Apache-2.0; used: MIT (M1)
   Copyright (c) 2014 The Rust Project Developers
@@ -5011,12 +5067,12 @@ tinystr 0.7.6 [E] Unicode-3.0; used: Unicode-3.0 (L4)
   Copyright © 2020-2024 Unicode, Inc.
 tinystr 0.8.4 [PE] Unicode-3.0; used: Unicode-3.0 (L4)
   Copyright © 2020-2024 Unicode, Inc.
-ts-rs 11.1.0 [S] MIT; used: MIT (M1)
+ts-rs 12.0.1 [S] MIT; used: MIT (M1)
   Copyright (c) 2020 Aleph Alpha GmbH
-  licence file from: repository https://raw.githubusercontent.com/Aleph-Alpha/ts-rs/v11.1.0/LICENSE
-ts-rs-macros 11.1.0 [S] MIT; used: MIT (M1)
+  licence file from: repository https://raw.githubusercontent.com/Aleph-Alpha/ts-rs/7182ad8289596097235406b715fa04506443b4ad/LICENSE
+ts-rs-macros 12.0.1 [S] MIT; used: MIT (M1)
   Copyright (c) 2020 Aleph Alpha GmbH
-  licence file from: repository https://raw.githubusercontent.com/Aleph-Alpha/ts-rs/v11.1.0/LICENSE
+  licence file from: repository https://raw.githubusercontent.com/Aleph-Alpha/ts-rs/7182ad8289596097235406b715fa04506443b4ad/LICENSE
 type-map 0.5.1 [E] MIT/Apache-2.0; used: MIT (M2)
   Copyright (c) 2022 Jacob Brown
 typed-path 0.12.3 [PE] MIT OR Apache-2.0; used: MIT (M1)
@@ -5025,12 +5081,10 @@ typeid 1.0.3 [S] MIT OR Apache-2.0; used: MIT (M1)
   no copyright line in the licence file; Cargo.toml authors: David Tolnay
 typenum 1.20.1 [PE] MIT OR Apache-2.0; used: MIT (M1)
   Copyright (c) 2014 Paho Lurie-Gregg
-unicode-ident 1.0.22 [S] (MIT OR Apache-2.0) AND Unicode-3.0; used: MIT AND Unicode-3.0 (L20, M1)
-  Copyright © 1991-2023 Unicode, Inc.
 unicode-ident 1.0.26 [PE] (MIT OR Apache-2.0) AND Unicode-3.0; used: MIT AND Unicode-3.0 (L20, M1)
   Copyright © 1991-2023 Unicode, Inc.
-unindent 0.2.4 [S] MIT OR Apache-2.0; used: MIT (M1)
-  no copyright line in the licence file; Cargo.toml authors: David Tolnay
+unicode-ident 1.0.27 [S] (MIT OR Apache-2.0) AND Unicode-3.0; used: MIT AND Unicode-3.0 (L20, M1)
+  Copyright © 1991-2023 Unicode, Inc.
 untrusted 0.9.0 [PE] ISC; used: ISC (L21)
   Copyright 2015-2016 Brian Smith.
 ureq 3.4.2 [PE] MIT OR Apache-2.0; used: MIT (M1)
@@ -5110,9 +5164,7 @@ zip 8.6.0 [PE] MIT; used: MIT (M1)
   Copyright (c) 2014 Mathijs van de Nes
 zlib-rs 0.6.8 [PE] Zlib; used: Zlib (L24)
   (C) 2024 Trifecta Tech Foundation
-zmij 1.0.18 [S] MIT; used: MIT (M1)
-  no copyright line in the licence file; Cargo.toml authors: David Tolnay
-zmij 1.0.23 [PE] MIT; used: MIT (M1)
+zmij 1.0.23 [PES] MIT; used: MIT (M1)
   no copyright line in the licence file; Cargo.toml authors: David Tolnay
 zopfli 0.8.3 [PE] Apache-2.0; used: Apache-2.0 (L25)
   Copyright 2011 Google Inc.
@@ -5372,7 +5424,7 @@ limitations under the License.
 ~~~~
 ```
 
-**L2**: encoding_rs 0.8.35. Copied from encoding_rs 0.8.35: COPYRIGHT.
+**L2**: encoding_rs 0.8.42. Copied from encoding_rs 0.8.42: COPYRIGHT.
 
 ```
 encoding_rs is copyright Mozilla Foundation.
@@ -5394,7 +5446,7 @@ Test code within encoding_rs is dedicated to the Public Domain when so
 designated (see the individual files for PD/CC0-dedicated sections).
 ```
 
-**L3**: encoding_rs 0.8.35. Copied from encoding_rs 0.8.35: LICENSE-WHATWG.
+**L3**: encoding_rs 0.8.42. Copied from encoding_rs 0.8.42: LICENSE-WHATWG.
 
 ```
 Copyright © WHATWG (Apple, Google, Mozilla, Microsoft).
@@ -5940,7 +5992,7 @@ https://github.com/nvzqz/fruity/blob/320efcf715c2c5fbd2f3084f671f2be2e03a6f2b/LI
    limitations under the License.
 ```
 
-**L7**: numpy 0.27.1. Copied from numpy 0.27.1: LICENSE.
+**L7**: numpy 0.30.0. Copied from numpy 0.30.0: LICENSE.
 
 ```
 BSD 2-Clause License
@@ -6621,7 +6673,7 @@ The files under third-party/chromium are licensed as described in
 third-party/chromium/LICENSE.
 ```
 
-**L17**: siphasher 1.0.2. Copied from siphasher 1.0.2: COPYING.
+**L17**: siphasher 1.0.4. Copied from siphasher 1.0.4: COPYING.
 
 ```
 Copyright 2012-2016 The Rust Project Developers.
@@ -6667,7 +6719,7 @@ NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE. 
 ```
 
-**L19**: target-lexicon 0.13.4, target-lexicon 0.13.5. Copied from target-lexicon 0.13.4: LICENSE.
+**L19**: target-lexicon 0.13.5. Copied from target-lexicon 0.13.5: LICENSE.
 
 ```
                                  Apache License
@@ -6890,7 +6942,7 @@ the License, but only in their entirety and only with respect to the Combined
 Software.
 ```
 
-**L20**: unicode-ident 1.0.22, unicode-ident 1.0.26. Copied from unicode-ident 1.0.22: LICENSE-UNICODE.
+**L20**: unicode-ident 1.0.26, unicode-ident 1.0.27. Copied from unicode-ident 1.0.27: LICENSE-UNICODE.
 
 ```
 UNICODE LICENSE V3
@@ -7400,35 +7452,33 @@ ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-**M1**: adler2 2.0.1, aho-corasick 1.1.5, anstream 1.0.0, anstyle 1.0.14, anyhow 1.0.100, anyhow 1.0.104, arc-swap
-1.9.2, autocfg 1.5.0, base64 0.23.1, bitflags 2.13.2, bitter 0.9.0, block-buffer 0.12.1, boxcars 0.12.0, bumpalo 3.20.3,
-bytes 1.12.1, cc 1.4.7, cfg-if 1.0.4, cfg-if 1.0.5, chacha20 0.10.2, clap_builder 4.6.7, clap_lex 1.1.1, const-oid
-0.10.2, cpufeatures 0.3.1, crc32fast 1.5.2, crossbeam-deque 0.8.8, crossbeam-epoch 0.9.21, crypto-common 0.2.2, deranged
-0.5.8, derivative 2.2.0, derive-new 0.7.0, digest 0.11.3, displaydoc 0.2.7, encoding_rs 0.8.35, equivalent 1.0.2,
-erased-serde 0.4.10, fast_image_resize 6.1.0, fastrand 2.3.0, fdeflate 0.3.7, find-msvc-tools 0.1.13, flate2 1.1.10,
-float-ord 0.3.2, fluent-bundle 0.16.0, fluent-langneg 0.13.1, fluent-syntax 0.12.0, fnv 1.0.7, form_urlencoded 1.2.2,
-getrandom 0.2.17, getrandom 0.4.3, gif 0.14.2, glam 0.31.0, glob 0.3.4, hashbrown 0.17.1, heck 0.5.0, http 1.5.0,
-httparse 1.10.1, hybrid-array 0.4.15, idna 1.1.0, idna_adapter 1.2.2, image 0.25.10, indexmap 2.14.2, indoc 2.0.7,
-intl-memoizer 0.5.3, itoa 1.0.17, itoa 1.0.18, jobserver 0.1.35, lazy_static 1.5.0, libc 0.2.180, libc 0.2.189, linkme
-0.3.36, linkme-impl 0.3.36, log 0.4.29, log 0.4.34, log-panics 2.1.0, matrixmultiply 0.3.10, memchr 2.7.6, memchr 2.8.3,
-memmap2 0.9.11, memoffset 0.9.1, miniz_oxide 0.9.1, ndarray 0.17.2, normpath 1.5.2, num-complex 0.4.6, num-conv 0.2.2,
-num-integer 0.1.46, num-traits 0.2.19, once_cell 1.21.3, once_cell 1.21.4, oneshot 0.2.1, os_info 3.15.0, pastey 0.2.3,
-percent-encoding 2.3.2, phf 0.13.1, phf_generator 0.13.1, phf_macros 0.13.1, phf_shared 0.13.1, png 0.18.1,
-portable-atomic 1.13.1, portable-atomic-util 0.2.5, powerfmt 0.2.0, proc-macro2 1.0.106, proc-macro2 1.0.107, pyo3
-0.27.2, pyo3 0.29.2, pyo3-build-config 0.27.2, pyo3-build-config 0.29.2, pyo3-ffi 0.27.2, pyo3-ffi 0.29.2, pyo3-log
-0.13.4, pyo3-macros 0.27.2, pyo3-macros 0.29.2, pyo3-macros-backend 0.27.2, pyo3-macros-backend 0.29.2, quote 1.0.45,
-quote 1.0.47, rand 0.10.3, rand_core 0.10.1, rawpointer 0.2.1, rayon 1.12.0, rayon-core 1.13.0, regex 1.13.1,
-regex-automata 0.4.18, regex-syntax 0.8.11, rustc-demangle 0.1.27, rustc-demangle 0.1.28, rustc-hash 2.1.1, rustc-hash
-2.1.3, rustls 0.23.45, rustls-pki-types 1.15.1, rustversion 1.0.22, rustversion 1.0.23, semver 1.0.28, serde 1.0.228,
-serde 1.0.229, serde_core 1.0.228, serde_core 1.0.229, serde_derive 1.0.228, serde_derive 1.0.229, serde_json 1.0.149,
-serde_json 1.0.151, sha1 0.11.0, sha2 0.11.0, shlex 2.0.1, simd-adler32 0.3.10, simplelog 0.12.2, smallvec 1.16.1,
-stable_deref_trait 1.2.1, strsim 0.11.1, syn 1.0.109, syn 2.0.117, syn 2.0.119, syn 3.0.6, synstructure 0.14.0,
-termcolor 1.4.1, thiserror 2.0.18, thiserror 2.0.20, thiserror-impl 2.0.18, thiserror-impl 2.0.20, time 0.1.45, time
-0.3.55, time-core 0.1.9, time-macros 0.2.32, ts-rs 11.1.0, ts-rs-macros 11.1.0, typed-path 0.12.3, typeid 1.0.3, typenum
-1.20.1, unicode-ident 1.0.22, unicode-ident 1.0.26, unindent 0.2.4, ureq 3.4.2, ureq-proto 0.6.4, url 2.5.8, utf8-zero
-0.8.1, utf8_iter 1.0.4, uuid 1.26.1, walkdir 2.5.0, weezl 0.1.12, widestring 1.2.1, winapi-util 0.1.11, winreg 0.56.0,
-xdialog 3.1.9, xml 1.4.0, zeroize 1.9.0, zip 8.6.0, zmij 1.0.18, zmij 1.0.23, zune-core 0.5.3, zune-jpeg 0.5.15. Copied
-from adler2 2.0.1: LICENSE-MIT.
+**M1**: adler2 2.0.1, aho-corasick 1.1.5, anstream 1.0.0, anstyle 1.0.14, anyhow 1.0.104, arc-swap 1.9.2, autocfg 1.5.1,
+base64 0.23.1, bitflags 2.13.2, bitter 0.9.1, block-buffer 0.12.1, boxcars 0.13.1, bumpalo 3.20.3, bytes 1.12.1, cc
+1.4.7, cfg-if 1.0.5, chacha20 0.10.2, clap_builder 4.6.7, clap_lex 1.1.1, const-oid 0.10.2, core_detect 1.0.0,
+cpufeatures 0.3.1, crc32fast 1.5.2, crossbeam-deque 0.8.8, crossbeam-epoch 0.9.21, crypto-common 0.2.2, deranged 0.5.8,
+derivative 2.2.0, derive-new 0.7.0, digest 0.11.3, displaydoc 0.2.7, encoding_rs 0.8.42, equivalent 1.0.2, erased-serde
+0.4.10, fast_image_resize 6.1.0, fastrand 2.5.0, fdeflate 0.3.7, find-msvc-tools 0.1.13, flate2 1.1.10, float-ord 0.3.2,
+fluent-bundle 0.16.0, fluent-langneg 0.13.1, fluent-syntax 0.12.0, fnv 1.0.7, form_urlencoded 1.2.2, getrandom 0.2.17,
+getrandom 0.4.3, gif 0.14.2, glam 0.34.1, glob 0.3.4, hashbrown 0.17.1, heck 0.5.0, http 1.5.0, httparse 1.10.1,
+hybrid-array 0.4.15, idna 1.1.0, idna_adapter 1.2.2, image 0.25.10, indexmap 2.14.2, intl-memoizer 0.5.3,
+intl_pluralrules 7.0.2, itoa 1.0.18, jobserver 0.1.35, lazy_static 1.5.0, libc 0.2.189, libc 0.2.191, linkme 0.3.37,
+linkme-impl 0.3.37, log 0.4.34, log-panics 2.1.0, matrixmultiply 0.3.11, memchr 2.8.3, memmap2 0.9.11, miniz_oxide
+0.9.1, multiversion_no_op 1.0.0, ndarray 0.17.2, normpath 1.5.2, num-complex 0.4.6, num-conv 0.2.2, num-integer 0.1.47,
+num-traits 0.2.19, once_cell 1.21.4, oneshot 0.2.1, os_info 3.15.0, pastey 0.2.3, percent-encoding 2.3.2, phf 0.14.0,
+phf_generator 0.14.0, phf_macros 0.14.0, phf_shared 0.14.0, png 0.18.1, powerfmt 0.2.0, proc-macro2 1.0.107, pyo3
+0.29.2, pyo3 0.30.1, pyo3-build-config 0.29.2, pyo3-build-config 0.30.1, pyo3-ffi 0.29.2, pyo3-ffi 0.30.1, pyo3-log
+0.13.4, pyo3-macros 0.29.2, pyo3-macros 0.30.1, pyo3-macros-backend 0.29.2, pyo3-macros-backend 0.30.1, quote 1.0.47,
+rand 0.10.3, rand_core 0.10.1, rawpointer 0.2.1, rayon 1.12.0, rayon-core 1.13.0, regex 1.13.1, regex-automata 0.4.18,
+regex-syntax 0.8.11, rustc-demangle 0.1.27, rustc-demangle 0.1.28, rustc-hash 2.1.3, rustls 0.23.45, rustls-pki-types
+1.15.1, rustversion 1.0.23, scopeguard 1.2.0, semver 1.0.28, serde 1.0.229, serde_core 1.0.229, serde_derive 1.0.229,
+serde_json 1.0.151, serde_json 1.0.154, sha1 0.11.0, sha2 0.11.0, shlex 2.0.1, simd-adler32 0.3.10, simdutf8 0.1.5,
+simplelog 0.12.2, siphasher 1.0.4, smallvec 1.16.1, stable_deref_trait 1.2.1, strsim 0.11.1, syn 1.0.109, syn 2.0.119,
+syn 3.0.6, syn 3.0.9, synstructure 0.14.0, termcolor 1.4.1, thiserror 2.0.20, thiserror 2.0.21, thiserror-impl 2.0.20,
+thiserror-impl 2.0.21, time 0.1.45, time 0.3.55, time-core 0.1.9, time-macros 0.2.32, ts-rs 12.0.1, ts-rs-macros 12.0.1,
+typed-path 0.12.3, typeid 1.0.3, typenum 1.20.1, unicode-ident 1.0.26, unicode-ident 1.0.27, ureq 3.4.2, ureq-proto
+0.6.4, url 2.5.8, utf8-zero 0.8.1, utf8_iter 1.0.4, uuid 1.26.1, walkdir 2.5.0, weezl 0.1.12, widestring 1.2.1,
+winapi-util 0.1.11, winreg 0.56.0, xdialog 3.1.9, xml 1.4.0, zeroize 1.9.0, zip 8.6.0, zmij 1.0.23, zune-core 0.5.3,
+zune-jpeg 0.5.15. Copied from adler2 2.0.1: LICENSE-MIT.
 
 ```
 Permission is hereby granted, free of charge, to any
@@ -7565,8 +7615,8 @@ Permission is hereby granted, free of charge, to any person obtaining a copy
 ### Rust standard library (#62)
 
 The Rust standard library is compiled into each Rust binary: `velopack.pyd` with Rust 1.98.1 (commit
-48a229ceaefd4985c50990b14116b6d856af0985), `subtr_actor.pyd` with Rust 1.99.0 (commit
-b940084d7eb6a299eb4bfeb8e34901bc051e7ac4) (both from the source paths in the files and `src/version` of the
+48a229ceaefd4985c50990b14116b6d856af0985), `subtr_actor.pyd` with Rust 1.100.1 (commit
+20ddd01716a87c0fcf06ae4752d85a4abc15bcdf) (both from the source paths in the files and `src/version` of the
 repository at that commit), and the Velopack EXEs with a nightly toolchain (the standard library is built from source;
 the files do not name its version). The texts are `LICENSE-MIT` and `COPYRIGHT` of https://github.com/rust-lang/rust
 at both commits (the two commits hold the same texts). The Rust Project offers MIT or Apache-2.0; Backpost uses MIT.

@@ -375,11 +375,11 @@ def test_the_nightly_backup_task_reads_no_on_off_choice(tmp_path, monkeypatch):
     """The nightly backup task (`Backpost.exe backup`) makes a Supervisor only for its log
     writer; it reads no on-off.json (that is the app's). It still runs while Off (it records no match)."""
     import backpost.__main__ as main_mod
-    from backpost import app as app_mod, config
+    from backpost import app_log, config
     monkeypatch.setattr(frozen, "data_root", lambda *a: tmp_path)
-    monkeypatch.setattr(app_mod, "_logs_dir", lambda root: tmp_path / "logs")
+    monkeypatch.setattr(app_log, "_logs_dir", lambda root: tmp_path / "logs")
 
-    def no_settings(path):
+    def no_settings(path, **k):
         raise config.ConfigError("no settings here")
     monkeypatch.setattr(config, "load", no_settings)
     assert app_settings.save_on_off(False) is None  # the user's Off stands
@@ -587,8 +587,8 @@ def test_fault_texts_still_show_while_on_and_only_off_while_off(rig, tmp_path):
       out(Object.fromEntries(Object.entries(got).map(([k, s]) => [k, view(s)])));""")
     for state in ("locked", "config_error"):
         label = got[state]["label"]
-        assert label not in ("On", "Off") and chip[state] == {"text": label, "name": f"On: {label}"}, (state, chip)
-    assert chip["on"] == {"text": "On", "name": "On"} and chip["off"] == {"text": "Off", "name": "Off"}, chip
+        assert label not in ("On", "Off") and chip[state] == {"text": label, "name": f"Backpost: On, {label}"}, (state, chip)
+    assert chip["on"] == {"text": "On", "name": "Backpost: On"} and chip["off"] == {"text": "Off", "name": "Backpost: Off"}, chip
     assert got["off"]["pill"] == "off" and got["off"]["reason"] == "user_off" and got["off"]["label"] == "Off"
     assert got["on"]["pill"] == "on" and got["on"]["label"] == "On"
 
@@ -665,10 +665,9 @@ def test_no_ui_word_says_watch():
       for (const v of Object.values(m)) if (typeof v !== 'function') walk(v);
       for (const s of ['crashed', 'locked', 'config_error', 'other']) texts.push(m.stopText(s, ''), m.stopText(s, 'engine start failed'));
       for (const line of ["couldn't be read", 'has no config.yaml', 'not found', '']) texts.push(m.dataFolderText(line));
-      for (const s of m.DB_STOP_STATES) for (const line of ['newest good backup', 'not opened: locked', 'not opened: full', ''])
+      for (const s of m.DB_STOP_STATES) for (const line of ['fullest good backup', 'not opened: locked', 'not opened: full', ''])
         for (const up of [true, false]) walk(m.dbStop(s, line, up));
-      texts.push(m.barTextOn('settings', m.CONFIG_ERROR_TEXT, true), m.barTextOn('settings', m.CONFIG_ERROR_TEXT, false),
-        m.replaysReading(1, 2));
+      texts.push(m.barTextOn('settings', m.CONFIG_ERROR_TEXT, true), m.barTextOn('settings', m.CONFIG_ERROR_TEXT, false));
       out(texts);""")
     assert len(words) > 30 and not [t for t in words if WATCH.search(t)], [t for t in words if WATCH.search(t)]
     no_live_why = json.dumps(app_engine.PILL_WHY_NO_LIVE_STATS)
@@ -697,7 +696,7 @@ def test_no_ui_word_says_watch():
     assert chip["on"] == {"ok": True, "tone": "on", "text": "On", "small": "",
                           "why": "On. Rocket League is running. Click to turn Backpost off."}, chip
     # Rocket League closed with Backpost on reads On with the green dot
-    closed_on = {"ok": True, "tone": "on", "text": "On", "small": "", "why": "On. Rocket League is closed."}
+    closed_on = {"ok": True, "tone": "on", "text": "On", "small": "", "why": "On. Rocket League is closed. Click to turn Backpost off."}
     assert chip["idle"] == chip["closed"] == chip["engineClosed"] == closed_on, chip
     assert chip["off"] == {"ok": False, "tone": "user-off", "text": "Off", "small": "",
                            "why": "Off. You turned Backpost off. Click to turn it on."}, chip
@@ -713,5 +712,5 @@ def test_no_ui_word_says_watch():
     assert chip["pausedClosed"]["tone"] == "off" and chip["pausedNoFlag"]["tone"] == "busy", chip
     assert chip["stoppedFault"]["tone"] == "fault" and chip["crashed"]["tone"] == "fault", chip
     # a chip that reads On or Off says its label only, never "On: Off"
-    assert chip["names"] == ["On", "Off", "On: Backpost stopped", "Off: Stopping", "On", "Off"], chip["names"]
+    assert chip["names"] == ["Backpost: On", "Backpost: Off", "Backpost: On, Backpost stopped", "Backpost: Off, Stopping", "Backpost: On", "Backpost: Off"], chip["names"]
     assert not WATCH.search(json.dumps(chip)), chip

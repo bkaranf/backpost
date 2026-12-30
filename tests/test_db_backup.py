@@ -1,26 +1,30 @@
 """PRAGMA quick_check at engine start with a terminal
-`database_error` status that names the newest good backup, and atomic backups (<stamp>.part, check, rename;
-skipped when space is short; only marked backups and exact legacy copies can be removed or count toward KEEP).
+`database_error` status that names the fullest good backup, and atomic backups (<stamp>.part, check, rename;
+skipped when space is short; only marked backups and exact legacy copies can be removed or count toward KEEP, and
+one with more matches or Journal entries than the new copy stays).
 
 Everything runs in tmp_path on databases made by db.connect: no real backup target, no sleep, no scheduler.
 Each test's docstring names the seams it reads."""
 import collections
+import contextlib
 import json
 import os
 import random
 import re
 import shutil
 import sqlite3
+import subprocess
 import sys
 import threading
 import time
 from datetime import datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
+from urllib.parse import unquote
 
 import pytest
 
-from backpost import app_engine, backup, brand, db
+from backpost import app_engine, backup, brand, db, journal
 
 NOW = datetime(2026, 11, 8, 3, 0, 0)
 PART_RE = re.compile(r"^\d{8}-\d{6}\.part$")
@@ -72,6 +76,66 @@ def _damage(path: Path) -> str:
     said = _sqlite_says(path)
     assert said is not None, "sqlite's own PRAGMA quick_check accepts the overwritten file"
     return said
+
+
+def _damage_index(path: Path) -> None:
+    """Overwrite one page that only the full check reads: every table can still be counted."""
+    con = sqlite3.connect(path)
+    try:
+        page = con.execute("SELECT rootpage FROM sqlite_master WHERE name = 'sample_rows_v'").fetchone()[0]
+        size = con.execute("PRAGMA page_size").fetchone()[0]
+    finally:
+        con.close()
+    with path.open("r+b") as file:
+        file.seek((page - 1) * size)
+        file.write(random.Random(12).randbytes(size))
+    assert _sqlite_says(path) is not None and backup._history(path.parent) is not None
+
+
+def _with_history(template: Path, path: Path, *, matches: int = 0, games: int = 0, linked: int = 0,
+                  repeated: int = 0, replays: int = 0, entries: int = 0, waiting: bool = False) -> Path:
+    """A copy of `template` at `path` with invented rows: live matches without a replay game, replay games of no known
+    match (every second one with an empty GUID), `linked` matches that have both (every second one joined by its GUID
+    alone), `repeated` more game rows with the GUID of the first linked match, replays rows, `entries` saved Journal
+    entries, and one more that waits for the next session (`waiting`)."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(template, path)
+    con = sqlite3.connect(path)
+    try:
+        con.executemany("INSERT INTO matches (match_guid) VALUES (?)", [(f"match-{i}",) for i in range(matches)])
+        con.executemany("INSERT INTO games (path, match_guid) VALUES (?, ?)",
+                        [(f"C:/made-up/{i}.replay", "" if i % 2 else None) for i in range(games)])
+        con.executemany("INSERT INTO games (path, match_guid) VALUES (?, 'LINKED0')",
+                        [(f"C:/made-up/again-{i}.replay",) for i in range(repeated)])
+        con.executemany("INSERT INTO replays (path) VALUES (?)", [(f"C:/made-up/{i}.replay",) for i in range(replays)])
+        for day in [*(f"s:{i + 1}" for i in range(entries)), *([journal.NEXT_KEY] if waiting else [])]:
+            journal.save(con, day, "mood", 3)
+        for i in range(linked):
+            game = con.execute("INSERT INTO games (path, match_guid) VALUES (?, ?)",
+                               (f"C:/made-up/linked-{i}.replay", f"LINKED{i}")).lastrowid
+            con.execute("INSERT INTO matches (match_guid, game_id) VALUES (?, ?)",
+                        (f"linked-{i}", None if i % 2 else game))
+        con.commit()
+    finally:
+        con.close()
+    return path
+
+
+def _record_opened(monkeypatch, target: Path) -> set[str]:
+    """The names of the folders in `target` whose database a connection opens from now on."""
+    opened = set()
+    real_connect = sqlite3.connect
+    inside = re.compile(re.escape(target.as_posix()) + r"/([^/]+)/")
+
+    def connect(database, *a, **k):
+        name = unquote(database) if k.get("uri") else str(database)
+        found = inside.search(name.replace("\\", "/"))
+        if found:
+            opened.add(found.group(1))
+        return real_connect(database, *a, **k)
+
+    monkeypatch.setattr(sqlite3, "connect", connect)
+    return opened
 
 
 def _stamp(target: Path, when: datetime, template: Path | None) -> Path:
@@ -256,7 +320,7 @@ def _sidecars(folder: Path) -> list[str]:
 def test_immutable_check_and_backups_leave_no_sidecar_files(data, capsys):
     """Nothing patched, real WAL databases made by db.connect. quick_check(path, immutable=True) is None
     and leaves no -wal and no -shm beside a file that had none (also on a damaged file); after a successful
-    backup.run the stamp folder holds no backpost.db-wal and no backpost.db-shm; after newest_good no stamp
+    backup.run the stamp folder holds no backpost.db-wal and no backpost.db-shm; after fullest_good no stamp
     folder holds one."""
     assert hasattr(db, "quick_check"), "db.quick_check is missing"
     con = sqlite3.connect(str(data.src))
@@ -282,11 +346,12 @@ def test_immutable_check_and_backups_leave_no_sidecar_files(data, capsys):
         first, second, _backup_lines(capsys))
     assert _sidecars(data.target) == [], "a backup stamp holds a -wal or -shm file"
     _damage(second / backup.DB_NAME)
-    assert backup.newest_good(_cfg(data.target)) == first
-    assert _sidecars(data.target) == [], "newest_good left a -wal or -shm file in a stamp"
+    assert backup.fullest_good(_cfg(data.target)) == first
+    assert _sidecars(data.target) == [], "fullest_good left a -wal or -shm file in a stamp"
     for stamp in (first, second):
         marker = stamp / f".backpost-backup-{stamp.name}"
-        assert _names(stamp) == sorted(["reports", backup.DB_NAME, marker.name])
+        src_mark = backup.source_marker(stamp, backup.source_id(data.root, create=False))
+        assert _names(stamp) == sorted(["reports", backup.DB_NAME, marker.name, src_mark.name])
         assert marker.is_file() and marker.stat().st_size == 0
 
 
@@ -324,7 +389,7 @@ def _spy_engine(monkeypatch):
 @pytest.mark.parametrize("backfill_run", [False, True], ids=["watch", "backfill"])
 def test_run_damaged_database_exits_4_and_names_the_backup(tmp_path, monkeypatch, capsys, backfill_run):
     """Seams: backpost.__main__._run returns 4 (app_engine.EXIT_DATABASE) for a damaged ./backpost.db, prints
-    `database: check failed: <answer>` then `database: newest good backup: <stamp folder>` (or
+    `database: check failed: <answer>` then `database: fullest good backup: <stamp folder>` (or
     `database: no good backup in <target>`) as its last two lines, and never calls db.connect, watcher.run or
     backfill.run. The damaged file keeps its bytes (no schema upgrade ran on it).
     Watch mode checks before the connect only when a schema migration is pending, so the watch variant's file
@@ -354,13 +419,12 @@ def test_run_damaged_database_exits_4_and_names_the_backup(tmp_path, monkeypatch
                           f"database: no good backup in {target}"], lines
     assert events == [], ("the engine connected or ran on a damaged database", events)
 
-    # two stamps, the newer one damaged like the live file: the older one is the newest good backup
     older = _stamp(target, NOW - timedelta(days=2), good)
     newer = _stamp(target, NOW - timedelta(days=1), good)
     _damage(newer / backup.DB_NAME)
     assert cli._run(args) == 4
     lines = [ln for ln in capsys.readouterr().out.splitlines() if ln.strip()]
-    assert lines[-1] == f"database: newest good backup: {older}", lines
+    assert lines[-1] == f"database: fullest good backup: {older}", lines
     assert lines[-2].startswith("database: check failed: "), lines
     assert events == [], ("the engine connected or ran on a damaged database", events)
     assert (tmp_path / backup.DB_NAME).read_bytes() == before, "the damaged database was written to"
@@ -410,13 +474,11 @@ def test_run_healthy_database_checks_once_then_runs(tmp_path, monkeypatch, capsy
     assert "database:" not in capsys.readouterr().out
 
 
-# ---------------------------------------------------------------- backup.newest_good
-def test_newest_good_skips_damaged_and_incomplete_stamps(tmp_path, monkeypatch):
-    """Seam: backup.newest_good(cfg) -> Path | None. Stamps newest first: one without backpost.db, one damaged,
-    then a good one (the answer), then an older good one. Nothing in the target changes. Every check goes
-    through db.quick_check with immutable=True."""
-    assert hasattr(backup, "newest_good"), "backup.newest_good is missing"
-    assert hasattr(db, "quick_check"), "db.quick_check is missing"
+# ---------------------------------------------------------------- backup.fullest_good
+def test_fullest_good_skips_damaged_and_incomplete_stamps(tmp_path, monkeypatch):
+    """Copies with the same matches: the newest one that is whole. A stamp without backpost.db, one whose counts cannot
+    be read and one that only the full check finds damaged are passed over. Nothing in the target changes, and every
+    check goes through db.quick_check with immutable=True."""
     real_check = db.quick_check
     checked = []
 
@@ -427,34 +489,71 @@ def test_newest_good_skips_damaged_and_incomplete_stamps(tmp_path, monkeypatch):
     monkeypatch.setattr(db, "quick_check", check)
     good = _make_db(tmp_path / "template.db")
     target = tmp_path / "OneDrive" / "BackpostBackup"
-    oldest = _stamp(target, NOW - timedelta(days=4), good)
-    middle = _stamp(target, NOW - timedelta(days=3), good)
+    oldest = _stamp(target, NOW - timedelta(days=5), good)
+    middle = _stamp(target, NOW - timedelta(days=4), good)
+    countable = _stamp(target, NOW - timedelta(days=3), good)
+    _damage_index(countable / backup.DB_NAME)
     damaged = _stamp(target, NOW - timedelta(days=2), good)
     _damage(damaged / backup.DB_NAME)
-    assert backup.newest_good(_cfg(target)) == middle
+    assert backup.fullest_good(_cfg(target)) == middle
     no_db = _stamp(target, NOW - timedelta(days=1), None)  # quick_check of a missing file is None: must not win
     (target / "notes").mkdir()
     shutil.copyfile(good, target / "notes" / backup.DB_NAME)  # not a stamp name: never offered
-    assert backup.newest_good(_cfg(target)) == middle
-    assert _names(target) == sorted([oldest.name, middle.name, damaged.name, no_db.name, "notes"])
+    assert backup.fullest_good(_cfg(target)) == middle
+    assert _names(target) == sorted([oldest.name, middle.name, countable.name, damaged.name, no_db.name, "notes"])
+    assert {p for p, _ in checked} == {countable / backup.DB_NAME, middle / backup.DB_NAME}, checked
     shutil.copyfile(good, no_db / backup.DB_NAME)
-    assert backup.newest_good(_cfg(target)) == no_db
-    assert {p for p, _ in checked} == {d / backup.DB_NAME for d in (damaged, middle, no_db)}, checked
+    assert backup.fullest_good(_cfg(target)) == no_db
     assert all(immutable is True for _, immutable in checked), (
-        "newest_good checks a stamp without immutable=True", checked)
+        "fullest_good checks a stamp without immutable=True", checked)
 
 
-def test_newest_good_none_without_stamp_or_target(tmp_path):
+def test_fullest_good_offers_the_most_matches_before_the_newest(data, tmp_path):
+    """fullest_good picks the copy with the most history: after a new install it is the old history, not last night's
+    copy of the new database. When that copy is damaged the next fullest one is offered."""
+    fullest = _stamp(data.target, NOW - timedelta(days=9), _with_history(data.src, tmp_path / "a.db", matches=400))
+    replays_only = _stamp(data.target, NOW - timedelta(days=8), _with_history(data.src, tmp_path / "b.db", games=300))
+    _stamp(data.target, NOW - timedelta(days=1), _with_history(data.src, tmp_path / "c.db", matches=2, games=1))
+    assert backup.fullest_good(_cfg(data.target), now=NOW) == fullest
+    _damage_index(fullest / backup.DB_NAME)
+    assert backup.fullest_good(_cfg(data.target), now=NOW) == replays_only
+
+
+@pytest.mark.parametrize("fuller, newer", [
+    ({"matches": 300, "games": 300}, {"linked": 400}),  # 600 matches and 400
+    ({"matches": 400}, {"linked": 300}),                # 400 matches and 300
+    ({"linked": 300}, {"matches": 300}),                # 300 matches each, one with replay games and one without
+    ({"matches": 1, "games": 1}, {"linked": 1, "repeated": 1}),  # 2 matches and 1
+    ({"games": 2}, {"repeated": 3}),                    # 2 matches and 1
+], ids=["separate-rows", "live-only", "equal-total-with-replays", "repeated-replay", "repeated-replay-without-live"])
+def test_fullest_good_counts_a_match_and_its_replay_game_once(data, tmp_path, fuller, newer):
+    old = _stamp(data.target, NOW - timedelta(days=9), _with_history(data.src, tmp_path / "old.db", **fuller))
+    _stamp(data.target, NOW - timedelta(days=1), _with_history(data.src, tmp_path / "new.db", **newer))
+    assert backup.fullest_good(_cfg(data.target), now=NOW) == old
+
+
+def test_fullest_good_offers_the_journal_among_copies_with_as_many_matches(data, tmp_path):
+    """The approved words: "the copy with the most matches, then the most Journal entries". A new install reads its
+    matches back from the replays, so its copies hold as many matches and more rows, but no entry."""
+    journal_copy = _stamp(data.target, NOW - timedelta(days=9),
+                          _with_history(data.src, tmp_path / "old.db", matches=300, entries=5))
+    _stamp(data.target, NOW - timedelta(days=8), _with_history(data.src, tmp_path / "less.db", matches=300, entries=4))
+    _stamp(data.target, NOW - timedelta(days=1), _with_history(data.src, tmp_path / "new.db", linked=300))
+    assert backup.fullest_good(_cfg(data.target), now=NOW) == journal_copy
+    fuller = _stamp(data.target, NOW - timedelta(days=10), _with_history(data.src, tmp_path / "more.db", matches=301))
+    assert backup.fullest_good(_cfg(data.target), now=NOW) == fuller
+
+
+def test_fullest_good_none_without_stamp_or_target(tmp_path):
     """No stamp, only damaged stamps, or no target folder: None, and the missing target is not created."""
-    assert hasattr(backup, "newest_good"), "backup.newest_good is missing"
     target = tmp_path / "OneDrive" / "BackpostBackup"
-    assert backup.newest_good(_cfg(target)) is None
-    assert not target.exists() and not target.parent.exists(), "newest_good created a folder"
+    assert backup.fullest_good(_cfg(target)) is None
+    assert not target.exists() and not target.parent.exists(), "fullest_good created a folder"
     target.mkdir(parents=True)
-    assert backup.newest_good(_cfg(target)) is None
+    assert backup.fullest_good(_cfg(target)) is None
     only = _stamp(target, NOW - timedelta(days=1), _make_db(tmp_path / "template.db"))
     _damage(only / backup.DB_NAME)
-    assert backup.newest_good(_cfg(target)) is None
+    assert backup.fullest_good(_cfg(target)) is None
 
 
 # ---------------------------------------------------------------- supervisor
@@ -465,7 +564,7 @@ def test_supervisor_exit_4_is_database_error_without_restart(tmp_path):
     assert getattr(app_engine, "EXIT_DATABASE", None) == 4, "app_engine.EXIT_DATABASE = 4 is missing"
     assert app_engine.Status(state="database_error").label == "Database damaged"
     starts = tmp_path / "exit4.starts"
-    backup_line = r"database: newest good backup: C:\Backups\BackpostBackup\20261107-030000"
+    backup_line = r"database: fullest good backup: C:\Backups\BackpostBackup\20261107-030000"
     body = (f"import sys\nopen({str(starts)!r}, 'a').write('x')\n"
             "print('database: check failed: DatabaseError: database disk image is malformed', flush=True)\n"
             f"print({backup_line!r}, flush=True)\nsys.exit(4)\n")
@@ -575,7 +674,7 @@ def test_backup_run_copy_step_raises_leaves_nothing(data, monkeypatch, capsys, s
 def test_backup_run_copy_fails_its_check(data, monkeypatch, capsys):
     """Seam: run calls db.quick_check through the db module on the copied database (inside the target). When
     that answers a text: None, one warning line, nothing left, nothing pruned (KEEP + 1 earlier stamps stay, although
-    a saved backup would have pruned the oldest)."""
+    a saved backup would have pruned the two between the oldest and the newest)."""
     earlier = [_stamp(data.target, NOW - timedelta(days=k), data.src) for k in range(backup.KEEP + 1, 0, -1)]
     checked = []
 
@@ -669,15 +768,15 @@ def test_backup_unmarked_copies_require_the_exact_legacy_layout(data):
         if folder != db_only:
             shutil.copytree(data.root / "reports" / "assets", folder / "reports")
     (mixed / "photos").mkdir()
-    assert backup.newest_good(cfg, now=NOW) == db_only
+    assert backup.fullest_good(cfg, now=NOW) == db_only
     saved = []
     for days in range(backup.KEEP - 1, -1, -1):
         when = NOW - timedelta(days=days)
         saved.append(_name(when))
         assert backup.run(cfg, data.src, now=when) == data.target / saved[-1]
-    assert _names(data.target) == sorted([mixed.name, recent.name, db_only.name] + saved[1:])
+    assert _names(data.target) == sorted([oldest.name, mixed.name, db_only.name, saved[0], saved[-1]])
     assert (mixed / "photos").is_dir() and _names(db_only) == [backup.DB_NAME]
-    for folder in (mixed, recent, db_only):
+    for folder in (mixed, db_only):
         assert (folder / backup.DB_NAME).read_bytes() == data.src.read_bytes()
 
 
@@ -725,7 +824,8 @@ def test_backup_run_removes_stale_parts_only(data, capsys):
 def test_backup_keep_count_prunes_older_copies_and_keeps_pre_schema(data, capsys):
     """Owner pin of the backup retention count (owner choice: 3 regular copies, 2 pre-schema copies).
     With 5 existing complete stamps and 2 pre-schema copies, the next backup saves the new copy, prunes the
-    3 oldest regular stamps down to 3, leaves both pre-schema copies intact, and copies_info reports keep=3."""
+    regular stamps down to 3 (the oldest, the newest a day old and the new one), leaves both pre-schema copies
+    intact, and copies_info lists the 3."""
     assert backup.KEEP == 3
     assert backup.KEEP_PRE_SCHEMA == 2
     earlier = [_stamp(data.target, NOW - timedelta(days=k), data.src) for k in range(5, 0, -1)]
@@ -739,12 +839,11 @@ def test_backup_keep_count_prunes_older_copies_and_keeps_pre_schema(data, capsys
     got = backup.run(_cfg(data.target), str(data.src), now=NOW, prune_pre_schema=True)
     lines = _backup_lines(capsys)
     assert got == data.target / _name(NOW), (got, lines)
-    kept_stamps = [earlier[-2].name, earlier[-1].name, _name(NOW)]
+    kept_stamps = [earlier[0].name, earlier[-1].name, _name(NOW)]
     assert _names(data.target) == sorted(kept_stamps + [p.name for p in pre_schema]), _names(data.target)
     assert all(p.is_dir() and (p / backup.DB_NAME).is_file() for p in pre_schema)
     info = backup.copies_info(_cfg(data.target), root=data.root, now=NOW + timedelta(hours=12),
                               form=SimpleNamespace(hour12=True, month_first=True))
-    assert info["keep"] == 3
     assert [c["name"] for c in info["copies"]] == list(reversed(kept_stamps))
 
 
@@ -753,7 +852,7 @@ def test_backup_prune_counts_complete_stamps_only(data, tmp_path, monkeypatch, c
     test_backup_copies_an_open_wal_database_and_prunes_a_read_only_copy in tests/test_session_close_slow.py
     already pins). Before: KEEP complete stamps
     (days -KEEP..-1), 2 incomplete ones older than 1 hour that sort among them, 1 incomplete 10 minutes old.
-    The run adds one more complete stamp. After: the 2 old incomplete and the oldest complete are gone, each
+    The run adds one more complete stamp. After: the 2 old incomplete and one complete are gone, each
     logged before its delete; KEEP complete stamps stay; the young incomplete one, a folder with another name,
     a stamp-named file and two junctions with a stamp name and a .part name are never touched."""
     import _winapi
@@ -792,11 +891,11 @@ def test_backup_prune_counts_complete_stamps_only(data, tmp_path, monkeypatch, c
         monkeypatch.setattr(shutil, "rmtree", real_rmtree)
         logged.extend(_backup_lines(capsys))
         assert got == data.target / _name(NOW), (got, logged)
-        kept = [p.name for p in complete[1:]] + [_name(NOW)]
+        kept = [complete[0].name, complete[-1].name, _name(NOW)]
         untouched = [young.name, other.name, short.name, stamp_file.name] + [link.name for link in links]
         assert _names(data.target) == sorted(kept + untouched), _names(data.target)
         assert all((data.target / name / backup.DB_NAME).is_file() for name in kept)
-        gone = sorted([complete[0].name] + [p.name for p in incomplete])
+        gone = sorted([complete[1].name] + [p.name for p in incomplete])
         assert sorted(name for name, _ in removed) == gone, ("the wrong folders were deleted", removed)
         assert all(seen for _, seen in removed), ("a delete was not logged first", removed, logged)
         assert not [ln for ln in logged if "failed" in ln], logged
@@ -814,9 +913,9 @@ def test_backup_prune_counts_complete_stamps_only(data, tmp_path, monkeypatch, c
 def test_backup_relative_folder_still_prunes(data, tmp_path, monkeypatch, capsys):
     """A backup folder given relative to the data root. With KEEP + 1 complete old stamps
     and one empty unmarked .part, run returns the new stamp as an absolute path, keeps the .part, prunes down to
-    the KEEP newest complete stamps and logs no `refused` line; newest_good with the same config returns the newest
+    KEEP complete stamps and logs no `refused` line; fullest_good with the same config returns the newest
     good stamp as an absolute path. It is read against the database's folder, never the working folder (the
-    nightly task has none of its own); enabled, run and newest_good name the same folder."""
+    nightly task has none of its own); enabled, run and fullest_good name the same folder."""
     elsewhere = tmp_path / "System32"
     elsewhere.mkdir()
     monkeypatch.chdir(elsewhere)  # a working folder that is not the data root
@@ -831,18 +930,18 @@ def test_backup_relative_folder_still_prunes(data, tmp_path, monkeypatch, capsys
     lines = _backup_lines(capsys)
     assert got is not None and Path(got).resolve() == (data.target / _name(NOW)).resolve(), (got, lines)
     assert not [ln for ln in lines if "refused" in ln or "failed" in ln], lines
-    assert _names(data.target) == [p.name for p in earlier[2:]] + [stale.name, _name(NOW)], (
+    assert _names(data.target) == [earlier[0].name, earlier[-1].name, stale.name, _name(NOW)], (
         f"a relative backup folder was not pruned to {backup.KEEP}", _names(data.target), lines)
     assert Path(got).is_absolute(), ("run did not make the target absolute", got)
     assert sum("saved " in ln for ln in lines) == 1 and not [ln for ln in lines if "warning" in ln], lines
-    for gone in earlier[:2]:  # each delete is logged with the absolute path
+    for gone in earlier[1:-1]:  # each delete is logged with the absolute path
         assert any(str(gone) in ln for ln in lines), ("a delete was not logged", gone, lines)
 
-    good = backup.newest_good(cfg, root=data.root)
+    good = backup.fullest_good(cfg, root=data.root)
     assert good is not None and good.resolve() == (data.target / _name(NOW)).resolve(), good
-    assert good.is_absolute(), ("newest_good did not make the target absolute", good)
+    assert good.is_absolute(), ("fullest_good did not make the target absolute", good)
     _damage(data.target / _name(NOW) / backup.DB_NAME)
-    assert backup.newest_good(cfg, root=data.root).resolve() == earlier[-1].resolve()
+    assert backup.fullest_good(cfg, root=data.root).resolve() == earlier[-1].resolve()
     assert _sidecars(data.target) == []
     assert _names(elsewhere) == [], "nothing is written under the working folder"
     on = SimpleNamespace(backup_dir=str(relative), backup=None)  # no key: on because the folder holds copies
@@ -862,37 +961,107 @@ def test_catch_up_reads_a_relative_backup_folder_against_the_data_root(data, tmp
     assert _names(elsewhere / "backups") == []
 
 
-# --- no copy of an empty or fallback database over real copies -----------------------------------------------
-def _with_replays(path: Path, rows: int) -> Path:
-    """A database copy whose `replays` table holds `rows` made-up rows (only the path column is filled)."""
-    con = sqlite3.connect(path)
-    try:
-        con.executemany("INSERT INTO replays (path) VALUES (?)", [(f"C:/made-up/replay-{i}.replay",) for i in range(rows)])
-        con.commit()
-    finally:
-        con.close()
-    return path
-
-
-def test_backup_refuses_an_empty_database_over_copies_with_replays(data, tmp_path, capsys):
-    full = _with_replays(shutil.copyfile(data.src, tmp_path / "full.db"), 3)
-    stamps = [_stamp(data.target, NOW - timedelta(days=k), full) for k in range(backup.KEEP, 0, -1)]
-    before = {p.name: (p / backup.DB_NAME).read_bytes() for p in stamps}
-    capsys.readouterr()
-    assert backup.run(_cfg(data.target), str(data.src), now=NOW) is None  # data.src has no replays
+# --- a smaller database never pushes out the copies of a larger one -------------------------------------------
+@pytest.mark.parametrize("old, new, counts", [
+    ({"matches": 400}, {},
+     "matches 400 and 0, games 0 and 0, distinct matches 400 and 0, Journal entries 0 and 0"),
+    ({"linked": 300, "matches": 100, "replays": 300}, {"linked": 1, "replays": 1},
+     "matches 400 and 1, games 300 and 1, distinct matches 400 and 1, Journal entries 0 and 0"),
+    ({"matches": 400}, {"games": 500},
+     "matches 400 and 0, games 0 and 500, distinct matches 400 and 500, Journal entries 0 and 0"),
+    ({"games": 300, "replays": 300}, {"matches": 500},
+     "matches 0 and 500, games 300 and 0, distinct matches 300 and 500, Journal entries 0 and 0"),
+    ({"matches": 300, "games": 300}, {"linked": 400},
+     "matches 300 and 400, games 300 and 400, distinct matches 600 and 400, Journal entries 0 and 0"),
+    ({"matches": 1, "games": 1}, {"linked": 1, "repeated": 1},
+     "matches 1 and 1, games 1 and 2, distinct matches 2 and 1, Journal entries 0 and 0"),
+    ({"matches": 5, "entries": 5}, {"linked": 400},
+     "matches 5 and 400, games 0 and 400, distinct matches 5 and 400, Journal entries 5 and 0"),
+], ids=["new-install", "after-its-first-match", "only-more-matches", "only-more-games", "only-more-distinct-matches",
+        "repeated-replay", "only-more-journal-entries"])
+def test_backup_keeps_the_copies_that_hold_more_than_the_new_one(data, tmp_path, capsys, old, new, counts):
+    """Every backup of the new database is saved, and the old database's copies stay beside its own. The newest of
+    them stands for the week-old copy until the new database has one: from then KEEP copies of the new one stay. Journal
+    entries count too (the owner's answer of 2026-12-24): the matches of a new install come back from the replays, its
+    Journal does not."""
+    full = _with_history(data.src, tmp_path / "old.db", **old)
+    copies = [_stamp(data.target, NOW - timedelta(days=k), full) for k in range(12, 12 - backup.KEEP, -1)]
+    src = _with_history(data.src, tmp_path / "new" / backup.DB_NAME, **new)
+    saved = []
+    for days in range(backup.KEEP + 1, -1, -1):
+        when = NOW - timedelta(days=days)
+        assert backup.run(_cfg(data.target), str(src), now=when) == data.target / _name(when), _backup_lines(capsys)
+        saved.append(_name(when))
     lines = _backup_lines(capsys)
-    assert _names(data.target) == sorted(before), ("an empty copy was saved or a real copy pruned", lines)
-    assert {p.name: (p / backup.DB_NAME).read_bytes() for p in stamps} == before
-    assert [ln for ln in lines if "has no replays" in ln and stamps[-1].name in ln], lines
-    # The same database with replays is copied as before
-    _with_replays(data.src, 1)
-    assert backup.run(_cfg(data.target), str(data.src), now=NOW) == data.target / _name(NOW)
+    assert _names(data.target) == [p.name for p in copies] + [saved[0], saved[-1]], lines
+    assert all((p / backup.DB_NAME).read_bytes() == full.read_bytes() for p in copies)
+    assert f"backup: kept {copies[0].name}: it holds more than {saved[-1]} ({counts})" in lines, lines
+    later = NOW + timedelta(days=4)
+    assert backup.run(_cfg(data.target), str(src), now=later) == data.target / _name(later), _backup_lines(capsys)
+    assert _names(data.target) == [p.name for p in copies] + [saved[0], saved[-1], _name(later)]
 
 
-def test_backup_with_empty_copies_only_still_runs(data):
-    """A new install: an empty database and empty copies. The guard does not stop it."""
-    _stamp(data.target, NOW - timedelta(days=1), data.src)
+def test_backup_rotates_its_own_copies_in_normal_use(data, tmp_path):
+    """Replay rows go in normal use, a live match gets its replay game, and the entry that waits for the next session
+    becomes a saved one or goes: a copy from before is still one of the same database, so it rotates."""
+    earlier = [_stamp(data.target, NOW - timedelta(days=5 - k),
+                      _with_history(data.src, tmp_path / f"{k}.db", matches=10 - k, linked=5 + k, replays=50 - k,
+                                    entries=min(k, 2), waiting=True))
+               for k in range(4)]
+    src = _with_history(data.src, tmp_path / "now" / backup.DB_NAME, linked=15, replays=2, entries=2)
+    assert backup.run(_cfg(data.target), str(src), now=NOW) == data.target / _name(NOW)
+    assert _names(data.target) == [earlier[0].name, earlier[-1].name, _name(NOW)]
+
+
+def test_backup_keeps_an_old_copy_it_cannot_read(data, capsys):
+    """It can be the only copy of another database (a cloud file while the PC is offline): it stays beside the KEEP
+    others."""
+    unread = _stamp(data.target, NOW - timedelta(days=9), None)
+    (unread / backup.DB_NAME).write_bytes(b"not a database " * 400)
+    earlier = [_stamp(data.target, NOW - timedelta(days=k), data.src) for k in (8, 2, 1)]
     assert backup.run(_cfg(data.target), str(data.src), now=NOW) == data.target / _name(NOW)
+    lines = _backup_lines(capsys)
+    assert _names(data.target) == [unread.name, earlier[0].name, earlier[1].name, _name(NOW)], lines
+    assert f"backup: kept {unread.name}: it cannot be read" in lines, lines
+
+
+def test_cleanup_keeps_every_copy_when_the_new_one_cannot_be_read(data, capsys):
+    due = [_stamp(data.target, NOW - timedelta(days=k), data.src) for k in (9, 8)]
+    saved = _stamp(data.target, NOW, None)
+    assert backup._removable(due, saved) == []
+    assert f"backup: kept 2 older copies: {saved.name} cannot be compared with them" in _backup_lines(capsys)
+
+
+def test_cleanup_opens_only_the_new_copy_and_the_ones_due_for_removal(data, tmp_path, monkeypatch):
+    """Opening a cloud-only file downloads it: the copies that stay are never opened, and none is when none is due."""
+    target = tmp_path / "OneDrive - Şirket #1" / "Backpost Backup"  # a path that a sqlite URI escapes
+    target.mkdir(parents=True)
+    old = [_stamp(target, NOW - timedelta(days=k), data.src) for k in range(backup.KEEP, 0, -1)]
+    opened = _record_opened(monkeypatch, target)
+    assert backup.run(_cfg(target), str(data.src), now=NOW) == target / _name(NOW)
+    assert not old[1].exists()
+    assert opened == {_name(NOW) + ".part", _name(NOW), old[1].name}, opened
+    opened.clear()
+    later = NOW + timedelta(days=1)
+    shutil.rmtree(old[0])  # KEEP - 1 copies are left, so the next backup makes none due
+    assert backup.run(_cfg(target), str(data.src), now=later) == target / _name(later)
+    assert opened == {_name(later) + ".part"}, opened
+
+
+def test_backup_never_removes_the_copy_it_just_saved(data, tmp_path, monkeypatch):
+    """The clock went back: a copy dated a few hours ahead is newer by name than the new copy, and older ones take the
+    other places. The new copy stays all the same, and none of them is opened. The next backup removes it as an
+    ordinary old copy."""
+    full = _with_history(data.src, tmp_path / "old.db", matches=400, replays=300)
+    others = [_stamp(data.target, NOW + timedelta(hours=k), full) for k in (-9 * 24, -3 * 24, 3)]
+    src = str(_with_history(data.src, tmp_path / "new" / backup.DB_NAME, matches=500))
+    opened = _record_opened(monkeypatch, data.target)
+    saved = backup.run(_cfg(data.target), src, now=NOW)
+    assert opened == {_name(NOW) + ".part"}, opened
+    assert saved == data.target / _name(NOW) and backup._history(saved) == (500, 0, 500, 0)
+    assert _names(data.target) == sorted([saved.name] + [p.name for p in others])
+    later = backup.run(_cfg(data.target), src, now=NOW + timedelta(minutes=30))
+    assert _names(data.target) == sorted([later.name] + [p.name for p in others])
 
 
 def test_backup_skips_while_settings_name_a_missing_data_folder(data, tmp_path, monkeypatch, capsys):
@@ -921,7 +1090,7 @@ def test_backup_prune_keeps_future_copies_and_does_not_count_them(data, capsys):
     got = backup.run(_cfg(data.target), str(data.src), now=NOW)
     lines = _backup_lines(capsys)
     assert got == data.target / _name(NOW), lines
-    assert _names(data.target) == sorted([p.name for p in real[1:]] + [_name(NOW)] + [p.name for p in ahead]), (
+    assert _names(data.target) == sorted([real[0].name, real[-1].name, _name(NOW)] + [p.name for p in ahead]), (
         "a future copy counted toward KEEP, or the new copy was pruned", _names(data.target), lines)
     assert [ln for ln in lines if ln.startswith("backup: 7 copies dated more than 1 day after now")], lines
     # A stamp up to 1 day ahead (a small clock drift) is a real copy
@@ -929,11 +1098,10 @@ def test_backup_prune_keeps_future_copies_and_does_not_count_them(data, capsys):
     assert backup._future(_name(NOW + timedelta(days=1, seconds=1)), NOW) is True
 
 
-def test_newest_good_offers_a_real_copy_before_a_future_one(data):
+def test_fullest_good_offers_a_real_copy_before_an_equal_future_one(data):
     real = _stamp(data.target, NOW - timedelta(days=2), data.src)
     _stamp(data.target, NOW + timedelta(days=30), data.src)
-    assert backup.newest_good(_cfg(data.target), now=NOW) == real
-    assert backup.newest_good(_cfg(data.target), now=NOW, future=False) == real
+    assert backup.fullest_good(_cfg(data.target), now=NOW) == real
 
 
 def test_catch_up_ignores_a_future_copy_for_the_age(data):
@@ -942,15 +1110,343 @@ def test_catch_up_ignores_a_future_copy_for_the_age(data):
     assert backup.catch_up(_cfg(data.target), str(data.src), now=NOW) == data.target / _name(NOW)
 
 
+# --- an empty database is no copy ---------------------------------------------------------------------------------
+def test_an_empty_database_takes_no_place_and_is_never_offered(data, capsys):
+    """sqlite reads 0 bytes as a good database with no rows. Such a copy must not stand for the day-old or the week-old
+    one, and the stop screen must not send the player to it."""
+    empty = [_stamp(data.target, NOW - timedelta(days=k), None) for k in (8, 1)]
+    for stamp in empty:
+        (stamp / backup.DB_NAME).write_bytes(b"")
+    assert backup.fullest_good(_cfg(data.target), now=NOW) is None
+    good = [_stamp(data.target, NOW - timedelta(days=k), data.src) for k in (9, 2)]
+    assert backup.fullest_good(_cfg(data.target), now=NOW) == good[1]
+    assert backup.run(_cfg(data.target), str(data.src), now=NOW) == data.target / _name(NOW)
+    assert _names(data.target) == [good[0].name, good[1].name, _name(NOW)], _backup_lines(capsys)
+
+
+# --- one evening of closes never removes the older copies ---------------------------------------------------------
+def test_a_busy_evening_leaves_the_older_copies(data):
+    """Copies from 10 and 3 days ago and four closes in one evening: before, only copies of that evening were left."""
+    old = [_stamp(data.target, NOW - timedelta(days=k), data.src) for k in (10, 3)]
+    for minutes in (0, 20, 40, 60):
+        last = backup.run(_cfg(data.target), str(data.src), now=NOW + timedelta(minutes=minutes))
+    assert _names(data.target) == [old[0].name, old[1].name, last.name]
+
+
+def test_a_fourth_copy_stays_until_the_next_one_is_a_day_old(data):
+    """Copies of 8 days, 7 days and an hour ago: without the 8-day one, only one copy would be from before this day."""
+    old = [_stamp(data.target, NOW - timedelta(hours=age), data.src) for age in (8 * 24, 7 * 24, 1)]
+    for hours in (0, 1, 22):
+        last = backup.run(_cfg(data.target), str(data.src), now=NOW + timedelta(hours=hours))
+        assert _names(data.target) == [stamp.name for stamp in old] + [last.name], hours
+    last = backup.run(_cfg(data.target), str(data.src), now=NOW + timedelta(hours=23))
+    assert _names(data.target) == [old[1].name, old[2].name, last.name]
+
+
+def test_kept_copies_reach_a_day_and_a_week_back_through_two_months():
+    """Four closes each evening and one night copy, cleaned up after each. Beside the newest there are two copies at
+    least a day old from the third day, one of them at least a week old from the eighth. Both move on: the younger of
+    the two is never older than 9 days, the other never older than 16. A fourth copy is there only while the next
+    day-old one is younger than a day."""
+    start, held, fours = NOW, [], 0
+    for day in range(60):
+        for hour in (0, 17, 18, 19, 20):
+            now = start + timedelta(days=day, hours=hour)
+            held = sorted(backup._kept([*held, Path(_name(now))], now))
+            ages = sorted(now - backup._parse_stamp(stamp.name) for stamp in held)
+            older = [age for age in ages if age >= timedelta(days=1)]
+            assert ages[0] == timedelta(0) and len(ages) <= backup.KEEP + 1, (now, ages)
+            assert day < 2 or len(older) == 2, (now, ages)
+            assert day < 7 or older[1] >= timedelta(days=7), (now, ages)
+            assert day < 2 or (older[0] <= timedelta(days=9) and older[1] <= timedelta(days=16)), (now, ages)
+            fours += len(ages) == backup.KEEP + 1
+    assert 0 < fours < 60, fours
+    assert backup._kept([], NOW) == []
+
+
+# --- a report that changes during the copy ------------------------------------------------------------------------
+def _hold_shut(path: Path):
+    """A handle that shares nothing: every other open of `path` fails, as while another program writes it."""
+    import _winapi
+    return _winapi.CreateFile(str(path), _winapi.GENERIC_READ, 0, 0, _winapi.OPEN_EXISTING, 0, 0)
+
+
+def test_a_report_that_leaves_during_the_copy_does_not_fail_it(data, monkeypatch, capsys):
+    """The app replaces reports while a backup runs: a file and a folder that are listed and then gone are left out,
+    each with a line, the rest is copied, and the writer's own temp file never goes into a copy."""
+    reports = data.root / "reports"
+    (reports / "gone.html").write_text("x", encoding="utf-8")
+    (reports / "gone-folder").mkdir()
+    (reports / "game-2.html.123.456.tmp").write_text("half", encoding="utf-8")
+    real_scandir, real_copy = os.scandir, backup._copy_reports
+
+    def scandir(folder):
+        found = real_scandir(folder)
+        if not Path(folder).samefile(reports):
+            return found
+        with found:
+            listed = list(found)
+        (reports / "gone.html").unlink()
+        (reports / "gone-folder").rmdir()
+        return contextlib.nullcontext(listed)
+
+    def copy_reports(src, dst):
+        with monkeypatch.context() as patch:
+            patch.setattr(os, "scandir", scandir)
+            real_copy(src, dst)
+
+    monkeypatch.setattr(backup, "_copy_reports", copy_reports)
+    got = backup.run(_cfg(data.target), str(data.src), now=NOW)
+    lines = _backup_lines(capsys)
+    assert got == data.target / _name(NOW), lines
+    assert _names(got / "reports") == ["assets", "game-1.html"], lines
+    assert (got / "reports" / "assets" / "app.css").read_text(encoding="utf-8") == "body{}"
+    warnings = [ln for ln in lines if "warning" in ln]
+    assert len(warnings) == 2 and "a reports folder left" in warnings[0], lines
+    assert warnings[1].startswith("backup: warning: 1 report files could not be read"), lines
+
+
+def test_a_report_that_another_program_holds_is_left_out_with_one_line(data, monkeypatch, capsys):
+    """Two held files, one free again before the second try: one line for the one that is missing from the copy."""
+    import _winapi
+    reports = data.root / "reports"
+    for name in ("held.html", "soon-free.html"):
+        (reports / name).write_text(name, encoding="utf-8")
+    held, soon = _hold_shut(reports / "held.html"), [_hold_shut(reports / "soon-free.html")]
+    real, tries = backup._copy_report, []
+
+    def copy_report(src, dst):
+        if src.name in tries and soon:
+            _winapi.CloseHandle(soon.pop())
+        tries.append(src.name)
+        return real(src, dst)
+
+    monkeypatch.setattr(backup, "_copy_report", copy_report)
+    try:
+        got = backup.run(_cfg(data.target), str(data.src), now=NOW)
+    finally:
+        for handle in [held, *soon]:
+            _winapi.CloseHandle(handle)
+    lines = _backup_lines(capsys)
+    assert got == data.target / _name(NOW), lines
+    assert _names(got / "reports") == ["assets", "game-1.html", "soon-free.html"], lines
+    missing = [ln for ln in lines if "warning" in ln]
+    assert len(missing) == 1 and missing[0].startswith("backup: warning: 1 report files could not be read"), lines
+
+
+def test_a_backup_folder_that_cannot_take_a_report_still_fails(data, monkeypatch, capsys):
+    """Only a report that cannot be opened is left out. A copy that cannot be written is no backup."""
+    real_open = open
+
+    def full(file, mode="r", *a, **k):
+        if "w" in mode and str(file).endswith("game-1.html"):
+            raise PermissionError(13, "the backup folder refused the file")
+        return real_open(file, mode, *a, **k)
+
+    monkeypatch.setattr("builtins.open", full)
+    assert backup.run(_cfg(data.target), str(data.src), now=NOW) is None
+    assert _names(data.target) == [], _backup_lines(capsys)
+
+
+# --- the settings in a copy ---------------------------------------------------------------------------------------
+_SETTINGS = """# my notes: token bc-secret-in-a-comment
+player_id: "Epic|0123456789abcdef0123456789abcdef|0"
+players: ["Epic|0123456789abcdef0123456789abcdef|0"]
+ballchasing_token: bc-secret-token
+psynet_build: {version: "1.0", feature_set: "2", build_secret: "%s"}
+epic_refresh: epic-secret-unknown-key
+lobby_records: {ballchasing_token: bc-secret-nested}
+benchmark_overrides: {goals: bc-secret-ignored}
+playlists: {11: bc-secret-in-a-map, 13: x}
+benchmarks: {goals: {11: 0.9}}
+overlay_hotkey_report: ctrl+alt+k
+backup: true
+overlay: false
+""" % ("5ec7e7" * 10 + "5ec7")
+
+
+def test_a_copy_holds_the_settings_without_a_sign_in_or_a_key(data, capsys):
+    """The backup folder can be synced online or on another PC: the token, the key, a comment, an unknown key and a
+    token under a known key, whose value load() then ignores, stay on the PC.
+    The settings in the copy load again, a copy with settings rotates, and Settings lists the file."""
+    from backpost import config
+    (data.root / "config.yaml").write_text(_SETTINGS, encoding="utf-8")
+    earlier = [backup.run(_cfg(data.target), str(data.src), now=NOW - timedelta(days=k)) for k in (3, 2, 1)]
+    got = backup.run(_cfg(data.target), str(data.src), now=NOW)
+    assert _names(data.target) == [earlier[0].name, earlier[2].name, got.name], _backup_lines(capsys)
+    text = (got / "config.yaml").read_text(encoding="utf-8")
+    assert not [word for word in ("secret", "5ec7e7", "ballchasing_token", "psynet_build") if word in text], text
+    loaded = config.load(got / "config.yaml")
+    assert loaded.player_id == "Epic|0123456789abcdef0123456789abcdef|0"
+    assert (loaded.backup, loaded.overlay, loaded.overlay_hotkey_report) == (True, False, "ctrl+alt+k")
+    assert loaded.benchmark_overrides == {"goals": {11: 0.9}}
+    assert (data.root / "config.yaml").read_text(encoding="utf-8") == _SETTINGS
+    info = backup.copies_info(_cfg(data.target), root=data.root, now=NOW,
+                              form=SimpleNamespace(hour12=True, month_first=True))
+    assert info["copies"][0]["parts"] == [backup.DB_NAME, "reports", "config.yaml"], info
+
+
+def test_a_copy_is_refused_as_the_data_folder(data):
+    """A copy holds config.yaml, so the folder check alone takes it, and the engine would then write into the backup.
+    A copy still being written is refused too, and nothing is stored. Its files under another folder name are data."""
+    from backpost import app_settings, frozen
+    (data.root / "config.yaml").write_text("backup: true\n", encoding="utf-8")
+    copy = backup.run(_cfg(data.target), str(data.src), now=NOW)
+    part = data.target / f"{_name(NOW + timedelta(days=1))}.part"
+    part.mkdir()
+    db.backup_marker(part).touch()
+    shutil.copyfile(copy / "config.yaml", part / "config.yaml")
+    assert frozen.valid_root(copy) == copy and frozen.valid_root(part) == part
+    assert [app_settings.save_data_root(folder) for folder in (copy, part)] == [app_settings.NO_CONFIG] * 2
+    assert not frozen.settings_path().exists()
+    assert app_settings.save_data_root(shutil.copytree(copy, data.root.parent / "restored")) is None
+
+
+def test_each_setting_is_either_copied_or_a_known_secret():
+    """A new setting is left out of a copy until config.COPIED names it and the check of its value."""
+    from dataclasses import fields
+
+    from backpost import config
+    names = {field.name for field in fields(config.Config)}
+    assert names - set(config.COPIED) == {"ballchasing_token", "psynet_build", "benchmark_overrides"}
+    assert set(config.COPIED) - names == {"player_id", "benchmarks"}
+
+
+@pytest.mark.parametrize("key, good, bad", [
+    ("player_ids", ["Epic|a|0"], [{"token": "s"}]), ("demos_dir", r"D:\Replays", {"token": "s"}),
+    ("playlists", [10, "11"], ["s"]), ("benchmarks", {"goals": {11: 0.9}}, {"goals": {11: "s"}}),
+    ("lobby_records", "session", "s"), ("backup", False, "s"), ("overlay_hotkey_toggle", False, "s+s"),
+    ("sheet_pad", "l3", ["l3"]), ("stats_port", 49124, "s"), ("corpus_budget_gb", 20, "s"), ("display_scale", 110, "s"),
+    ("show_session_on_close", False, "s"), ("replay_download_folder", "backpost", "s"),
+    ("replay_download_dir", r"D:\Replays", {"token": "s"}),
+])
+def test_a_setting_is_copied_only_with_a_value_of_its_own_kind(data, capsys, key, good, bad):
+    import yaml
+    path = data.root / "config.yaml"
+    for value, copied in ((good, {key: good}), (None, {key: None}), (bad, {})):
+        path.write_text(yaml.safe_dump({key: value}), encoding="utf-8")
+        capsys.readouterr()
+        assert (yaml.safe_load(backup._settings_text(path)) or {}) == copied, value
+        lines = _backup_lines(capsys)
+        assert len(lines) == (value is bad), lines
+        assert all(f"config.yaml: {key} has no valid value" in ln for ln in lines), lines
+
+
+@pytest.mark.parametrize("raw", [b"ballchasing_token: bc-secret: [", b"\xff\xfe\x00secret", b"- secret\n"],
+                         ids=["broken-yaml", "not-text", "a-list"])
+def test_settings_that_cannot_be_read_do_not_fail_the_copy(data, capsys, raw):
+    """The matches are still copied. The line in the log never quotes the file: it can hold the token."""
+    (data.root / "config.yaml").write_bytes(raw)
+    got = backup.run(_cfg(data.target), str(data.src), now=NOW)
+    lines = _backup_lines(capsys)
+    src_mark = backup.source_marker(got, backup.source_id(data.root, create=False))
+    assert got == data.target / _name(NOW) and _names(got) == sorted(
+        [db.backup_marker(got).name, src_mark.name, backup.DB_NAME, "reports"]), lines
+    assert len([ln for ln in lines if "warning: config.yaml" in ln]) == 1 and "secret" not in "".join(lines), lines
+
+
+def test_sources_that_refuse_to_be_read_do_not_fail_the_copy(data, monkeypatch, capsys):
+    """A report whose size and a settings file whose state Windows refuses to tell: the database is still copied. The
+    writer's temp file is not counted for the space."""
+    reports, settings = data.root / "reports", data.root / "config.yaml"
+    settings.write_text("backup: true\n", encoding="utf-8")
+    before = backup._source_bytes(data.src)
+    (reports / "game-2.html.123.456.tmp").write_bytes(b"x" * 5000)
+    assert backup._source_bytes(data.src) == before
+    real_stat = Path.stat
+
+    def denied(self, **k):
+        if self in (reports / "game-1.html", settings):
+            raise PermissionError(13, "access is denied")
+        return real_stat(self, **k)
+
+    monkeypatch.setattr(Path, "stat", denied)
+    got = backup.run(_cfg(data.target), str(data.src), now=NOW)
+    lines = _backup_lines(capsys)
+    monkeypatch.setattr(Path, "stat", real_stat)
+    assert got == data.target / _name(NOW) and db.quick_check(got / backup.DB_NAME) is None, lines
+    assert _names(got / "reports") == ["assets", "game-1.html"] and not (got / "config.yaml").exists(), lines
+    assert len([ln for ln in lines if "warning: config.yaml not read (PermissionError)" in ln]) == 1, lines
+
+
+def test_cleanup_refuses_settings_that_no_copy_of_ours_holds(data):
+    """An unmarked folder with a config.yaml is not one of ours, and neither is a folder of that name in a copy."""
+    unmarked = _stamp(data.target, NOW - timedelta(days=1), data.src)
+    db.backup_marker(unmarked).unlink()
+    (unmarked / "reports").mkdir()
+    assert backup._managed(unmarked) is True
+    (unmarked / "config.yaml").write_text("backup: true\n", encoding="utf-8")
+    folder = _stamp(data.target, NOW - timedelta(days=2), data.src)
+    (folder / "config.yaml").mkdir()
+    assert backup._managed(unmarked) is False and backup._managed(folder) is False
+
+
+# --- a backup folder on a network share ---------------------------------------------------------------------------
+def test_a_backup_to_a_path_with_a_host_part_is_made_and_offered(data):
+    r"""A path that starts with two slashes, as \\host\share does: Path.as_uri() puts its first part into the URI's
+    authority, and sqlite refuses that. The \\?\ form of a local folder has the same shape and needs no share."""
+    share = Path("\\\\?\\" + str(data.target))
+    cfg = _cfg(share)
+    got = backup.run(cfg, str(data.src), now=NOW)
+    assert got == share / _name(NOW) and _names(data.target) == [_name(NOW)]
+    assert backup.fullest_good(cfg, now=NOW) == got
+    before = db.backup_before_migration(data.src, share, db.SCHEMA_VERSION, db.SCHEMA_VERSION + 1, now=NOW)
+    assert _sqlite_says(data.target / before.name / backup.DB_NAME) is None
+    assert db.start_check_blocks(got / backup.DB_NAME) is False
+    assert db.quick_check(got / backup.DB_NAME) is None
+
+
 # --- the nightly task registration ---------------------------------------------
-# The nightly task \BackpostBackup: registered at each supervised frozen start, then checked with a query. A fake
-# schtasks: no real task.
+# The nightly task \BackpostBackup: checked and registered via in-process COM on normal installs, or via
+# SCHTASKS_HOOK under BACKPOST_REPLICA=1. Both paths use test stand-ins and guards: no real task.
 _TASK_XML = ('<?xml version="1.0" encoding="UTF-16"?>\n<Task><Actions Context="Author"><Exec>'
              '<Command>{cmd}</Command><Arguments>backup</Arguments></Exec></Actions></Task>\n')
+# Windows' own answer for a task made from backup.task_xml: another order, a URI and a UserId added, and every part with
+# Task Scheduler's default left out.
+_ACCOUNT = "S-1-5-21-1-2-3-1001"  # invented
+_WINDOWS_XML = """<?xml version="1.0" encoding="UTF-16"?>
+<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <RegistrationInfo>
+    <Description>Backpost nightly backup</Description>
+    <URI>\\BackpostBackup</URI>
+  </RegistrationInfo>
+  <Principals>
+    <Principal id="Author">
+      <UserId>S-1-5-21-1-2-3-1001</UserId>
+      <LogonType>InteractiveToken</LogonType>
+    </Principal>
+  </Principals>
+  <Settings>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <ExecutionTimeLimit>PT1H</ExecutionTimeLimit>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <StartWhenAvailable>true</StartWhenAvailable>
+    <IdleSettings>
+      <StopOnIdleEnd>false</StopOnIdleEnd>
+      <RestartOnIdle>false</RestartOnIdle>
+    </IdleSettings>
+  </Settings>
+  <Triggers>
+    <CalendarTrigger>
+      <StartBoundary>2026-01-01T03:00:00</StartBoundary>
+      <ScheduleByDay>
+        <DaysInterval>1</DaysInterval>
+      </ScheduleByDay>
+    </CalendarTrigger>
+  </Triggers>
+  <Actions Context="Author">
+    <Exec>
+      <Command>{cmd}</Command>
+      <Arguments>backup</Arguments>
+    </Exec>
+  </Actions>
+</Task>"""
 
 
 class _FakeSchtasks:
-    """subprocess.run for backup.py: a task table, every call and log line in one ordered event list."""
+    """subprocess.run for backup.py: a task table, every call and log line in one ordered event list. It writes bytes,
+    as a console program does."""
 
     def __init__(self, tasks, create_rc=0, query_new_rc=None, delete_rc=0):
         self.tasks, self.create_rc, self.query_new_rc, self.delete_rc = dict(tasks), create_rc, query_new_rc, delete_rc
@@ -959,7 +1455,8 @@ class _FakeSchtasks:
 
     def __call__(self, argv, **kw):
         argv = list(argv)
-        assert argv[0] == "schtasks", argv  # never anything else
+        assert argv[0] == "schtasks" or Path(argv[0]).name.lower() == "schtasks.cmd", argv
+        assert not kw.get("text"), "schtasks answers in more than one encoding: backup.py decodes the bytes itself"
         self.events.append(("run", argv))
         verb, name = argv[1], argv[argv.index("/TN") + 1]
         rc, out = 0, b""
@@ -978,30 +1475,81 @@ class _FakeSchtasks:
             if name == backup.TASK_NAME and self.query_new_rc is not None:
                 rc = self.query_new_rc
             if rc == 0 and "/XML" in argv:
-                out = "﻿" + _TASK_XML.format(cmd=self.tasks[name])
-                out = out.encode("utf-16-le")  # schtasks /XML writes UTF-16
+                out = _TASK_XML.format(cmd=self.tasks[name]).encode("utf-16")
         elif verb == "/Delete":
             rc = self.delete_rc
             if rc == 0:
                 self.tasks.pop(name, None)
-        text = kw.get("text")
-        return SimpleNamespace(returncode=rc, stdout=(out.decode("utf-16") if text and out else ("" if text else out)),
-                               stderr="" if text else b"")
+        return SimpleNamespace(returncode=rc, stdout=out, stderr=b"")
 
     def runs(self, verb):
         return [e[1] for e in self.events if e[0] == "run" and e[1][1] == verb]
 
 
+class _FakeTaskCom:
+    """In-memory wincom Task Scheduler stand-in for normal-install backup tests."""
+
+    def __init__(self, tasks, register_ok=True, query_after_register=True):
+        self.tasks = dict(tasks)
+        self.register_ok = register_ok
+        self.query_after_register = query_after_register
+        self.events = []
+        self.xml_seen = []
+
+    def get_task_xml(self, name):
+        self.events.append(("get", name))
+        if not self.query_after_register and any(e[0] == "register" for e in self.events):
+            return None
+        return self.tasks.get(name)
+
+    def register_task_xml(self, name, xml):
+        self.events.append(("register", name))
+        self.xml_seen.append((name, xml))
+        if not self.register_ok:
+            raise OSError("COM RegisterTask refused")
+        self.tasks[name] = xml
+
+    def delete_task(self, name):
+        self.events.append(("delete", name))
+        self.tasks.pop(name, None)
+
+    def calls(self, kind):
+        return [e for e in self.events if e[0] == kind]
+
+
 @pytest.fixture
 def task_world(tmp_path, monkeypatch):
-    """(local, fake factory): LOCALAPPDATA in tmp_path; the fake replaces subprocess.run and backup._log."""
+    """(local, fake factory): LOCALAPPDATA in tmp_path; normal installs use fake COM, replicas use fake schtasks."""
+    from backpost import wincom
     local = tmp_path / "Local"
     (local / brand.INSTALL_FOLDER / "current").mkdir(parents=True)
     monkeypatch.setenv("LOCALAPPDATA", str(local))
+    monkeypatch.delenv("BACKPOST_REPLICA", raising=False)
+    monkeypatch.delenv("BACKPOST_SCHTASKS", raising=False)
 
-    def make(tasks, **kw):
-        fake = _FakeSchtasks(tasks, **kw)
-        monkeypatch.setattr(backup.subprocess, "run", fake)
+    def no_schtasks(argv, **kw):
+        raise AssertionError(f"normal install must not run schtasks: {argv}")
+
+    def no_com(fn_name):
+        def _fail(*a, **k):
+            raise AssertionError(f"test reached real Task Scheduler COM ({fn_name}): {a}")
+        return _fail
+
+    monkeypatch.setattr(backup.subprocess, "run", no_schtasks)
+    for _fn in ("get_task_xml", "register_task_xml", "delete_task"):
+        monkeypatch.setattr(wincom, _fn, no_com(_fn))
+    monkeypatch.setattr(backup, "_account_id", lambda: _ACCOUNT)
+
+    def make(tasks, *, replica=False, **kw):
+        if replica:
+            fake = _FakeSchtasks(tasks, **kw)
+            monkeypatch.setattr(backup.subprocess, "run", fake)
+            monkeypatch.setattr(backup, "_log", lambda line: fake.events.append(("log", line)))
+            return fake
+        fake = _FakeTaskCom(tasks, **kw)
+        monkeypatch.setattr(wincom, "get_task_xml", fake.get_task_xml)
+        monkeypatch.setattr(wincom, "register_task_xml", fake.register_task_xml)
+        monkeypatch.setattr(wincom, "delete_task", fake.delete_task)
         monkeypatch.setattr(backup, "_log", lambda line: fake.events.append(("log", line)))
         return fake
     return local, make
@@ -1015,39 +1563,184 @@ def test_task_registered_then_queried(task_world):
     local, make = task_world
     fake = make({})
     new_exe = _engine(local)
+    tn = backup.task_name(_ACCOUNT)
     assert backup.ensure_task(new_exe) is True, fake.events
-    runs = [e[1] for e in fake.events if e[0] == "run"]
-    assert [r[1] for r in runs] == ["/Create", "/Query"], runs
-    assert runs[0][runs[0].index("/TN") + 1] == "BackpostBackup" and "/XML" in runs[0], runs[0]
-    assert str(new_exe) in fake.tasks["BackpostBackup"], fake.tasks
-    assert runs[1] == ["schtasks", "/Query", "/TN", "BackpostBackup"], runs[1]
-    # A clean register says so in one line (the outcome is read in the engine log)
+    assert [e for e in fake.events if e[0] != "log"] == [
+        ("get", tn), ("register", tn), ("get", tn), ("get", backup.TASK_NAME)], fake.events
+    assert str(new_exe) in fake.tasks[tn], fake.tasks
     logs = [e[1] for e in fake.events if e[0] == "log"]
-    assert logs == [f"task BackpostBackup registered for {new_exe}"], logs
+    assert logs == [f"task {tn} registered"], logs
+
+
+def test_task_up_to_date_skips_registration(task_world):
+    """When the existing COM task already matches exe, backup arg, 03:00, and StartWhenAvailable, no write runs."""
+    local, make = task_world
+    new_exe = _engine(local)
+    tn = backup.task_name(_ACCOUNT)
+    fake = make({tn: backup.task_xml(new_exe)})
+    assert backup.ensure_task(new_exe) is True, fake.events
+    assert [e for e in fake.events if e[0] != "log"] == [("get", tn)], fake.events
+    logs = [e[1] for e in fake.events if e[0] == "log"]
+    assert logs == [f"task {tn} already up to date"], logs
+
+
+def test_parts_that_change_no_run_do_not_make_a_task_differ():
+    """The idle times count only for a task that waits for an idle PC, and Windows can add them."""
+    exe = Path(r"C:\Backpost\Backpost.exe")
+    xml = _WINDOWS_XML.format(cmd=f'"{exe}"')
+    timed = xml.replace("    <IdleSettings>", "    <IdleSettings>\n      <Duration>PT10M</Duration>\n"
+                                              "      <WaitTimeout>PT1H</WaitTimeout>")
+    assert timed != xml
+    ours = backup._task_facts(backup.task_xml(exe), _ACCOUNT)
+    assert backup._task_facts(timed, _ACCOUNT) == backup._task_facts(xml, _ACCOUNT) == ours
+
+
+def test_the_account_is_the_one_that_windows_names():
+    """The id is a real one, so no failure text shows it."""
+    sid = backup._account_id()
+    told = subprocess.run(["whoami", "/user", "/fo", "csv", "/nh"], capture_output=True, timeout=30,
+                          creationflags=subprocess.CREATE_NO_WINDOW).stdout
+    same = sid.startswith("S-1-") and told.strip().endswith(f'"{sid}"'.encode())
+    del sid, told
+    assert same, "the account id of this process is not the one that whoami gives"
+
+
+def _windows_answer(exe) -> str:
+    """The XML that Windows gives for the task of `exe` (wincom.get_task_xml)."""
+    return _WINDOWS_XML.replace("{cmd}", f'"{exe}"')
+
+
+@pytest.mark.parametrize("written", [str, lambda text: text.upper().strip('"')], ids=["as-written", "case-and-quotes"])
+def test_a_task_that_is_already_right_is_not_written_again(task_world, written):
+    """A program that writes a scheduled task at each logon looks like malware to a security tool: a start reads the
+    task and leaves it."""
+    local, make = task_world
+    exe = local / "Müller" / "Backpost.exe"
+    tn = backup.task_name(_ACCOUNT)
+    fake = make({tn: _WINDOWS_XML.replace("{cmd}", written(f'"{exe}"'))})
+    for _ in range(2):
+        assert backup.ensure_task(exe) is True, fake.events
+    assert [e for e in fake.events if e[0] != "log"] == [("get", tn)] * 2, fake.events
+
+
+@pytest.mark.parametrize("old, new", [
+    ("Backpost.exe", "backpost-engine.exe"),
+    ("<Arguments>backup</Arguments>", "<Arguments>backup --all</Arguments>"),
+    ("T03:00:00", "T04:00:00"),
+    ("<DaysInterval>1<", "<DaysInterval>7<"),
+    ("<StartWhenAvailable>true</StartWhenAvailable>", ""),
+    ("<ExecutionTimeLimit>PT1H</ExecutionTimeLimit>", ""),
+    ("  </Settings>", "    <Enabled>false</Enabled>\n  </Settings>"),
+    ("      <LogonType>", "      <RunLevel>HighestAvailable</RunLevel>\n      <LogonType>"),
+    ("    </Exec>", "    </Exec>\n    <Exec><Command>other.exe</Command></Exec>"),
+    ("      <ScheduleByDay>", "      <EndBoundary>2026-02-01T00:00:00</EndBoundary>\n      <ScheduleByDay>"),
+    ("      <ScheduleByDay>", "      <Repetition><Interval>PT5M</Interval></Repetition>\n      <ScheduleByDay>"),
+    ("      <ScheduleByDay>", "      <RandomDelay>PT4H</RandomDelay>\n      <ScheduleByDay>"),
+    ("  </Triggers>", "    <LogonTrigger />\n  </Triggers>"),
+    ("  </Settings>", "    <RunOnlyIfNetworkAvailable>true</RunOnlyIfNetworkAvailable>\n  </Settings>"),
+    ("  </Settings>", "    <DisallowStartOnRemoteAppSession>true</DisallowStartOnRemoteAppSession>\n  </Settings>"),
+    ("    </Exec>", "      <WorkingDirectory>C:\\other</WorkingDirectory>\n    </Exec>"),
+    (_ACCOUNT, "S-1-5-21-1-2-3-1002"),
+    (f"<UserId>{_ACCOUNT}</UserId>", "<GroupId>S-1-5-32-545</GroupId>"),
+    ("<DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>", ""),
+    ("<StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>", ""),
+    ("  </Settings>", "    <RunOnlyIfIdle>true</RunOnlyIfIdle>\n  </Settings>"),
+    ("PT1H", "PT1M"),
+    ("      <ScheduleByDay>", "      <Enabled>false</Enabled>\n      <ScheduleByDay>"),
+    ("<Task version", "<Task <broken version"),
+], ids=["program", "arguments", "time", "days", "missed-run", "time-limit", "disabled", "run-level", "second-action",
+        "end-date", "repetition", "random-delay", "second-trigger", "network-only", "remote-session", "working-folder",
+        "another-account", "group", "no-start-on-battery", "stop-on-battery", "only-when-idle",
+        "one-minute-limit", "trigger-off", "no-xml"])
+def test_a_task_that_differs_is_written_again(task_world, old, new):
+    """No line in the log names an account."""
+    local, make = task_world
+    exe = local / "Backpost.exe"
+    tn = backup.task_name(_ACCOUNT)
+    right = _windows_answer(exe)
+    assert right.count(old) == 1, old
+    fake = make({tn: right.replace(old, new)})
+    assert backup.ensure_task(exe) is True, fake.events
+    assert fake.xml_seen == [(tn, backup.task_xml(exe))], fake.events
+    assert not [e for e in fake.events if e[0] == "log" and "S-1-" in e[1]], fake.events
+
+
+def test_a_task_is_written_again_when_the_own_account_is_unknown(task_world, monkeypatch):
+    local, make = task_world
+    exe = local / "Backpost.exe"
+    fake = make({backup.TASK_NAME: _windows_answer(exe)})
+    monkeypatch.setattr(backup, "_account_id", lambda: "")
+    assert backup.ensure_task(exe) is True and len(fake.calls("register")) == 1, fake.events
+
+
+def test_a_refused_task_leaves_the_windows_error_code_in_the_log(task_world, monkeypatch):
+    """The code names the cause on a Windows of any language."""
+    from backpost import wincom
+    local, make = task_world
+    fake = make({})
+    access_denied = 0x80070005 - 2**32  # an HRESULT is a signed 32-bit number
+    monkeypatch.setattr(wincom, "register_task_xml", lambda name, xml: wincom._check(access_denied, "RegisterTask"))
+    assert backup.ensure_task(_engine(local)) is False
+    logs = [e[1] for e in fake.events if e[0] == "log"]
+    assert any("0x80070005" in line for line in logs), logs
+
+
+def _oem_letter() -> str:
+    """A letter outside ASCII that this PC's OEM code page has: no single letter is in all of them."""
+    for letter in "üαяאقก":
+        try:
+            if letter.encode("oem").decode("oem") == letter:
+                return letter
+        except UnicodeError:
+            continue
+    raise AssertionError("no sample letter is in the OEM code page of this PC")
+
+
+def test_a_refused_replica_task_names_its_reason_in_the_windows_language(task_world, tmp_path, monkeypatch):
+    """schtasks writes its message in the OEM code page. The ANSI page of text=True can have no letter for such a byte
+    (0x81, the letter ü of the page 850), and the decode error then took the place of the reason."""
+    local, make = task_world
+    hook = tmp_path / "schtasks.cmd"
+    hook.write_text("@echo off\n", encoding="utf-8")
+    monkeypatch.setenv("BACKPOST_REPLICA", "1")
+    monkeypatch.setenv("BACKPOST_SCHTASKS", str(hook))
+    fake = make({}, replica=True)
+    message = f"FEHLER: Zugriff verweigert: M{_oem_letter()}ller."
+
+    def refuse(argv, **kw):
+        fake(argv, **kw)
+        return SimpleNamespace(returncode=1, stdout=b"", stderr=message.encode("oem"))
+    monkeypatch.setattr(backup.subprocess, "run", refuse)
+    assert backup.ensure_task(_engine(local)) is False
+    logs = [e[1] for e in fake.events if e[0] == "log"]
+    assert any(message in line for line in logs), logs
 
 
 def test_task_not_registered_is_not_queried(task_world):
     local, make = task_world
-    fake = make({}, create_rc=1)
+    fake = make({}, register_ok=False)
+    tn = backup.task_name(_ACCOUNT)
     assert backup.ensure_task(_engine(local)) is False
-    assert fake.runs("/Query") == [] and fake.tasks == {}, fake.events
+    assert [e[0] for e in fake.events if e[0] != "log"] == ["get", "register"], fake.events
+    assert fake.tasks == {}, fake.events
     logs = [e[1] for e in fake.events if e[0] == "log"]
-    assert logs[-1] == "task BackpostBackup not registered", logs
+    assert logs[-1] == f"task {tn} not registered", logs
 
 
 def test_task_that_does_not_query_is_reported(task_world):
     local, make = task_world
-    fake = make({}, query_new_rc=1)
+    fake = make({}, query_after_register=False)
+    tn = backup.task_name(_ACCOUNT)
     assert backup.ensure_task(_engine(local)) is False
     logs = [e[1] for e in fake.events if e[0] == "log"]
-    assert logs == ["task BackpostBackup does not query (exit 1)"], logs
+    assert logs == [f"task {tn} does not query"], logs
 
 
 def _backup_on_at_start(monkeypatch, tmp_path):
     """The start reads config.yaml first; here a config with backup on, in a tmp data root."""
     from backpost import config, frozen
     monkeypatch.setattr(frozen, "data_root", lambda *a: tmp_path)
-    monkeypatch.setattr(config, "load", lambda path: _cfg(tmp_path / "OneDrive" / "BackpostBackup"))
+    monkeypatch.setattr(config, "load", lambda path, **k: _cfg(tmp_path / "OneDrive" / "BackpostBackup"))
 
 
 def test_supervised_start_registers_the_task_frozen_only(monkeypatch, tmp_path):
@@ -1117,7 +1810,7 @@ def test_the_task_runs_the_windowed_exe_beside_the_engine(task_world, monkeypatc
     app_exe = engine.with_name(brand.APP_EXE)
     if app_beside:
         app_exe.write_bytes(b"MZ")
-    fake = make({backup.TASK_NAME: f'"{engine}"'})  # the command of an earlier release
+    fake = make({backup.TASK_NAME: _TASK_XML.format(cmd=f'"{engine}"')})  # the command of an earlier release
     _backup_on_at_start(monkeypatch, tmp_path)
     monkeypatch.setattr(backup, "catch_up", lambda *a, **k: None)  # never a real backup here
     monkeypatch.setattr(main_mod, "CATCH_UP_DELAY_S", 0.0)
@@ -1129,15 +1822,17 @@ def test_the_task_runs_the_windowed_exe_beside_the_engine(task_world, monkeypatc
     for thread in [t for t in threading.enumerate() if t.name == "backpost-backup-task"]:
         thread.join(5)
     want = app_exe if app_beside else engine
-    created = fake.runs("/Create")
-    assert len(created) == 1 and "/F" in created[0], fake.events
-    assert fake.tasks == {backup.TASK_NAME: f'"{want}"'}, fake.tasks
-    assert backup.inside_install(fake.tasks[backup.TASK_NAME]), fake.tasks
+    tn = backup.task_name(_ACCOUNT)
+    assert len(fake.calls("register")) == 1, fake.events
+    cmd = backup._task_command(fake.tasks[tn])
+    assert cmd == f'"{want}"', fake.tasks
+    assert backup.inside_install(cmd), fake.tasks
+    assert backup.TASK_NAME not in fake.tasks, fake.tasks  # legacy task migrated once
 
 
 def test_schtasks_hook_is_dead_outside_the_replica(task_world, tmp_path, monkeypatch):
-    """A normal install never runs another program through BACKPOST_SCHTASKS: without BACKPOST_REPLICA=1 every
-    schtasks call runs "schtasks" itself, even when the hook names an existing absolute file."""
+    """A normal install never runs another program through BACKPOST_SCHTASKS: without BACKPOST_REPLICA=1
+    ensure_task uses COM directly and never spawns schtasks or the hook file."""
     local, make = task_world
     other = tmp_path / "evil.exe"
     other.write_bytes(b"MZ")
@@ -1147,36 +1842,26 @@ def test_schtasks_hook_is_dead_outside_the_replica(task_world, tmp_path, monkeyp
             monkeypatch.delenv("BACKPOST_REPLICA", raising=False)
         else:
             monkeypatch.setenv("BACKPOST_REPLICA", flag)
-        assert backup.schtasks_program() == "schtasks", flag
-        fake = make({})  # asserts argv[0] == "schtasks" on every call
+        assert backup.schtasks_program() is None, flag
+        fake = make({})  # guards subprocess.run so neither evil.exe nor schtasks runs
         assert backup.ensure_task(_engine(local)) is True, flag
-        assert all(e[1][0] == "schtasks" for e in fake.events if e[0] == "run"), fake.events
+        assert len(fake.calls("register")) == 1, fake.events
 
 
 @pytest.mark.parametrize("hook", ["unset", "relative", "missing"])
 def test_replica_without_the_fake_never_runs_schtasks(task_world, tmp_path, monkeypatch, hook):
-    """Under the replica flag with no usable hook no process starts at all: the real schtasks is never run."""
+    """Under the replica flag with no usable hook no process starts and no COM call runs."""
     local, make = task_world
     monkeypatch.setenv("BACKPOST_REPLICA", "1")
     if hook == "unset":
         monkeypatch.delenv("BACKPOST_SCHTASKS", raising=False)
     else:
         monkeypatch.setenv("BACKPOST_SCHTASKS", "schtasks.cmd" if hook == "relative" else str(tmp_path / "no.cmd"))
-    fake = make({})
+    fake = make({}, replica=True)
     assert backup.schtasks_program() is None
     assert backup.ensure_task(_engine(local)) is False
     assert [e for e in fake.events if e[0] == "run"] == [] and fake.tasks == {}, fake.events
     assert backup._schtasks("/Query", "/TN", backup.TASK_NAME) == (None, b"")
-
-
-def test_backup_default_folder(tmp_path, monkeypatch):
-    home = tmp_path / "home"
-    monkeypatch.setenv("USERPROFILE", str(home))
-    monkeypatch.setenv("HOME", str(home))
-    cfg = SimpleNamespace(backup_dir=None)
-    assert backup.target_dir(cfg) == home / "OneDrive" / "BackpostBackup"
-    assert backup.target_dir(SimpleNamespace(backup_dir=str(tmp_path / "mine"))) == tmp_path / "mine"  # config wins
-    assert not (home / "OneDrive").exists()  # reads only
 
 
 # --- the nightly task makes up a missed run, logs its lines; the app catches up at start ----------------------
@@ -1201,19 +1886,16 @@ def _xml_settings(raw: bytes) -> dict:
 
 
 def test_task_is_created_from_an_xml_with_each_setting(task_world, tmp_path):
+    """On a normal install register_task passes the full XML straight to COM with no temp file on disk."""
     local, make = task_world
     fake = make({})
     state = tmp_path / "state"
     exe = tmp_path / "A & B dir" / "backpost-engine.exe"
     assert backup.register_task(exe, state_dir=state) is True, fake.events
-    runs = [e[1] for e in fake.events if e[0] == "run"]
-    xml_file = state / backup.TASK_XML_FILE
-    assert runs == [["schtasks", "/Create", "/F", "/TN", "BackpostBackup", "/XML", str(xml_file)]], runs
-    (path, raw), = fake.xml_seen
-    assert path == xml_file and raw[:2] == b"\xff\xfe", raw[:8]  # UTF-16 LE with a BOM
-    text = raw.decode("utf-16")
+    (name, text), = fake.xml_seen
+    assert name == backup.task_name(_ACCOUNT)
     assert "A &amp; B dir" in text and "A & B" not in text, text  # the exe path is XML-escaped
-    got = _xml_settings(raw)
+    got = _xml_settings(text.encode("utf-16"))
     assert got["/Triggers/CalendarTrigger/StartBoundary"].endswith("T03:00:00"), got
     assert got["/Triggers/CalendarTrigger/ScheduleByDay/DaysInterval"] == "1"
     want = {"StartWhenAvailable": "true", "DisallowStartIfOnBatteries": "false", "StopIfGoingOnBatteries": "false",
@@ -1224,13 +1906,18 @@ def test_task_is_created_from_an_xml_with_each_setting(task_world, tmp_path):
     assert got["/Principals/Principal/RunLevel"] == "LeastPrivilege", got
     assert got["/Actions/Exec/Command"] == f'"{exe}"' and got["/Actions/Exec/Arguments"] == "backup", got
     assert backup._task_command(text) == f'"{exe}"'
-    assert not xml_file.exists() and state.is_dir() and list(state.iterdir()) == []  # gone after success
+    assert not state.exists()  # normal install writes no temp XML file at all
 
 
 @pytest.mark.parametrize("how", ["exit", "raises"])
 def test_task_xml_gone_after_a_failed_create(task_world, tmp_path, monkeypatch, how):
+    """Under BACKPOST_REPLICA=1 the schtasks hook temp XML file is removed even when create fails."""
     local, make = task_world
-    fake = make({}, create_rc=1)
+    hook = tmp_path / "schtasks.cmd"
+    hook.write_text("@echo off\n", encoding="utf-8")
+    monkeypatch.setenv("BACKPOST_REPLICA", "1")
+    monkeypatch.setenv("BACKPOST_SCHTASKS", str(hook))
+    fake = make({}, replica=True, create_rc=1)
     if how == "raises":
         def boom(argv, **kw):
             fake(argv, **kw)  # reads the file while it exists
@@ -1246,14 +1933,19 @@ def test_task_xml_gone_after_a_failed_create(task_world, tmp_path, monkeypatch, 
 
 
 def test_task_xml_fallback_when_the_xml_create_fails_once(task_world, tmp_path, monkeypatch):
+    """Under BACKPOST_REPLICA=1 a failed /XML create falls back to /TR."""
     local, make = task_world
-    fake = make({})
+    hook = tmp_path / "schtasks.cmd"
+    hook.write_text("@echo off\n", encoding="utf-8")
+    monkeypatch.setenv("BACKPOST_REPLICA", "1")
+    monkeypatch.setenv("BACKPOST_SCHTASKS", str(hook))
+    fake = make({}, replica=True)
     calls = []
 
     def first_fails(argv, **kw):
         calls.append(argv)
         out = fake(argv, **kw)
-        return SimpleNamespace(returncode=1, stdout="", stderr="nightly bad xml") if len(calls) == 1 else out
+        return SimpleNamespace(returncode=1, stdout=b"", stderr=b"nightly bad xml") if len(calls) == 1 else out
     monkeypatch.setattr(backup.subprocess, "run", first_fails)
     exe = tmp_path / "x" / "backpost-engine.exe"
     assert backup.register_task(exe, state_dir=tmp_path / "state") is True
@@ -1284,9 +1976,13 @@ def test_task_xml_delete_only_that_exact_file(tmp_path, monkeypatch):
     assert backup._task_xml_path(state) == state / backup.TASK_XML_FILE
 
 
-def test_relative_state_folder_writes_no_xml(task_world, tmp_path):
+def test_relative_state_folder_writes_no_xml(task_world, tmp_path, monkeypatch):
     local, make = task_world
-    fake = make({})
+    hook = tmp_path / "schtasks.cmd"
+    hook.write_text("@echo off\n", encoding="utf-8")
+    monkeypatch.setenv("BACKPOST_REPLICA", "1")
+    monkeypatch.setenv("BACKPOST_SCHTASKS", str(hook))
+    fake = make({}, replica=True)
     assert backup.register_task(tmp_path / "x" / "backpost-engine.exe", state_dir="state") is True
     runs = [e[1] for e in fake.events if e[0] == "run"]
     assert len(runs) == 1 and "/TR" in runs[0] and fake.xml_seen == [], runs
@@ -1337,11 +2033,11 @@ def _windowed_backup_run(monkeypatch):
 @pytest.mark.parametrize("windowed", [False, True], ids=["engine", "windowed exe"])
 def test_nightly_lines_reach_the_engine_log(data, tmp_path, monkeypatch, windowed):
     import backpost.__main__ as main_mod
-    from backpost import app, config, frozen
+    from backpost import app_log, config, frozen
     logs = tmp_path / "logs"
     monkeypatch.setattr(frozen, "data_root", lambda *a: data.root)
-    monkeypatch.setattr(app, "_logs_dir", lambda root: logs)
-    monkeypatch.setattr(config, "load", lambda path: _cfg(data.target))
+    monkeypatch.setattr(app_log, "_logs_dir", lambda root: logs)
+    monkeypatch.setattr(config, "load", lambda path, **k: _cfg(data.target))
     run_backup = _windowed_backup_run(monkeypatch) if windowed else main_mod.run_backup
     assert run_backup() == 0
     text = "".join(p.read_text(encoding="utf-8") for p in sorted(logs.glob("engine-*.txt")))
@@ -1361,12 +2057,12 @@ def test_nightly_lines_reach_the_engine_log(data, tmp_path, monkeypatch, windowe
 
 def test_nightly_config_error_is_logged(data, tmp_path, monkeypatch):
     import backpost.__main__ as main_mod
-    from backpost import app, config, frozen
+    from backpost import app_log, config, frozen
     logs = tmp_path / "logs"
     monkeypatch.setattr(frozen, "data_root", lambda *a: data.root)
-    monkeypatch.setattr(app, "_logs_dir", lambda root: logs)
+    monkeypatch.setattr(app_log, "_logs_dir", lambda root: logs)
 
-    def bad(path):
+    def bad(path, **k):
         raise config.ConfigError("nightly broken yaml")
     monkeypatch.setattr(config, "load", bad)
     assert main_mod.run_backup() == 1
@@ -1378,12 +2074,12 @@ def test_a_nightly_failure_is_one_line_never_a_traceback(data, tmp_path, monkeyp
     """The windowed exe shows an unhandled exception in a dialog: any failure of the nightly run is one line in
     the engine log and exit 1. A data folder that cannot be found: one line, exit 1."""
     import backpost.__main__ as main_mod
-    from backpost import app, config, frozen
+    from backpost import app_log, config, frozen
     logs = tmp_path / "logs"
     monkeypatch.setattr(frozen, "data_root", lambda *a: data.root)
-    monkeypatch.setattr(app, "_logs_dir", lambda root: logs)
+    monkeypatch.setattr(app_log, "_logs_dir", lambda root: logs)
 
-    def boom(path):
+    def boom(path, **k):
         raise RuntimeError("nightly boom")
     monkeypatch.setattr(config, "load", boom)
     assert main_mod.run_backup() == 1
@@ -1422,7 +2118,14 @@ def test_catch_up_off_when_backup_is_not_configured(tmp_path, data, monkeypatch,
     gone = tmp_path / "NoOneDrive" / "BackpostBackup"
     assert backup.catch_up(_cfg(gone), data.src, now=NOW) is None
     assert called == [] and not gone.parent.exists()
-    assert _backup_lines(capsys) == [f"backup: catch-up off: {gone.parent} does not exist"]
+    assert _backup_lines(capsys) == ["backup: catch-up off: the backup folder does not exist"]
+
+
+def test_a_backup_folder_that_is_gone_is_not_named_in_the_log(tmp_path, data, capsys):
+    """The owner keeps folder names out of the diagnostics zip, which holds this line."""
+    gone = tmp_path / "Smith Family Drive" / "BackpostBackup"
+    assert backup.run(_cfg(gone), data.src) is None
+    assert _backup_lines(capsys) == ["backup: warning: skipped, the backup folder does not exist"]
 
 
 @pytest.mark.parametrize("where", ["run", "_abs_target"])
@@ -1481,7 +2184,7 @@ def test_start_runs_the_catch_up_after_the_task_in_the_background(data, monkeypa
     monkeypatch.delenv("BACKPOST_REPLICA", raising=False)
     monkeypatch.setattr(sys, "frozen", True, raising=False)
     monkeypatch.setattr(frozen, "data_root", lambda *a: data.root)
-    monkeypatch.setattr(config, "load", lambda path: _cfg(data.target))
+    monkeypatch.setattr(config, "load", lambda path, **k: _cfg(data.target))
     main_mod._register_backup_task()  # returns while the catch-up still runs: the start is not delayed
     threads = [t for t in threading.enumerate() if t.name == "backpost-backup-task"]
     try:
@@ -1527,7 +2230,6 @@ def test_copies_info_lists_newest_first_without_opening_db(data, monkeypatch):
     empty_info = copies_info(missing, fmt12)
     assert not missing.exists()
     assert empty_info["copies"] == []
-    assert empty_info["keep"] == backup.KEEP
     assert empty_info["task_time"] == "3:00 AM"
     assert empty_info["task_hour_short"] == "3:00"
     assert empty_info["catch_up_hours"] == 24
@@ -1661,6 +2363,208 @@ def test_copies_info_survives_errors_never_logs_paths_and_walks_only_newest_repo
         assert scanned_reports == [_name(now)], scanned_reports
         assert info["copies"][0]["size_bytes"] == 4096 + 2048
         assert info["copies"][1]["parts"] == [backup.DB_NAME, "reports"]
+        assert info["total_copies"] == backup.KEEP
+        assert info["newest_day_time"] == "Wed, Dec 9, 3:00 PM"
         assert all("SecretPlayerFolder" not in line and str(data.target) not in line for line in logs), logs
     finally:
         backup.set_sink(None)
+
+
+def test_two_windows_users_keep_separate_backup_tasks_and_migrate_legacy_safely(task_world, tmp_path, monkeypatch):
+    """Intent (per-user task): Two Windows accounts on one PC each get their own backup task name with a hashed tag
+    (never a raw SID), migrate a legacy `BackpostBackup` task only when owned by that account, and unregister only
+    their own task."""
+    local, make = task_world
+    sid_a = "S-1-5-21-100-200-300-1001"
+    sid_b = "S-1-5-21-100-200-300-1002"
+    name_a = backup.task_name(sid_a)
+    name_b = backup.task_name(sid_b)
+    assert name_a != name_b
+    assert name_a.startswith(backup.TASK_NAME + "-") and name_b.startswith(backup.TASK_NAME + "-")
+    assert "S-1-" not in name_a and "S-1-" not in name_b
+
+    local_a = tmp_path / "UserA" / "Local"
+    local_b = tmp_path / "UserB" / "Local"
+    exe_a = _engine(local_a)
+    exe_b = _engine(local_b)
+
+    # Seed legacy BackpostBackup owned by User A
+    monkeypatch.setenv("LOCALAPPDATA", str(local_a))
+    monkeypatch.setattr(backup, "_account_id", lambda: sid_a)
+    legacy_a_xml = _windows_answer(exe_a).replace(_ACCOUNT, sid_a)
+    fake = make({backup.TASK_NAME: legacy_a_xml})
+
+    # User B registers first: must NOT delete User A's legacy BackpostBackup
+    monkeypatch.setenv("LOCALAPPDATA", str(local_b))
+    monkeypatch.setattr(backup, "_account_id", lambda: sid_b)
+    monkeypatch.setattr(sys, "executable", str(exe_b))
+    assert backup.ensure_task(exe_b) is True, fake.events
+    assert name_b in fake.tasks
+    assert backup.TASK_NAME in fake.tasks, "User B must not delete User A's legacy task"
+
+    # User A registers: creates name_a and migrates/removes its own legacy BackpostBackup
+    monkeypatch.setenv("LOCALAPPDATA", str(local_a))
+    monkeypatch.setattr(backup, "_account_id", lambda: sid_a)
+    monkeypatch.setattr(sys, "executable", str(exe_a))
+    assert backup.ensure_task(exe_a) is True, fake.events
+    assert name_a in fake.tasks and name_b in fake.tasks
+    assert backup.TASK_NAME not in fake.tasks, "User A's legacy task should be cleaned up once migrated"
+
+    # User A unregisters: removes only name_a, leaving User B's task intact
+    assert backup.unregister_task() == "removed", fake.events
+    assert name_a not in fake.tasks and name_b in fake.tasks
+
+    # User B uninstalls: removes only name_b; no raw SID ever appears in logs
+    monkeypatch.setenv("LOCALAPPDATA", str(local_b))
+    monkeypatch.setattr(backup, "_account_id", lambda: sid_b)
+    monkeypatch.setattr(sys, "executable", str(exe_b))
+    backup.uninstall_tasks()
+    assert name_b not in fake.tasks
+    assert not [e for e in fake.events if e[0] == "log" and "S-1-" in e[1]], fake.events
+
+
+def test_two_pcs_sharing_one_backup_folder_keep_each_pcs_copies_untouched(data, tmp_path, monkeypatch):
+    """Intent (shared backup folder): Two PCs (distinct data roots) sharing one OneDrive folder each keep their own
+    3 copies, never delete or open the other PC's copies during pruning, handle same-second stamp collisions, and
+    only count their own copies for catch-up and pre-schema pruning."""
+    import builtins
+
+    shared = tmp_path / "OneDrive" / "BackpostBackup"
+    root_a = tmp_path / "pc_a"
+    root_b = tmp_path / "pc_b"
+    db_a = _with_history(data.src, root_a / backup.DB_NAME, matches=200)
+    db_b = _with_history(data.src, root_b / backup.DB_NAME, matches=50)
+    cfg = _cfg(shared)
+
+    # PC-B runs 5 backups across 5 days -> keeps its own 3 copies
+    b_times = [NOW - timedelta(days=d, hours=2) for d in (10, 8, 5, 3, 1)]
+    for when in b_times:
+        assert backup.run(cfg, str(db_b), now=when) is not None
+    b_kept = sorted(_names(shared))
+    assert len(b_kept) == backup.KEEP, b_kept
+
+    # Record every file open under PC-B's folders while PC-A runs 5 backups and prunes
+    b_paths = [shared / name for name in b_kept]
+    opened_b: list[str] = []
+    real_open = builtins.open
+    real_sqlite_connect = sqlite3.connect
+
+    def spy_open(path, *a, **kw):
+        p = str(path)
+        if any(str(bp) in p for bp in b_paths):
+            opened_b.append(p)
+        return real_open(path, *a, **kw)
+
+    def spy_connect(target, *a, **kw):
+        t = str(target)
+        if any(bp.name in t for bp in b_paths):
+            opened_b.append(t)
+        return real_sqlite_connect(target, *a, **kw)
+
+    monkeypatch.setattr(builtins, "open", spy_open)
+    monkeypatch.setattr(sqlite3, "connect", spy_connect)
+
+    a_times = [NOW - timedelta(days=d) for d in (9, 7, 4, 2, 0)]
+    for when in a_times:
+        assert backup.run(cfg, str(db_a), now=when) is not None
+
+    monkeypatch.undo()
+    assert opened_b == [], f"PC-A opened PC-B's backup files during pruning: {opened_b}"
+    all_names = _names(shared)
+    assert len(all_names) == backup.KEEP * 2, all_names
+    for bp in b_paths:
+        assert bp.is_dir() and (bp / backup.DB_NAME).is_file()
+
+    # Same-second collision with PC-B's newest stamp advances PC-A's stamp by 1 second without overwriting PC-B
+    collide_at = b_times[-1]
+    b_before_bytes = (shared / _name(collide_at) / backup.DB_NAME).read_bytes()
+    got_collide = backup.run(cfg, str(db_a), now=collide_at)
+    assert got_collide is not None
+    assert got_collide.name == _name(collide_at + timedelta(seconds=1))
+    assert (shared / _name(collide_at) / backup.DB_NAME).read_bytes() == b_before_bytes
+    assert backup.source_marker(shared / _name(collide_at), backup.source_id(root_b)).is_file()
+    assert backup.source_marker(got_collide, backup.source_id(root_a)).is_file()
+
+    # Catch-up for a fresh PC-C is NOT suppressed by PC-A/PC-B's recent copies
+    root_c = tmp_path / "pc_c"
+    db_c = _with_history(data.src, root_c / backup.DB_NAME, matches=10)
+    got_c = backup.catch_up(cfg, str(db_c), now=NOW + timedelta(minutes=5))
+    assert got_c is not None and got_c.parent == shared
+    assert backup.source_marker(got_c, backup.source_id(root_c)).is_file()
+
+    # Pre-schema pruning for PC-A leaves PC-B's pre-schema copies untouched
+    id_a = backup.source_id(root_a)
+    id_b = backup.source_id(root_b)
+    for k, src_id in ((1, id_b), (2, id_b), (3, id_a), (4, id_a), (5, id_a)):
+        folder = shared / f"{db.SCHEMA_BACKUP_PREFIX}v8-v9-{_name(NOW - timedelta(days=20 + k))}"
+        folder.mkdir()
+        db.backup_marker(folder).touch()
+        backup.source_marker(folder, src_id).touch()
+        shutil.copyfile(db_a if src_id == id_a else db_b, folder / backup.DB_NAME)
+    assert backup.run(cfg, str(db_a), now=NOW + timedelta(days=1), prune_pre_schema=True) is not None
+    remaining_pre = sorted(p.name for p in shared.iterdir() if p.name.startswith(db.SCHEMA_BACKUP_PREFIX))
+    b_pre = [n for n in remaining_pre if backup.source_marker(shared / n, id_b).is_file()]
+    a_pre = [n for n in remaining_pre if backup.source_marker(shared / n, id_a).is_file()]
+    assert len(b_pre) == 2 and len(a_pre) == backup.KEEP_PRE_SCHEMA, (b_pre, a_pre)
+
+
+def test_a_second_that_another_pc_is_writing_is_left_to_it(data):
+    """Intent (shared backup folder): both PCs start at 3:00:00, and the other PC's copy is still a .part folder. This
+    PC makes its copy one second later instead of none, and leaves the .part alone."""
+    data.target.mkdir(parents=True, exist_ok=True)
+    theirs = data.target / f"{_name(NOW)}.part"
+    theirs.mkdir()
+    mark = backup.source_marker(theirs, "0123456789ab")
+    mark.touch()
+    got = backup.run(_cfg(data.target), str(data.src), now=NOW)
+    assert got is not None and got.name == _name(NOW + timedelta(seconds=1))
+    assert _names(theirs) == [mark.name]
+
+
+def test_cleanup_leaves_the_copy_of_another_pc_when_a_read_of_it_fails(data, monkeypatch):
+    """Intent (shared backup folder): "never removes a copy of another PC". OneDrive can refuse one read of a folder and
+    answer the next. A mark that was not read is not the same as no mark: a copy with none is this PC's own."""
+    old = [NOW - timedelta(days=d) for d in (40, 30, 20, 12, 9, 3)]
+    for when in old:
+        folder = data.target / _name(when)
+        folder.mkdir(parents=True)
+        db.backup_marker(folder).touch()
+        shutil.copyfile(data.src, folder / backup.DB_NAME)
+    refused = {data.target / _name(old[1]): 1, data.target / _name(old[2]): 2}  # The number of the read that fails
+    for theirs in refused:
+        backup.source_marker(theirs, "0123456789ab").touch()
+    reads = dict.fromkeys(refused, 0)
+    real = Path.iterdir
+
+    def iterdir(self):
+        if self in refused:
+            reads[self] += 1
+            if reads[self] == refused[self]:
+                raise PermissionError(13, "Access is denied")
+        return real(self)
+
+    monkeypatch.setattr(Path, "iterdir", iterdir)
+    assert backup.run(_cfg(data.target), str(data.src), now=NOW) is not None
+    monkeypatch.undo()
+    assert all(reads[theirs] >= nth and theirs.is_dir() for theirs, nth in refused.items()), reads
+    assert not (data.target / _name(old[0])).exists(), "the cleanup did run"
+
+
+def test_the_settings_row_counts_only_the_copies_of_this_data_folder(data):
+    """Intent (the owner's answer of 2026-12-23): in a shared folder the Settings row counts this PC's copies, and its
+    newest date is the newest of those. A copy of before the marks counts. The others have a count of their own: a new
+    PC with none of its own must not read "No copies yet"."""
+    from backpost import timeutil
+    fmt = SimpleNamespace(hour12=True, month_first=True)
+    mine = backup.source_id(data.root)
+    newest, older = NOW - timedelta(days=2), NOW - timedelta(days=4)
+    for when, owner in ((older, None), (newest, mine), (NOW - timedelta(days=1), "0123456789ab")):
+        folder = data.target / _name(when)
+        folder.mkdir(parents=True)
+        (folder / backup.DB_NAME).write_bytes(b"x" * 100)
+        if owner:
+            backup.source_marker(folder, owner).touch()
+    info = backup.copies_info(_cfg(data.target), root=data.root, now=NOW, form=fmt)
+    assert (info["total_copies"], info["other_copies"]) == (2, 1)
+    assert [c["name"] for c in info["copies"]] == [_name(newest), _name(older)]
+    assert info["newest_day_time"] == timeutil.day_clock_text(newest, NOW, fmt)

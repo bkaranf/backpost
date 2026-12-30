@@ -36,10 +36,10 @@ out({
 });
 """)
     assert got == {
-        "win": "Win 3-2, 21:14, game 4, Ranked 3v3, Boost stolen 168, 358 under the Grand Champ median of 526",
+        "win": "Win 3-2, 21:14, match 4, Ranked 3v3, Boost stolen 168, 358 under the Grand Champ median of 526",
         "live": "Loss 1-4, 20:02, live, Ranked 2v2, Ended early · No replay yet",
-        "lost": "No result 2-1, 19:40, game 2, Ranked 3v3, Live stats not read to the end: Rocket League closed at 2:41",
-        "rail": "Win 3-2, 21:14, 3v3, game 4",
+        "lost": "No result 2-1, 19:40, match 2, Ranked 3v3, Live stats not read to the end: Rocket League closed at 2:41",
+        "rail": "Win 3-2, 21:14, 3v3, match 4",
         "railLive": "Loss 1-4, 20:02, 2v2, Ended early, No replay yet",
         "railLost": "No result 2-1, 19:40, 3v3, Live stats not read to the end",
         "recent": "21:14, Win 3-2, Ranked 3v3",
@@ -72,13 +72,13 @@ out({
 });
 """)
     assert got == {
-        "arg": "Abandoned 0-2, 21:14, game 4, Ranked 3v3, Left early",
-        "field": "Abandoned 0-2, 21:14, game 4, Ranked 3v3, Left early",
-        "shortBoth": ("Loss 0-2, 21:14, game 4, Ranked 3v3, Boost stolen 168, "
+        "arg": "Abandoned 0-2, 21:14, match 4, Ranked 3v3, Left early",
+        "field": "Abandoned 0-2, 21:14, match 4, Ranked 3v3, Left early",
+        "shortBoth": ("Loss 0-2, 21:14, match 4, Ranked 3v3, Boost stolen 168, "
                       "358 under the Grand Champ median of 526, Ended early · Out of averages"),
-        "shortNoHl": "Loss 0-2, 21:14, game 4, Ranked 3v3, Ended early · Out of averages",
-        "empty": "Win 3-2, 21:14, game 4, Ranked 3v3, Boost stolen 168, 358 under the Grand Champ median of 526",
-        "none": "Abandoned 0-2, 21:14, game 4, Ranked 3v3",
+        "shortNoHl": "Loss 0-2, 21:14, match 4, Ranked 3v3, Ended early · Out of averages",
+        "empty": "Win 3-2, 21:14, match 4, Ranked 3v3, Boost stolen 168, 358 under the Grand Champ median of 526",
+        "none": "Abandoned 0-2, 21:14, match 4, Ranked 3v3",
     }
 
 

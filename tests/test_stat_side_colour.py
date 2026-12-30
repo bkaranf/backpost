@@ -46,7 +46,7 @@ def test_band_position_sends_the_better_side_and_the_side_of_each_place(con, tmp
 def _baseline_above(tmp_path, monkeypatch, cells: dict):
     monkeypatch.setattr(rank_benchmarks, "current_rank", lambda con, pl, player_id=None: (1300, 18, 1))
     path = tmp_path / "site_baseline.json"
-    path.write_text(json.dumps({"playlists": {"11": {"grand-champion": {"n_replays": 200, "stats": {
+    path.write_text(json.dumps({"playlists": {"11": {"champion": {"n_replays": 200, "stats": {
         k: {"median": v, "p25": v, "p75": v, "n": 800} for k, v in cells.items()}}}}}), encoding="utf-8")
     monkeypatch.setattr(stat_list, "BASELINE_FILE", path)
 
@@ -65,6 +65,7 @@ def test_session_usual_rows_carry_the_side_of_the_gap_to_the_band(con, tmp_path,
     assert (rows[DIST]["gap_text"], rows[DIST]["side"]) == ("0.8\u00a0m under", "better")
     assert rows[HIGH]["side"] == "better"
     sides[DIST] = None
+    stat_views._CACHE.clear()  # in the app the sides change with the band file alone, which drops the kept answer
     assert {r["key"]: r["side"] for r in stat_views.session_usual(con, ids)["rows"]}[DIST] is None
 
 

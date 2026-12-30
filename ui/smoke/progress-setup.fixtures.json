@@ -3,101 +3,102 @@
  "base": {
   "latest_report": {
    "latest": {
-    "name": "2026-10-09 20-47 Ranked Standard 3v3 W 2-1 g105.html",
-    "url": "about:blank",
+    "game_id": 104,
+    "url": "#match/104",
     "own": 2,
     "opp": 1,
     "won": true,
-    "mode": "Ranked Doubles 2v2",
+    "mode": "2v2",
     "team": "blue",
-    "playlist": "Ranked Standard 3v3",
+    "playlist_id": 11,
+    "playlist": "Ranked 2v2",
     "arena": "Neo Tokyo Arcade",
     "played": "5:00",
     "band_label": "Champion I",
     "stats": [
      {
       "label": "Shots",
-      "value": "0",
+      "site_key": null,
+      "value": "3",
       "ref": "2",
-      "ref_label": "Grand Champ",
-      "ref_mode": "3v3",
-      "bar": 0,
+      "ref_label": "Champion",
+      "ref_band": "champion",
+      "ref_legend": "Champion · 2v2 median",
+      "ref_mode": "2v2",
+      "ref_known": true,
+      "bar": 0.6,
       "tick": 0.4,
-      "delta": "your last 10: 2.5",
-      "ref_legend": "Grand Champ · 3v3 median"
+      "delta": "+1"
      },
      {
       "label": "Score",
-      "value": "194",
-      "ref": "324",
-      "ref_label": "Grand Champ",
-      "ref_mode": "3v3",
-      "bar": 0.3233333333333333,
-      "tick": 0.54,
-      "delta": "your last 10: 378",
-      "ref_legend": "Grand Champ · 3v3 median"
+      "site_key": null,
+      "value": "360",
+      "ref": "300",
+      "ref_label": "Champion",
+      "ref_band": "champion",
+      "ref_legend": "Champion · 2v2 median",
+      "ref_mode": "2v2",
+      "ref_known": true,
+      "bar": 0.6,
+      "tick": 0.5,
+      "delta": "+60"
      },
      {
       "label": "Saves",
+      "site_key": null,
       "value": "1",
-      "ref": "1",
-      "ref_label": "Grand Champ",
-      "ref_mode": "3v3",
+      "ref": "2",
+      "ref_label": "Champion",
+      "ref_band": "champion",
+      "ref_legend": "Champion · 2v2 median",
+      "ref_mode": "2v2",
+      "ref_known": true,
       "bar": 0.25,
-      "tick": 0.25,
-      "delta": "your last 10: 1.6",
-      "ref_legend": "Grand Champ · 3v3 median"
+      "tick": 0.5,
+      "delta": "−1"
      },
      {
-      "label": "Behind ball",
-      "value": "68%",
-      "ref": "71%",
-      "ref_label": "Grand Champ",
-      "ref_mode": "3v3",
-      "bar": 0.6847624227285095,
-      "tick": 0.71180285,
-      "delta": "your last 10: 71%",
-      "ref_legend": "Grand Champ · 3v3 median"
+      "label": "Behind the ball",
+      "site_key": null,
+      "value": "79%",
+      "ref": "73%",
+      "ref_label": "Champion",
+      "ref_band": "champion",
+      "ref_legend": "Champion · 2v2 median",
+      "ref_mode": "2v2",
+      "ref_known": true,
+      "bar": 0.79,
+      "tick": 0.73,
+      "delta": "+6"
      },
      {
       "label": "Supersonic",
-      "value": "14%",
-      "ref": "16%",
-      "ref_label": "Grand Champ",
-      "ref_mode": "3v3",
-      "bar": 0.5738517369122779,
-      "tick": 0.63471113,
-      "delta": "your last 10: 11%",
-      "ref_legend": "Grand Champ · 3v3 median"
+      "site_key": "movement.percent_supersonic_speed",
+      "value": "15%",
+      "ref": "10%",
+      "ref_label": "Champion",
+      "ref_band": "champion",
+      "ref_legend": "Champion · 2v2 median",
+      "ref_mode": "2v2",
+      "ref_known": true,
+      "bar": 0.6,
+      "tick": 0.4,
+      "delta": "+5"
      }
     ],
     "text": {
-     "report_ready": "Report ready",
-     "review_ready": "Report ready for review.",
-     "pending": "Coaching is being written",
+     "replay_pending": "Replay coming",
      "tag_for": "Your team",
      "tag_against": "Against",
-     "clean_sheet": null,
-     "replaying": "Replaying goal {n} of {total}",
-     "replaying_next": "Replaying goal {n} of {total} · then from goal 1",
-     "goal_pin": "goal {clock}",
-     "goal_poster": "Goal {num} · {clock}",
-     "empty_span": "boost 0 for {s} s",
-     "last": "your last {n}: {value}",
-     "last_label": "your last {n}",
-     "no_pattern": "No confirmed pattern",
-     "flow_hint": "boost held, 0 to 100 · goals as pins at their clock",
-     "rated": "rated {verdict}",
-     "priority": "The coach priority for this match.",
-     "pattern_across": "Pattern across the 1 goal against",
-     "gc_label": "GC avg"
+     "last": "your last {n}: {value}"
     }
    },
    "empty": {
     "no_goals": "No goals",
-    "no_goals_yet": "No goals yet",
     "no_goals_against": "No goals against",
-    "no_replay": "The replay has no data for this."
+    "no_replay": "The replay has no data for this.",
+    "no_matches": "No matches yet"
    }
   }
  },
@@ -136,7 +137,7 @@
     "share": 0.3535,
     "floor": false,
     "text": "0.35",
-    "season": 23
+    "season": 24
    }
   },
   "record": {
@@ -357,7 +358,7 @@
     "share": 4.958,
     "floor": false,
     "text": "5.0",
-    "season": 23
+    "season": 24
    }
   },
   "record": {
@@ -743,43 +744,43 @@
    {
     "key": "silver",
     "label": "Silver",
-    "replays": 670,
+    "replays": null,
     "numbers": true
    },
    {
     "key": "gold",
     "label": "Gold",
-    "replays": 2398,
+    "replays": null,
     "numbers": true
    },
    {
     "key": "platinum",
     "label": "Platinum",
-    "replays": 4183,
+    "replays": null,
     "numbers": true
    },
    {
     "key": "diamond",
     "label": "Diamond",
-    "replays": 4469,
+    "replays": null,
     "numbers": true
    },
    {
     "key": "champion",
     "label": "Champion",
-    "replays": 3997,
+    "replays": null,
     "numbers": true
    },
    {
     "key": "grand-champion",
     "label": "Grand Champ",
-    "replays": 4270,
+    "replays": null,
     "numbers": true
    },
    {
     "key": "ssl",
     "label": "SSL",
-    "replays": 2864,
+    "replays": null,
     "numbers": true
    }
   ],
@@ -876,7 +877,7 @@
     "share": 4.958,
     "floor": false,
     "text": "5.0",
-    "season": 23
+    "season": 24
    }
   },
   "record": {
@@ -1242,10 +1243,10 @@
   "moving": {
    "state": "ready",
    "mode": "2v2",
-   "own": "champion",
-   "own_label": "Champion",
-   "base_band": "champion",
-   "base_label": "Champion",
+   "own": "champion-2",
+   "own_label": "Champion II",
+   "base_band": "champion-2",
+   "base_label": "Champion II",
    "top": false,
    "games": 135,
    "last": 10,
@@ -1355,43 +1356,43 @@
    {
     "key": "silver",
     "label": "Silver",
-    "replays": 670,
+    "replays": null,
     "numbers": true
    },
    {
     "key": "gold",
     "label": "Gold",
-    "replays": 2398,
+    "replays": null,
     "numbers": true
    },
    {
     "key": "platinum",
     "label": "Platinum",
-    "replays": 4183,
+    "replays": null,
     "numbers": true
    },
    {
     "key": "diamond",
     "label": "Diamond",
-    "replays": 4469,
+    "replays": null,
     "numbers": true
    },
    {
     "key": "champion",
     "label": "Champion",
-    "replays": 3997,
+    "replays": null,
     "numbers": true
    },
    {
     "key": "grand-champion",
     "label": "Grand Champ",
-    "replays": 4270,
+    "replays": null,
     "numbers": true
    },
    {
     "key": "ssl",
     "label": "SSL",
-    "replays": 2864,
+    "replays": null,
     "numbers": true
    }
   ],
@@ -1488,7 +1489,7 @@
     "share": 4.958,
     "floor": false,
     "text": "5.0",
-    "season": 23
+    "season": 24
    }
   },
   "record": {
@@ -1967,43 +1968,43 @@
    {
     "key": "silver",
     "label": "Silver",
-    "replays": 670,
+    "replays": null,
     "numbers": true
    },
    {
     "key": "gold",
     "label": "Gold",
-    "replays": 2398,
+    "replays": null,
     "numbers": true
    },
    {
     "key": "platinum",
     "label": "Platinum",
-    "replays": 4183,
+    "replays": null,
     "numbers": true
    },
    {
     "key": "diamond",
     "label": "Diamond",
-    "replays": 4469,
+    "replays": null,
     "numbers": true
    },
    {
     "key": "champion",
     "label": "Champion",
-    "replays": 3997,
+    "replays": null,
     "numbers": true
    },
    {
     "key": "grand-champion",
     "label": "Grand Champ",
-    "replays": 4270,
+    "replays": null,
     "numbers": true
    },
    {
     "key": "ssl",
     "label": "SSL",
-    "replays": 2864,
+    "replays": null,
     "numbers": true
    }
   ],
@@ -2100,7 +2101,7 @@
     "share": 4.958,
     "floor": false,
     "text": "5.0",
-    "season": 23
+    "season": 24
    }
   },
   "record": {
@@ -2578,43 +2579,43 @@
    {
     "key": "silver",
     "label": "Silver",
-    "replays": 670,
+    "replays": null,
     "numbers": true
    },
    {
     "key": "gold",
     "label": "Gold",
-    "replays": 2398,
+    "replays": null,
     "numbers": true
    },
    {
     "key": "platinum",
     "label": "Platinum",
-    "replays": 4183,
+    "replays": null,
     "numbers": true
    },
    {
     "key": "diamond",
     "label": "Diamond",
-    "replays": 4469,
+    "replays": null,
     "numbers": true
    },
    {
     "key": "champion",
     "label": "Champion",
-    "replays": 3997,
+    "replays": null,
     "numbers": true
    },
    {
     "key": "grand-champion",
     "label": "Grand Champ",
-    "replays": 4270,
+    "replays": null,
     "numbers": true
    },
    {
     "key": "ssl",
     "label": "SSL",
-    "replays": 2864,
+    "replays": null,
     "numbers": true
    }
   ],
@@ -2711,7 +2712,7 @@
     "share": 4.958,
     "floor": false,
     "text": "5.0",
-    "season": 23
+    "season": 24
    }
   },
   "record": {
@@ -3322,43 +3323,43 @@
    {
     "key": "silver",
     "label": "Silver",
-    "replays": 670,
+    "replays": null,
     "numbers": true
    },
    {
     "key": "gold",
     "label": "Gold",
-    "replays": 2398,
+    "replays": null,
     "numbers": true
    },
    {
     "key": "platinum",
     "label": "Platinum",
-    "replays": 4183,
+    "replays": null,
     "numbers": true
    },
    {
     "key": "diamond",
     "label": "Diamond",
-    "replays": 4469,
+    "replays": null,
     "numbers": true
    },
    {
     "key": "champion",
     "label": "Champion",
-    "replays": 3997,
+    "replays": null,
     "numbers": true
    },
    {
     "key": "grand-champion",
     "label": "Grand Champ",
-    "replays": 4270,
+    "replays": null,
     "numbers": true
    },
    {
     "key": "ssl",
     "label": "SSL",
-    "replays": 2864,
+    "replays": null,
     "numbers": true
    }
   ],
@@ -3403,7 +3404,7 @@
     "share": 4.958,
     "floor": false,
     "text": "5.0",
-    "season": 23
+    "season": 24
    }
   },
   "record": {
@@ -3643,43 +3644,43 @@
    {
     "key": "silver",
     "label": "Silver",
-    "replays": 670,
+    "replays": null,
     "numbers": true
    },
    {
     "key": "gold",
     "label": "Gold",
-    "replays": 2398,
+    "replays": null,
     "numbers": true
    },
    {
     "key": "platinum",
     "label": "Platinum",
-    "replays": 4183,
+    "replays": null,
     "numbers": true
    },
    {
     "key": "diamond",
     "label": "Diamond",
-    "replays": 4469,
+    "replays": null,
     "numbers": true
    },
    {
     "key": "champion",
     "label": "Champion",
-    "replays": 3997,
+    "replays": null,
     "numbers": true
    },
    {
     "key": "grand-champion",
     "label": "Grand Champ",
-    "replays": 4270,
+    "replays": null,
     "numbers": true
    },
    {
     "key": "ssl",
     "label": "SSL",
-    "replays": 2864,
+    "replays": null,
     "numbers": true
    }
   ],
@@ -3720,7 +3721,7 @@
     "share": 1.469,
     "floor": false,
     "text": "1.5",
-    "season": 23
+    "season": 24
    }
   },
   "record": {
@@ -3946,31 +3947,31 @@
    {
     "key": "gold",
     "label": "Gold",
-    "replays": 2043,
+    "replays": null,
     "numbers": true
    },
    {
     "key": "platinum",
     "label": "Platinum",
-    "replays": 2687,
+    "replays": null,
     "numbers": true
    },
    {
     "key": "diamond",
     "label": "Diamond",
-    "replays": 2687,
+    "replays": null,
     "numbers": true
    },
    {
     "key": "champion",
     "label": "Champion",
-    "replays": 2688,
+    "replays": null,
     "numbers": true
    },
    {
     "key": "grand-champion",
     "label": "Grand Champ",
-    "replays": 2764,
+    "replays": null,
     "numbers": true
    },
    {
@@ -4017,7 +4018,7 @@
     "share": 1.469,
     "floor": false,
     "text": "1.5",
-    "season": 23
+    "season": 24
    }
   },
   "record": {
@@ -4322,31 +4323,31 @@
    {
     "key": "gold",
     "label": "Gold",
-    "replays": 2043,
+    "replays": null,
     "numbers": true
    },
    {
     "key": "platinum",
     "label": "Platinum",
-    "replays": 2687,
+    "replays": null,
     "numbers": true
    },
    {
     "key": "diamond",
     "label": "Diamond",
-    "replays": 2687,
+    "replays": null,
     "numbers": true
    },
    {
     "key": "champion",
     "label": "Champion",
-    "replays": 2688,
+    "replays": null,
     "numbers": true
    },
    {
     "key": "grand-champion",
     "label": "Grand Champ",
-    "replays": 2764,
+    "replays": null,
     "numbers": true
    },
    {
@@ -4393,7 +4394,7 @@
     "share": 1.469,
     "floor": false,
     "text": "1.5",
-    "season": 23
+    "season": 24
    }
   },
   "record": {
@@ -4728,31 +4729,31 @@
    {
     "key": "gold",
     "label": "Gold",
-    "replays": 2043,
+    "replays": null,
     "numbers": true
    },
    {
     "key": "platinum",
     "label": "Platinum",
-    "replays": 2687,
+    "replays": null,
     "numbers": true
    },
    {
     "key": "diamond",
     "label": "Diamond",
-    "replays": 2687,
+    "replays": null,
     "numbers": true
    },
    {
     "key": "champion",
     "label": "Champion",
-    "replays": 2688,
+    "replays": null,
     "numbers": true
    },
    {
     "key": "grand-champion",
     "label": "Grand Champ",
-    "replays": 2764,
+    "replays": null,
     "numbers": true
    },
    {
@@ -4799,7 +4800,7 @@
     "share": 1.469,
     "floor": false,
     "text": "1.5",
-    "season": 23
+    "season": 24
    }
   },
   "record": {
@@ -5069,31 +5070,31 @@
    {
     "key": "gold",
     "label": "Gold",
-    "replays": 2043,
+    "replays": null,
     "numbers": true
    },
    {
     "key": "platinum",
     "label": "Platinum",
-    "replays": 2687,
+    "replays": null,
     "numbers": true
    },
    {
     "key": "diamond",
     "label": "Diamond",
-    "replays": 2687,
+    "replays": null,
     "numbers": true
    },
    {
     "key": "champion",
     "label": "Champion",
-    "replays": 2688,
+    "replays": null,
     "numbers": true
    },
    {
     "key": "grand-champion",
     "label": "Grand Champ",
-    "replays": 2764,
+    "replays": null,
     "numbers": true
    },
    {
@@ -5290,7 +5291,7 @@
     "share": 4.958,
     "floor": false,
     "text": "5.0",
-    "season": 23
+    "season": 24
    }
   },
   "record": {
@@ -5769,43 +5770,43 @@
    {
     "key": "silver",
     "label": "Silver",
-    "replays": 670,
+    "replays": null,
     "numbers": true
    },
    {
     "key": "gold",
     "label": "Gold",
-    "replays": 2398,
+    "replays": null,
     "numbers": true
    },
    {
     "key": "platinum",
     "label": "Platinum",
-    "replays": 4183,
+    "replays": null,
     "numbers": true
    },
    {
     "key": "diamond",
     "label": "Diamond",
-    "replays": 4469,
+    "replays": null,
     "numbers": true
    },
    {
     "key": "champion",
     "label": "Champion",
-    "replays": 3997,
+    "replays": null,
     "numbers": true
    },
    {
     "key": "grand-champion",
     "label": "Grand Champ",
-    "replays": 4270,
+    "replays": null,
     "numbers": true
    },
    {
     "key": "ssl",
     "label": "SSL",
-    "replays": 2864,
+    "replays": null,
     "numbers": true
    }
   ],
@@ -5902,7 +5903,7 @@
     "share": 0.054,
     "floor": true,
     "text": "0.054",
-    "season": 23
+    "season": 24
    }
   },
   "record": {
@@ -6513,43 +6514,43 @@
    {
     "key": "silver",
     "label": "Silver",
-    "replays": 670,
+    "replays": null,
     "numbers": true
    },
    {
     "key": "gold",
     "label": "Gold",
-    "replays": 2398,
+    "replays": null,
     "numbers": true
    },
    {
     "key": "platinum",
     "label": "Platinum",
-    "replays": 4183,
+    "replays": null,
     "numbers": true
    },
    {
     "key": "diamond",
     "label": "Diamond",
-    "replays": 4469,
+    "replays": null,
     "numbers": true
    },
    {
     "key": "champion",
     "label": "Champion",
-    "replays": 3997,
+    "replays": null,
     "numbers": true
    },
    {
     "key": "grand-champion",
     "label": "Grand Champ",
-    "replays": 4270,
+    "replays": null,
     "numbers": true
    },
    {
     "key": "ssl",
     "label": "SSL",
-    "replays": 2864,
+    "replays": null,
     "numbers": true
    }
   ],
@@ -7058,43 +7059,43 @@
    {
     "key": "silver",
     "label": "Silver",
-    "replays": 670,
+    "replays": null,
     "numbers": true
    },
    {
     "key": "gold",
     "label": "Gold",
-    "replays": 2398,
+    "replays": null,
     "numbers": true
    },
    {
     "key": "platinum",
     "label": "Platinum",
-    "replays": 4183,
+    "replays": null,
     "numbers": true
    },
    {
     "key": "diamond",
     "label": "Diamond",
-    "replays": 4469,
+    "replays": null,
     "numbers": true
    },
    {
     "key": "champion",
     "label": "Champion",
-    "replays": 3997,
+    "replays": null,
     "numbers": true
    },
    {
     "key": "grand-champion",
     "label": "Grand Champ",
-    "replays": 4270,
+    "replays": null,
     "numbers": true
    },
    {
     "key": "ssl",
     "label": "SSL",
-    "replays": 2864,
+    "replays": null,
     "numbers": true
    }
   ],
@@ -7139,7 +7140,7 @@
     "share": 4.958,
     "floor": false,
     "text": "5.0",
-    "season": 23
+    "season": 24
    }
   },
   "record": {
@@ -7379,43 +7380,43 @@
    {
     "key": "silver",
     "label": "Silver",
-    "replays": 670,
+    "replays": null,
     "numbers": true
    },
    {
     "key": "gold",
     "label": "Gold",
-    "replays": 2398,
+    "replays": null,
     "numbers": true
    },
    {
     "key": "platinum",
     "label": "Platinum",
-    "replays": 4183,
+    "replays": null,
     "numbers": true
    },
    {
     "key": "diamond",
     "label": "Diamond",
-    "replays": 4469,
+    "replays": null,
     "numbers": true
    },
    {
     "key": "champion",
     "label": "Champion",
-    "replays": 3997,
+    "replays": null,
     "numbers": true
    },
    {
     "key": "grand-champion",
     "label": "Grand Champ",
-    "replays": 4270,
+    "replays": null,
     "numbers": true
    },
    {
     "key": "ssl",
     "label": "SSL",
-    "replays": 2864,
+    "replays": null,
     "numbers": true
    }
   ],
@@ -7503,7 +7504,7 @@
     "share": 1.469,
     "floor": false,
     "text": "1.5",
-    "season": 23
+    "season": 24
    }
   },
   "record": {
@@ -7830,31 +7831,31 @@
    {
     "key": "gold",
     "label": "Gold",
-    "replays": 2043,
+    "replays": null,
     "numbers": true
    },
    {
     "key": "platinum",
     "label": "Platinum",
-    "replays": 2687,
+    "replays": null,
     "numbers": true
    },
    {
     "key": "diamond",
     "label": "Diamond",
-    "replays": 2687,
+    "replays": null,
     "numbers": true
    },
    {
     "key": "champion",
     "label": "Champion",
-    "replays": 2688,
+    "replays": null,
     "numbers": true
    },
    {
     "key": "grand-champion",
     "label": "Grand Champ",
-    "replays": 2764,
+    "replays": null,
     "numbers": true
    },
    {
@@ -7868,101 +7869,102 @@
  },
  "latest3": {
   "latest": {
-   "name": "2026-10-09 20-47 Ranked Standard 3v3 W 2-1 g105.html",
-   "url": "about:blank",
+   "game_id": 105,
+   "url": "#match/105",
    "own": 2,
    "opp": 1,
    "won": true,
-   "mode": "Ranked Standard 3v3",
+   "mode": "3v3",
    "team": "blue",
-   "playlist": "Ranked Standard 3v3",
+   "playlist_id": 13,
+   "playlist": "Ranked 3v3",
    "arena": "Neo Tokyo Arcade",
    "played": "5:00",
    "band_label": "Champion I",
    "stats": [
     {
      "label": "Shots",
-     "value": "0",
+     "site_key": null,
+     "value": "3",
      "ref": "2",
-     "ref_label": "Grand Champ",
+     "ref_label": "Champion",
+     "ref_band": "champion",
+     "ref_legend": "Champion · 3v3 median",
      "ref_mode": "3v3",
-     "bar": 0,
+     "ref_known": true,
+     "bar": 0.6,
      "tick": 0.4,
-     "delta": "your last 10: 2.5",
-     "ref_legend": "Grand Champ · 3v3 median"
+     "delta": "+1"
     },
     {
      "label": "Score",
-     "value": "194",
-     "ref": "324",
-     "ref_label": "Grand Champ",
+     "site_key": null,
+     "value": "360",
+     "ref": "300",
+     "ref_label": "Champion",
+     "ref_band": "champion",
+     "ref_legend": "Champion · 3v3 median",
      "ref_mode": "3v3",
-     "bar": 0.3233333333333333,
-     "tick": 0.54,
-     "delta": "your last 10: 378",
-     "ref_legend": "Grand Champ · 3v3 median"
+     "ref_known": true,
+     "bar": 0.6,
+     "tick": 0.5,
+     "delta": "+60"
     },
     {
      "label": "Saves",
+     "site_key": null,
      "value": "1",
-     "ref": "1",
-     "ref_label": "Grand Champ",
+     "ref": "2",
+     "ref_label": "Champion",
+     "ref_band": "champion",
+     "ref_legend": "Champion · 3v3 median",
      "ref_mode": "3v3",
+     "ref_known": true,
      "bar": 0.25,
-     "tick": 0.25,
-     "delta": "your last 10: 1.6",
-     "ref_legend": "Grand Champ · 3v3 median"
+     "tick": 0.5,
+     "delta": "−1"
     },
     {
-     "label": "Behind ball",
-     "value": "68%",
-     "ref": "71%",
-     "ref_label": "Grand Champ",
+     "label": "Behind the ball",
+     "site_key": null,
+     "value": "79%",
+     "ref": "73%",
+     "ref_label": "Champion",
+     "ref_band": "champion",
+     "ref_legend": "Champion · 3v3 median",
      "ref_mode": "3v3",
-     "bar": 0.6847624227285095,
-     "tick": 0.71180285,
-     "delta": "your last 10: 71%",
-     "ref_legend": "Grand Champ · 3v3 median"
+     "ref_known": true,
+     "bar": 0.79,
+     "tick": 0.73,
+     "delta": "+6"
     },
     {
      "label": "Supersonic",
-     "value": "14%",
-     "ref": "16%",
-     "ref_label": "Grand Champ",
+     "site_key": "movement.percent_supersonic_speed",
+     "value": "15%",
+     "ref": "10%",
+     "ref_label": "Champion",
+     "ref_band": "champion",
+     "ref_legend": "Champion · 3v3 median",
      "ref_mode": "3v3",
-     "bar": 0.5738517369122779,
-     "tick": 0.63471113,
-     "delta": "your last 10: 11%",
-     "ref_legend": "Grand Champ · 3v3 median"
+     "ref_known": true,
+     "bar": 0.6,
+     "tick": 0.4,
+     "delta": "+5"
     }
    ],
    "text": {
-    "report_ready": "Report ready",
-    "review_ready": "Report ready for review.",
-    "pending": "Coaching is being written",
+    "replay_pending": "Replay coming",
     "tag_for": "Your team",
     "tag_against": "Against",
-    "clean_sheet": null,
-    "replaying": "Replaying goal {n} of {total}",
-    "replaying_next": "Replaying goal {n} of {total} · then from goal 1",
-    "goal_pin": "goal {clock}",
-    "goal_poster": "Goal {num} · {clock}",
-    "empty_span": "boost 0 for {s} s",
-    "last": "your last {n}: {value}",
-    "last_label": "your last {n}",
-    "no_pattern": "No confirmed pattern",
-    "flow_hint": "boost held, 0 to 100 · goals as pins at their clock",
-    "rated": "rated {verdict}",
-    "priority": "The coach priority for this match.",
-    "pattern_across": "Pattern across the 1 goal against",
-    "gc_label": "GC avg"
+    "last": "your last {n}: {value}"
    }
   },
   "empty": {
    "no_goals": "No goals",
-   "no_goals_yet": "No goals yet",
    "no_goals_against": "No goals against",
-   "no_replay": "The replay has no data for this."
+   "no_replay": "The replay has no data for this.",
+   "no_matches": "No matches yet"
   }
  },
  "browser_open": {
@@ -8032,6 +8034,13 @@
     "title": ""
    },
    {
+    "name": "backup_folder",
+    "label": "Backup folder",
+    "level": "ok",
+    "text": "D:\\BackpostBackup\nBackpost writes nightly copies here.",
+    "title": ""
+   },
+   {
     "name": "replays",
     "label": "Replay folder",
     "level": "ok",
@@ -8066,6 +8075,13 @@
     "title": ""
    },
    {
+    "name": "backup_folder",
+    "label": "Backup folder",
+    "level": "ok",
+    "text": "D:\\BackpostBackup\nBackpost writes nightly copies here.",
+    "title": ""
+   },
+   {
     "name": "replays",
     "label": "Replay folder",
     "level": "ok",
@@ -8097,6 +8113,13 @@
     "label": "Live match stats",
     "level": "ok",
     "text": "On. Rocket League sends live stats 30 times a second.",
+    "title": ""
+   },
+   {
+    "name": "backup_folder",
+    "label": "Backup folder",
+    "level": "ok",
+    "text": "D:\\BackpostBackup\nBackpost writes nightly copies here.",
     "title": ""
    },
    {
@@ -8162,6 +8185,15 @@
     "undo": false
    },
    {
+    "name": "backup_folder",
+    "label": "Backup folder",
+    "level": "ok",
+    "text": "D:\\BackpostBackup\nBackpost writes nightly copies here.",
+    "title": "",
+    "fix": "",
+    "undo": false
+   },
+   {
     "name": "replays",
     "label": "Replay folder",
     "level": "ok",
@@ -8204,6 +8236,15 @@
     "undo": true
    },
    {
+    "name": "backup_folder",
+    "label": "Backup folder",
+    "level": "ok",
+    "text": "D:\\BackpostBackup\nBackpost writes nightly copies here.",
+    "title": "",
+    "fix": "",
+    "undo": false
+   },
+   {
     "name": "replays",
     "label": "Replay folder",
     "level": "ok",
@@ -8239,6 +8280,13 @@
     "label": "Live match stats",
     "level": "ok",
     "text": "On. Rocket League sends live stats 30 times a second.",
+    "title": ""
+   },
+   {
+    "name": "backup_folder",
+    "label": "Backup folder",
+    "level": "ok",
+    "text": "D:\\BackpostBackup\nBackpost writes nightly copies here.",
     "title": ""
    },
    {
@@ -9155,7 +9203,7 @@
    "words": {
     "band_title": "You and {band}",
     "band_rank": "your rank band",
-    "band_legend": "Shaded: the middle half of {band} {mode} players (25th to 75th percentile). Tick: their median. Dot: your average over {n} games.",
+    "band_legend": "Shaded: the middle half of 10-match averages of {band} {mode} players. Tick: their median. Dot: your average over {n} matches.",
     "band_above": "above",
     "band_middle": "in the middle half",
     "band_below": "below",
@@ -9320,7 +9368,7 @@
    "words": {
     "band_title": "You and {band}",
     "band_rank": "your rank band",
-    "band_legend": "Shaded: the middle half of {band} {mode} players (25th to 75th percentile). Tick: their median. Dot: your average over {n} games.",
+    "band_legend": "Shaded: the middle half of 10-match averages of {band} {mode} players. Tick: their median. Dot: your average over {n} matches.",
     "band_above": "above",
     "band_middle": "in the middle half",
     "band_below": "below",
@@ -9368,7 +9416,7 @@
     "progress"
    ],
    "expect": {
-    "#pg-error": "Couldn't load progress.",
+    "#pg-error": "Progress didn't load.",
     "#pg-retry": "Try again",
     "#pg-body": null,
     "#pg-empty": null,
@@ -9389,7 +9437,7 @@
      ]
     },
     "expect": {
-     "#pg-error": "Couldn't load progress."
+     "#pg-error": "Progress didn't load."
     }
    }
   },
@@ -9401,7 +9449,7 @@
     }
    },
    "expect": {
-    "#pg-error": "Couldn't load progress.",
+    "#pg-error": "Progress didn't load.",
     "#pg-body": null,
     "#pg-empty": null
    }
@@ -9413,7 +9461,7 @@
    },
    "expect": {
     "#pg-cap": "Ranked 2v2",
-    "#pg-empty": "Progress starts after 5 matches. Play 2 more games of Ranked 2v2.",
+    "#pg-empty": "Progress starts after 5 matches. Play 2 more matches of Ranked 2v2.",
     "#pg-range-empty": null,
     "#pg-body": null
    },
@@ -9426,7 +9474,7 @@
    },
    "expect": {
     "#pg-cap": "Ranked 2v2",
-    "#pg-empty": "Progress starts after 5 matches. Play 5 games of Ranked 2v2 and your trends show here.",
+    "#pg-empty": "Progress starts after 5 matches. Play 5 matches of Ranked 2v2 and your trends show here.",
     "#pg-range-empty": null,
     "#pg-body": null
    },
@@ -9446,7 +9494,7 @@
    },
    "expect": {
     "#pg-cap": "Ranked 2v2",
-    "#pg-empty": "Progress starts after 5 matches. Play 5 games of Ranked 2v2 and your trends show here. Games played without Backpost running count too.",
+    "#pg-empty": "Progress starts after 5 matches. Play 5 matches of Ranked 2v2 and your trends show here. Matches played without Backpost running count too.",
     "#pg-range-empty": null,
     "#pg-body": null
    },
@@ -9462,13 +9510,13 @@
     "#pg-rng": "90 days"
    },
    "expect": {
-    "#pg-cap": "Ranked 2v2 137 games Sat 15 Aug to Thu 12 Nov",
+    "#pg-cap": "Ranked 2v2 137 matches Sat 15 Aug to Thu 12 Nov",
     "#pg-rank": "Rank Champion II Top 5.0% 1,148 MMR +98 MMR since Tue 1 Sep MMR per reading Latest 1,000 1,050 1,100 1,150 Tue 1 Sep Tue 6 Oct Tue 10 Nov",
-    "#pg-activity": "Games 137 31 sessions 2 without a replay Games per week 0 5 10 15 Mon 10 Aug Mon 9 Nov",
+    "#pg-activity": "Matches 137 31 sessions 2 without a replay Matches per week 0 5 10 15 Mon 10 Aug Mon 9 Nov",
     "#pg-goals": null,
     "#pg-empty": null,
     "#pg-range-empty": null,
-    "#pg-record": "Win rate 56% 76W 61L in the last 90 days Last 20 games Latest 20% 40% 60% 80% Sat 15 Aug Wed 23 Sep Thu 12 Nov"
+    "#pg-record": "Win rate 56% 76W 61L in the last 90 days Last 20 matches Latest 20% 40% 60% 80% Sat 15 Aug Wed 23 Sep Thu 12 Nov"
    },
    "charts": 3,
    "tone": {
@@ -9506,10 +9554,10 @@
      "#pg-rng": "30 days"
     },
     "expect": {
-     "#pg-cap": "Ranked 2v2 48 games Wed 14 Oct to Thu 12 Nov",
+     "#pg-cap": "Ranked 2v2 48 matches Wed 14 Oct to Thu 12 Nov",
      "#pg-rank": "Rank Champion II Top 5.0% 1,148 MMR +35 MMR since Fri 16 Oct MMR per reading Latest 1,110 1,120 1,130 1,140 1,150 Fri 16 Oct Tue 10 Nov",
-     "#pg-record": "Win rate 56% 27W 21L in the last 30 days Last 20 games Latest 50% 60% 70% 80% Wed 14 Oct Thu 29 Oct Thu 12 Nov",
-     "#pg-activity": "Games 48 11 sessions 2 without a replay Games per day 0 2 4 6 8 Wed 14 Oct Fri 13 Nov",
+     "#pg-record": "Win rate 56% 27W 21L in the last 30 days Last 20 matches Latest 50% 60% 70% 80% Wed 14 Oct Thu 29 Oct Thu 12 Nov",
+     "#pg-activity": "Matches 48 11 sessions 2 without a replay Matches per day 0 2 4 6 8 Wed 14 Oct Fri 13 Nov",
      "#pg-empty": null,
      "#pg-range-empty": null
     },
@@ -9517,7 +9565,7 @@
    },
    "shot": "after",
    "expect": {
-    "#pg-cap": "Ranked 2v2 137 games Sat 15 Aug to Thu 12 Nov",
+    "#pg-cap": "Ranked 2v2 137 matches Sat 15 Aug to Thu 12 Nov",
     "#pg-rank": "Rank Champion II Top 5.0% 1,148 MMR +98 MMR since Tue 1 Sep MMR per reading Latest 1,000 1,050 1,100 1,150 Tue 1 Sep Tue 6 Oct Tue 10 Nov",
     "#pg-range-empty": null
    }
@@ -9548,13 +9596,13 @@
     },
     "selected": {
      "#pg-pl": "2v2",
-     "#pg-rng": "Last 20 games"
+     "#pg-rng": "Last 20 matches"
     },
     "expect": {
-     "#pg-cap": "Ranked 2v2 20 games Sun 1 Nov to Thu 12 Nov",
+     "#pg-cap": "Ranked 2v2 20 matches Sun 1 Nov to Thu 12 Nov",
      "#pg-rank": "Rank Champion II Top 5.0% 1,148 MMR +7 MMR since Thu 5 Nov MMR per reading Latest 1,140 1,145 1,150 Thu 5 Nov Tue 10 Nov",
-     "#pg-record": "Win rate 50% 10W 10L over the last 20 games Last 20 games Latest 50% 60% 70% 80% Sun 1 Nov Tue 10 Nov Thu 12 Nov",
-     "#pg-activity": "Games 20 5 sessions 2 without a replay Games per day 0 2 4 6 8 Sun 1 Nov Fri 13 Nov",
+     "#pg-record": "Win rate 50% 10W 10L over the last 20 matches Last 20 matches Latest 50% 60% 70% 80% Sun 1 Nov Tue 10 Nov Thu 12 Nov",
+     "#pg-activity": "Matches 20 5 sessions 2 without a replay Matches per day 0 2 4 6 8 Sun 1 Nov Fri 13 Nov",
      "#pg-empty": null,
      "#pg-range-empty": null
     },
@@ -9562,7 +9610,7 @@
    },
    "shot": "after",
    "expect": {
-    "#pg-cap": "Ranked 2v2 137 games Sat 15 Aug to Thu 12 Nov",
+    "#pg-cap": "Ranked 2v2 137 matches Sat 15 Aug to Thu 12 Nov",
     "#pg-rank": "Rank Champion II Top 5.0% 1,148 MMR +98 MMR since Tue 1 Sep MMR per reading Latest 1,000 1,050 1,100 1,150 Tue 1 Sep Tue 6 Oct Tue 10 Nov",
     "#pg-range-empty": null
    }
@@ -9606,10 +9654,10 @@
      "#pg-rng": "All time"
     },
     "expect": {
-     "#pg-cap": "Ranked 2v2 207 games Sat 10 Aug 2024 to Thu 12 Nov",
+     "#pg-cap": "Ranked 2v2 207 matches Sat 10 Aug 2024 to Thu 12 Nov",
      "#pg-rank": "Rank Champion II Top 5.0% 1,148 MMR +98 MMR since Tue 1 Sep MMR per reading Latest 1,000 1,050 1,100 1,150 Tue 1 Sep Tue 6 Oct Tue 10 Nov",
-     "#pg-record": "Win rate 54% 112W 95L since Sat 10 Aug 2024 Last 40 games Latest 40% 50% 60% 70% Sat 25 Jul Fri 11 Sep Thu 12 Nov",
-     "#pg-activity": "Games 207 51 sessions 2 without a replay Games per month 0 20 40 60 Aug 2024 Nov 2026",
+     "#pg-record": "Win rate 54% 112W 95L since Sat 10 Aug 2024 Last 40 matches Latest 40% 50% 60% 70% Sat 25 Jul Fri 11 Sep Thu 12 Nov",
+     "#pg-activity": "Matches 207 51 sessions 2 without a replay Matches per month 0 20 40 60 Aug 2024 Nov 2026",
      "#pg-empty": null,
      "#pg-range-empty": null
     },
@@ -9617,7 +9665,7 @@
    },
    "shot": "after",
    "expect": {
-    "#pg-cap": "Ranked 2v2 137 games Sat 15 Aug to Thu 12 Nov",
+    "#pg-cap": "Ranked 2v2 137 matches Sat 15 Aug to Thu 12 Nov",
     "#pg-rank": "Rank Champion II Top 5.0% 1,148 MMR +98 MMR since Tue 1 Sep MMR per reading Latest 1,000 1,050 1,100 1,150 Tue 1 Sep Tue 6 Oct Tue 10 Nov",
     "#pg-range-empty": null
    }
@@ -9651,10 +9699,10 @@
      "#pg-rng": "90 days"
     },
     "expect": {
-     "#pg-cap": "Ranked 3v3 30 games Tue 18 Aug to Tue 10 Nov",
+     "#pg-cap": "Ranked 3v3 30 matches Tue 18 Aug to Tue 10 Nov",
      "#pg-rank": "Rank Champion II Top 1.5% 1,120 MMR One reading in the last 90 days The line starts with the next reading.",
-     "#pg-record": "Win rate 50% 15W 15L in the last 90 days Last 20 games Latest 45% 50% 55% Sun 30 Aug Fri 2 Oct Tue 10 Nov",
-     "#pg-activity": "Games 30 15 sessions Games per week 0 1 2 3 4 Mon 10 Aug Mon 9 Nov",
+     "#pg-record": "Win rate 50% 15W 15L in the last 90 days Last 20 matches Latest 45% 50% 55% Sun 30 Aug Fri 2 Oct Tue 10 Nov",
+     "#pg-activity": "Matches 30 15 sessions Matches per week 0 1 2 3 4 Mon 10 Aug Mon 9 Nov",
      "#pg-empty": null,
      "#pg-range-empty": null
     },
@@ -9662,7 +9710,7 @@
    },
    "shot": "after",
    "expect": {
-    "#pg-cap": "Ranked 2v2 137 games Sat 15 Aug to Thu 12 Nov",
+    "#pg-cap": "Ranked 2v2 137 matches Sat 15 Aug to Thu 12 Nov",
     "#pg-rank": "Rank Champion II Top 5.0% 1,148 MMR +98 MMR since Tue 1 Sep MMR per reading Latest 1,000 1,050 1,100 1,150 Tue 1 Sep Tue 6 Oct Tue 10 Nov",
     "#pg-range-empty": null
    }
@@ -9697,10 +9745,10 @@
      "#pg-rng": "All time"
     },
     "expect": {
-     "#pg-cap": "Ranked 3v3 44 games Sat 4 Jul to Tue 10 Nov",
+     "#pg-cap": "Ranked 3v3 44 matches Sat 4 Jul to Tue 10 Nov",
      "#pg-rank": "Rank Champion II Top 1.5% 1,120 MMR One reading since Thu 12 Nov The line starts with the next reading.",
-     "#pg-record": "Win rate 50% 22W 22L since Sat 4 Jul Last 20 games Latest 45% 50% 55% Sun 30 Aug Fri 2 Oct Tue 10 Nov",
-     "#pg-activity": "Games 44 22 sessions Games per week 0 1 2 3 4 Mon 29 Jun Mon 9 Nov",
+     "#pg-record": "Win rate 50% 22W 22L since Sat 4 Jul Last 20 matches Latest 45% 50% 55% Sun 30 Aug Fri 2 Oct Tue 10 Nov",
+     "#pg-activity": "Matches 44 22 sessions Matches per week 0 1 2 3 4 Mon 29 Jun Mon 9 Nov",
      "#pg-empty": null,
      "#pg-range-empty": null
     },
@@ -9708,7 +9756,7 @@
    },
    "shot": "after",
    "expect": {
-    "#pg-cap": "Ranked 3v3 30 games Tue 18 Aug to Tue 10 Nov",
+    "#pg-cap": "Ranked 3v3 30 matches Tue 18 Aug to Tue 10 Nov",
     "#pg-rank": "Rank Champion II Top 1.5% 1,120 MMR One reading in the last 90 days The line starts with the next reading.",
     "#pg-range-empty": null
    }
@@ -9725,7 +9773,7 @@
    },
    "expect": {
     "#pg-cap": "Ranked 2v2",
-    "#pg-range-empty": "No Ranked 2v2 games in the last 90 days. All time holds 207 games. Show all time",
+    "#pg-range-empty": "No Ranked 2v2 matches in the last 90 days. All time holds 207 matches. Show all time",
     "#pg-rank-cmp": null
    },
    "charts": 0,
@@ -9748,10 +9796,10 @@
      "#pg-rng": "All time"
     },
     "expect": {
-     "#pg-cap": "Ranked 2v2 207 games Sat 10 Aug 2024 to Thu 12 Nov",
+     "#pg-cap": "Ranked 2v2 207 matches Sat 10 Aug 2024 to Thu 12 Nov",
      "#pg-rank": "Rank Champion II Top 5.0% 1,148 MMR +98 MMR since Tue 1 Sep MMR per reading Latest 1,000 1,050 1,100 1,150 Tue 1 Sep Tue 6 Oct Tue 10 Nov",
-     "#pg-record": "Win rate 54% 112W 95L since Sat 10 Aug 2024 Last 40 games Latest 40% 50% 60% 70% Sat 25 Jul Fri 11 Sep Thu 12 Nov",
-     "#pg-activity": "Games 207 51 sessions 2 without a replay Games per month 0 20 40 60 Aug 2024 Nov 2026",
+     "#pg-record": "Win rate 54% 112W 95L since Sat 10 Aug 2024 Last 40 matches Latest 40% 50% 60% 70% Sat 25 Jul Fri 11 Sep Thu 12 Nov",
+     "#pg-activity": "Matches 207 51 sessions 2 without a replay Matches per month 0 20 40 60 Aug 2024 Nov 2026",
      "#pg-empty": null,
      "#pg-range-empty": null
     },
@@ -9764,12 +9812,12 @@
     "progress": "@pg_no_rank"
    },
    "expect": {
-    "#pg-cap": "Ranked 2v2 137 games Sat 15 Aug to Thu 12 Nov",
-    "#pg-rank": "Rank No rank reading yet Backpost reads your MMR while Rocket League runs.",
-    "#pg-activity": "Games 137 31 sessions 2 without a replay Games per week 0 5 10 15 Mon 10 Aug Mon 9 Nov",
+    "#pg-cap": "Ranked 2v2 137 matches Sat 15 Aug to Thu 12 Nov",
+    "#pg-rank": "Rank Rank not read yet",
+    "#pg-activity": "Matches 137 31 sessions 2 without a replay Matches per week 0 5 10 15 Mon 10 Aug Mon 9 Nov",
     "#pg-empty": null,
     "#pg-range-empty": null,
-    "#pg-record": "Win rate 56% 76W 61L in the last 90 days Last 20 games Latest 20% 40% 60% 80% Sat 15 Aug Wed 23 Sep Thu 12 Nov"
+    "#pg-record": "Win rate 56% 76W 61L in the last 90 days Last 20 matches Latest 20% 40% 60% 80% Sat 15 Aug Wed 23 Sep Thu 12 Nov"
    },
    "charts": 2
   },
@@ -9780,9 +9828,27 @@
    },
    "pre": [
     {
-     "click": "#pg-pl [data-pl=\"1v1\"]"
+     "click": "#pg-pl [data-pl=\"1v1\"]",
+     "then": {
+      "calls": {
+       "progress": [
+        [
+         "1v1",
+         "90d"
+        ]
+       ],
+       "progress_stats": [
+        [
+         "1v1"
+        ]
+       ]
+      }
+     }
     }
    ],
+   "selected": {
+    "#pg-pl": "1v1"
+   },
    "expect": {
     "#pg-rank-cmp": "Rank comparison Your stats compared to other ranks No 1v1 rank numbers yet",
     "#pg-bands": null,
@@ -9796,12 +9862,12 @@
     "progress": "@pg_no_replay"
    },
    "expect": {
-    "#pg-cap": "Ranked 2v2 20 games Sun 1 Nov to Thu 12 Nov",
+    "#pg-cap": "Ranked 2v2 20 matches Sun 1 Nov to Thu 12 Nov",
     "#pg-rank": "Rank Champion II Top 5.0% 1,148 MMR +7 MMR since Thu 5 Nov MMR per reading Latest 1,140 1,145 1,150 Thu 5 Nov Tue 10 Nov",
-    "#pg-activity": "Games 20 5 sessions 20 without a replay Games per day 0 2 4 6 8 Sun 1 Nov Fri 13 Nov",
+    "#pg-activity": "Matches 20 5 sessions 20 without a replay Matches per day 0 2 4 6 8 Sun 1 Nov Fri 13 Nov",
     "#pg-empty": null,
     "#pg-range-empty": null,
-    "#pg-record": "Win rate 50% 10W 10L in the last 90 days Last 20 games Latest 50% 60% 70% 80% Sun 1 Nov Tue 10 Nov Thu 12 Nov"
+    "#pg-record": "Win rate 50% 10W 10L in the last 90 days Last 20 matches Latest 50% 60% 70% 80% Sun 1 Nov Tue 10 Nov Thu 12 Nov"
    },
    "charts": 3
   },
@@ -9811,12 +9877,12 @@
     "progress": "@pg_flat"
    },
    "expect": {
-    "#pg-cap": "Ranked 2v2 137 games Sat 15 Aug to Thu 12 Nov",
+    "#pg-cap": "Ranked 2v2 137 matches Sat 15 Aug to Thu 12 Nov",
     "#pg-rank": "Rank Champion II Top 5.0% 1,148 MMR No change since Tue 1 Sep MMR per reading Latest 1,000 1,050 1,100 1,150 Tue 1 Sep Tue 6 Oct Tue 10 Nov",
-    "#pg-activity": "Games 137 31 sessions 2 without a replay Games per week 0 5 10 15 Mon 10 Aug Mon 9 Nov",
+    "#pg-activity": "Matches 137 31 sessions 2 without a replay Matches per week 0 5 10 15 Mon 10 Aug Mon 9 Nov",
     "#pg-empty": null,
     "#pg-range-empty": null,
-    "#pg-record": "Win rate 56% 76W 61L in the last 90 days Last 20 games Latest 20% 40% 60% 80% Sat 15 Aug Wed 23 Sep Thu 12 Nov"
+    "#pg-record": "Win rate 56% 76W 61L in the last 90 days Last 20 matches Latest 20% 40% 60% 80% Sat 15 Aug Wed 23 Sep Thu 12 Nov"
    },
    "charts": 3,
    "tone": {
@@ -9829,12 +9895,12 @@
     "progress": "@pg_long"
    },
    "expect": {
-    "#pg-cap": "Ranked 2v2 12,345 games Sat 10 Aug 2024 to Thu 12 Nov",
+    "#pg-cap": "Ranked 2v2 12,345 matches Sat 10 Aug 2024 to Thu 12 Nov",
     "#pg-rank": "Rank Supersonic Legend Top < 0.054% 2,034 MMR −1,234 MMR since Tue 1 Sep MMR per reading Latest 1,000 1,050 1,100 1,150 Tue 1 Sep Tue 6 Oct Tue 10 Nov",
-    "#pg-activity": "Games 12,345 1,234 sessions 345 without a replay Games per month 0 20 40 60 Aug 2024 Nov 2026",
+    "#pg-activity": "Matches 12,345 1,234 sessions 345 without a replay Matches per month 0 20 40 60 Aug 2024 Nov 2026",
     "#pg-empty": null,
     "#pg-range-empty": null,
-    "#pg-record": "Win rate 54% 6,789W 5,556L in the last 90 days Last 40 games Latest 40% 50% 60% 70% Sat 25 Jul Fri 11 Sep Thu 12 Nov"
+    "#pg-record": "Win rate 54% 6,789W 5,556L in the last 90 days Last 40 matches Latest 40% 50% 60% 70% Sat 25 Jul Fri 11 Sep Thu 12 Nov"
    },
    "charts": 3,
    "tone": {
@@ -9852,6 +9918,10 @@
      [
       "3v3",
       "90d"
+     ],
+     [
+      "3v3",
+      "90d"
      ]
     ]
    },
@@ -9860,12 +9930,12 @@
     "#pg-rng": "90 days"
    },
    "expect": {
-    "#pg-cap": "Ranked 3v3 30 games Tue 18 Aug to Tue 10 Nov",
+    "#pg-cap": "Ranked 3v3 30 matches Tue 18 Aug to Tue 10 Nov",
     "#pg-rank": "Rank Champion II Top 1.5% 1,120 MMR One reading in the last 90 days The line starts with the next reading.",
-    "#pg-activity": "Games 30 15 sessions Games per week 0 1 2 3 4 Mon 10 Aug Mon 9 Nov",
+    "#pg-activity": "Matches 30 15 sessions Matches per week 0 1 2 3 4 Mon 10 Aug Mon 9 Nov",
     "#pg-empty": null,
     "#pg-range-empty": null,
-    "#pg-record": "Win rate 50% 15W 15L in the last 90 days Last 20 games Latest 45% 50% 55% Sun 30 Aug Fri 2 Oct Tue 10 Nov"
+    "#pg-record": "Win rate 50% 15W 15L in the last 90 days Last 20 matches Latest 45% 50% 55% Sun 30 Aug Fri 2 Oct Tue 10 Nov"
    },
    "charts": 2,
    "sheet": false
@@ -9899,7 +9969,7 @@
     "checks"
    ],
    "expect": {
-    "#checks-wait": "Couldn't load the checks.",
+    "#checks-wait": "Checks didn't load.",
     "#checks-retry": "Try again",
     "#setup-summary": null,
     "#check-list": null
@@ -9913,7 +9983,7 @@
     }
    },
    "expect": {
-    "#checks-wait": "Couldn't load the checks.",
+    "#checks-wait": "Checks didn't load.",
     "#checks-retry": "Try again",
     "#setup-summary": null,
     "#check-list": null
@@ -9927,7 +9997,7 @@
      "then": {
       "expect": {
        "#checks-wait": null,
-       "#setup-summary": "Ready 4 OK"
+       "#setup-summary": "Ready 5 OK"
       }
      }
     }
@@ -9940,14 +10010,15 @@
     "replays_status": "@signed_in"
    },
    "expect": {
-    "#setup-summary": "Ready 4 OK",
+    "#setup-summary": "Ready 5 OK",
     "#run-checks": null,
     "#last-run": null,
     "#check-list > :nth-child(1)": "Your settings OK Your settings are fine.",
-    "#check-list > :nth-child(4)": "Replay source OK Signed in. Your replays download after you close Rocket League.",
+    "#check-list > :nth-child(5)": "Replay source OK Signed in. Your replays download after you close Rocket League.",
     "#epic-card": null,
     "#setup-fetch": null,
-    "#replay-source-open": null
+    "#replay-source-open": null,
+    "#su-display-tip": null
    },
    "tone": {
     "#setup-summary > *": "ok",
@@ -9958,7 +10029,7 @@
      []
     ]
    },
-   "checkRows": 4
+   "checkRows": 5
   },
   "setup-signed-out": {
    "part": "setup",
@@ -9967,17 +10038,17 @@
     "replays_status": "@signed_out"
    },
    "expect": {
-    "#setup-summary": "Ready 3 OK",
-    "#check-list > :nth-child(4)": "Replay source Off Replay download is off. Turn it on in Settings. Open Settings",
+    "#setup-summary": "Ready 4 OK",
+    "#check-list > :nth-child(5)": "Replay source Off Replay download is off. Turn it on in Settings. Open Settings",
     "#replay-source-open": "Open Settings",
     "#epic-card": null,
     "#epic-sign-in": null
    },
    "tone": {
     "#setup-summary > *": "ok",
-    "#check-list > :nth-child(4)": "off"
+    "#check-list > :nth-child(5)": "off"
    },
-   "checkRows": 4
+   "checkRows": 5
   },
   "setup-one-problem": {
    "part": "setup",
@@ -10001,6 +10072,13 @@
        "fix": "stats_api"
       },
       {
+       "name": "backup_folder",
+       "label": "Backup folder",
+       "level": "ok",
+       "text": "D:\\BackpostBackup\nBackpost writes nightly copies here.",
+       "title": ""
+      },
+      {
        "name": "replays",
        "label": "Replay folder",
        "level": "ok",
@@ -10020,7 +10098,7 @@
     "replays_status": "@signed_in"
    },
    "expect": {
-    "#setup-summary": "Setup: 1 problem 3 OK",
+    "#setup-summary": "Setup: 1 problem 4 OK",
     "#check-list > :nth-child(2)": "Live match stats Problem Live match stats are off in Rocket League. Close Rocket League, then press Turn on. Turn on",
     "#stats-fix": "Turn on"
    },
@@ -10028,7 +10106,7 @@
     "#setup-summary > *": "problem",
     "#check-list > :nth-child(2)": "problem"
    },
-   "checkRows": 4
+   "checkRows": 5
   },
   "setup-new-install": {
    "_comment": "a new install: no account yet, no replay folder yet, signed out of Epic. Nothing is at fault: no red row, no red summary, no Other way to sign in",
@@ -10050,6 +10128,14 @@
        "level": "ok",
        "text": "On. Rocket League sends live stats once a second.",
        "title": "C:\\Program Files\\Epic Games\\rocketleague\\TAGame\\Config\\DefaultStatsAPI.ini"
+      },
+      {
+       "name": "backup_folder",
+       "label": "Backup folder",
+       "level": "warning",
+       "text": "Not chosen. Your matches are saved on this PC only, with no copy.",
+       "title": "",
+       "fix": "choose_or_later"
       },
       {
        "name": "replays",
@@ -10082,10 +10168,10 @@
     }
    },
    "expect": {
-    "#setup-summary": "Ready, with 1 warning 1 OK",
+    "#setup-summary": "Ready, with 2 warnings 1 OK",
     "#check-list > :nth-child(1)": "Your settings Warning No account yet.",
     "#check-list > :nth-child(2)": "Live match stats OK On. Rocket League sends live stats once a second.",
-    "#check-list > :nth-child(3)": "Replay folder None yet No replays yet. Save one in Rocket League, or turn on replay download in Settings.",
+    "#check-list > :nth-child(4)": "Replay folder None yet No replays yet. Save one in Rocket League, or turn on replay download in Settings.",
     "#run-checks": null,
     "#epic-card": null,
     "#stats-fix": null
@@ -10094,10 +10180,10 @@
     "#setup-summary > *": "warn",
     "#check-list > :nth-child(1)": "warn",
     "#check-list > :nth-child(2)": "ok",
-    "#check-list > :nth-child(3)": "off",
-    "#check-list > :nth-child(4)": "off"
+    "#check-list > :nth-child(4)": "off",
+    "#check-list > :nth-child(5)": "off"
    },
-   "checkRows": 4
+   "checkRows": 5
   },
   "setup-several": {
    "part": "setup",
@@ -10120,6 +10206,13 @@
        "title": ""
       },
       {
+       "name": "backup_folder",
+       "label": "Backup folder",
+       "level": "ok",
+       "text": "D:\\BackpostBackup\nBackpost writes nightly copies here.",
+       "title": ""
+      },
+      {
        "name": "replays",
        "label": "Replay folder",
        "level": "empty",
@@ -10139,18 +10232,18 @@
     "replays_status": "@signed_out"
    },
    "expect": {
-    "#setup-summary": "Setup: 1 problem 1 OK",
+    "#setup-summary": "Setup: 1 problem 2 OK",
     "#check-list > :nth-child(2)": "Live match stats Problem Live match stats are off in Rocket League. Close Rocket League, then press Turn on.",
-    "#check-list > :nth-child(3)": "Replay folder None yet No replays yet. Save one in Rocket League, or turn on replay download in Settings."
+    "#check-list > :nth-child(4)": "Replay folder None yet No replays yet. Save one in Rocket League, or turn on replay download in Settings."
    },
    "tone": {
     "#setup-summary > *": "problem",
     "#check-list > :nth-child(1)": "ok",
     "#check-list > :nth-child(2)": "problem",
-    "#check-list > :nth-child(3)": "off",
-    "#check-list > :nth-child(4)": "off"
+    "#check-list > :nth-child(4)": "off",
+    "#check-list > :nth-child(5)": "off"
    },
-   "checkRows": 4
+   "checkRows": 5
   },
   "setup-stats-fix": {
    "part": "setup",
@@ -10159,7 +10252,7 @@
     "replays_status": "@signed_in"
    },
    "expect": {
-    "#setup-summary": "Setup: 1 problem 3 OK",
+    "#setup-summary": "Setup: 1 problem 4 OK",
     "#check-list > :nth-child(2)": "Live match stats Problem Live match stats are off in Rocket League. Close Rocket League, then press Turn on. Turn on",
     "#check-list > :nth-child(2)[title=\"C:\\\\Users\\\\user\\\\Documents\\\\My Games\\\\Rocket League\\\\TAGame\\\\Config\\\\TAStatsAPI.ini has PacketSendRate=0, WebPort=49124: with Rocket League closed, set PacketSendRate=10 under [TAGame.MatchStatsExporter_TA].\"]": "Live match stats Problem Live match stats are off in Rocket League. Close Rocket League, then press Turn on. Turn on",
     "#stats-fix": "Turn on",
@@ -10173,7 +10266,7 @@
    "disabled": {
     "#stats-fix": false
    },
-   "checkRows": 4
+   "checkRows": 5
   },
   "setup-stats-fix-busy": {
    "part": "setup",
@@ -10235,7 +10328,7 @@
        ]
       },
       "expect": {
-       "#setup-summary": "Ready 4 OK",
+       "#setup-summary": "Ready 5 OK",
        "#stats-fix": null,
        "#stats-undo": null,
        "#stats-fix-msg": "Done. Rocket League sends live stats the next time it starts."
@@ -10293,7 +10386,7 @@
     "replays_status": "@signed_in"
    },
    "expect": {
-    "#setup-summary": "Ready 4 OK",
+    "#setup-summary": "Ready 5 OK",
     "#check-list > :nth-child(2)": "Live match stats OK On. Rocket League sends live stats 10 times a second.",
     "#stats-undo": null,
     "#stats-fix": null,
@@ -10302,7 +10395,7 @@
    "tone": {
     "#check-list > :nth-child(2)": "ok"
    },
-   "checkRows": 4
+   "checkRows": 5
   },
   "setup-config-broken": {
    "part": "setup",
@@ -10320,6 +10413,13 @@
       {
        "name": "stats_api",
        "label": "Live match stats",
+       "level": "off",
+       "text": "Fix your settings first.",
+       "title": ""
+      },
+      {
+       "name": "backup_folder",
+       "label": "Backup folder",
        "level": "off",
        "text": "Fix your settings first.",
        "title": ""
@@ -10346,14 +10446,14 @@
    "expect": {
     "#setup-summary": "Setup: 1 problem",
     "#check-list > :nth-child(1)": "Your settings Problem overlay_style must be classic or debrief. Fix it in Settings.",
-    "#check-list > :nth-child(3)": "Replay folder Off Fix your settings first."
+    "#check-list > :nth-child(4)": "Replay folder Off Fix your settings first."
    },
    "tone": {
     "#setup-summary > *": "problem",
     "#check-list > :nth-child(1)": "problem",
-    "#check-list > :nth-child(3)": "off"
+    "#check-list > :nth-child(4)": "off"
    },
-   "checkRows": 4,
+   "checkRows": 5,
    "sheet": false
   },
   "setup-steam-only": {
@@ -10472,6 +10572,14 @@
        "title": ""
       },
       {
+       "name": "backup_folder",
+       "label": "Backup folder",
+       "level": "warning",
+       "text": "Not chosen. Your matches are saved on this PC only, with no copy.",
+       "title": "",
+       "fix": "choose_or_later"
+      },
+      {
        "name": "replays",
        "label": "Replay folder",
        "level": "empty",
@@ -10496,9 +10604,9 @@
     }
    },
    "expect": {
-    "#setup-summary": "Ready, with 1 warning 1 OK",
+    "#setup-summary": "Ready, with 2 warnings 1 OK",
     "#check-list > :nth-child(1)": "Your settings Warning No account yet.",
-    "#check-list > :nth-child(4)": "Replay source Off Replay download is off. Turn it on in Settings. Open Settings",
+    "#check-list > :nth-child(5)": "Replay source Off Replay download is off. Turn it on in Settings. Open Settings",
     "#you-card": "Your account Play a match and come back. Your name shows once live match stats are on or a replay is saved.",
     "#you-list": null,
     "#you-msg": null
@@ -10507,7 +10615,7 @@
     "#setup-summary > *": "warn",
     "#check-list > :nth-child(1)": "warn"
    },
-   "checkRows": 4
+   "checkRows": 5
   },
   "setup-you-three": {
    "_comment": "three players of the last match; a click saves that one (pick_account) and the card shows the done line. Signed out of Epic, as the engine makes it (a sign-in takes the account: app._take_signed_in)",
@@ -10536,10 +10644,10 @@
     }
    ],
    "expect": {
-    "#setup-summary": "Ready, with 1 warning 2 OK",
+    "#setup-summary": "Ready, with 1 warning 3 OK",
     "#check-list > :nth-child(1)": "Your settings Warning No account yet.",
-    "#check-list > :nth-child(4)": "Replay source Off Replay download is off. Turn it on in Settings. Open Settings",
-    "#you-card": "Your account Which player are you? Pick yourself from your last match. Mate (Epic) Me (Epic) Rival (Epic)",
+    "#check-list > :nth-child(5)": "Replay source Off Replay download is off. Turn it on in Settings. Open Settings",
+    "#you-card": "Your account Which player are you? Pick yourself from your latest match. Mate (Epic) Me (Epic) Rival (Epic)",
     "#you-list > :nth-child(2)": "Me (Epic)",
     "#you-list > :nth-child(3)": "Rival (Epic)",
     "#you-msg": null
@@ -10584,12 +10692,12 @@
     "roster": "@roster_three",
     "pick_account": {
      "ok": false,
-     "message": "That player isn't in your last match. Play a match, then pick again."
+     "message": "That player isn't in the list. Play a match or sign in with Epic, then pick again."
     }
    },
    "expect": {
-    "#setup-summary": "Ready, with 1 warning 2 OK",
-    "#check-list > :nth-child(4)": "Replay source Off Replay download is off. Turn it on in Settings. Open Settings"
+    "#setup-summary": "Ready, with 1 warning 3 OK",
+    "#check-list > :nth-child(5)": "Replay source Off Replay download is off. Turn it on in Settings. Open Settings"
    },
    "steps": [
     {
@@ -10604,7 +10712,7 @@
        ]
       },
       "expect": {
-       "#you-msg": "That player isn't in your last match. Play a match, then pick again.",
+       "#you-msg": "That player isn't in the list. Play a match or sign in with Epic, then pick again.",
        "#you-list > :nth-child(1)": "Mate (Epic)"
       },
       "tone": {
@@ -10626,7 +10734,7 @@
     "roster": "@roster_three",
     "pick_account": {
      "ok": false,
-     "message": "That player isn't in your last match. Play a match, then pick again."
+     "message": "That player isn't in the list. Play a match or sign in with Epic, then pick again."
     }
    },
    "on": [
@@ -10644,7 +10752,7 @@
     }
    ],
    "expect": {
-    "#setup-summary": "Ready, with 1 warning 2 OK",
+    "#setup-summary": "Ready, with 1 warning 3 OK",
     "#check-list > :nth-child(1)": "Your settings Warning No account yet.",
     "#you-list > :nth-child(1)": "Mate (Epic)"
    },
@@ -10670,10 +10778,10 @@
        ]
       },
       "expect": {
-       "#setup-summary": "Ready 3 OK",
+       "#setup-summary": "Ready 4 OK",
        "#check-list > :nth-child(1)": "Your settings OK Your settings are fine.",
        "#you-list": null,
-       "#you-msg": "That player isn't in your last match. Play a match, then pick again."
+       "#you-msg": "That player isn't in the list. Play a match or sign in with Epic, then pick again."
       },
       "tone": {
        "#check-list > :nth-child(1)": "ok",
@@ -10705,6 +10813,13 @@
        "title": ""
       },
       {
+       "name": "backup_folder",
+       "label": "Backup folder",
+       "level": "pending",
+       "text": "",
+       "title": ""
+      },
+      {
        "name": "replays",
        "label": "Replay folder",
        "level": "pending",
@@ -10731,7 +10846,7 @@
    "tone": {
     "#check-list > :nth-child(1)": "off"
    },
-   "checkRows": 4
+   "checkRows": 5
   },
   "setup-running": {
    "part": "setup",
@@ -10754,6 +10869,13 @@
        "title": ""
       },
       {
+       "name": "backup_folder",
+       "label": "Backup folder",
+       "level": "checking",
+       "text": "",
+       "title": ""
+      },
+      {
        "name": "replays",
        "label": "Replay folder",
        "level": "checking",
@@ -10773,14 +10895,14 @@
     "replays_status": "@signed_out"
    },
    "expect": {
-    "#setup-summary": "Checking… 2 of 4 done",
+    "#setup-summary": "Checking… 2 of 5 done",
     "#run-checks": null,
-    "#check-list > :nth-child(3)": "Replay folder Checking… Checking…"
+    "#check-list > :nth-child(4)": "Replay folder Checking… Checking…"
    },
    "tone": {
     "#setup-summary > *": "info"
    },
-   "checkRows": 4
+   "checkRows": 5
   },
   "setup-run-on-visit": {
    "_comment": "no Run checks button; opening Setup runs the checks once",
@@ -10812,6 +10934,13 @@
          "title": ""
         },
         {
+         "name": "backup_folder",
+         "label": "Backup folder",
+         "level": "checking",
+         "text": "",
+         "title": ""
+        },
+        {
          "name": "replays",
          "label": "Replay folder",
          "level": "checking",
@@ -10834,7 +10963,7 @@
    "expect": {
     "#run-checks": null,
     "#last-run": null,
-    "#setup-summary": "Checking… 0 of 4 done"
+    "#setup-summary": "Checking… 0 of 5 done"
    },
    "calls": {
     "run_checks": [
@@ -10851,7 +10980,7 @@
       "expect": {
        "#run-checks": null,
        "#last-run": null,
-       "#setup-summary": "Ready 4 OK"
+       "#setup-summary": "Ready 5 OK"
       },
       "calls": {
        "run_checks": []
@@ -10860,6 +10989,698 @@
     }
    ],
    "shot": "step1"
+  },
+  "setup-backup-none": {
+   "_comment": "no backup folder chosen: Choose folder asks the engine for the folder window and turns backup on; a refusal shows under the row and the row keeps its buttons; then a folder that is taken; then the checks run again",
+   "part": "setup",
+   "set": {
+    "checks": {
+     "running": false,
+     "items": [
+      {
+       "name": "config",
+       "label": "Your settings",
+       "level": "ok",
+       "text": "Your settings are fine.",
+       "title": "",
+       "fix": "",
+       "undo": false
+      },
+      {
+       "name": "stats_api",
+       "label": "Live match stats",
+       "level": "ok",
+       "text": "On. Rocket League sends live stats 30 times a second.",
+       "title": "",
+       "fix": "",
+       "undo": false
+      },
+      {
+       "name": "backup_folder",
+       "label": "Backup folder",
+       "level": "warning",
+       "text": "Not chosen. Your matches are saved on this PC only, with no copy.",
+       "title": "",
+       "fix": "choose_or_later",
+       "undo": false
+      },
+      {
+       "name": "replays",
+       "label": "Replay folder",
+       "level": "ok",
+       "text": "C:\\Users\\user\\Documents\\My Games\\Rocket League\\TAGame\\DemosEpic (newest replay 2 hours ago)",
+       "title": "",
+       "fix": "",
+       "undo": false
+      },
+      {
+       "name": "replay_source",
+       "label": "Replay source",
+       "level": "ok",
+       "text": "Signed in. Your replays download after you close Rocket League.",
+       "title": "",
+       "fix": "",
+       "undo": false
+      }
+     ],
+     "problems": 0
+    },
+    "replays_status": "@signed_in"
+   },
+   "expect": {
+    "#setup-summary": "Ready, with 1 warning 4 OK",
+    "#check-backup-choose": "Choose folder…",
+    "#check-backup-later": "Not now",
+    "#check-backup-settings": null,
+    "#check-backup-msg": null
+   },
+   "tone": {
+    "#check-list > :nth-child(3)": "warn"
+   },
+   "checkRows": 5,
+   "steps": [
+    {
+     "patch": {
+      "choose_backup_folder": {
+       "ok": false,
+       "changed": false,
+       "field": "backup_dir",
+       "message": "Windows doesn't let Backpost save there. Choose another folder."
+      }
+     },
+     "click": "#check-backup-choose",
+     "then": {
+      "expect": {
+       "#check-backup-msg": "Not saved. Windows doesn't let Backpost save there. Choose another folder.",
+       "#check-backup-choose": "Choose folder…",
+       "#check-backup-later": "Not now"
+      },
+      "calls": {
+       "choose_backup_folder": [
+        [
+         true
+        ]
+       ]
+      }
+     }
+    },
+    {
+     "patch": {
+      "choose_backup_folder": {
+       "ok": true,
+       "changed": false,
+       "message": ""
+      }
+     },
+     "click": "#check-backup-choose",
+     "then": {
+      "expect": {
+       "#check-backup-msg": null,
+       "#check-backup-choose": "Choose folder…"
+      },
+      "calls": {
+       "run_checks": []
+      }
+     }
+    },
+    {
+     "patch": {
+      "choose_backup_folder": {
+       "ok": true,
+       "changed": true,
+       "path": "E:\\BackpostBackup",
+       "message": "Saved."
+      },
+      "checks": {
+       "running": false,
+       "items": [
+        {
+         "name": "config",
+         "label": "Your settings",
+         "level": "ok",
+         "text": "Your settings are fine.",
+         "title": "",
+         "fix": "",
+         "undo": false
+        },
+        {
+         "name": "stats_api",
+         "label": "Live match stats",
+         "level": "ok",
+         "text": "On. Rocket League sends live stats 30 times a second.",
+         "title": "",
+         "fix": "",
+         "undo": false
+        },
+        {
+         "name": "backup_folder",
+         "label": "Backup folder",
+         "level": "ok",
+         "text": "E:\\BackpostBackup\nBackpost writes nightly copies here.",
+         "title": "",
+         "fix": "",
+         "undo": false
+        },
+        {
+         "name": "replays",
+         "label": "Replay folder",
+         "level": "ok",
+         "text": "C:\\Users\\user\\Documents\\My Games\\Rocket League\\TAGame\\DemosEpic (newest replay 2 hours ago)",
+         "title": "",
+         "fix": "",
+         "undo": false
+        },
+        {
+         "name": "replay_source",
+         "label": "Replay source",
+         "level": "ok",
+         "text": "Signed in. Your replays download after you close Rocket League.",
+         "title": "",
+         "fix": "",
+         "undo": false
+        }
+       ],
+       "problems": 0
+      }
+     },
+     "click": "#check-backup-choose",
+     "then": {
+      "expect": {
+       "#check-backup-msg": null,
+       "#check-backup-choose": null,
+       "#check-backup-later": null,
+       "#setup-summary": "Ready 5 OK"
+      },
+      "tone": {
+       "#check-list > :nth-child(3)": "ok"
+      },
+      "calls": {
+       "run_checks": [
+        []
+       ]
+      }
+     }
+    }
+   ]
+  },
+  "setup-backup-later": {
+   "_comment": "Not now on the Backup folder row: the row turns Off and keeps Choose folder",
+   "part": "setup",
+   "set": {
+    "checks": {
+     "running": false,
+     "items": [
+      {
+       "name": "config",
+       "label": "Your settings",
+       "level": "ok",
+       "text": "Your settings are fine.",
+       "title": "",
+       "fix": "",
+       "undo": false
+      },
+      {
+       "name": "stats_api",
+       "label": "Live match stats",
+       "level": "ok",
+       "text": "On. Rocket League sends live stats 30 times a second.",
+       "title": "",
+       "fix": "",
+       "undo": false
+      },
+      {
+       "name": "backup_folder",
+       "label": "Backup folder",
+       "level": "warning",
+       "text": "Not chosen. Your matches are saved on this PC only, with no copy.",
+       "title": "",
+       "fix": "choose_or_later",
+       "undo": false
+      },
+      {
+       "name": "replays",
+       "label": "Replay folder",
+       "level": "ok",
+       "text": "C:\\Users\\user\\Documents\\My Games\\Rocket League\\TAGame\\DemosEpic (newest replay 2 hours ago)",
+       "title": "",
+       "fix": "",
+       "undo": false
+      },
+      {
+       "name": "replay_source",
+       "label": "Replay source",
+       "level": "ok",
+       "text": "Signed in. Your replays download after you close Rocket League.",
+       "title": "",
+       "fix": "",
+       "undo": false
+      }
+     ],
+     "problems": 0
+    },
+    "replays_status": "@signed_in"
+   },
+   "expect": {
+    "#setup-summary": "Ready, with 1 warning 4 OK",
+    "#check-backup-choose": "Choose folder…",
+    "#check-backup-later": "Not now",
+    "#check-backup-settings": null,
+    "#check-backup-msg": null
+   },
+   "tone": {
+    "#check-list > :nth-child(3)": "warn"
+   },
+   "checkRows": 5,
+   "steps": [
+    {
+     "patch": {
+      "dismiss_setup_offer": {
+       "ok": true,
+       "dismissed": [
+        "backup"
+       ]
+      },
+      "checks": {
+       "running": false,
+       "items": [
+        {
+         "name": "config",
+         "label": "Your settings",
+         "level": "ok",
+         "text": "Your settings are fine.",
+         "title": "",
+         "fix": "",
+         "undo": false
+        },
+        {
+         "name": "stats_api",
+         "label": "Live match stats",
+         "level": "ok",
+         "text": "On. Rocket League sends live stats 30 times a second.",
+         "title": "",
+         "fix": "",
+         "undo": false
+        },
+        {
+         "name": "backup_folder",
+         "label": "Backup folder",
+         "level": "off",
+         "text": "Not chosen. Your matches are saved on this PC only, with no copy.",
+         "title": "",
+         "fix": "choose",
+         "undo": false
+        },
+        {
+         "name": "replays",
+         "label": "Replay folder",
+         "level": "ok",
+         "text": "C:\\Users\\user\\Documents\\My Games\\Rocket League\\TAGame\\DemosEpic (newest replay 2 hours ago)",
+         "title": "",
+         "fix": "",
+         "undo": false
+        },
+        {
+         "name": "replay_source",
+         "label": "Replay source",
+         "level": "ok",
+         "text": "Signed in. Your replays download after you close Rocket League.",
+         "title": "",
+         "fix": "",
+         "undo": false
+        }
+       ],
+       "problems": 0
+      }
+     },
+     "click": "#check-backup-later",
+     "then": {
+      "expect": {
+       "#check-backup-later": null,
+       "#check-backup-choose": "Choose folder…",
+       "#setup-summary": "Ready 4 OK"
+      },
+      "tone": {
+       "#check-list > :nth-child(3)": "off"
+      },
+      "focused": "#check-backup-choose",
+      "calls": {
+       "dismiss_setup_offer": [
+        [
+         "backup"
+        ]
+       ],
+       "run_checks": [
+        []
+       ]
+      }
+     }
+    }
+   ]
+  },
+  "setup-backup-needed": {
+   "_comment": "backup on with no folder, an older settings file: no Not now",
+   "part": "setup",
+   "set": {
+    "checks": {
+     "running": false,
+     "items": [
+      {
+       "name": "config",
+       "label": "Your settings",
+       "level": "ok",
+       "text": "Your settings are fine.",
+       "title": "",
+       "fix": "",
+       "undo": false
+      },
+      {
+       "name": "stats_api",
+       "label": "Live match stats",
+       "level": "ok",
+       "text": "On. Rocket League sends live stats 30 times a second.",
+       "title": "",
+       "fix": "",
+       "undo": false
+      },
+      {
+       "name": "backup_folder",
+       "label": "Backup folder",
+       "level": "warning",
+       "text": "Choose a folder. Backpost makes no copies until then.",
+       "title": "",
+       "fix": "choose",
+       "undo": false
+      },
+      {
+       "name": "replays",
+       "label": "Replay folder",
+       "level": "ok",
+       "text": "C:\\Users\\user\\Documents\\My Games\\Rocket League\\TAGame\\DemosEpic (newest replay 2 hours ago)",
+       "title": "",
+       "fix": "",
+       "undo": false
+      },
+      {
+       "name": "replay_source",
+       "label": "Replay source",
+       "level": "ok",
+       "text": "Signed in. Your replays download after you close Rocket League.",
+       "title": "",
+       "fix": "",
+       "undo": false
+      }
+     ],
+     "problems": 0
+    },
+    "replays_status": "@signed_in"
+   },
+   "expect": {
+    "#setup-summary": "Ready, with 1 warning 4 OK",
+    "#check-backup-choose": "Choose folder…",
+    "#check-backup-later": null,
+    "#check-backup-settings": null,
+    "#check-backup-msg": null
+   },
+   "tone": {
+    "#check-list > :nth-child(3)": "warn"
+   },
+   "checkRows": 5
+  },
+  "setup-backup-cloud": {
+   "_comment": "a folder that OneDrive names",
+   "part": "setup",
+   "set": {
+    "checks": {
+     "running": false,
+     "items": [
+      {
+       "name": "config",
+       "label": "Your settings",
+       "level": "ok",
+       "text": "Your settings are fine.",
+       "title": "",
+       "fix": "",
+       "undo": false
+      },
+      {
+       "name": "stats_api",
+       "label": "Live match stats",
+       "level": "ok",
+       "text": "On. Rocket League sends live stats 30 times a second.",
+       "title": "",
+       "fix": "",
+       "undo": false
+      },
+      {
+       "name": "backup_folder",
+       "label": "Backup folder",
+       "level": "ok",
+       "text": "C:\\Users\\user\\OneDrive\\BackpostBackup\nA cloud service can copy this folder online.",
+       "title": "",
+       "fix": "",
+       "undo": false
+      },
+      {
+       "name": "replays",
+       "label": "Replay folder",
+       "level": "ok",
+       "text": "C:\\Users\\user\\Documents\\My Games\\Rocket League\\TAGame\\DemosEpic (newest replay 2 hours ago)",
+       "title": "",
+       "fix": "",
+       "undo": false
+      },
+      {
+       "name": "replay_source",
+       "label": "Replay source",
+       "level": "ok",
+       "text": "Signed in. Your replays download after you close Rocket League.",
+       "title": "",
+       "fix": "",
+       "undo": false
+      }
+     ],
+     "problems": 0
+    },
+    "replays_status": "@signed_in"
+   },
+   "expect": {
+    "#setup-summary": "Ready 5 OK",
+    "#check-backup-choose": null,
+    "#check-backup-later": null,
+    "#check-backup-settings": null,
+    "#check-backup-msg": null
+   },
+   "tone": {
+    "#check-list > :nth-child(3)": "ok"
+   },
+   "checkRows": 5
+  },
+  "setup-backup-same-drive": {
+   "_comment": "a folder on the drive of the matches",
+   "part": "setup",
+   "set": {
+    "checks": {
+     "running": false,
+     "items": [
+      {
+       "name": "config",
+       "label": "Your settings",
+       "level": "ok",
+       "text": "Your settings are fine.",
+       "title": "",
+       "fix": "",
+       "undo": false
+      },
+      {
+       "name": "stats_api",
+       "label": "Live match stats",
+       "level": "ok",
+       "text": "On. Rocket League sends live stats 30 times a second.",
+       "title": "",
+       "fix": "",
+       "undo": false
+      },
+      {
+       "name": "backup_folder",
+       "label": "Backup folder",
+       "level": "ok",
+       "text": "C:\\Users\\user\\Downloads\\BackpostBackup\nOn the same drive as your matches.",
+       "title": "",
+       "fix": "",
+       "undo": false
+      },
+      {
+       "name": "replays",
+       "label": "Replay folder",
+       "level": "ok",
+       "text": "C:\\Users\\user\\Documents\\My Games\\Rocket League\\TAGame\\DemosEpic (newest replay 2 hours ago)",
+       "title": "",
+       "fix": "",
+       "undo": false
+      },
+      {
+       "name": "replay_source",
+       "label": "Replay source",
+       "level": "ok",
+       "text": "Signed in. Your replays download after you close Rocket League.",
+       "title": "",
+       "fix": "",
+       "undo": false
+      }
+     ],
+     "problems": 0
+    },
+    "replays_status": "@signed_in"
+   },
+   "expect": {
+    "#setup-summary": "Ready 5 OK",
+    "#check-backup-choose": null,
+    "#check-backup-later": null,
+    "#check-backup-settings": null,
+    "#check-backup-msg": null
+   },
+   "tone": {
+    "#check-list > :nth-child(3)": "ok"
+   },
+   "checkRows": 5
+  },
+  "setup-backup-gone": {
+   "_comment": "the drive of the chosen folder is away",
+   "part": "setup",
+   "set": {
+    "checks": {
+     "running": false,
+     "items": [
+      {
+       "name": "config",
+       "label": "Your settings",
+       "level": "ok",
+       "text": "Your settings are fine.",
+       "title": "",
+       "fix": "",
+       "undo": false
+      },
+      {
+       "name": "stats_api",
+       "label": "Live match stats",
+       "level": "ok",
+       "text": "On. Rocket League sends live stats 30 times a second.",
+       "title": "",
+       "fix": "",
+       "undo": false
+      },
+      {
+       "name": "backup_folder",
+       "label": "Backup folder",
+       "level": "warning",
+       "text": "E:\\BackpostBackup\nThis folder is not there now. Backpost makes no copies until it is back.",
+       "title": "",
+       "fix": "choose_again",
+       "undo": false
+      },
+      {
+       "name": "replays",
+       "label": "Replay folder",
+       "level": "ok",
+       "text": "C:\\Users\\user\\Documents\\My Games\\Rocket League\\TAGame\\DemosEpic (newest replay 2 hours ago)",
+       "title": "",
+       "fix": "",
+       "undo": false
+      },
+      {
+       "name": "replay_source",
+       "label": "Replay source",
+       "level": "ok",
+       "text": "Signed in. Your replays download after you close Rocket League.",
+       "title": "",
+       "fix": "",
+       "undo": false
+      }
+     ],
+     "problems": 0
+    },
+    "replays_status": "@signed_in"
+   },
+   "expect": {
+    "#setup-summary": "Ready, with 1 warning 4 OK",
+    "#check-backup-choose": "Choose folder…",
+    "#check-backup-later": null,
+    "#check-backup-settings": null,
+    "#check-backup-msg": null
+   },
+   "tone": {
+    "#check-list > :nth-child(3)": "warn"
+   },
+   "checkRows": 5
+  },
+  "setup-backup-off": {
+   "_comment": "a folder is chosen and the switch in Settings is off",
+   "part": "setup",
+   "set": {
+    "checks": {
+     "running": false,
+     "items": [
+      {
+       "name": "config",
+       "label": "Your settings",
+       "level": "ok",
+       "text": "Your settings are fine.",
+       "title": "",
+       "fix": "",
+       "undo": false
+      },
+      {
+       "name": "stats_api",
+       "label": "Live match stats",
+       "level": "ok",
+       "text": "On. Rocket League sends live stats 30 times a second.",
+       "title": "",
+       "fix": "",
+       "undo": false
+      },
+      {
+       "name": "backup_folder",
+       "label": "Backup folder",
+       "level": "off",
+       "text": "E:\\BackpostBackup\nNightly backup is off in Settings.",
+       "title": "",
+       "fix": "open_settings",
+       "undo": false
+      },
+      {
+       "name": "replays",
+       "label": "Replay folder",
+       "level": "ok",
+       "text": "C:\\Users\\user\\Documents\\My Games\\Rocket League\\TAGame\\DemosEpic (newest replay 2 hours ago)",
+       "title": "",
+       "fix": "",
+       "undo": false
+      },
+      {
+       "name": "replay_source",
+       "label": "Replay source",
+       "level": "ok",
+       "text": "Signed in. Your replays download after you close Rocket League.",
+       "title": "",
+       "fix": "",
+       "undo": false
+      }
+     ],
+     "problems": 0
+    },
+    "replays_status": "@signed_in"
+   },
+   "expect": {
+    "#setup-summary": "Ready 4 OK",
+    "#check-backup-choose": null,
+    "#check-backup-later": null,
+    "#check-backup-settings": "Open Settings",
+    "#check-backup-msg": null
+   },
+   "tone": {
+    "#check-list > :nth-child(3)": "off"
+   },
+   "checkRows": 5
   },
   "setup-expired": {
    "part": "setup",
@@ -10882,6 +11703,13 @@
        "title": ""
       },
       {
+       "name": "backup_folder",
+       "label": "Backup folder",
+       "level": "ok",
+       "text": "D:\\BackpostBackup\nBackpost writes nightly copies here.",
+       "title": ""
+      },
+      {
        "name": "replays",
        "label": "Replay folder",
        "level": "ok",
@@ -10901,17 +11729,17 @@
     "replays_status": "@expired"
    },
    "expect": {
-    "#setup-summary": "Setup: 1 problem 3 OK",
-    "#check-list > :nth-child(4)": "Replay source Problem Epic sign-in expired. Sign in again to get your replays. Open Settings",
+    "#setup-summary": "Setup: 1 problem 4 OK",
+    "#check-list > :nth-child(5)": "Replay source Problem Epic sign-in expired. Sign in again to get your replays. Open Settings",
     "#replay-source-open": "Open Settings",
     "#epic-card": null,
     "#epic-sign-in": null
    },
    "tone": {
     "#setup-summary > *": "problem",
-    "#check-list > :nth-child(4)": "problem"
+    "#check-list > :nth-child(5)": "problem"
    },
-   "checkRows": 4
+   "checkRows": 5
   },
   "setup-found-account": {
    "_comment": "the engine took the Epic sign-in as the account (Api.roster account): Your account names it; it is the Epic card's account, so both read the same name",
@@ -10932,7 +11760,7 @@
     }
    },
    "expect": {
-    "#you-card": "Your account BackpostPlayer Signed in to Epic",
+    "#you-card": "Your account BackpostPlayer Signed in to Epic Change",
     "#you-list": null
    },
    "tone": {
@@ -10957,6 +11785,13 @@
        "label": "Live match stats",
        "level": "ok",
        "text": "On. Rocket League sends live stats 30 times a second.",
+       "title": ""
+      },
+      {
+       "name": "backup_folder",
+       "label": "Backup folder",
+       "level": "ok",
+       "text": "D:\\A very long folder name for the games library\\Copies of my matches\\Every season\\BackpostBackup\nBackpost writes nightly copies here.",
        "title": ""
       },
       {
@@ -10996,11 +11831,11 @@
     }
    },
    "expect": {
-    "#setup-summary": "Ready 4 OK",
-    "#check-list > :nth-child(3)": "Replay folder OK D:\\A very long folder name for the games library\\Epic Games\\rocketleague\\TAGame\\Demos\\Ranked\\2026 (newest replay 2 hours ago)",
+    "#setup-summary": "Ready 5 OK",
+    "#check-list > :nth-child(4)": "Replay folder OK D:\\A very long folder name for the games library\\Epic Games\\rocketleague\\TAGame\\Demos\\Ranked\\2026 (newest replay 2 hours ago)",
     "#epic-card": null
    },
-   "checkRows": 4
+   "checkRows": 5
   },
   "setup-no-shortcuts": {
    "_comment": "Setup holds only what makes the app work: no Shortcuts card; the shortcuts are in Settings only (settings.fixtures.json defaults, chord-*). tools/ui_smoke_progress_setup.mjs also refuses a shortcut row in every Setup state",
@@ -11031,7 +11866,7 @@
     }
    },
    "expect": {
-    "#journal-row-wait": "Couldn't read the journal.",
+    "#journal-row-wait": "The journal didn't load.",
     "#journal-row-retry": "Try again",
     "#journal-open": null
    },
@@ -11122,7 +11957,8 @@
     "#pg-rank-key .vk-item": 2
    },
    "charts": 3
-  }
+  },
+  "progress-target-equals-compare": {"part": "progress", "_comment": "when the picked target rank equals the compared rank (both SSL), the ledger draws that rank column once.", "set": {"progress": "@pg_target_equals_compare"}, "expect": {"#pg-target": "Target rank: SSL Change target"}, "count": {"#pg-target-toggle": 1}}
  },
  "pg_season_a": {
   "ok": true,
@@ -11567,43 +12403,43 @@
    {
     "key": "silver",
     "label": "Silver",
-    "replays": 670,
+    "replays": null,
     "numbers": true
    },
    {
     "key": "gold",
     "label": "Gold",
-    "replays": 2398,
+    "replays": null,
     "numbers": true
    },
    {
     "key": "platinum",
     "label": "Platinum",
-    "replays": 4183,
+    "replays": null,
     "numbers": true
    },
    {
     "key": "diamond",
     "label": "Diamond",
-    "replays": 4469,
+    "replays": null,
     "numbers": true
    },
    {
     "key": "champion",
     "label": "Champion",
-    "replays": 3997,
+    "replays": null,
     "numbers": true
    },
    {
     "key": "grand-champion",
     "label": "Grand Champ",
-    "replays": 4270,
+    "replays": null,
     "numbers": true
    },
    {
     "key": "ssl",
     "label": "SSL",
-    "replays": 2864,
+    "replays": null,
     "numbers": true
    }
   ],
@@ -12039,43 +12875,43 @@
    {
     "key": "silver",
     "label": "Silver",
-    "replays": 670,
+    "replays": null,
     "numbers": true
    },
    {
     "key": "gold",
     "label": "Gold",
-    "replays": 2398,
+    "replays": null,
     "numbers": true
    },
    {
     "key": "platinum",
     "label": "Platinum",
-    "replays": 4183,
+    "replays": null,
     "numbers": true
    },
    {
     "key": "diamond",
     "label": "Diamond",
-    "replays": 4469,
+    "replays": null,
     "numbers": true
    },
    {
     "key": "champion",
     "label": "Champion",
-    "replays": 3997,
+    "replays": null,
     "numbers": true
    },
    {
     "key": "grand-champion",
     "label": "Grand Champ",
-    "replays": 4270,
+    "replays": null,
     "numbers": true
    },
    {
     "key": "ssl",
     "label": "SSL",
-    "replays": 2864,
+    "replays": null,
     "numbers": true
    }
   ],
@@ -12507,46 +13343,47 @@
    {
     "key": "silver",
     "label": "Silver",
-    "replays": 670,
+    "replays": null,
     "numbers": true
    },
    {
     "key": "gold",
     "label": "Gold",
-    "replays": 2398,
+    "replays": null,
     "numbers": true
    },
    {
     "key": "platinum",
     "label": "Platinum",
-    "replays": 4183,
+    "replays": null,
     "numbers": true
    },
    {
     "key": "diamond",
     "label": "Diamond",
-    "replays": 4469,
+    "replays": null,
     "numbers": true
    },
    {
     "key": "champion",
     "label": "Champion",
-    "replays": 3997,
+    "replays": null,
     "numbers": true
    },
    {
     "key": "grand-champion",
     "label": "Grand Champ",
-    "replays": 4270,
+    "replays": null,
     "numbers": true
    },
    {
     "key": "ssl",
     "label": "SSL",
-    "replays": 2864,
+    "replays": null,
     "numbers": true
    }
   ],
   "compare": "champion"
- }
+ },
+ "pg_target_equals_compare": {"ok": true, "playlist": "2v2", "range": "last20", "ranges": ["last20", "30d", "90d", "all"], "empty": false, "need": 0, "total_games": 207, "games": 20, "with_replay": 18, "first": "2026-11-01", "last": "2026-11-12", "sessions": 5, "rank": {"value": 1148, "label": "Champion II", "readings": 2, "first": 1141, "since": "2026-11-05", "delta": 7, "series": [[1793916000000, 1141], [1794348000000, 1148]]}, "record": {"wins": 10, "losses": 10, "rate": 50.0, "rolling": [80.0, 90.0, 80.0, 80.0, 80.0, 80.0, 80.0, 80.0, 70.0, 60.0, 50.0, 40.0, 50.0, 40.0, 30.0, 20.0, 30.0, 30.0, 30.0, 40.0]}, "activity": {"unit": "day", "buckets": [{"start": "2026-11-01", "games": 1, "wins": 1}, {"start": "2026-11-02", "games": 0, "wins": 0}, {"start": "2026-11-03", "games": 0, "wins": 0}, {"start": "2026-11-04", "games": 4, "wins": 3}, {"start": "2026-11-05", "games": 0, "wins": 0}, {"start": "2026-11-06", "games": 0, "wins": 0}, {"start": "2026-11-07", "games": 6, "wins": 2}, {"start": "2026-11-08", "games": 0, "wins": 0}, {"start": "2026-11-09", "games": 0, "wins": 0}, {"start": "2026-11-10", "games": 8, "wins": 3}, {"start": "2026-11-11", "games": 0, "wins": 0}, {"start": "2026-11-12", "games": 1, "wins": 1}, {"start": "2026-11-13", "games": 0, "wins": 0}]}, "band_position": {"ok": true, "mode": "2v2", "range": "last20", "band": "SSL", "games": 20, "above": 2, "middle": 51, "below": 0, "total": 53, "lead": 13, "stats": [{"key": "core.score", "label": "Score", "unit": "", "mean": 604.7, "lo": 381.0, "median": 506.0, "hi": 638.25, "mean_text": "605", "lo_text": "381", "median_text": "506", "hi_text": "638", "place": "middle"}, {"key": "core.goals", "label": "Goals", "unit": "", "mean": 1.75, "lo": 1.0, "median": 1.0, "hi": 2.0, "mean_text": "1.8", "lo_text": "1", "median_text": "1", "hi_text": "2", "place": "middle"}, {"key": "core.assists", "label": "Assists", "unit": "", "mean": 1.55, "lo": 0.0, "median": 1.0, "hi": 1.0, "mean_text": "1.6", "lo_text": "0", "median_text": "1", "hi_text": "1", "place": "above"}, {"key": "core.saves", "label": "Saves", "unit": "", "mean": 3.05, "lo": 1.0, "median": 2.0, "hi": 3.0, "mean_text": "3.0", "lo_text": "1", "median_text": "2", "hi_text": "3", "place": "above"}, {"key": "core.shots", "label": "Shots", "unit": "", "mean": 4.55, "lo": 2.0, "median": 4.0, "hi": 5.0, "mean_text": "4.5", "lo_text": "2", "median_text": "4", "hi_text": "5", "place": "middle"}, {"key": "boost.amount_stolen", "label": "Boost stolen", "unit": "", "mean": 616.8811, "lo": 366.75, "median": 483.5, "hi": 633.0, "mean_text": "617", "lo_text": "367", "median_text": "484", "hi_text": "633", "place": "middle"}, {"key": "movement.avg_speed", "label": "Average speed", "unit": "km/h", "mean": 55.0993, "lo": 51.984, "median": 54.18, "hi": 56.016, "mean_text": "55 km/h", "lo_text": "52 km/h", "median_text": "54 km/h", "hi_text": "56 km/h", "place": "middle"}, {"key": "movement.percent_supersonic_speed", "label": "Percent at supersonic speed", "unit": "%", "mean": 12.8329, "lo": 10.2517, "median": 12.6698, "hi": 15.7503, "mean_text": "13%", "lo_text": "10%", "median_text": "13%", "hi_text": "16%", "place": "middle"}, {"key": "movement.percent_high_air", "label": "Percent high in the air", "unit": "%", "mean": 4.6833, "lo": 3.0063, "median": 4.1449, "hi": 5.3742, "mean_text": "5%", "lo_text": "3%", "median_text": "4%", "hi_text": "5%", "place": "middle"}, {"key": "positioning.percent_behind_ball", "label": "Percent behind the ball", "unit": "%", "mean": 74.7795, "lo": 70.6712, "median": 73.7375, "hi": 76.9072, "mean_text": "75%", "lo_text": "71%", "median_text": "74%", "hi_text": "77%", "place": "middle"}, {"key": "positioning.percent_most_back", "label": "Percent furthest back in the team", "unit": "%", "mean": 52.5191, "lo": 46.8914, "median": 50.5629, "hi": 54.4448, "mean_text": "53%", "lo_text": "47%", "median_text": "51%", "hi_text": "54%", "place": "middle"}, {"key": "positioning.percent_offensive_third", "label": "Percent in the offensive third", "unit": "%", "mean": 23.1036, "lo": 18.0296, "median": 21.3992, "hi": 24.7651, "mean_text": "23%", "lo_text": "18%", "median_text": "21%", "hi_text": "25%", "place": "middle"}, {"key": "positioning.avg_distance_to_mates", "label": "Average distance to team-mates", "unit": "m", "mean": 33.4232, "lo": 29.3775, "median": 31.86, "hi": 33.46, "mean_text": "33.4 m", "lo_text": "29.4 m", "median_text": "31.9 m", "hi_text": "33.5 m", "place": "middle"}, {"key": "boost.amount_collected", "label": "Boost collected", "unit": "", "mean": 2502.0485, "lo": 2091.75, "median": 2341.0, "hi": 2597.25, "mean_text": "2,502", "lo_text": "2,092", "median_text": "2,341", "hi_text": "2,597", "place": "middle"}, {"key": "boost.amount_collected_big", "label": "Boost collected from big pads", "unit": "", "mean": 1914.9385, "lo": 1455.0, "median": 1719.0, "hi": 1967.25, "mean_text": "1,915", "lo_text": "1,455", "median_text": "1,719", "hi_text": "1,967", "place": "middle"}, {"key": "boost.amount_stolen_big", "label": "Boost stolen from big pads", "unit": "", "mean": 346.4189, "lo": 182.5, "median": 292.5, "hi": 396.0, "mean_text": "346", "lo_text": "182", "median_text": "292", "hi_text": "396", "place": "middle"}, {"key": "boost.time_zero_boost", "label": "Time at zero boost", "unit": "s", "mean": 45.8144, "lo": 30.61, "median": 40.83, "hi": 53.21, "mean_text": "46 s", "lo_text": "31 s", "median_text": "41 s", "hi_text": "53 s", "place": "middle"}, {"key": "boost.time_boost_0_25", "label": "Time with 0 to 25 boost", "unit": "s", "mean": 123.1406, "lo": 94.2325, "median": 111.86, "hi": 133.08, "mean_text": "123 s", "lo_text": "94 s", "median_text": "112 s", "hi_text": "133 s", "place": "middle"}, {"key": "boost.time_boost_50_75", "label": "Time with 50 to 75 boost", "unit": "s", "mean": 62.9635, "lo": 52.41, "median": 62.44, "hi": 71.9575, "mean_text": "63 s", "lo_text": "52 s", "median_text": "62 s", "hi_text": "72 s", "place": "middle"}, {"key": "movement.avg_speed_percentage", "label": "Average speed, % of supersonic", "unit": "%", "mean": 67.2699, "lo": 62.7826, "median": 65.4348, "hi": 67.6522, "mean_text": "67%", "lo_text": "63%", "median_text": "65%", "hi_text": "68%", "place": "middle"}, {"key": "movement.total_distance", "label": "Distance driven", "unit": "km", "mean": 5.0308, "lo": 4.7623, "median": 4.9866, "hi": 5.3037, "mean_text": "5.0 km", "lo_text": "4.8 km", "median_text": "5.0 km", "hi_text": "5.3 km", "place": "middle"}, {"key": "movement.time_supersonic_speed", "label": "Time at supersonic speed", "unit": "s", "mean": 53.6628, "lo": 37.51, "median": 46.075, "hi": 57.625, "mean_text": "54 s", "lo_text": "38 s", "median_text": "46 s", "hi_text": "58 s", "place": "middle"}, {"key": "movement.time_boost_speed", "label": "Time at boost speed", "unit": "s", "mean": 146.7077, "lo": 127.9275, "median": 138.895, "hi": 151.64, "mean_text": "147 s", "lo_text": "128 s", "median_text": "139 s", "hi_text": "152 s", "place": "middle"}, {"key": "movement.percent_boost_speed", "label": "Percent at boost speed", "unit": "%", "mean": 40.2514, "lo": 35.8501, "median": 38.4101, "hi": 41.2796, "mean_text": "40%", "lo_text": "36%", "median_text": "38%", "hi_text": "41%", "place": "middle"}, {"key": "movement.time_slow_speed", "label": "Time at slow speed", "unit": "s", "mean": 186.5291, "lo": 156.325, "median": 176.22, "hi": 194.145, "mean_text": "187 s", "lo_text": "156 s", "median_text": "176 s", "hi_text": "194 s", "place": "middle"}, {"key": "movement.percent_slow_speed", "label": "Percent at slow speed", "unit": "%", "mean": 49.4911, "lo": 44.1546, "median": 48.4075, "hi": 52.5369, "mean_text": "49%", "lo_text": "44%", "median_text": "48%", "hi_text": "53%", "place": "middle"}, {"key": "movement.time_ground", "label": "Time on the ground", "unit": "s", "mean": 212.8372, "lo": 190.8525, "median": 209.23, "hi": 229.285, "mean_text": "213 s", "lo_text": "191 s", "median_text": "209 s", "hi_text": "229 s", "place": "middle"}, {"key": "movement.percent_ground", "label": "Percent on the ground", "unit": "%", "mean": 60.2422, "lo": 54.294, "median": 58.1501, "hi": 61.5698, "mean_text": "60%", "lo_text": "54%", "median_text": "58%", "hi_text": "62%", "place": "middle"}, {"key": "movement.time_low_air", "label": "Time low in the air", "unit": "s", "mean": 135.9736, "lo": 123.4875, "median": 136.315, "hi": 150.3825, "mean_text": "136 s", "lo_text": "123 s", "median_text": "136 s", "hi_text": "150 s", "place": "middle"}, {"key": "movement.percent_low_air", "label": "Percent low in the air", "unit": "%", "mean": 39.685, "lo": 34.6883, "median": 37.6503, "hi": 40.6186, "mean_text": "40%", "lo_text": "35%", "median_text": "38%", "hi_text": "41%", "place": "middle"}, {"key": "movement.time_high_air", "label": "Time high in the air", "unit": "s", "mean": 17.9472, "lo": 11.085, "median": 14.935, "hi": 19.6025, "mean_text": "18 s", "lo_text": "11 s", "median_text": "15 s", "hi_text": "20 s", "place": "middle"}, {"key": "positioning.avg_distance_to_ball", "label": "Average distance to the ball", "unit": "m", "mean": 24.4537, "lo": 22.515, "median": 24.185, "hi": 26.055, "mean_text": "24.5 m", "lo_text": "22.5 m", "median_text": "24.2 m", "hi_text": "26.1 m", "place": "middle"}, {"key": "positioning.avg_distance_to_ball_possession", "label": "Average distance to the ball when your team has the ball", "unit": "m", "mean": 24.5882, "lo": 20.59, "median": 22.52, "hi": 24.7825, "mean_text": "24.6 m", "lo_text": "20.6 m", "median_text": "22.5 m", "hi_text": "24.8 m", "place": "middle"}, {"key": "positioning.avg_distance_to_ball_no_possession", "label": "Average distance to the ball when the other team has the ball", "unit": "m", "mean": 26.9198, "lo": 23.8375, "median": 25.845, "hi": 27.6625, "mean_text": "26.9 m", "lo_text": "23.8 m", "median_text": "25.8 m", "hi_text": "27.7 m", "place": "middle"}, {"key": "positioning.time_defensive_third", "label": "Time in the defensive third", "unit": "s", "mean": 180.889, "lo": 153.62, "median": 170.63, "hi": 189.125, "mean_text": "181 s", "lo_text": "154 s", "median_text": "171 s", "hi_text": "189 s", "place": "middle"}, {"key": "positioning.percent_defensive_third", "label": "Percent in the defensive third", "unit": "%", "mean": 50.1398, "lo": 43.114, "median": 47.2945, "hi": 51.2262, "mean_text": "50%", "lo_text": "43%", "median_text": "47%", "hi_text": "51%", "place": "middle"}, {"key": "positioning.time_neutral_third", "label": "Time in the middle third", "unit": "s", "mean": 119.934, "lo": 103.065, "median": 112.9, "hi": 123.2875, "mean_text": "120 s", "lo_text": "103 s", "median_text": "113 s", "hi_text": "123 s", "place": "middle"}, {"key": "positioning.percent_neutral_third", "label": "Percent in the middle third", "unit": "%", "mean": 32.2533, "lo": 28.707, "median": 31.1082, "hi": 33.5594, "mean_text": "32%", "lo_text": "29%", "median_text": "31%", "hi_text": "34%", "place": "middle"}, {"key": "positioning.time_offensive_third", "label": "Time in the offensive third", "unit": "s", "mean": 82.5093, "lo": 66.0825, "median": 76.64, "hi": 90.5475, "mean_text": "83 s", "lo_text": "66 s", "median_text": "77 s", "hi_text": "91 s", "place": "middle"}, {"key": "positioning.time_defensive_half", "label": "Time in the defensive half", "unit": "s", "mean": 234.8229, "lo": 209.1425, "median": 229.585, "hi": 251.34, "mean_text": "235 s", "lo_text": "209 s", "median_text": "230 s", "hi_text": "251 s", "place": "middle"}, {"key": "positioning.percent_defensive_half", "label": "Percent in the defensive half", "unit": "%", "mean": 64.7918, "lo": 59.5937, "median": 63.7309, "hi": 67.7186, "mean_text": "65%", "lo_text": "60%", "median_text": "64%", "hi_text": "68%", "place": "middle"}, {"key": "positioning.time_offensive_half", "label": "Time in the offensive half", "unit": "s", "mean": 135.4185, "lo": 116.5075, "median": 131.02, "hi": 146.2325, "mean_text": "135 s", "lo_text": "117 s", "median_text": "131 s", "hi_text": "146 s", "place": "middle"}, {"key": "positioning.percent_offensive_half", "label": "Percent in the offensive half", "unit": "%", "mean": 37.307, "lo": 32.2814, "median": 36.2691, "hi": 40.4063, "mean_text": "37%", "lo_text": "32%", "median_text": "36%", "hi_text": "40%", "place": "middle"}, {"key": "positioning.time_behind_ball", "label": "Time behind the ball", "unit": "s", "mean": 274.6353, "lo": 248.62, "median": 265.055, "hi": 286.1925, "mean_text": "275 s", "lo_text": "249 s", "median_text": "265 s", "hi_text": "286 s", "place": "middle"}, {"key": "positioning.time_infront_ball", "label": "Time in front of the ball", "unit": "s", "mean": 105.7026, "lo": 83.225, "median": 95.84, "hi": 108.0425, "mean_text": "106 s", "lo_text": "83 s", "median_text": "96 s", "hi_text": "108 s", "place": "middle"}, {"key": "positioning.percent_infront_ball", "label": "Percent in front of the ball", "unit": "%", "mean": 26.2969, "lo": 23.0928, "median": 26.2625, "hi": 29.3288, "mean_text": "26%", "lo_text": "23%", "median_text": "26%", "hi_text": "29%", "place": "middle"}, {"key": "positioning.time_most_back", "label": "Time furthest back in the team", "unit": "s", "mean": 187.1141, "lo": 160.5, "median": 174.3, "hi": 191.3, "mean_text": "187 s", "lo_text": "160 s", "median_text": "174 s", "hi_text": "191 s", "place": "middle"}, {"key": "positioning.time_most_forward", "label": "Time furthest forward in the team", "unit": "s", "mean": 175.6714, "lo": 157.275, "median": 172.45, "hi": 188.225, "mean_text": "176 s", "lo_text": "157 s", "median_text": "172 s", "hi_text": "188 s", "place": "middle"}, {"key": "positioning.percent_most_forward", "label": "Percent furthest forward in the team", "unit": "%", "mean": 50.7913, "lo": 46.1286, "median": 49.9405, "hi": 53.6298, "mean_text": "51%", "lo_text": "46%", "median_text": "50%", "hi_text": "54%", "place": "middle"}, {"key": "positioning.time_closest_to_ball", "label": "Time closest to the ball", "unit": "s", "mean": 177.3791, "lo": 156.4, "median": 171.75, "hi": 189.45, "mean_text": "177 s", "lo_text": "156 s", "median_text": "172 s", "hi_text": "189 s", "place": "middle"}, {"key": "positioning.percent_closest_to_ball", "label": "Percent closest to the ball", "unit": "%", "mean": 51.578, "lo": 45.9868, "median": 49.8608, "hi": 53.7304, "mean_text": "52%", "lo_text": "46%", "median_text": "50%", "hi_text": "54%", "place": "middle"}, {"key": "positioning.time_farthest_from_ball", "label": "Time farthest from the ball", "unit": "s", "mean": 178.8082, "lo": 159.1, "median": 174.8, "hi": 191.55, "mean_text": "179 s", "lo_text": "159 s", "median_text": "175 s", "hi_text": "192 s", "place": "middle"}, {"key": "positioning.percent_farthest_from_ball", "label": "Percent farthest from the ball", "unit": "%", "mean": 53.0112, "lo": 46.8734, "median": 50.8371, "hi": 54.524, "mean_text": "53%", "lo_text": "47%", "median_text": "51%", "hi_text": "55%", "place": "middle"}], "words": {"band_title": "You and {band}", "band_rank": "your rank band", "band_legend": "Shaded: the middle half of 10-match averages of {band} {mode} players. Tick: their median. Dot: your average over {n} matches.", "band_above": "above", "band_middle": "in the middle half", "band_below": "below", "band_of": "of {n} stats", "band_place_above": "Above the middle half", "band_place_middle": "In the middle half", "band_place_below": "Below the middle half", "band_range": "{band} {lo} to {hi}", "band_more": "Show all {n} stats", "band_less": "Show fewer stats", "band_none": "No {mode} stats in this range yet. Stats come when a replay is read.", "band_no_band": "No {mode} numbers for your rank yet."}, "state": "ready", "band_key": "ssl", "target": {"key": "ssl", "label": "SSL"}}, "bands": [{"key": "bronze", "label": "Bronze", "replays": 433, "numbers": true}, {"key": "silver", "label": "Silver", "replays": null, "numbers": true}, {"key": "gold", "label": "Gold", "replays": null, "numbers": true}, {"key": "platinum", "label": "Platinum", "replays": null, "numbers": true}, {"key": "diamond", "label": "Diamond", "replays": null, "numbers": true}, {"key": "champion", "label": "Champion", "replays": null, "numbers": true}, {"key": "grand-champion", "label": "Grand Champ", "replays": null, "numbers": true}, {"key": "ssl", "label": "SSL", "replays": null, "numbers": true}], "compare": "ssl", "band": "ssl", "own_band": "champion"}
 }

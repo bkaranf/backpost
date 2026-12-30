@@ -6,7 +6,7 @@ import math
 import os
 import re
 import threading
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 
 import yaml
 
@@ -14,9 +14,14 @@ from backpost.constants import DEFAULT_PLAYLISTS
 
 EXAMPLE_FILE = "config.example.yaml"
 OVERLAY_OPACITY_DEFAULT = 0.96  # RL shows outside the card, never through it
-# The coach_voice setting is retired; an old coach_voice key loads and is ignored silently (as every
-# unknown key), and nothing writes it back. So do the retired keys model, effort, fallback_model, toast,
-# overlay_style, overlay_seconds and overlay_position, with any value
+# Settings of older versions. A key of this list loads with any value, has no effect and gets no log line: the user
+# made no mistake. Nothing writes it back
+OLD_KEYS = frozenset("""
+    capture capture_hz capture_roi clip_audio clip_keep_days clip_keep_gb clip_seconds clips coach_voice effort
+    fallback_model license_key live_gatherer live_model live_voice model my_rank my_rank_2v2 my_rank_3v3 obs_buffer_s
+    obs_clips obs_exe obs_host obs_password obs_port overlay_hotkey_journal overlay_position overlay_seconds
+    overlay_style recorder_codec recorder_ffmpeg recorder_hdr_chain recorder_output report_open rockpload_exe
+    rockpload_pause theme toast""".split())
 # The Settings rows of these keys left, so the engine uses the default: live match stats on, the
 # overlay background at OVERLAY_OPACITY_DEFAULT. An old config.yaml that holds one loads with no fault, the key has no
 # effect, one info line per key and process names it, and no file is rewritten to drop it
@@ -53,7 +58,7 @@ class Config:
     demos_dir: str | None = None
     playlists: set[int] = field(default_factory=lambda: set(DEFAULT_PLAYLISTS))
     benchmark_overrides: dict[str, dict[int, float]] = field(default_factory=dict)
-    stats_port: int = 49124  # TAStatsAPI.ini WebPort
+    stats_port: int = 49124  # The live stats port while TAStatsAPI.ini names no WebPort
     live_record: bool = False  # Record the raw Stats API stream of ranked matches (<data_dir>\live-streams)
     overlay: bool = True  # in-game post-game overlay
     overlay_hotkey_toggle: str = "ctrl+shift+f8"
@@ -70,12 +75,16 @@ class Config:
     journal_reminders: bool = True  # Show journal prompts over Rocket League
     # Esc pauses Free Play when the report opens; on by default; false = no key goes to the game
     pause_rl_on_sheet: bool = True
+    show_session_on_close: bool = True  # Bring Backpost to the front when Rocket League closes
     display_scale: str | int = "auto"  # "auto" or an integer step 50..200 by 10
+    replay_download_folder: str = "game"  # "game" (DemosEpic) or "backpost" (<data_dir>/replays)
+    replay_download_dir: str | None = None  # Another folder for downloaded replays; null = use replay_download_folder
     ballchasing_token: str = field(default="", repr=False)
     data_dir: str = field(default_factory=default_data_dir)  # frozen.default_root() per Config
     corpus_budget_gb: float = 20
-    backup_dir: str | None = None  # null = backup.default_dir() (2.6: the legacy OneDrive folder while it exists)
-    backup: bool | None = None  # true/false wins; null = on only when the backup folder holds a stamp (backup.enabled)
+    backup_dir: str | None = None  # The backup folder the player chose; null = none (backup.target_dir)
+    backup: bool | None = None  # true/false; null = a settings file from before 0.2.9 (backup.enabled)
+    target_rank: str = "ssl"  # Whole rank key (rank_benchmarks.BAND_ORDER) that Session, Progress, Home and sheet compare toward
     psynet_build: dict | None = None  # {version, feature_set, build_secret} for a build not in psynet's table
 
     @property
@@ -111,6 +120,12 @@ class _LazyToken:
 # The dataclass __init__ (default "") assigns through the descriptor; the field keeps repr=False
 Config.ballchasing_token = _LazyToken()
 
+# The keys that get no "unknown" line. In the file benchmark_overrides is `benchmarks`; player_id is the old form of
+# player_ids; the player_* names are read by config_redact
+KNOWN_KEYS = (frozenset(f.name for f in fields(Config)) - {"benchmark_overrides"} | OLD_KEYS | set(RETIRED_TO_DEFAULT)
+              | {"benchmarks", "overlay_park_open", "player_id", "player_name", "player_names", "player_aliases"})
+_KEY_NAME = re.compile(r"[A-Za-z][A-Za-z0-9_-]{0,31}")
+
 def _player_ids(data: dict, path) -> list[str]:
     """player_ids (list) or the old scalar player_id, as a list of strings. A missing or empty list is no error:
     the engine watches with no account until the player picks one on Setup."""
@@ -124,15 +139,17 @@ def _player_ids(data: dict, path) -> list[str]:
     return [str(x).strip() for x in raw if x is not None and str(x).strip()]
 
 
-# The config.yaml a first start writes. No account id, no path: the player picks the account on Setup. The backup
-# key stays out (a missing key registers no backup task and never removes one); a comment names it.
+# The config.yaml a first start writes. No account id, no path: the player picks the account on Setup. The backup key
+# is always in it: a file without the key is from before 0.2.9, and backup.target_dir then looks for its copies.
 _BOOTSTRAP = """\
 # Backpost settings. Change them in the app (Settings), or here; the app checks every save.
 # Your accounts, as Epic:<id>. Empty until you pick yourself on Setup after your first match.
 player_ids: []
 # demos_dir: the Rocket League replay folder; left out = the game's default folder.
 # overlay: true       # the stats sheet over the game after a match
-# backup: true        # copy the database to the backup folder each day (false turns it off)
+# backup: true copies the database, reports and settings to the backup folder each night.
+# backup_dir: the backup folder. Choose it in the app: Setup, Backup folder.
+backup: false
 """
 
 
@@ -154,7 +171,7 @@ def write_default(path: str | os.PathLike) -> bool:
     return True
 
 
-def _toast_flag(raw, path, key: str, default: bool = True) -> bool:
+def _bool_flag(raw, path, key: str, default: bool = True) -> bool:
     """A true/false key (live, overlay, ...); a missing or null key means `default`."""
     if raw is None:
         return default
@@ -192,6 +209,7 @@ _PARSED: dict[str, tuple[bytes, object]] = {}
 _PARSED_MAX = 32  # distinct paths kept (tests use many); past this the cache starts again
 _park_said = False  # the overlay_park_open line prints once per process
 _retired_said: set[str] = set()  # The RETIRED_TO_DEFAULT keys whose line printed in this process
+_unknown_said: set[str] = set()  # The unknown keys whose line printed in this process
 _BOOTSTRAP_KEY = "<bootstrap config.yaml>"  # a missing file parses bootstrap_text() under this cache key
 
 
@@ -217,7 +235,11 @@ def _parse(path, raw: bytes):
         hit = _PARSED.get(key)
     if hit is not None and hit[0] == raw:
         return hit[1]
-    data = yaml.safe_load(_NamedText(raw.decode("utf-8"), path))
+    text = raw.decode("utf-8")
+    try:
+        data = yaml.safe_load(_NamedText(text, path))
+    except ValueError as exc:  # PyYAML lets a value's own error out, such as the date 2026-02-30
+        raise yaml.YAMLError(str(exc)) from exc
     with _PARSE_LOCK:
         if len(_PARSED) >= _PARSED_MAX and key not in _PARSED:
             _PARSED.clear()
@@ -255,6 +277,20 @@ def _say_retired(data: dict) -> None:
         logutil.emit(f"config: {key} retired; {RETIRED_TO_DEFAULT[key]} (key ignored)")
 
 
+def _say_unknown(data: dict) -> None:
+    """One line per key of the file that is no setting, once per process, so a typing mistake shows in the log.
+    The line never holds the value: a wrong key can carry a token or a folder of the user. A key that does not look
+    like a setting's name can be such a value itself, so its line does not name it."""
+    names = {key if isinstance(key, str) and _KEY_NAME.fullmatch(key) else "" for key in data if key not in KNOWN_KEYS}
+    with _PARSE_LOCK:
+        new = sorted(names - _unknown_said)
+        _unknown_said.update(new)
+    from backpost import logutil
+    for name in new:
+        logutil.emit(f"config: unknown key {name} (key ignored)" if name
+                     else "config: a line that is no setting (line ignored)")
+
+
 def _hotkey(raw, path, key: str, default: str) -> str:
     """overlay_hotkey_*: "ctrl+shift+f8" style; missing or null means the default. "off" or "Not set" (any case;
     a bare `off` reads as False) is a key that is not set, held as "off" (hotkeys.OFF)."""
@@ -289,6 +325,29 @@ def _lobby_records(raw) -> str:
     return normalize_records(raw)
 
 
+def _target_rank(raw) -> str:
+    """target_rank: a whole rank in rank_benchmarks.BAND_ORDER; missing or unknown falls back to 'ssl'."""
+    from backpost import rank_benchmarks
+    return rank_benchmarks.normalize_target_rank(raw)
+
+
+def _is_target_rank(value) -> bool:
+    from backpost import rank_benchmarks
+    return isinstance(value, str) and value in rank_benchmarks.BAND_ORDER
+
+
+def target_rank_at(path: str | os.PathLike = "config.yaml") -> str:
+    """target_rank read fresh from config.yaml; returns 'ssl' when missing, unreadable or invalid. Never raises."""
+    from backpost import logutil, rank_benchmarks
+    try:
+        data = _yaml_at(path) or {}
+        raw = data.get("target_rank") if isinstance(data, dict) else None
+    except (OSError, ValueError, yaml.YAMLError) as exc:
+        logutil.warn("config", exc, "target_rank not read, ssl", once=f"config.target_rank.{type(exc).__name__}")
+        return rank_benchmarks.DEFAULT_TARGET_RANK
+    return rank_benchmarks.normalize_target_rank(raw)
+
+
 def lobby_at(path: str | os.PathLike = "config.yaml") -> dict:
     """{"on", "hide_at_kickoff", "pad", "sheet_pad", "records"} read fresh from config.yaml for the overlay's lobby
     (the sheet's button rides along); each key that is missing or invalid takes its default. Never raises."""
@@ -299,9 +358,9 @@ def lobby_at(path: str | os.PathLike = "config.yaml") -> dict:
     except (OSError, ValueError, yaml.YAMLError):  # silent: the defaults (the engine reports a bad file)
         data = {}
     out = dict(DEFAULT_SETTINGS)
-    for key, name, read in (("on", "lobby_overlay", lambda v: _toast_flag(v, path, "lobby_overlay")),
+    for key, name, read in (("on", "lobby_overlay", lambda v: _bool_flag(v, path, "lobby_overlay")),
                             ("hide_at_kickoff", "lobby_hide_at_kickoff",
-                             lambda v: _toast_flag(v, path, "lobby_hide_at_kickoff")),
+                             lambda v: _bool_flag(v, path, "lobby_hide_at_kickoff")),
                             ("pad", "lobby_pad", lambda v: _pad(v, path)),
                             ("sheet_pad", "sheet_pad", lambda v: _pad(v, path, "sheet_pad")),
                             ("records", "lobby_records", _lobby_records)):
@@ -349,7 +408,7 @@ def journal_at(path: str | os.PathLike = "config.yaml") -> dict:
         return out
     for key, name in (("enabled", "journal_enabled"), ("reminders", "journal_reminders")):
         try:
-            out[key] = _toast_flag(data.get(name), path, name, True)
+            out[key] = _bool_flag(data.get(name), path, name, True)
         except ConfigError as exc:
             logutil.warn("config", exc, f"{name} invalid, on", once=f"config.{name}.invalid")
     return out
@@ -374,6 +433,47 @@ def pause_rl_at(path: str | os.PathLike = "config.yaml") -> bool:
     except ConfigError as exc:
         logutil.warn("config", exc, "pause_rl_on_sheet invalid, off", once="config.pause_rl.invalid")
         return False
+
+
+REPLAY_DOWNLOAD_FOLDERS = ("game", "backpost")
+
+
+def _replay_download_folder(raw, path) -> str:
+    """replay_download_folder: 'game' (default) or 'backpost'; missing or null means 'game'."""
+    if raw is None or raw == "":
+        return "game"
+    if isinstance(raw, str):
+        val = raw.strip().lower()
+        if val in REPLAY_DOWNLOAD_FOLDERS:
+            return val
+    raise ConfigError(f"{path}: replay_download_folder must be game or backpost")
+
+
+def _replay_download_dir(raw, path) -> str | None:
+    """replay_download_dir: another folder for downloaded replays; missing, null or blank means None."""
+    if raw is None:
+        return None
+    if isinstance(raw, str):
+        val = raw.strip()
+        return val or None
+    raise ConfigError(f"{path}: replay_download_dir must be a folder path")
+
+
+def show_session_on_close_at(path: str | os.PathLike = "config.yaml") -> bool:
+    """show_session_on_close read fresh from config.yaml; True when missing or unreadable. Never raises."""
+    from backpost import logutil
+    try:
+        data = _yaml_at(path) or {}
+        data = data if isinstance(data, dict) else {}
+    except (OSError, ValueError, yaml.YAMLError) as exc:
+        logutil.warn("config", exc, "show_session_on_close not read, on",
+                     once=f"config.show_session_on_close.{type(exc).__name__}")
+        return True
+    try:
+        return _bool_flag(data.get("show_session_on_close"), path, "show_session_on_close", True)
+    except ConfigError as exc:
+        logutil.warn("config", exc, "show_session_on_close invalid, on", once="config.show_session_on_close.invalid")
+        return True
 
 
 def _display_scale(raw, path) -> str | int:
@@ -450,9 +550,70 @@ def _playlists(raw) -> set[int]:
     return set(DEFAULT_PLAYLISTS) if not found or found == OLD_DEFAULT_PLAYLISTS else found
 
 
-def load(path: str | os.PathLike = "config.yaml") -> Config:
+def _reads(read, *args):
+    """The check of one value by the reader load() uses for it, which raises ConfigError."""
+    return lambda value: read(value, EXAMPLE_FILE, *args)
+
+
+def _shaped(fits):
+    """A check for a setting that load() turns into text or a default when its value has another shape."""
+    def check(value) -> None:
+        if value is not None and not fits(value):
+            raise ConfigError(f"{EXAMPLE_FILE} shows the shape of this setting")
+    return check
+
+
+def _is_text(value) -> bool:
+    return isinstance(value, str)
+
+
+def _is_whole(value) -> bool:
+    return isinstance(value, (int, str)) and str(value).strip().isdigit()
+
+
+def _is_ids(value) -> bool:
+    return all(item is None or isinstance(item, (int, str)) for item in (value if isinstance(value, list) else [value]))
+
+
+def _is_scope(value) -> bool:
+    from backpost.lobby import RECORDS_SCOPES
+    return isinstance(value, str) and value.strip().lower() in RECORDS_SCOPES
+
+
+def _is_benchmarks(value) -> bool:
+    return isinstance(value, dict) and all(
+        isinstance(metric, str) and isinstance(per_playlist, dict)
+        and all(_is_whole(playlist) and isinstance(number, (int, float)) for playlist, number in per_playlist.items())
+        for metric, per_playlist in value.items())
+
+
+# The keys of config.yaml that go into a backup, which a cloud service or a network folder can hold, each with the check
+# of its value (ConfigError refuses it). load() is no such check: it ignores a mapping under lobby_records, say, and
+# that mapping can hold a token. ballchasing_token and psynet_build hold secrets and are never here.
+COPIED = {
+    "player_id": _shaped(_is_ids), "player_ids": _shaped(_is_ids),
+    **dict.fromkeys(("demos_dir", "data_dir", "backup_dir", "replay_download_dir"), _shaped(_is_text)),
+    "playlists": _shaped(lambda value: isinstance(value, list) and all(map(_is_whole, value))),
+    "benchmarks": _shaped(_is_benchmarks),
+    "lobby_records": _shaped(_is_scope),
+    "target_rank": _shaped(_is_target_rank),
+    **dict.fromkeys(("live_record", "overlay", "lobby_overlay", "lobby_hide_at_kickoff", "journal_enabled",
+                     "journal_reminders", "pause_rl_on_sheet", "backup", "show_session_on_close"),
+                    _reads(_bool_flag, "")),
+    **dict.fromkeys(("overlay_hotkey_toggle", "overlay_hotkey_report", "overlay_hotkey_lobby"),
+                    _reads(_hotkey, "", "")),
+    **dict.fromkeys(("lobby_pad", "sheet_pad", "report_pad"), _reads(_pad)),
+    "stats_port": _reads(_port),
+    "corpus_budget_gb": _reads(_positive, "", 20),
+    "display_scale": _reads(_display_scale),
+    "replay_download_folder": _reads(_replay_download_folder),
+}
+
+
+def load(path: str | os.PathLike = "config.yaml", quiet: bool = False, required: bool = False) -> Config:
     """config.yaml as a Config. A missing file loads as bootstrap_text() (no account yet); nothing is written
-    here (the app writes the file at its first start, config.write_default).
+    here (the app writes the file at its first start, config.write_default). With `required` a missing file
+    is a ConfigError.
     The YAML parse is cached by the file's bytes (_parse) and the token is read only on access (_LazyToken), so
     a call on an unchanged file reads the file and builds a new Config; each caller gets its own object."""
     global _park_said
@@ -460,7 +621,7 @@ def load(path: str | os.PathLike = "config.yaml") -> Config:
         try:
             raw = _read_bytes(path)
         except OSError:
-            if os.path.exists(path):
+            if required or os.path.exists(path):
                 raise
             raw = None  # No file yet
         data = (_parse(_BOOTSTRAP_KEY, bootstrap_text().encode("utf-8")) if raw is None
@@ -472,14 +633,15 @@ def load(path: str | os.PathLike = "config.yaml") -> Config:
     if not isinstance(data, dict):
         raise ConfigError(f"{path} must be a mapping of keys (see {EXAMPLE_FILE})")
     player_ids = _player_ids(data, path)
-    # report_open, the keys of removed features (obs_*, the video keys of before 2026-11-17)
-    # load and are ignored, as every unknown key; `data` is the shared parse and is never changed here
-    if "overlay_park_open" in data:  # Park-to-open is gone; the key is ignored (one line per process)
+    # OLD_KEYS load and are ignored with no line; `data` is the shared parse and is never changed here
+    if not quiet and "overlay_park_open" in data:  # Park-to-open is gone; the key is ignored (one line per process)
         with _PARSE_LOCK:
             say, _park_said = not _park_said, True
         if say:
             print("config: overlay_park_open retired; the sheet opens by the chord only (key ignored)", flush=True)
-    _say_retired(data)  # live, overlay_opacity: read, ignored, named once
+    if not quiet:
+        _say_retired(data)  # live, overlay_opacity: read, ignored, named once
+        _say_unknown(data)
     try:
         overrides = {}
         for metric, per_playlist in (data.get("benchmarks") or {}).items():
@@ -490,36 +652,42 @@ def load(path: str | os.PathLike = "config.yaml") -> Config:
         token = str(data.get("ballchasing_token") or "")
         if not token.strip():  # The token lives in the DPAPI store, not in config.yaml: read on access
             token = _FromStore
-        return Config(
+        cfg = Config(
             player_ids=player_ids,
             demos_dir=str(data["demos_dir"]) if data.get("demos_dir") else None,
             playlists=_playlists(playlists),
             benchmark_overrides=overrides,
             stats_port=_port(data.get("stats_port"), path),
-            live_record=_toast_flag(data.get("live_record"), path, "live_record", False),
-            overlay=_toast_flag(data.get("overlay", True), path, "overlay"),
+            live_record=_bool_flag(data.get("live_record"), path, "live_record", False),
+            overlay=_bool_flag(data.get("overlay", True), path, "overlay"),
             overlay_hotkey_toggle=_hotkey(data.get("overlay_hotkey_toggle"), path, "overlay_hotkey_toggle",
                                           "ctrl+shift+f8"),
             overlay_hotkey_report=_hotkey(data.get("overlay_hotkey_report"), path, "overlay_hotkey_report",
                                           "ctrl+shift+r"),
             overlay_hotkey_lobby=_hotkey(data.get("overlay_hotkey_lobby"), path, "overlay_hotkey_lobby",
                                          "ctrl+shift+l"),
-            lobby_overlay=_toast_flag(data.get("lobby_overlay"), path, "lobby_overlay", True),
-            lobby_hide_at_kickoff=_toast_flag(data.get("lobby_hide_at_kickoff"), path, "lobby_hide_at_kickoff", True),
+            lobby_overlay=_bool_flag(data.get("lobby_overlay"), path, "lobby_overlay", True),
+            lobby_hide_at_kickoff=_bool_flag(data.get("lobby_hide_at_kickoff"), path, "lobby_hide_at_kickoff", True),
             lobby_records=_lobby_records(data.get("lobby_records")),
             lobby_pad=_pad(data.get("lobby_pad"), path),
             sheet_pad=_pad(data.get("sheet_pad"), path, "sheet_pad"),
             report_pad=_pad(data.get("report_pad"), path, "report_pad"),
-            journal_enabled=_toast_flag(data.get("journal_enabled"), path, "journal_enabled", True),
-            journal_reminders=_toast_flag(data.get("journal_reminders"), path, "journal_reminders", True),
-            pause_rl_on_sheet=_toast_flag(data.get("pause_rl_on_sheet"), path, "pause_rl_on_sheet", True),
+            journal_enabled=_bool_flag(data.get("journal_enabled"), path, "journal_enabled", True),
+            journal_reminders=_bool_flag(data.get("journal_reminders"), path, "journal_reminders", True),
+            pause_rl_on_sheet=_bool_flag(data.get("pause_rl_on_sheet"), path, "pause_rl_on_sheet", True),
+            show_session_on_close=_bool_flag(data.get("show_session_on_close"), path, "show_session_on_close", True),
             display_scale=_display_scale(data.get("display_scale"), path),
+            replay_download_folder=_replay_download_folder(data.get("replay_download_folder"), path),
+            replay_download_dir=_replay_download_dir(data.get("replay_download_dir"), path),
             ballchasing_token=token,
             data_dir=str(data.get("data_dir") or default_data_dir()),
             corpus_budget_gb=_positive(data.get("corpus_budget_gb"), path, "corpus_budget_gb", 20),
             psynet_build=_psynet_build(data.get("psynet_build"), path),
             backup_dir=(str(data["backup_dir"]).strip() or None) if data.get("backup_dir") else None,
-            backup=_toast_flag(data.get("backup"), path, "backup", None),
+            backup=_bool_flag(data.get("backup"), path, "backup", None),
+            target_rank=_target_rank(data.get("target_rank")),
         )
+        cfg._source_path = os.fspath(path)
+        return cfg
     except (TypeError, ValueError, AttributeError, OverflowError) as exc:
         raise ConfigError(f"{path}: invalid value: {exc}") from exc

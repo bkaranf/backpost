@@ -126,8 +126,10 @@ def test_status_pill_follows_rl_process_user_off_and_no_live_stats_fault(tmp_pat
     assert (st["pill"], st["reason"], st["label"], st["fault"]) == ("on", None, "On", False)
     assert st["why"] == "Rocket League is running. Backpost reads live stats."
 
-    # Stats API stays down past NO_LIVE_STATS_S -> fault label "No live stats"
-    t[0] += app_engine.NO_LIVE_STATS_S + 1.0
+    # The game still starts: no fault for 2 minutes, then the fault label "No live stats"
+    t[0] += 119.0
+    assert api.status()["fault"] is False, "a slow start of the game"
+    t[0] += 2.0
     st = api.status()
     assert (st["pill"], st["reason"], st["label"], st["fault"]) == ("on", "no_live_stats", "No live stats", True)
     assert st["why"] == "Rocket League is running, but live stats are not coming in."
@@ -138,6 +140,22 @@ def test_status_pill_follows_rl_process_user_off_and_no_live_stats_fault(tmp_pat
     assert (st["pill"], st["reason"], st["label"], st["fault"]) == ("on", None, "On", False)
     assert st["why"] == "Rocket League is running. Backpost reads live stats."
 
+    # Live stats came in this run of the game: a drop is a fault after 20 s. The game's next run has the 2 minutes
+    cur[0] = app_engine.Status(state="watching", rl_connected=False, off=False)
+    assert api.status()["fault"] is False
+    t[0] += 19.0
+    assert api.status()["fault"] is False
+    t[0] += 2.0
+    assert api.status()["reason"] == "no_live_stats"
+    up[0] = False
+    assert api.status()["reason"] == "rl_closed"
+    up[0] = True
+    assert api.status()["fault"] is False
+    t[0] += 119.0
+    assert api.status()["fault"] is False
+    t[0] += 2.0
+    assert api.status()["reason"] == "no_live_stats"
+
     # User turned Backpost off -> off / user_off / "Off" / exact why
     cur[0] = app_engine.Status(state="off", rl_connected=False, off=True)
     st = api.status()
@@ -146,10 +164,38 @@ def test_status_pill_follows_rl_process_user_off_and_no_live_stats_fault(tmp_pat
 
     # Starting / Stopping / engine fault keep their engine labels
     for state, expected_label in (("starting", "Starting"), ("stopping", "Stopping"),
-                                  ("config_error", "Configuration error")):
+                                  ("config_error", "Settings problem")):
         cur[0] = app_engine.Status(state=state, off=False)
         st = api.status()
         assert st["label"] == expected_label
+
+
+@pytest.mark.parametrize("reader", ["page", "tray"])
+@pytest.mark.parametrize("closes_in", [app_engine.Status(state="off", off=True), app_engine.Status(state="stopping")],
+                         ids=["off", "stopping"])
+def test_the_next_game_has_its_own_start_when_the_last_one_closed_while_off(tmp_path, monkeypatch, reader, closes_in):
+    """Live stats came in the last game, and it closed while Backpost did not watch. The page's status and the tray's
+    title read the same pill."""
+    t, up = [100.0], [True]
+    cur = [app_engine.Status(state="watching", rl_connected=True)]
+    api, _ = _make_api(tmp_path, status=lambda: cur[0], clock=lambda: t[0], monkeypatch=monkeypatch,
+                       rl_running=lambda: up[0])
+    tray = app._App.__new__(app._App)
+    tray.api, tray.sup = api, api._sup
+
+    def label():
+        return api.status()["label"] if reader == "page" else tray._tray_title().removeprefix("Backpost - ")
+
+    assert label() == "On"
+    cur[0] = closes_in
+    for up[0] in (True, False, True):  # that game still runs, it closes, another one starts
+        assert label() == closes_in.label
+    cur[0] = app_engine.Status(state="watching")
+    assert label() == "On"
+    t[0] += 119.0
+    assert label() == "On", "the short wait of a lost connection"
+    t[0] += 2.0
+    assert label() == "No live stats"
 
 
 def test_status_pill_rl_state_unknown_says_starting_not_closed(tmp_path, monkeypatch):
@@ -164,7 +210,7 @@ def test_status_pill_rl_state_unknown_says_starting_not_closed(tmp_path, monkeyp
             "starting", None, "Starting", "", False), (state, st)
     cur[0] = app_engine.Status(state="config_error", off=False)
     st = api.status()
-    assert (st["pill"], st["reason"], st["label"], st["why"]) == ("starting", None, "Configuration error", "")
+    assert (st["pill"], st["reason"], st["label"], st["why"]) == ("starting", None, "Settings problem", "")
     assert st["fault"] is True
     # The live link proves the process runs, even before the process list is read
     cur[0] = app_engine.Status(state="watching", rl_connected=True, off=False)
@@ -226,7 +272,7 @@ def test_session_accepts_band_and_sort_and_returns_games_table(tmp_path, monkeyp
     assert default_s["ok"] is True
     assert default_s["usual"]["state"] == "ready"
     assert default_s["usual"]["sort"] == "rank"
-    assert default_s["usual"]["band"]["key"] == "grand-champion"  # rank above Champion
+    assert default_s["usual"]["band"]["key"] == "champion"  # starts on own rank
     assert default_s["games"]["ok"] is True
     assert len(default_s["games"]["games"]) == 3
     assert len(default_s["games"]["rows"]) == len(stat_list.KEPT)

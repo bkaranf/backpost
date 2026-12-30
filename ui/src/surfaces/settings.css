@@ -19,8 +19,9 @@ font-size:var(--fs-row);
 line-height:var(--lh-row);
 color:var(--color-text-primary);
 }
-/* :where() keeps this reset weightless, so a class rule below can pad or space an element */
-[data-ui-surface="settings"] .st :where(p,h1,h2,ul,ol,li,label,fieldset){margin:0;padding:0;list-style:none}
+/* the reset weighs as much as two classes, so it leaves out the overlays a preview draws (.pv-over): their own spacing
+   rules weigh the same and would lose to it */
+[data-ui-surface="settings"] .st :where(p,h1,h2,ul,ol,li,label,fieldset):where(:not(.pv-over *)){margin:0;padding:0;list-style:none}
 
 /* ---- marks and tones: the icon takes the colour, a word beside it says the same thing */
 [data-ui-surface="settings"] .hm-ico{display:block;flex:none;width:16px;height:16px}
@@ -59,17 +60,17 @@ background:var(--color-background-card);
 [data-ui-surface="settings"] .st-bar > .st-note{flex:1 1 100%;gap:var(--spacing-3)}
 
 /* ---- the cards: one column, and from 1200 px three aligned rows of two cards (Replay download | App, Overlay |
-   Backup and Journal, Shortcuts | Help). Paired cards share one top and one bottom via CSS subgrid on .st-col (which
+   Files and folders, Shortcuts | Help). Paired cards share one top and one bottom via CSS subgrid on .st-col (which
    keeps .st-col as a real box for the level check); equal 16 px (--spacing-4) row and column gaps. The shorter card of
    each row stretches and shares extra height in whole pixels (Settings.tsx settleCards) so every divider lands on a
    whole pixel and no empty band shows at any card's foot. */
-[data-ui-surface="settings"] .st-cols{display:grid;grid-template-columns:minmax(0,1fr);gap:var(--spacing-4);align-items:stretch}
+[data-ui-surface="settings"] .st-cols{display:grid;grid-template-columns:minmax(0,1fr);gap:var(--spacing-4);align-items:stretch;overflow-anchor:none}
 [data-ui-surface="settings"] .st-col{display:flex;flex-direction:column;gap:var(--spacing-4);min-width:0}
 [data-ui-surface="settings"] .st-col > .st-card:last-child{flex:1 1 auto}
 /* a grid's auto rows share the free height; each row keeps its content centred, its divider moves */
 [data-ui-surface="settings"] .st-col > .st-card:last-child > .st-rows{flex:1 1 auto}
-/* Shortcuts: the three blocks share the extra height, each keeps its parts together in its middle; the Reset and
-   Apply row stays at the card's foot */
+/* Shortcuts: the three blocks share the extra height, each keeps its parts together in its middle; the Reset
+   row stays at the card's foot */
 [data-ui-surface="settings"] .st-col > .st-card:last-child .hk,
 [data-ui-surface="settings"] .st-col > .st-card:last-child .hk-grid,
 [data-ui-surface="settings"] .st-col > .st-card:last-child .hk-rows{flex:1 1 auto}
@@ -104,6 +105,7 @@ color:var(--color-text-primary);
 /* ---- a setting on one line: name and what it does, then the control; a failure runs under both */
 [data-ui-surface="settings"] .st-rows{display:grid}
 [data-ui-surface="settings"] .st-row{
+position:relative;
 display:grid;
 grid-template-columns:minmax(0,1fr) auto;
 column-gap:var(--spacing-5);
@@ -117,7 +119,7 @@ padding:var(--spacing-3) 0;
 [data-ui-surface="settings"] .st-row:last-child{padding-bottom:0}
 [data-ui-surface="settings"] .st-row + .st-row{border-top:1px solid var(--color-border)}
 [data-ui-surface="settings"] .st-text{display:flex;flex-direction:column;align-items:flex-start;min-width:0}
-/* the name, and beside it the state of a change; the state drops under a long name */
+/* the name, and beside it the state of a change; a mark that would wrap moves out of flow so lower controls stay still */
 [data-ui-surface="settings"] .st-top{display:flex;flex-wrap:wrap;align-items:center;gap:0 var(--spacing-3);min-width:0}
 [data-ui-surface="settings"] .st-name{
 font-size:var(--fs-row);
@@ -137,9 +139,18 @@ text-wrap:pretty;
 /* A hint line stays a readable length in a wide card */
 max-width:72ch;
 }
+[data-ui-surface="settings"] .st-subhint{
+display:block;
+margin-top:var(--spacing-1);
+color:var(--color-text-primary);
+font-variant-numeric:tabular-nums;
+}
 [data-ui-surface="settings"] .st-ctl{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:var(--spacing-3);min-width:0}
+/* Save downloaded replays in: its hint takes the whole line, the choices go under it */
+[data-ui-surface="settings"] .st-row[data-key="replay_download_folder"]{grid-template-columns:minmax(0,1fr)}
+[data-ui-surface="settings"] .st-row[data-key="replay_download_folder"] > .st-ctl{justify-content:flex-start}
 
-/* the state of a change: a mark and a word (or the engine's after-match sentence) on the name's line */
+/* the state of a change: inline beside the name when it fits, or out of flow when it would wrap */
 [data-ui-surface="settings"] .st-mark{
 display:inline-flex;
 align-items:center;
@@ -152,6 +163,62 @@ color:var(--color-text-secondary);
 }
 [data-ui-surface="settings"] .st-mark > span{min-width:0;overflow-wrap:anywhere}
 [data-ui-surface="settings"] .st-mark.hm-ok{color:var(--color-success)}
+/* when a row would wrap a transient save mark onto a new line, mount it out of flow in spare row space
+   (top-right beside the name, divider band above, hint line, or bottom bar in .st) so lower controls stay still */
+[data-ui-surface="settings"] .st-row > .st-mark[data-place="corner"],
+[data-ui-surface="settings"] .st-row > .st-mark[data-place="band"],
+[data-ui-surface="settings"] .st-row > .st-mark[data-place="hint"],
+[data-ui-surface="settings"] .st-row.has-pv.is-pv-active > .st-mark[data-place="corner"],
+[data-ui-surface="settings"] .st-row.has-pv.is-pv-active > .st-mark[data-place="band"],
+[data-ui-surface="settings"] .st-row.has-pv.is-pv-active > .st-mark[data-place="hint"],
+[data-ui-surface="settings"] .st-row.has-pv.is-pv-active:focus-within > .st-mark[data-place="corner"],
+[data-ui-surface="settings"] .st-row.has-pv.is-pv-active:focus-within > .st-mark[data-place="band"],
+[data-ui-surface="settings"] .st-row.has-pv.is-pv-active:focus-within > .st-mark[data-place="hint"]{
+position:absolute;
+z-index:2;
+white-space:nowrap;
+}
+[data-ui-surface="settings"] .st-row > .st-mark[data-place="corner"],
+[data-ui-surface="settings"] .st-row > .st-mark[data-place="band"],
+[data-ui-surface="settings"] .st-row.has-pv.is-pv-active > .st-mark[data-place="corner"],
+[data-ui-surface="settings"] .st-row.has-pv.is-pv-active > .st-mark[data-place="band"],
+[data-ui-surface="settings"] .st-row.has-pv.is-pv-active:focus-within > .st-mark[data-place="corner"],
+[data-ui-surface="settings"] .st-row.has-pv.is-pv-active:focus-within > .st-mark[data-place="band"]{
+pointer-events:none;
+}
+[data-ui-surface="settings"] .st-row > .st-mark[data-place="band"]{
+padding:0 6px;
+border-radius:var(--radius-inner);
+background:var(--color-background-card);
+}
+[data-ui-surface="settings"] .st-row[data-hint-masked="true"] > .st-hint,
+[data-ui-surface="settings"] .st-row[data-hint-masked="true"] > .st-text > .st-hint{visibility:hidden}
+[data-ui-surface="settings"] .st > .st-mark[data-place="callout"]{
+position:fixed;
+left:50%;
+bottom:var(--spacing-4);
+transform:translateX(-50%);
+z-index:25;
+box-sizing:border-box;
+width:max-content;
+max-width:min(720px, calc(100vw - 64px));
+align-items:flex-start;
+padding:var(--spacing-2) var(--spacing-4);
+border:1px solid var(--color-border-emphasized);
+border-radius:var(--radius-element);
+background:var(--color-background-surface);
+box-shadow:var(--shadow-pop);
+white-space:normal;
+}
+[data-ui-surface="settings"] .st > .st-mark[data-place="callout"] > .hm-ico{margin-top:1px}
+[data-ui-surface="settings"] .st-mark[data-measure="corner"]{
+position:absolute;
+top:0;
+left:0;
+white-space:nowrap;
+visibility:hidden;
+pointer-events:none;
+}
 [data-ui-surface="settings"] .st-err,
 [data-ui-surface="settings"] .st-note{
 display:flex;
@@ -216,7 +283,8 @@ border-color:var(--st-track);
 }
 [data-ui-surface="settings"] .st-switch:enabled:active{background-color:color-mix(in srgb,var(--st-track) 88%,var(--st-contrast))}
 [data-ui-surface="settings"] .st-switch:checked::after{translate:20px;background:var(--color-background-card)}
-[data-ui-surface="settings"] .st-switch:disabled{cursor:default;opacity:var(--backpost-disabled-opacity)}
+[data-ui-surface="settings"] .st-switch:disabled,
+[data-ui-surface="settings"] .st-switch[aria-disabled="true"]{cursor:default;opacity:var(--backpost-disabled-opacity)}
 
 /* ---- a segmented radio group choice (Overlay: With and Vs records): matches the page's segmented style;
    outer radius = inner radius + padding (3 px); transition on background-color only (120 ms <= 150 ms);
@@ -250,17 +318,59 @@ font-weight:var(--font-weight-semibold);
 box-shadow:inset 0 0 0 1px var(--color-border-emphasized);
 }
 @media (hover:hover){
-[data-ui-surface="settings"] .st-seg [role="radio"]:hover:not(:disabled){background-color:var(--backpost-hover)}
-[data-ui-surface="settings"] .st-seg [role="radio"][aria-checked="true"]:hover:not(:disabled){background-color:var(--backpost-pressed)}
+[data-ui-surface="settings"] .st-seg [role="radio"]:hover:not(:disabled,[aria-disabled="true"]){background-color:var(--backpost-hover)}
+[data-ui-surface="settings"] .st-seg [role="radio"][aria-checked="true"]:hover:not(:disabled,[aria-disabled="true"]){background-color:var(--backpost-pressed)}
 }
-[data-ui-surface="settings"] .st-seg [role="radio"]:enabled:active{background-color:var(--backpost-pressed)}
+[data-ui-surface="settings"] .st-seg [role="radio"]:active:not(:disabled,[aria-disabled="true"]){background-color:var(--backpost-pressed)}
 [data-ui-surface="settings"] .st-seg[aria-disabled="true"]{opacity:var(--backpost-disabled-opacity)}
-[data-ui-surface="settings"] .st-seg[aria-disabled="true"] [role="radio"]:disabled{opacity:1;cursor:default;transition:none}
+[data-ui-surface="settings"] .st-seg[aria-disabled="true"] [role="radio"]{opacity:1;cursor:default;transition:none}
 
-/* ---- a text field or a path: its name, what it is for, then the box (with its Save or Change button) */
+/* a contrast theme replaces every fill with one colour: on and the chosen segment keep the theme's Highlight */
+@media (forced-colors:active){
+[data-ui-surface="settings"] .st-switch{--st-track:Canvas;--st-contrast:CanvasText;border-color:CanvasText;forced-color-adjust:none}
+[data-ui-surface="settings"] .st-switch::after{background:CanvasText}
+[data-ui-surface="settings"] .st-switch:checked{--st-track:Highlight;--st-contrast:HighlightText;border-color:Highlight}
+[data-ui-surface="settings"] .st-switch:checked::after{background:HighlightText}
+[data-ui-surface="settings"] .st-seg [role="radio"][aria-checked="true"]{--backpost-selected:Highlight;--backpost-hover:Highlight;--backpost-pressed:Highlight;color:HighlightText;forced-color-adjust:none}
+}
+
+/* ---- Display size: the list of sizes under its button; it lies over the rows below, so no card changes its height */
+[data-ui-surface="settings"] .st-sizes{position:relative;display:inline-flex}
+[data-ui-surface="settings"] .st-sizes-list{
+position:absolute;
+top:calc(100% + var(--spacing-2));
+right:0;
+z-index:20;
+box-sizing:border-box;
+width:132px;
+max-height:min(520px,60vh);
+overflow-y:auto;
+margin:0;
+padding:var(--spacing-1);
+border:1px solid var(--color-border-emphasized);
+border-radius:var(--radius-element);
+background:var(--color-background-surface);
+box-shadow:0 8px 24px rgba(0,0,0,.45);
+list-style:none;
+}
+[data-ui-surface="settings"] .st-size{
+display:block;
+width:100%;
+padding:5px var(--spacing-3);
+border-radius:var(--radius-inner);
+font-size:var(--fs-row);
+line-height:var(--lh-row);
+color:var(--color-text-primary);
+font-variant-numeric:tabular-nums;
+text-align:left;
+}
+[data-ui-surface="settings"] .st-size[aria-selected="true"]{font-weight:var(--font-weight-semibold)}
+
+/* ---- a folder path row: its name, what it is for, then the path with its buttons */
 [data-ui-surface="settings"] .st-field{display:flex;flex-direction:column;align-items:stretch;gap:0;min-width:0;border:0}
 [data-ui-surface="settings"] fieldset.st-field{min-inline-size:0}
 [data-ui-surface="settings"] .st-entry{display:flex;flex-wrap:wrap;align-items:center;gap:var(--spacing-2) var(--spacing-3);margin-top:var(--spacing-2);min-width:0}
+[data-ui-surface="settings"] .st-entry-btns{display:inline-flex;align-items:center;gap:var(--spacing-2);flex:none}
 [data-ui-surface="settings"] .st-field > :is(.st-err,.st-note){margin-top:var(--spacing-2)}
 [data-ui-surface="settings"] .st-input{
 box-sizing:border-box;
@@ -278,16 +388,12 @@ font-size:var(--fs-row);
 line-height:var(--lh-row);
 font-weight:var(--font-weight-regular,400);
 color:var(--color-text-primary);
-/* A path longer than the box ends in an ellipsis while the field rests; a focused field scrolls to the caret */
-overflow:hidden;
-white-space:nowrap;
-text-overflow:ellipsis;
 /* The border's hover change eases in */
 transition:border-color var(--dur-fast) var(--ease-out);
 }
 /* The rest border (--backpost-field-border, tokens.css) is about 3.1:1 on the surface #262626; hover takes
    the secondary text; the focus ring is the base's */
-[data-ui-surface="settings"] .st-input::placeholder{color:var(--color-text-secondary);overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+[data-ui-surface="settings"] .st-input::placeholder{color:var(--color-text-secondary)}
 @media (hover:hover){
 [data-ui-surface="settings"] .st-input:hover:not(:disabled){border-color:var(--color-text-secondary)}
 }
@@ -303,6 +409,8 @@ color:var(--color-text-secondary);
 overflow-wrap:anywhere;
 font-variant-numeric:tabular-nums;
 }
+[data-ui-surface="settings"] .st-path-warn{color:var(--color-text-warning)}
+[data-ui-surface="settings"] #backup-folder[data-off="true"] .st-path{opacity:var(--backpost-disabled-opacity)}
 
 /* ---- Help: the version line and the not-affiliated line under the rows, its link a plain button (.backpost-plain) */
 [data-ui-surface="settings"] .st-about{
@@ -328,6 +436,37 @@ border-radius:var(--radius-inner);
 }
 @media (hover:hover){
 [data-ui-surface="settings"] .st-link:hover{text-decoration-color:currentColor}
+}
+/* ---- Help: inline What is new panel */
+[data-ui-surface="settings"] .st-whats-new{
+padding:var(--spacing-3) var(--spacing-4);
+border:1px solid var(--color-border-emphasized);
+border-radius:var(--radius-element);
+background:var(--color-background-surface);
+display:flex;
+flex-direction:column;
+gap:var(--spacing-2);
+}
+[data-ui-surface="settings"] .st-whats-new-h{
+font-size:var(--fs-row);
+line-height:var(--lh-row);
+font-weight:var(--font-weight-semibold);
+color:var(--color-text-primary);
+}
+[data-ui-surface="settings"] .st-whats-new-list{
+display:flex;
+flex-direction:column;
+gap:var(--spacing-1);
+padding-left:var(--spacing-4);
+list-style:disc;
+color:var(--color-text-primary);
+}
+[data-ui-surface="settings"] .st-whats-new-list > li{
+list-style:disc;
+font-size:var(--fs-caption);
+line-height:var(--lh-caption);
+overflow-wrap:anywhere;
+text-wrap:pretty;
 }
 
 /* ---- The loading shapes, the size of the cards and rows they stand for (.backpost-skeleton, states.css) */
@@ -373,8 +512,13 @@ font-variant-numeric:tabular-nums;
 color:var(--color-text-secondary);
 }
 [data-ui-surface="settings"] .st-step-text{flex:1 1 200px;min-width:0;font-size:var(--fs-row);line-height:var(--lh-row);overflow-wrap:anywhere}
-[data-ui-surface="settings"] .st-steps .st-input{flex:1 1 100%}
+[data-ui-surface="settings"] .st-code-field{display:flex;flex:1 1 100%;align-items:center;gap:var(--spacing-3);min-width:0}
+/* the Show button is the one way to see the code: Edge draws an eye of its own in a password field */
+[data-ui-surface="settings"] #epic-paste::-ms-reveal{display:none}
 [data-ui-surface="settings"] #epic-code-row{padding-top:var(--spacing-3);padding-bottom:0;border-top:1px solid var(--color-border)}
+/* two more buttons when the page did not open: in a half-wide card they go under the words, which keep their line */
+[data-ui-surface="settings"] #epic-code-row:has(#epic-unopened){display:flex;flex-wrap:wrap}
+[data-ui-surface="settings"] #epic-code-row:has(#epic-unopened) > .st-text{flex:1 0 auto;max-width:100%}
 [data-ui-surface="settings"] .st-code-val{
 padding:var(--spacing-1) var(--spacing-3);
 border:1px solid var(--color-border);
@@ -389,3 +533,57 @@ user-select:all;
 }
 [data-ui-surface="settings"] .st-hint-warn{color:var(--color-text-warning)}
 [data-ui-surface="settings"] #epic-card[data-state="expired"] #epic-status{color:var(--color-error)}
+
+/* ---- Share ranked replays: the row alone under the sign-in, and the question under the row */
+[data-ui-surface="settings"] .st-share{padding-top:var(--spacing-3);border-top:1px solid var(--color-border)}
+[data-ui-surface="settings"] .st-hint-bad{color:var(--color-error)}
+[data-ui-surface="settings"] .st-ask{
+grid-column:1 / -1;
+display:flex;
+flex-direction:column;
+gap:var(--spacing-4);
+min-width:0;
+margin-top:var(--spacing-2);
+padding:var(--spacing-4);
+border:1px solid var(--color-border-emphasized);
+border-radius:var(--radius-container);
+background:var(--color-background-surface);
+}
+[data-ui-surface="settings"] .st-ask-h{
+margin:0;
+font-family:var(--font-family-body);
+font-size:var(--fs-body);
+line-height:var(--lh-body);
+font-weight:var(--font-weight-semibold);
+color:var(--color-text-primary);
+}
+[data-ui-surface="settings"] .st-ask-facts{display:flex;flex-direction:column;gap:var(--spacing-3);margin:0}
+[data-ui-surface="settings"] .st-ask-facts dd{
+margin:2px 0 0;
+font-size:var(--fs-row);
+line-height:var(--lh-row);
+color:var(--color-text-secondary);
+text-wrap:pretty;
+}
+[data-ui-surface="settings"] .st-ask-key{display:flex;flex-direction:column;align-items:flex-start;gap:var(--spacing-1);min-width:0}
+[data-ui-surface="settings"] .st-ask-key > .st-link{
+font-size:var(--fs-caption);
+line-height:var(--lh-caption);
+font-weight:var(--font-weight-medium);
+text-decoration-color:currentColor;
+}
+/* the panel stands on the surface step that a field has on a card: the field takes the card's step instead */
+[data-ui-surface="settings"] .st-ask-key > .st-input{flex:none;width:100%;margin-top:var(--spacing-1);background:var(--color-background-card)}
+[data-ui-surface="settings"] #share-key::-ms-reveal{display:none}
+[data-ui-surface="settings"] .st-ask-actions{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:var(--spacing-3)}
+
+/* ---- Separate Restore a backup view (Restore.tsx) */
+[data-ui-surface="settings"] .st-row{scroll-margin-block:var(--spacing-5)}
+[data-ui-surface="settings"] .st-restore{display:flex;flex-direction:column;gap:var(--spacing-4);min-width:0}
+[data-ui-surface="settings"] .st-restore-head{display:flex;align-items:center}
+[data-ui-surface="settings"] .st-restore-card{max-width:720px}
+[data-ui-surface="settings"] .st-restore-ask{display:flex;flex-direction:column;gap:var(--spacing-4)}
+[data-ui-surface="settings"] .st-restore-ask .st-text{gap:var(--spacing-1)}
+[data-ui-surface="settings"] .st-restore-actions{display:flex;flex-wrap:wrap;justify-content:flex-end;align-items:center;gap:var(--spacing-3)}
+[data-ui-surface="settings"] .st-restore-wait{display:flex;align-items:center;gap:var(--spacing-3)}
+[data-ui-surface="settings"] .st-restore-state{display:flex;flex-direction:column;align-items:flex-start;gap:var(--spacing-3)}

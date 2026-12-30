@@ -14,6 +14,7 @@ import re
 from pathlib import Path
 
 from backpost import brand
+from backpost import fsutil
 from backpost.logutil import warn
 
 DISABLE_ENV = "BACKPOST_NO_STEAM_REG"  # "1": steam_root reads no registry (the test suite sets it; a steam test clears it)
@@ -40,7 +41,9 @@ def _reg_value(hive_name: str, key: str, name: str) -> str | None:
     try:
         with winreg.OpenKey(getattr(winreg, hive_name), key) as handle:
             value, _kind = winreg.QueryValueEx(handle, name)
-    except OSError as exc:  # no Steam: the key or the value is missing
+    except FileNotFoundError:  # silent: normal on an Epic-only PC when the Steam key or value does not exist
+        return None
+    except OSError as exc:
         warn("steam", exc, f"registry {hive_name} {name}", once=f"steam-reg-{hive_name}")
         return None
     return value if isinstance(value, str) and value.strip() else None
@@ -130,13 +133,13 @@ def install(root=None) -> Path | None:
         root = steam_root() if root is None else Path(root)
         for lib in library_folders(root):
             manifest = lib / "steamapps" / f"appmanifest_{RL_STEAM_APP_ID}.acf"
-            if not manifest.is_file():
+            if not fsutil.is_file(manifest):
                 continue
             state = _read_vdf(manifest)
             app = next((v for k, v in state.items() if k.lower() == "appstate" and isinstance(v, dict)), state)
             installdir = next((v for k, v in app.items() if k.lower() == "installdir" and isinstance(v, str)), "")
             folder = lib / "steamapps" / "common" / (installdir.strip() or DEFAULT_INSTALLDIR)
-            if folder.is_dir():
+            if fsutil.is_dir(folder):
                 return folder
     except Exception as exc:
         warn("steam", exc, "Steam install check")

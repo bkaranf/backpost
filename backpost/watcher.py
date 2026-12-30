@@ -4,6 +4,7 @@ Rocket League run sessions (advance_sessions: close pipeline, the app's Session 
 The session is the Rocket League run, on every surface."""
 from __future__ import annotations
 
+import bisect
 import os
 import re
 import threading
@@ -13,9 +14,11 @@ from pathlib import Path
 
 from backpost import brand
 from backpost import backfill, db, focus, fsutil, leaks, live, livestream, opener, overlay, pipeline, timeutil
-from backpost import launchlog
+from backpost import launchlog, live_mmr, replay_progress, session_strip
+from backpost.constants import NO_REPLAY_PLAYLISTS
 from backpost.fsutil import can_open_exclusive  # compatibility re-export
-from backpost.paths import demos_dir
+from backpost.paths import demos_dir, dir_exists, replay_download_target, replay_watch_dirs
+from backpost.replay_fetch import REFETCHED_KEY
 from backpost.logutil import warn
 
 
@@ -25,13 +28,16 @@ FOLDER_FOUND_LINE = "replay folder found: {}"
 
 
 class Watcher:
-    """Tracks new .replay files in one folder; poll_once returns those that became stable at that call.
+    """Tracks new .replay files in the replay folder, and in `extra_folders` (Backpost's own download folder or a
+    folder chosen in Settings); poll_once returns those that became stable at that call.
     A missing folder is no error: poll_once returns nothing (one line) and, with `resolve`, looks the folder
     up again each poll until it exists (one line), then works as usual."""
 
     def __init__(self, folder, known: set[str], stable_seconds: float = 3.0, poll_seconds: float = 2.0,
-                 first_sight_age: float = 1.0, overlay_enqueue=None, resolve=None, *, wall=None):
+                 first_sight_age: float = 1.0, overlay_enqueue=None, resolve=None, *, wall=None,
+                 extra_folders=()):
         self.folder = Path(folder)
+        self.extra_folders = [Path(f) for f in extra_folders]  # Read when they exist; a missing one is no fault
         self.wall = wall  # () -> the wall time a file's mtime is compared with; None: time.time() (tests inject it)
         self.resolve = resolve  # () -> the replay folder now (paths.demos_dir); None: `folder` only
         self.missing = False  # The folder was missing at the last check (its line was printed)
@@ -47,23 +53,29 @@ class Watcher:
         self.last_arrival: float | None = None  # Poll time a new .replay was first seen
         self.notice = None  # ReplayNotice, set by run() when the live client is up
         self.fetcher = None  # The ReplayFetcher (watch mode); its `wrote(name)` files skip the settle wait
+        self.fetcher_tracks_folder = True  # False: downloads go to the folder chosen in Settings, whatever folder `resolve` finds
+        self._wake = threading.Event()
+
+    def wake(self) -> None:
+        """Wake the watch loop promptly (e.g. when a downloaded replay is saved)."""
+        self._wake.set()
 
     def folder_ready(self) -> bool:
         """True when the replay folder exists. A missing folder prints FOLDER_MISSING_LINE once; while it
         is missing, `resolve` is asked again (Rocket League may create DemosEpic or Demos) and an existing answer
         becomes the folder, also for the fetcher. Its return prints FOLDER_FOUND_LINE once. Never raises."""
         try:
-            here = self.folder.is_dir()
+            here = fsutil.is_dir(self.folder)
         except OSError as exc:  # an unreadable folder counts as missing
             warn("watcher", exc, "replay folder check", once="watcher-folder-check")
             here = False
         if not here and self.resolve is not None:
             try:
                 other = Path(self.resolve())
-                if other != self.folder and other.is_dir():
+                if other != self.folder and fsutil.is_dir(other):
                     self.folder, here = other, True
                     self.pending.clear()
-                    if self.fetcher is not None:
+                    if self.fetcher is not None and self.fetcher_tracks_folder:
                         self.fetcher.demos_dir = other
             except Exception as exc:
                 warn("watcher", exc, "replay folder lookup", once="watcher-folder-resolve")
@@ -78,18 +90,45 @@ class Watcher:
         return False
 
     def poll_once(self, now: float) -> list[Path]:
-        if (self.resolve is not None or self.missing) and not self.folder_ready():
+        folders = [] if (self.resolve is not None or self.missing) and not self.folder_ready() else [self.folder]
+        folders += [extra for extra in self.extra_folders
+                    if dir_exists(extra, warn_module="watcher", warn_label="extra replay folder check",
+                                  once="watcher-extra-folder-check")]
+        if not folders:
             return []  # No folder yet; the next poll looks again
         seen: set[str] = set()
         ready: list[Path] = []
-        with os.scandir(self.folder) as it:
+        fault: OSError | None = None
+        for folder in folders:
+            try:
+                ready += self._poll_folder(folder, now, seen)
+            except OSError as exc:  # The other folder is still read; this one's pending files keep their state
+                if folder == self.folder:
+                    fault = exc
+                else:
+                    warn("watcher", exc, "extra replay folder read", once="watcher-extra-folder-read")
+                seen.update(key for key in self.pending if Path(key).parent == folder)
+        for key in list(self.pending):
+            if key not in seen:  # vanished before settling
+                del self.pending[key]
+        if fault is not None:
+            if not ready:
+                raise fault
+            warn("watcher", fault, "replay folder read", once="watcher-folder-read")
+        return ready
+
+    def _poll_folder(self, folder: Path, now: float, seen: set[str]) -> list[Path]:
+        """poll_once for one folder: its files that became stable now; the path of each file still waiting goes into
+        `seen`. Raises OSError when the folder cannot be listed."""
+        ready: list[Path] = []
+        with os.scandir(folder) as it:
             entries = [e for e in it if e.name.lower().endswith(".replay")]
-        prefix = str(self.folder / "_")[:-1]  # str(self.folder / name) == prefix + name: no Path per stored replay
+        prefix = str(folder / "_")[:-1]  # str(folder / name) == prefix + name: no Path per stored replay
         for entry in entries:
             key = prefix + entry.name
             if key in self.known:
                 continue
-            path = self.folder / entry.name
+            path = folder / entry.name
             seen.add(key)  # A transient stat error keeps the file pending, it is retried next poll
             try:
                 if not entry.is_file():
@@ -121,9 +160,6 @@ class Watcher:
                 self.known.add(key)
                 self.ready_sig[key] = sig
                 ready.append(path)
-        for key in list(self.pending):
-            if key not in seen:  # vanished before settling
-                del self.pending[key]
         return ready
 
     def _fetched(self, name: str) -> bool:
@@ -141,9 +177,9 @@ class Watcher:
             return set()
         return {max(ready, key=_mtime)}
 
-    def still_stable(self, path) -> bool | None:
+    def still_stable(self, path) -> bool:
         """Re-check a handed-out file right before it is processed (it may have waited in a queue). True: same
-        size/mtime and openable; False: not stable now, so it is back in `pending` (never skipped); None: gone."""
+        size/mtime and openable; False: not stable now, so it is back in `pending` (never skipped)."""
         key = str(path)
         try:
             st = os.stat(path)
@@ -185,13 +221,13 @@ def batch_order(ready: list[Path]) -> list[Path]:
     return sorted(ready, key=lambda path: (_mtime(path), path.name), reverse=True)
 
 
-def _process_safely(cfg, con, path: Path, outputs: bool, enqueue=None, media: bool = True, on_early=None):
+def _process_safely(cfg, con, path: Path, outputs: bool, enqueue=None, on_early=None):
     """Any exception for one file -> one ERROR line, replays row marked skipped, the run continues. A row already
     'parsed' (game stored) is left 'parsed' instead; resume_parsed runs it again, at most RESUME_TRIES times.
     Returns the pipeline's GameResult, or None after an exception."""
+    replay_progress.TRACKER.reading(path.stem)
     try:
-        result = pipeline.process_game(cfg, con, path, outputs=outputs, overlay_enqueue=enqueue, media=media,
-                                       on_early=on_early)
+        result = pipeline.process_game(cfg, con, path, outputs=outputs, overlay_enqueue=enqueue, on_early=on_early)
         _copy_to_stream(cfg, con, result, path)
         return result
     except Exception as exc:
@@ -204,6 +240,8 @@ def _process_safely(cfg, con, path: Path, outputs: bool, enqueue=None, media: bo
             con.commit()
         except Exception as db_exc:
             print(f"ERROR {path.name} could not be marked: {type(db_exc).__name__}", flush=True)
+    finally:
+        replay_progress.TRACKER.read_over(path.stem)
     return None
 
 
@@ -244,10 +282,12 @@ def _process_watched(cfg, con, path: Path, watcher: Watcher, enqueue=None, on_ea
         if (result is not None and str(result.reason or "").startswith("parse_error")
                 and _set_aside_for_refetch(con, path)):
             watcher.known.discard(str(path))
+            replay_progress.TRACKER.copy_needed(path.stem)
         return result
-    try:  # A live file's 'game' mark runs on the media queue, after its early report
+    replay_progress.TRACKER.reading(path.stem)
+    try:
         result = pipeline.process_game(cfg, con, path, outputs=True, defer_parse_error=True,
-                                       overlay_enqueue=enqueue, on_early=on_early, media_async=True)
+                                       overlay_enqueue=enqueue, on_early=on_early)
     except Exception as exc:
         try:
             con.rollback()
@@ -257,9 +297,11 @@ def _process_watched(cfg, con, path: Path, watcher: Watcher, enqueue=None, on_ea
     else:
         if not result.reason.startswith("deferred:"):
             _copy_to_stream(cfg, con, result, path)
+            replay_progress.TRACKER.read_over(path.stem)
             return result
         reason = result.reason[len("deferred:"):]
     watcher.on_failure(path, time.monotonic())  # first failure: always re-queued
+    replay_progress.TRACKER.read_failed(path.stem)
     print(f"RETRY {path.name} {reason}", flush=True)
     return None
 
@@ -277,27 +319,15 @@ def _post_summary(panel, con, result, written, *, pending: bool = False, cfg=Non
         print(f"overlay summary failed: {type(exc).__name__}", flush=True)
 
 
-def _match_and_rl(client):
-    """(in a live match, callable: Rocket League closed) from the live client: closed means the live socket is down
-    and no RocketLeague.exe process runs."""
-    connected = bool(client is not None and client.connected)
-    in_match = False
-    if connected:
-        try:
-            in_match = client.overlay_phase() in ("live", "countdown", "replay")
-        except Exception as exc:
-            warn("watcher", exc, "match phase", once="watcher-match-phase")
-            in_match = False
-
-    def rl_closed() -> bool:
-        if client is not None and client.connected:
-            return False
-        try:
-            return not opener.rl_up_or_unknown()  # Unknown is not closed
-        except Exception as exc:
-            warn("watcher", exc, "Rocket League running check", once="watcher-rl-closed")
-            return False
-    return in_match, rl_closed
+def _match_and_rl(client) -> bool:
+    """True while the live client reports an active match phase (or when its phase cannot be read while connected)."""
+    if client is None or not client.connected:
+        return False
+    try:
+        return client.overlay_phase() in ("live", "countdown", "replay")
+    except Exception as exc:
+        warn("watcher", exc, "match phase", once="watcher-match-phase")
+        return True  # Unreadable live phase while connected: protect play
 
 
 def _in_freeplay(client) -> bool:
@@ -348,8 +378,8 @@ def _signal_app(con, session_id: int, state: str) -> None:
             warn("watcher", err, "Epic sign-in check")
             signed_in = False
         try:
-            from backpost import app
-            ok = app.signal_session(session_id, signed_in=signed_in)
+            from backpost import app_signal
+            ok = app_signal.signal_session(session_id, signed_in=signed_in)
         except Exception as err:
             warn("watcher", err, "app signal")
             ok = False
@@ -427,11 +457,19 @@ def _on_rl_relaunch(db_path: str, session_id: int) -> None:
                     own.close()
                 except Exception as exc:
                     warn("watcher", exc, "session relaunch close")
+    _forget_front(session_id)
+
+
+def _forget_front(session_id: int) -> None:
+    """The app can bring this run's Session page to the front once more. Also ReplayFetcher.on_close_again, which resets
+    app_opened_at itself. Never raises."""
+    with _signal_lock:
+        _send_failed.pop(session_id, None)
     try:
-        from backpost import app
-        app.signal_session_again(session_id)
+        from backpost import app_signal
+        app_signal.signal_session_again(session_id)
     except Exception as exc:
-        warn("watcher", exc, "app relaunch signal")
+        warn("watcher", exc, "app front reset signal")
 
 
 SESSION_CLOSE_TRIES = 5  # A run whose close failed this many times in a row ends in 'error'
@@ -443,11 +481,11 @@ _session_thread: threading.Thread | None = None
 
 
 def _session_ready(cfg, con, session_id: int, started_at, ended_at) -> None:
-    """On the session worker: 'ready' committed, then the app signalled (no session digest; no review
-    re-record). `cfg`, `started_at` and `ended_at` are kept for the callers. Raises on any
-    failure (the caller counts it)."""
+    """On the session worker: 'ready' committed, followed replays ended, ready line logged, then the app signalled.
+    Raises on any failure (the caller counts it)."""
     con.execute("UPDATE rl_sessions SET state = 'ready' WHERE id = ?", (session_id,))
     con.commit()
+    session_strip.end_followed(con, session_id, cfg)
     _say_ready(con, session_id, started_at, ended_at)
     _signal_app(con, session_id, "ready")
 
@@ -477,6 +515,7 @@ def _close_session(cfg, db_path: str, session_id: int, started_at, ended_at) -> 
         con = db.connect(db_path, timeout=30.0)
         row = con.execute("SELECT state FROM rl_sessions WHERE id = ?", (session_id,)).fetchone()
         if row is None or row[0] not in ("fetching", "analysing"):  # Already closed (or gone): no-op
+            replay_progress.TRACKER.end(session_id)
             con.close()
             return
         _session_ready(cfg, con, session_id, started_at, ended_at)
@@ -492,6 +531,7 @@ def _close_session(cfg, db_path: str, session_id: int, started_at, ended_at) -> 
             con.rollback()
     except Exception:  # silent: cleanup: rollback
         pass
+    replay_progress.TRACKER.retried()
     n = _close_failures[session_id] = _close_failures.get(session_id, 0) + 1
     key = f"{session_id}:{type(failed).__name__}"
     if key not in _session_errors:  # one line per session and kind of error
@@ -501,6 +541,7 @@ def _close_session(cfg, db_path: str, session_id: int, started_at, ended_at) -> 
         try:
             con.execute("UPDATE rl_sessions SET state = 'error' WHERE id = ?", (session_id,))
             con.commit()
+            replay_progress.TRACKER.end(session_id)
             _close_failures.pop(session_id, None)
             print(f"session: {session_id} analysis not finished after {n} tries; state error "
                   f"({type(failed).__name__}: {failed})", flush=True)
@@ -628,12 +669,13 @@ def drain_sessions(timeout: float = 10.0) -> bool:
 def advance_sessions(cfg, con, *, fetcher=None) -> None:
     """Close pipeline, one step per call from the watch loop: a run in
     'fetching' or 'analysing' (its close fetch done) waits as 'analysing' while a replay the close fetch wrote is not
-    yet a game; then its close goes to the session worker: the run 'ready' (or 'error' after
-    SESSION_CLOSE_TRIES failed closes). A run with no
-    online match (no game, no live-only match) is 'empty'. The app is asked once to open the Session page as soon as
-    the run is known not to be empty (including while still 'playing' inside the close debounce when `fetcher`
-    reports an exiting run). The newest non-empty run, when it is 'ready' or 'error' and was never opened
-    (its signal fell while Rocket League ran), is asked again on each poll; older runs never. Never raises."""
+    yet a game; then its close goes to the session worker: the run 'ready' (or 'error' after SESSION_CLOSE_TRIES failed
+    closes). A run with no online match (no game, no live-only match) is 'empty'. The app is asked once to open the
+    Session page as soon as the run is known not to be empty (including while still 'playing' inside the close debounce
+    when `fetcher` reports an exiting run), and for a run with no match known yet while its replays are read, unless an
+    earlier run with a match closes with it (ReplayFetcher._close_again): that one has the page, and the replays can be
+    its own. The newest non-empty run, when it is 'ready' or 'error' and was never opened (its signal fell while Rocket
+    League ran), is asked again on each poll; older runs never. Never raises."""
     from backpost import replay_fetch
     if fetcher is not None and callable(getattr(fetcher, "exiting_session_id", None)):
         try:
@@ -647,21 +689,26 @@ def advance_sessions(cfg, con, *, fetcher=None) -> None:
         runs = con.execute("SELECT id, started_at, ended_at, state FROM rl_sessions "
                            "WHERE state IN ('fetching', 'analysing') ORDER BY id").fetchall()
     except Exception as exc:
+        replay_progress.TRACKER.retried()
         if f"all:{type(exc).__name__}" not in _session_errors:
             _session_errors.add(f"all:{type(exc).__name__}")
             print(f"session: unavailable {type(exc).__name__}: {exc}", flush=True)
         return
+    earlier = False  # A run before this one closes and has a match
     for sid, started_at, ended_at, state in runs:
         with _session_cv:
             if sid in _session_busy:  # Its close is queued or running on the session worker
+                earlier = True
                 continue
         try:
             games = focus.run_games(con, started_at, ended_at)
             live_only = focus.run_live_only(con, started_at, ended_at)
+            known = bool(games or live_only)
+            page, earlier = known or not earlier, earlier or known
             # close fetch still running: "Downloading replays". A 'fetching' run waits for its
             # close fetch even when no fetcher owns it yet (an engine restart); the fetcher moves it to 'analysing'
             if sid in replay_fetch.CLOSING or state == "fetching":
-                if games or live_only:
+                if known:
                     _signal_app(con, sid, "fetching")
                 continue
             nxt = con.execute("SELECT started_at FROM rl_sessions WHERE id > ? ORDER BY id LIMIT 1", (sid,)).fetchone()
@@ -672,20 +719,15 @@ def advance_sessions(cfg, con, *, fetcher=None) -> None:
                     if state != "analysing":
                         con.execute("UPDATE rl_sessions SET state = 'analysing' WHERE id = ?", (sid,))
                         con.commit()
-                    _signal_app(con, sid, "analysing")
+                    if page:
+                        _signal_app(con, sid, "analysing")
                     continue
                 print(f"session: {len(pending)} fetched replay(s) not analysed; summary without them", flush=True)
             _analysing_since.pop(sid, None)
-            busy = {int(g["id"]) for g in games} & set(pipeline.media_busy_games())
-            if busy:  # The media queue still holds this run's games: not 'ready' yet
-                if state != "analysing":
-                    con.execute("UPDATE rl_sessions SET state = 'analysing' WHERE id = ?", (sid,))
-                    con.commit()
-                _signal_app(con, sid, "analysing")
-                continue
-            if not games and not live_only:
+            if not known:
                 con.execute("UPDATE rl_sessions SET state = 'empty' WHERE id = ?", (sid,))
                 con.commit()
+                replay_progress.TRACKER.end(sid)
                 continue
             if games:  # The close (digest, report rewrites, 'ready') runs off the poll thread
                 _queue_close(cfg, con, sid, started_at, ended_at)
@@ -693,7 +735,9 @@ def advance_sessions(cfg, con, *, fetcher=None) -> None:
                 _signal_app(con, sid, "ready")
                 con.execute("UPDATE rl_sessions SET state = 'ready' WHERE id = ?", (sid,))
                 con.commit()
+                replay_progress.TRACKER.end(sid)
         except Exception as exc:
+            replay_progress.TRACKER.retried()
             key = f"{sid}:{type(exc).__name__}"
             if key not in _session_errors:  # one line per session and kind of error
                 _session_errors.add(key)
@@ -720,15 +764,14 @@ def _db_path(con) -> str:
 
 REPLAY_WAIT_S = 300.0  # A match end with no new .replay within 5 min gets one notice
 BUILTIN_WAIT_S = 120.0  # The built-in fetch's wait (with Rocket League closed; nothing while it runs)
-# No notice for private (6), offline season / exhibition (7, 8), training (9, 20, 21), workshop (19), LAN (24)
-NO_REPLAY_PLAYLISTS = frozenset({6, 7, 8, 9, 19, 20, 21, 24})
 
 
 def counted_match(state) -> bool:
-    """A counted online match end: a match guid, the owner in it, not abandoned (ended early still counts), two players
-    or more, not a private / offline / training / workshop / LAN playlist. The rule of the replay notice and the
-    journal's first-game popup."""
-    abandoned = getattr(state, "abandoned", False) and not getattr(state, "ended_early", False)
+    """A counted online match end: a match guid, the owner in it, not abandoned (ended early still counts) and not
+    cancelled by the game, two players or more, not a private / offline / training / workshop / LAN playlist. The rule
+    of the replay notice and the journal's first-game popup."""
+    abandoned = (getattr(state, "no_contest", False)
+                 or (getattr(state, "abandoned", False) and not getattr(state, "ended_early", False)))
     return bool(getattr(state, "match_guid", None) and getattr(state, "owner_team", None) is not None
                 and not abandoned and (getattr(state, "player_count", 0) or 0) >= 2
                 and getattr(state, "playlist_id", None) not in NO_REPLAY_PLAYLISTS)
@@ -776,6 +819,21 @@ def _journal_start(con, panel, client, cfg=None, config_path=None):
     except Exception as exc:
         warn("watcher", exc, "journal start")
         return None
+
+
+def _red_notice_start(con, panel, client, cfg, fetcher=None) -> None:
+    """The red notice over the game (red_notice.RedNotice) and its rules, each with its own hooks. `fetcher`: the built-in
+    ReplayFetcher, None under playback. Never raises."""
+    if panel is None or client is None:
+        return
+    try:
+        from backpost import red_notice, replay_limit
+        last_close = None if fetcher is None else fetcher.last_close
+        limit = replay_limit.ReplayLimit(replay_limit.reader(_db_path(con), cfg, last_close))
+        client.match_end_hooks.append(limit.match_ended)
+        panel.red = red_notice.RedNotice([limit])
+    except Exception as exc:
+        warn("watcher", exc, "red notice start")
 
 
 def _journal_day(tracker) -> None:
@@ -877,7 +935,7 @@ class ReplayNotice:
             return []  # Signed out, nothing is said
         if self.builtin:
             lines = [f"No replay for the match that ended at {hhmm} - the built-in replay fetch did not get it "
-                     f"(Settings > Replays)" for hhmm in late]
+                     f"(Settings > Replay download)" for hhmm in late]
         else:
             lines = []  # No "no replay source" line
         for line in lines:
@@ -1031,7 +1089,7 @@ def _wire_live_wake(client, fetcher) -> None:
     client.on_connection = on_conn
 
 
-def _start_replay_fetch(cfg, con, folder, client):
+def _start_replay_fetch(cfg, con, folder, client, on_saved=None):
     """The built-in replay fetch thread (watch mode), never fetching while the live client says in-match.
     Never raises; None when it cannot start. It starts whether or not the owner
     is signed in to Epic (one line when not) and reads the sign-in at every fetch, so a later sign-in needs no
@@ -1050,9 +1108,12 @@ def _start_replay_fetch(cfg, con, folder, client):
         from backpost import replay_fetch
         db_path = _db_path(con)
         fetcher = replay_fetch.ReplayFetcher(cfg, folder, db_path)
-        fetcher.in_match = lambda: _match_and_rl(client)[0] and not _in_freeplay(client)
+        fetcher.in_match = lambda: _match_and_rl(client) and not _in_freeplay(client)
         fetcher.on_exit = lambda sid: _on_rl_exit(db_path, sid)
         fetcher.on_relaunch = lambda sid: _on_rl_relaunch(db_path, sid)
+        fetcher.on_close_again = _forget_front
+        if on_saved is not None:
+            fetcher.on_saved = on_saved
         if client is not None:
             fetcher.rl_running = lambda: bool(client.connected) or opener.rl_running_strict()
             fetcher.live_up = lambda: bool(client.connected)  # A connect opens the run row at the next tick
@@ -1083,6 +1144,21 @@ def _start_epic_keepalive():
         return None
 
 
+def _start_replay_share(con):
+    """The thread that sends new ranked replays to ballchasing.com after the player's yes in Settings
+    (replay_share.Sharer); without a yes it only looks for one. Not under playback. Never raises; None when it cannot
+    start."""
+    from backpost import playback
+    if playback.active():
+        return None
+    try:
+        from backpost import replay_share
+        return replay_share.Sharer(_db_path(con)).start()
+    except Exception as exc:
+        warn("watcher", exc, "replay share not started")
+        return None
+
+
 # No rank-median worker. The engine no longer copies rank_medians.json into rank_benchmarks: no surface reads
 # those rows (every band value comes from the stat site's computed stats, benchmarks.own_reference).
 
@@ -1103,11 +1179,6 @@ def resume_parsed(cfg, con) -> int:
     marked 'game' / RESUME_GAVE_UP, committed, and prints the 'report gave up' line; the pipeline does not run and
     the counter is not raised. Returns the number of games run; a game closed by the check is not counted."""
     paths = db.parsed_paths(con)
-    busy = pipeline.media_busy_games()  # A game still on this process's media queue is left to its job
-    if busy:
-        marks = ",".join("?" * len(busy))
-        skip = {r[0] for r in con.execute(f"SELECT path FROM replays WHERE game_id IN ({marks})", tuple(busy))}
-        paths = [p for p in paths if p not in skip]
     ran = 0
     for p in paths:
         stored, game_id = db.resume_tries(con, p)
@@ -1128,7 +1199,11 @@ def resume_parsed(cfg, con) -> int:
 
 
 FRESH_FETCH_S = 24 * 3600.0  # A replay fetched this recently is new, not historical
-REPLAY_TMP_MAX_AGE_S = 600.0  # A fetch's <guid>.<pid>-<tid>.replay.tmp older than this is left over
+REPLAY_TMP_MAX_AGE_S = 600.0  # A fetch's temp file older than this is left over
+BAD_REPLAY_MAX_AGE_S = 7 * 24 * 3600.0  # At start, an older set-aside .replay.bad goes if its second download is there
+REFETCHED_AT_KEY = "refetched_at:{}"  # meta key per set-aside guid: UTC ISO time the .bad copy was made
+_OWN_REPLAY_TMP_RE = re.compile(
+    r"^(?:[A-Za-z0-9_-]+\.backpost-|[0-9a-f]{32}\.)\d+-\d+\.replay\.tmp$", re.IGNORECASE)
 
 
 def _fetched_split(con) -> tuple[set[str], set[str]]:
@@ -1145,6 +1220,7 @@ def _fetched_split(con) -> tuple[set[str], set[str]]:
         if start is not None:
             runs.append((start, state))
     runs.sort(key=lambda r: r[0])
+    run_starts = [start for start, _state in runs]
     now = datetime.now().astimezone()
     unready: set[str] = set()
     fresh: set[str] = set()
@@ -1152,12 +1228,8 @@ def _fetched_split(con) -> tuple[set[str], set[str]]:
         when = focus.stored_local(fetched_at)
         if when is None:
             continue
-        run = None
-        for start, state in runs:
-            if start <= when:
-                run = state
-            else:
-                break
+        idx = bisect.bisect_right(run_starts, when) - 1
+        run = runs[idx][1] if idx >= 0 else None
         is_unready = run is not None and run not in db.RUN_CLOSED
         is_fresh = is_unready or (now - when).total_seconds() < FRESH_FETCH_S
         if not (is_unready or is_fresh):
@@ -1190,13 +1262,13 @@ def folder_replays(folder: Path) -> set[str]:
     return {str(p) for p in Path(folder).glob("*.replay") if p.is_file()}
 
 
-def startup_unknown(folder: Path, known: set[str], con=None) -> set[str]:
+def startup_unknown(folder: Path, known: set[str], con=None, *, replays: set[str] | None = None) -> set[str]:
     """The .replay files in the folder at watch start that `replays` does not know. They are not processed
     here: they enter the watcher's one stable-file queue like any new file and are stored.
     With `con`, a file the built-in fetch wrote for a run not yet closed (or fetched < 24 h ago) is
     left out: it is new work (e.g. an engine restart during the close) and takes the normal path."""
     try:
-        unknown = folder_replays(folder) - known
+        unknown = (folder_replays(folder) if replays is None else set(replays)) - known
     except OSError as exc:
         warn("watcher", exc, "startup scan")
         return set()
@@ -1205,8 +1277,8 @@ def startup_unknown(folder: Path, known: set[str], con=None) -> set[str]:
 
 
 def sweep_replay_temps(folder: Path, older_than_s: float = REPLAY_TMP_MAX_AGE_S) -> int:
-    """Watch start deletes the replay fetch's leftover *.replay.tmp files (a stop during a download)
-    older than `older_than_s` in the demos folder; returns how many. Never raises."""
+    """Watch start deletes only Backpost's own leftover *.replay.tmp files older than `older_than_s`
+    in the demos folder, skipping unrelated tools' files and active writers; returns how many. Never raises."""
     removed = 0
     cutoff = time.time() - older_than_s
     try:
@@ -1215,12 +1287,59 @@ def sweep_replay_temps(folder: Path, older_than_s: float = REPLAY_TMP_MAX_AGE_S)
         warn("watcher", err, "temp sweep")
         return 0
     for path in temps:
+        if _OWN_REPLAY_TMP_RE.fullmatch(path.name) is None:
+            continue
         try:
-            if path.is_file() and path.stat().st_mtime < cutoff:
+            if path.is_file() and path.stat().st_mtime < cutoff and can_open_exclusive(path):
                 path.unlink()
                 removed += 1
         except OSError as exc:
             print(f"temp not removed: {path.name}: {type(exc).__name__}", flush=True)
+    return removed
+
+
+def sweep_bad_replays(con, older_than_s: float = BAD_REPLAY_MAX_AGE_S) -> int:
+    """Watch start removes Backpost's own old *.replay.bad files named by refetched:{guid} meta rows,
+    counting `older_than_s` from the set-aside time (refetched_at:{guid}, else fetched_at; never file mtime).
+    One without its second download beside it is the only copy of that match and stays, however old.
+    Leaves foreign .bad files untouched. Returns how many were removed. Never raises."""
+    from datetime import timezone
+    if con is None:
+        return 0
+    prefix = REFETCHED_KEY.format("")
+    at_prefix = REFETCHED_AT_KEY.format("")
+    cutoff = time.time() - older_than_s
+    removed = 0
+    try:
+        rows = con.execute("SELECT key, value FROM meta WHERE substr(key, 1, ?) = ?",
+                           (len(prefix), prefix)).fetchall()
+        at_rows = dict(con.execute("SELECT key, value FROM meta WHERE substr(key, 1, ?) = ?",
+                                   (len(at_prefix), at_prefix)).fetchall())
+    except Exception as err:
+        warn("watcher", err, "bad replay sweep")
+        return 0
+    for key, value in rows:
+        guid = str(key)[len(prefix):]
+        fetched_at, sep, copy = str(value or "").partition("|")
+        if not sep or not copy:
+            continue
+        stamp_text = at_rows.get(REFETCHED_AT_KEY.format(guid)) or fetched_at
+        try:
+            when = datetime.fromisoformat(stamp_text)
+            if when.tzinfo is None:
+                when = when.replace(tzinfo=timezone.utc)
+            if when.timestamp() >= cutoff:
+                continue
+        except ValueError as exc:
+            warn("watcher", exc, f"bad replay timestamp {guid}", once="watcher-bad-replay-time")
+            continue
+        path = Path(copy)
+        try:
+            if path.is_file() and path.with_suffix("").is_file() and can_open_exclusive(path):
+                path.unlink()
+                removed += 1
+        except OSError as exc:
+            print(f"bad replay not removed: {path.name}: {type(exc).__name__}", flush=True)
     return removed
 
 
@@ -1232,7 +1351,7 @@ def repair_unreported(cfg, con, log=print, reports_dir="reports") -> list[int]:
     """Re-queue the games an engine restart stored without their report:
     the replay has a fetched_replays row, the game is inside a closed Rocket League run (focus.run_games) and it has
     no published debrief (<reports_dir>/debrief/<game id>.json).
-    Each goes through pipeline.process_game(outputs=True, media=True) (its replays row is set 'parsed', so the
+    Each goes through pipeline.process_game(outputs=True) (its replays row is set 'parsed', so the
     pipeline resumes it: no parse, the debrief) and logs one line. Idempotent: a game is re-queued at most once (meta
     row). Returns the re-queued game ids, oldest id first. Never raises."""
     def say(line):
@@ -1288,7 +1407,7 @@ def repair_unreported(cfg, con, log=print, reports_dir="reports") -> list[int]:
             con.commit()
             say(f"repair: re-queued game {gid}")
             done.append(gid)
-            pipeline.process_game(cfg, con, Path(path), outputs=True, media=True)
+            pipeline.process_game(cfg, con, Path(path), outputs=True)
         except Exception as exc:
             try:
                 con.rollback()
@@ -1303,7 +1422,7 @@ def _start_repair(cfg, con):
     thread (a sqlite connection belongs to its thread); an in-memory database keeps the repair inline. Otherwise a
     daemon thread 'backpost-repair' runs it on its own connection and is returned. Never raises."""
     try:
-        path = pipeline._db_path(con)
+        path = _db_path(con)
         if path == "":
             repair_unreported(cfg, con)
             return None
@@ -1360,7 +1479,7 @@ def _requeue_parse_errors(con) -> int:
         if row is not None and row[0] == version:
             return 0
         paths = [p for p, in con.execute("SELECT path FROM replays WHERE status = 'skipped' "
-                                         "AND reason LIKE 'parse_error%'") if p and Path(p).is_file()]
+                                         "AND reason LIKE 'parse_error%'") if p and fsutil.is_file(p)]
         con.executemany("DELETE FROM replays WHERE path = ?", [(p,) for p in paths])
         con.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", (PARSER_VERSION_KEY, version))
         con.commit()
@@ -1414,7 +1533,7 @@ SHORT_REQUEUE_KEY = "short_requeued:{}"  # meta key per replay path re-queued by
 _SHORT_REASON = re.compile(r"too short: (\d+)s")  # replay.qualify and backfill's skip reasons
 
 
-def _requeue_short(con, folder) -> set[str]:
+def _requeue_short(con, folder, *, replays: set[str] | None = None) -> set[str]:
     """'skipped' replays whose reason is "too short: <N>s ..." with N at or over constants.MIN_TOTAL_SECONDS (an
     older build's floor was higher; owner 2026-12-11) and whose file is in `folder`, the watched folder the startup
     scan reads, lose their row (one log line with the count) so the startup historical queue reads them at the same
@@ -1428,7 +1547,8 @@ def _requeue_short(con, folder) -> set[str]:
         if folder is None or str(folder).strip() in ("", ".") or not Path(folder).is_dir():
             return set()
         unready, _fresh = _fetched_split(con)  # A run not yet closed is still open/closing: leave its rows untouched
-        scanned = {p for p in folder_replays(folder) if Path(p).name.lower() not in unready}
+        all_replays = folder_replays(folder) if replays is None else replays
+        scanned = {p for p in all_replays if Path(p).name.lower() not in unready}
         if not scanned:
             return set()
         rows = con.execute(
@@ -1457,7 +1577,7 @@ def _requeue_short(con, folder) -> set[str]:
 DUEL_REQUEUE_KEY = "duel_requeue_done"  # meta key: the 1v1 replays skipped by an older build were queued again
 
 
-def _requeue_duel_replays(cfg, con, folder) -> int:
+def _requeue_duel_replays(cfg, con, folder, *, replays: set[str] | None = None) -> int:
     """Once per database, while playlist 10 is read (cfg.playlists), the 1v1 replays an older build skipped for
     their playlist lose their replays row when their file is in `folder`, the watched folder the startup scan reads
     (db.requeue_duel_replays with folder_replays(folder) less the fresh fetched files that startup_unknown leaves out;
@@ -1475,7 +1595,8 @@ def _requeue_duel_replays(cfg, con, folder) -> int:
         if con.execute("SELECT 1 FROM meta WHERE key = ?", (DUEL_REQUEUE_KEY,)).fetchone():
             return 0
         fresh = _fresh_fetched(con)  # startup_unknown leaves these out: they are not freed either
-        scanned = {p for p in folder_replays(folder) if Path(p).name.lower() not in fresh}
+        all_replays = folder_replays(folder) if replays is None else replays
+        scanned = {p for p in all_replays if Path(p).name.lower() not in fresh}
         count = db.requeue_duel_replays(con, scanned)
         con.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", (DUEL_REQUEUE_KEY, str(count)))
         con.commit()
@@ -1488,10 +1609,45 @@ def _requeue_duel_replays(cfg, con, folder) -> int:
         return 0
 
 
-REFETCHED_KEY = "refetched:{}"  # meta key per fetched guid set aside for one more download (once, for good)
 STORAGE_REQUEUED_KEY = "storage_requeued:{}"  # meta key per replay path, the number of storage re-queues
-STORAGE_REASONS = ("error:OperationalError", "error:OSError")  # A locked database, a full disk
+STORAGE_REASONS = (
+    "error:OperationalError",
+    "error:DatabaseError",
+    "error:OSError",
+    "error:PermissionError",
+    "error:FileNotFoundError",
+    "error:BlockingIOError",
+    "error:TimeoutError",
+    "error:InterruptedError",
+    "error:IOError",
+)
 STORAGE_REQUEUE_MAX = 3  # A path is queued again at most this often
+APP_ERROR_VERSION_KEY = "app_requeue_version"  # meta key: app version when Backpost-fault skips were last re-queued
+
+
+def _show_late_sessions(con) -> int:
+    """At watch start, every run (rl_sessions) that reads 'empty' and holds a stored game reads 'ready', so Session
+    and Home list it: an earlier version never judged a run again when its replays came late. Not 'analysing', as
+    pipeline._reopen_empty_run sets: each close writes a full backup, and many runs can be found here at once.
+    Each counts as opened (app_opened_at). One log line with the count when it is above 0. Never raises; returns
+    the count."""
+    try:
+        if con.execute("SELECT 1 FROM rl_sessions WHERE state = 'empty' LIMIT 1").fetchone() is None:
+            return 0
+        windows = focus.run_windows(con)
+        held = (focus.run_holding(windows, focus.try_local(played_at))
+                for played_at, in con.execute("SELECT played_at FROM games").fetchall())
+        late = sorted({run["id"] for run in held if run is not None and run["state"] == "empty"})
+        if late:
+            con.executemany("UPDATE rl_sessions SET state = 'ready', app_opened_at = COALESCE(app_opened_at, ?) "
+                            "WHERE id = ? AND state = 'empty'", [(timeutil.now_iso(), sid) for sid in late])
+            con.commit()
+            print(f"session: {len(late)} with late replays shown again", flush=True)
+        return len(late)
+    except Exception as exc:
+        _requeue_rollback(con)
+        print(f"session: late replays not checked: {type(exc).__name__}: {exc}", flush=True)
+        return 0
 
 
 def _requeue_rollback(con) -> None:
@@ -1502,7 +1658,19 @@ def _requeue_rollback(con) -> None:
         print(f"replays: rollback failed: {type(exc).__name__}: {exc}", flush=True)
 
 
-def _set_aside_for_refetch(con, path) -> bool:
+def _fetched_name_index(con) -> dict[str, tuple[str, str]]:
+    """Lower-case replay filename -> (guid, fetched_at) from fetched_replays (first match wins)."""
+    index: dict[str, tuple[str, str]] = {}
+    for g, stored, fetched_at in con.execute("SELECT guid, path, fetched_at FROM fetched_replays").fetchall():
+        if not g:
+            continue
+        index.setdefault(f"{g}.replay".lower(), (g, fetched_at))
+        if stored:
+            index.setdefault(Path(str(stored).replace("\\", "/")).name.lower(), (g, fetched_at))
+    return index
+
+
+def _set_aside_for_refetch(con, path, *, fetched_index: dict[str, tuple[str, str]] | None = None) -> bool:
     """A fetched replay that does not parse is renamed to <name>.replay.bad and loses its
     fetched_replays row and its replays row, so the next fetch run downloads the guid once more. Acts only when the
     replays row is 'skipped' with a parse_error reason, a fetched_replays row names the file (compared like
@@ -1518,16 +1686,11 @@ def _set_aside_for_refetch(con, path) -> bool:
         row = con.execute("SELECT status, reason FROM replays WHERE path = ?", (str(path),)).fetchone()
         if row is None or row[0] != "skipped" or not str(row[1] or "").startswith("parse_error"):
             return False
-        guid = None
-        for g, stored in con.execute("SELECT guid, path FROM fetched_replays").fetchall():
-            if not g:
-                continue
-            if f"{g}.replay".lower() == name.lower() or (
-                    stored and Path(str(stored).replace("\\", "/")).name.lower() == name.lower()):
-                guid = g
-                break
-        if guid is None:
+        index = _fetched_name_index(con) if fetched_index is None else fetched_index
+        found = index.get(name.lower())
+        if found is None:
             return False
+        guid, fetched_at = found
         key = REFETCHED_KEY.format(guid)
         if con.execute("SELECT 1 FROM meta WHERE key = ?", (key,)).fetchone():
             return False
@@ -1540,7 +1703,9 @@ def _set_aside_for_refetch(con, path) -> bool:
             return False
         con.execute("DELETE FROM fetched_replays WHERE guid = ?", (guid,))
         con.execute("DELETE FROM replays WHERE path = ?", (str(path),))
-        con.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, '1')", (key,))
+        con.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", (key, f"{fetched_at}|{bad}"))
+        con.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
+                    (REFETCHED_AT_KEY.format(guid), timeutil.now_iso()))
         if here:
             os.rename(path, bad)  # Windows: fails when the target exists, so a .bad is never overwritten
         con.commit()
@@ -1559,9 +1724,10 @@ def _refetch_parse_errors(con) -> int:
     try:
         rows = con.execute("SELECT path FROM replays WHERE status = 'skipped' "
                            "AND reason LIKE 'parse_error%'").fetchall()
+        fetched_index = _fetched_name_index(con) if rows else {}
         count = 0
         for p, in rows:
-            if p and _set_aside_for_refetch(con, Path(p)):
+            if p and _set_aside_for_refetch(con, Path(p), fetched_index=fetched_index):
                 count += 1
         if count:
             print(f"replays: set aside {count} unparsable fetched replays for one more download", flush=True)
@@ -1573,12 +1739,12 @@ def _refetch_parse_errors(con) -> int:
 
 
 def _requeue_storage_errors(con) -> int:
-    """'skipped' replays whose reason is exactly error:OperationalError or error:OSError and whose
-    file still exists lose their row, so the startup queue takes them again; the meta key storage_requeued:{path}
-    counts it and a path is queued again at most STORAGE_REQUEUE_MAX times. One log line with the count. Never
-    raises; returns the number re-queued."""
+    """'skipped' replays whose reason is in STORAGE_REASONS and whose file still exists lose their row, so the
+    startup queue takes them again; the meta key storage_requeued:{path} counts it and a path is queued again at most
+    STORAGE_REQUEUE_MAX times. One log line with the count. Never raises; returns the number re-queued."""
     try:
-        rows = con.execute("SELECT path FROM replays WHERE status = 'skipped' AND reason IN (?, ?)",
+        marks = ",".join("?" * len(STORAGE_REASONS))
+        rows = con.execute(f"SELECT path FROM replays WHERE status = 'skipped' AND reason IN ({marks})",
                            STORAGE_REASONS).fetchall()
         queued = []
         for p, in rows:
@@ -1601,6 +1767,38 @@ def _requeue_storage_errors(con) -> int:
     except Exception as exc:
         _requeue_rollback(con)
         print(f"replays: storage requeue failed: {type(exc).__name__}: {exc}", flush=True)
+        return 0
+
+
+def _app_requeue_version() -> str:
+    """Version stamp for _requeue_app_errors: changes whenever Backpost or its replay metric version updates."""
+    from backpost import stats_store
+    return f"{live.coach_version()}|{stats_store.replay_version()}"
+
+
+def _requeue_app_errors(con) -> int:
+    """When Backpost updates to a new version, 'skipped' replays that failed on an internal Backpost fault
+    ('metrics failed:%' or non-storage 'error:%') whose file still exists lose their row so the startup queue
+    reads them again. Never raises; returns the number re-queued."""
+    try:
+        version = _app_requeue_version()
+        row = con.execute("SELECT value FROM meta WHERE key = ?", (APP_ERROR_VERSION_KEY,)).fetchone()
+        if row is not None and row[0] == version:
+            return 0
+        storage = set(STORAGE_REASONS)
+        rows = con.execute(
+            "SELECT path, reason FROM replays WHERE status = 'skipped' "
+            "AND (reason LIKE 'metrics failed:%' OR reason LIKE 'error:%')").fetchall()
+        paths = [p for p, reason in rows if p and reason not in storage and fsutil.is_file(p)]
+        con.executemany("DELETE FROM replays WHERE path = ?", [(p,) for p in paths])
+        con.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", (APP_ERROR_VERSION_KEY, version))
+        con.commit()
+        if paths:
+            print(f"replays: app updated; {len(paths)} failed replays queued again", flush=True)
+        return len(paths)
+    except Exception as exc:
+        _requeue_rollback(con)
+        print(f"replays: app-error requeue failed: {type(exc).__name__}: {exc}", flush=True)
         return 0
 
 
@@ -1690,6 +1888,49 @@ RETENTION_DELAY_S = 15.0  # Delay after watch start before _live_events_retentio
 LAUNCHLOG_DELAY_S = 60.0  # Delay after watch start before the start's Launch.log read (past backup catch-up at 45 s)
 
 
+def _unread_fetched_dirs(con, known: set[str]) -> list[Path]:
+    """Parent folders of fetched_replays files that still exist on disk and are not yet finished in `known` or
+    `games` (for example after Download now while Off, a switch to another download folder, or a startup
+    requeue/retry). Never raises."""
+    import sqlite3
+    dirs: list[Path] = []
+    seen: set[str] = set()
+    try:
+        rows = con.execute("SELECT guid, path FROM fetched_replays WHERE path IS NOT NULL AND path != ''").fetchall()
+        game_paths = {os.path.normcase(os.path.abspath(r[0])) for r in con.execute(
+            "SELECT path FROM games WHERE path IS NOT NULL AND path != ''")}
+        game_guids = {str(r[0]).upper().replace("-", "") for r in con.execute(
+            "SELECT match_guid FROM games WHERE match_guid IS NOT NULL AND match_guid != ''")}
+    except sqlite3.Error as exc:
+        warn("watcher", exc, "unread fetched replay lookup", once="watcher-unread-fetched")
+        return dirs
+    known_norm = {os.path.normcase(os.path.abspath(p)) for p in known} | game_paths
+    parent_ok: dict[str, bool] = {}
+    for guid, raw in rows:
+        p = Path(raw)
+        if os.path.normcase(os.path.abspath(p)) in known_norm:
+            continue
+        if guid and str(guid).upper().replace("-", "") in game_guids:
+            continue
+        parent = p.parent
+        key = os.path.normcase(os.path.abspath(parent))
+        if key not in parent_ok:
+            parent_ok[key] = dir_exists(parent, warn_module="watcher", warn_label="unread replay folder check",
+                                        once="watcher-unread-fetched-dir")
+        if not parent_ok[key]:
+            continue
+        try:
+            if not fsutil.is_file(p):
+                continue
+        except OSError as exc:
+            warn("watcher", exc, "unread fetched replay check", once="watcher-unread-fetched-stat")
+            continue
+        if key not in seen:
+            seen.add(key)
+            dirs.append(parent)
+    return dirs
+
+
 def run(cfg, con, benchmarks, folder=None, stable_seconds: float = 3.0, poll_seconds: float | None = None,
         resolve=None) -> None:
     """Watch mode loop; returns only through KeyboardInterrupt (the caller prints `stopped`).
@@ -1704,15 +1945,41 @@ def run(cfg, con, benchmarks, folder=None, stable_seconds: float = 3.0, poll_sec
     win_format.refresh()  # The engine's Windows time form (the overlay's sheet); again per sheet (pipeline)
     _requeue_parse_errors(con)  # Before the startup queue is built
     _requeue_zero_length(con)  # Header-less replays once rejected as 0 s
-    short_requeued = _requeue_short(con, folder)  # Replays skipped as too short that the floor now reads, once
     _refetch_parse_errors(con)  # An unparsable fetched replay is set aside for one more download
-    _requeue_storage_errors(con)  # Replays skipped on a locked database or a full disk, at most 3 times
+    _requeue_storage_errors(con)  # Replays skipped on a storage/lock error, at most 3 times
+    _requeue_app_errors(con)  # Replays skipped on a Backpost fault, once per app update
     _retry_account_skips(cfg, con)  # After an account change, replays skipped as not yours are tried again
-    _requeue_duel_replays(cfg, con, folder)  # 1v1 replays an older build skipped, once, while playlist 10 is read
+    download_dir = replay_download_target(cfg, game=folder)
+    tracks_game = os.path.normcase(os.path.abspath(download_dir)) == os.path.normcase(os.path.abspath(folder))
+    extra_folders = replay_watch_dirs(cfg, game=folder)[1:]
+    seen_dirs = {os.path.normcase(os.path.abspath(p)) for p in (folder, *extra_folders)}
+    for prev_dir in _unread_fetched_dirs(con, db.known_paths(con) - _retry_paths(con)):
+        key = os.path.normcase(os.path.abspath(prev_dir))
+        if key not in seen_dirs:
+            seen_dirs.add(key)
+            extra_folders.append(prev_dir)
+    scanned_replays: set[str] = set()
+    for watched in (folder, *extra_folders):
+        if not dir_exists(watched, warn_module="watcher", warn_label="startup folder check",
+                          once="watcher-startup-folder-check"):
+            continue
+        try:
+            scanned_replays |= folder_replays(watched)
+        except OSError as exc:
+            warn("watcher", exc, "startup scan")
+    short_requeued = _requeue_short(con, folder, replays=scanned_replays)  # Replays skipped as too short, once
+    _requeue_duel_replays(cfg, con, folder, replays=scanned_replays)  # 1v1 replays an older build skipped, once
     known = db.known_paths(con) - _retry_paths(con)  # Marked rows stay; their files enter the queue again
-    sweep_replay_temps(folder)  # A stop during a download leaves <guid>.<pid>-<tid>.replay.tmp
-    historical = startup_unknown(folder, known, con) | short_requeued  # Queued and stored after the live client is up
-    watcher = Watcher(folder, known, stable_seconds=stable_seconds, poll_seconds=effective_poll, resolve=resolve)
+    for watched in (folder, *extra_folders):
+        if dir_exists(watched, warn_module="watcher", warn_label="temp sweep folder check",
+                      once="watcher-sweep-folder-check"):
+            sweep_replay_temps(watched)  # A stop during a download leaves <guid>.backpost-<pid>-<tid>.replay.tmp
+    sweep_bad_replays(con)  # An old .replay.bad goes once its second download is there
+    _show_late_sessions(con)
+    historical = startup_unknown(folder, known, con, replays=scanned_replays) | short_requeued
+    watcher = Watcher(folder, known, stable_seconds=stable_seconds, poll_seconds=effective_poll, resolve=resolve,
+                      extra_folders=extra_folders)
+    watcher.fetcher_tracks_folder = tracks_game
     watcher.folder_ready()  # A missing folder prints its one line here, before "watching"
     folder = watcher.folder
     print(f"watching {folder} (ctrl-c to stop)", flush=True)
@@ -1720,13 +1987,16 @@ def run(cfg, con, benchmarks, folder=None, stable_seconds: float = 3.0, poll_sec
     if panel is not None:
         panel.demos_dir = folder
     watcher.overlay_enqueue = panel.q.put if panel is not None else None
+    from backpost import app_engine
+    app_engine.on_overlay_restart = getattr(panel, "restart", None)  # The app's Restart, on the engine's stdin
     retry_newest: set[str] = set()  # retried files that were the newest of their batch
-    client = fetcher = repair = keepalive = None
+    client = fetcher = repair = keepalive = share = mmr_watch = None
     try:  # The live client starts inside it, so every later step is covered by its shutdown
         client = _start_live(cfg, con, panel)
-        fetcher = _start_replay_fetch(cfg, con, folder, client)
+        fetcher = _start_replay_fetch(cfg, con, folder if tracks_game else download_dir, client, on_saved=watcher.wake)
         watcher.fetcher = fetcher
         keepalive = _start_epic_keepalive()  # The Epic sign-in stays alive while the engine runs
+        share = _start_replay_share(con)
         if client is not None:  # A match end without a replay gets one notice
             builtin = fetcher is not None  # The fetcher runs signed in or not (not under playback)
             watcher.notice = ReplayNotice(cfg, builtin=builtin,  # Unknown counts as running
@@ -1736,39 +2006,56 @@ def run(cfg, con, benchmarks, folder=None, stable_seconds: float = 3.0, poll_sec
         if panel is not None and client is not None:
             panel.phase_fn = client.overlay_phase
             panel.freeplay_fn = client.freeplay_snapshot
+            mmr_watch = live_mmr.LiveMmrWatch(
+                owner_ids=getattr(cfg, "player_ids", None) or (),
+                emit=panel.q.put,
+                rl_running=lambda: bool(client.connected) or opener.rl_running(),
+                db_path=_db_path(con),
+            )
+            panel.mmr_watch = mmr_watch
+            client.mmr_watch = mmr_watch
+            mmr_watch.start()
         watcher.journal = _journal_start(con, panel, client, cfg, config_path=Path("config.yaml").resolve())
-        # The metrics-version recompute commits per game, after the live client is up
-        backfill.recompute_metrics(con, benchmarks)
+        _red_notice_start(con, panel, client, cfg, fetcher)
+        stored = backfill.StoredReads(con, benchmarks)  # The loop makes its reads, after the new replays
         leaks.recompute_if_changed(con, benchmarks)
         backfill.backfill_game_keys(con)
+        backfill.prune_replay_keys(con)
         if Path("reports").is_dir():
             (Path("reports") / "index.html").unlink(missing_ok=True)  # Drop the retired index page once
-        fsutil.sweep_temps([Path("reports")], older_than_s=600)
+        fsutil.sweep_temps([Path("reports"), Path("reports") / "debrief"], older_than_s=600)
         resume_parsed(cfg, con)  # after the live client is up
+        need_detail_scan = opener.rl_up_or_unknown()
+        if not need_detail_scan:
+            pipeline.scan_missing_details(con, rl_up=lambda: False)
         repair = _start_repair(cfg, con)  # Restart games without a report, on their own thread
-        _loop(cfg, con, folder, watcher, effective_poll, panel, retry_newest, historical,
-              idle_poll_seconds=idle_poll, retention_delay=RETENTION_DELAY_S, launchlog_delay=LAUNCHLOG_DELAY_S)
+        _loop(cfg, con, folder, watcher, effective_poll, panel, retry_newest, historical, stored=stored,
+              idle_poll_seconds=idle_poll, retention_delay=RETENTION_DELAY_S, launchlog_delay=LAUNCHLOG_DELAY_S,
+              need_detail_scan=need_detail_scan)
     finally:
         if fetcher is not None:
             fetcher.stop()
+            replay_progress.TRACKER.stop()
         if keepalive is not None:
             keepalive.stop()
+        if share is not None:
+            share.stop()
+        if mmr_watch is not None:
+            mmr_watch.stop()
         conn_hook = getattr(client, "on_connection", None) if client is not None else None
         if callable(getattr(conn_hook, "close", None)):
             conn_hook.close()  # The RL-run tracker halts
         if client is not None:
             client.shutdown()  # every exit path (normal, ctrl-c, exception): the stream recording finishes
-        # The session and media workers get at most 10 s each; an unfinished run stays 'analysing' and a
-        # queued game stays 'parsed', both picked up at the next watch start
+        # The session worker gets at most 10 s; an unfinished run stays 'analysing' and is picked up at the next start
         if not drain_sessions(timeout=10.0):
             print("session: analysis not finished; it continues at the next start", flush=True)
         cancel_pending_backups()
-        if not pipeline.drain_media(timeout=10.0):
-            print("media: not finished; it continues at the next start", flush=True)
         if repair is not None:
             repair.join(REPAIR_STOP_WAIT_S)
             if repair.is_alive():
                 print("repair: not finished; it continues at the next start", flush=True)
+        db.optimize(con)
 
 
 IDLE_CHECKPOINT_AFTER_S = 120.0  # The close pipeline (fetch, parse, session) writes first; then the WAL is cut
@@ -1878,8 +2165,8 @@ def _sessions_waiting(con, fetcher) -> bool:
 def _loop_sleep_s(con, watcher, backlog, fetcher, poll_seconds: float, idle_poll_seconds: float,
                   rl_up=None) -> float:
     """Sleep duration for one watch-loop turn: `idle_poll_seconds` only when Rocket League is known closed,
-    nothing waits (pending replays, backlog, active/unadvanced session, notice timer), and the caller allows
-    idle backoff (normal watch mode, not playback, not replica, not a custom poll_seconds)."""
+    nothing waits (pending replays, backlog or stored reads, active/unadvanced session, notice timer), and the caller
+    allows idle backoff (normal watch mode, not playback, not replica, not a custom poll_seconds)."""
     if idle_poll_seconds <= poll_seconds or fetcher is None:
         return poll_seconds
     from backpost import playback
@@ -1902,29 +2189,67 @@ def _loop_sleep_s(con, watcher, backlog, fetcher, poll_seconds: float, idle_poll
     return idle_poll_seconds
 
 
-def _sleep_interruptible(seconds: float, chunk_s: float = SLEEP_CHUNK_S) -> None:
-    """Sleep `seconds` in chunks of at most `chunk_s` via time.sleep, so _thread.interrupt_main() on Windows
-    raises KeyboardInterrupt promptly instead of waiting for a full IDLE_POLL_S sleep."""
+SETTLING_S = 30.0  # A new file holds the stored reads back this long after its last change: one that stays empty or
+# locked never settles, and must not stop them for good
+STORED_RETRY_S = 60.0  # Pause of the stored reads after a database fault
+
+
+def _settling(watcher, now: float) -> bool:
+    """True while a new replay waits to settle (Watcher.pending), at most SETTLING_S after its last change."""
+    pending = getattr(watcher, "pending", None) or {}
+    return any(state is None or now - state[2] < SETTLING_S for state in pending.values())
+
+
+def _read_stored(stored, rl_up=None) -> bool | None:
+    """One stored game read again (backfill.StoredReads.step). None, with no read, while Rocket League runs or its
+    state is unknown: a read holds the GIL the live client needs. False after a fault (one line): the caller pauses the
+    reads."""
+    if _rl_running_or_unknown(rl_up):
+        return None
+    try:
+        with replay_progress.TRACKER.other_reads():
+            stored.step()
+    except Exception as exc:
+        warn("watcher", exc, "stored games read again", once="watcher-stored-reads")
+        return False
+    return True
+
+
+def _sleep_interruptible(seconds: float, chunk_s: float = SLEEP_CHUNK_S,
+                         wake: threading.Event | None = None) -> None:
+    """Sleep `seconds` in chunks of at most `chunk_s` (or return early when `wake` is set), so
+    _thread.interrupt_main() on Windows raises KeyboardInterrupt promptly and fetch completions wake the loop."""
     if seconds <= 0:
-        time.sleep(seconds)
+        if wake is not None:
+            wake.clear()
+        else:
+            time.sleep(seconds)
         return
     remaining = seconds
     while remaining > 0:
         step = min(remaining, chunk_s) if chunk_s > 0 else remaining
-        time.sleep(step)
+        if wake is not None:
+            if wake.wait(step):
+                wake.clear()
+                return
+        else:
+            time.sleep(step)
         remaining -= step
 
 
 def _loop(cfg, con, folder, watcher, poll_seconds, panel, retry_newest, historical=None, idle=None,
-          *, idle_poll_seconds: float | None = None, retention_delay: float | None = None,
-          launchlog_delay: float | None = None, clock=None, sleep=None, rl_up=None) -> None:
+          *, stored=None, idle_poll_seconds: float | None = None, retention_delay: float | None = None,
+          launchlog_delay: float | None = None, clock=None, sleep=None, rl_up=None,
+          need_detail_scan: bool = False) -> None:
     """The watch loop; returns only through an exception (KeyboardInterrupt). `idle`, `clock`, `sleep` and
-    `rl_up` are injectable (tests). `retention_delay` and `launchlog_delay` (None: never) are the seconds after the
-    loop's start before the old live data is pruned and before the Launch.log rating history is read, once each. The
-    compaction after the pruning also waits while the app's window shows (app_engine.window_hidden: an open
-    page's reads would wait on its write lock): from the delay on, each turn asks again and the first turn with the
-    window hidden runs it, once. A window that never hides in this engine run puts it off to the next engine start;
-    it never runs while the window shows."""
+    `rl_up` are injectable (tests). `stored` (backfill.StoredReads) is worked only on a turn with no new replay, none
+    settling and no startup file, one game a turn. `retention_delay` and `launchlog_delay` (None: never) are the
+    seconds after the loop's start before the old live data is pruned and before the Launch.log rating history is read,
+    once each. The compaction after the pruning also waits while the app's window shows (app_engine.window_hidden: an
+    open page's reads would wait on its write lock): from the delay on, each turn asks again and the first turn with
+    the window hidden runs it, once. A window that never hides in this engine run puts it off to the next engine start;
+    it never runs while the window shows. When `need_detail_scan` is True (startup ran while Rocket League was open),
+    the first idle turn after Rocket League closes runs pipeline.scan_missing_details once."""
     from backpost import app_engine  # The app's word on the engine's stdin (none without the app: no window)
     now_fn = clock if clock is not None else (lambda: time.monotonic())
     idle = IdleCheckpoint() if idle is None else idle
@@ -1936,7 +2261,12 @@ def _loop(cfg, con, folder, watcher, poll_seconds, panel, retry_newest, historic
     retention_at = now_fn() + retention_delay if retention_delay is not None else None
     compact_due = False  # The pruning ran; the compaction waits for a hidden window
     launchlog_at = now_fn() + launchlog_delay if launchlog_delay is not None else None
+    stored_at = now_fn()  # The stored reads run from this time on (later after a database fault)
+    stored_s = 0.0  # Seconds of stored reads since the last sleep
     while True:
+        wake = getattr(watcher, "_wake", None)
+        if wake is not None:
+            wake.clear()
         try:
             ready = watcher.poll_once(now_fn())
         except OSError as exc:  # folder briefly unavailable (OneDrive): try again next poll
@@ -1973,19 +2303,33 @@ def _loop(cfg, con, folder, watcher, poll_seconds, panel, retry_newest, historic
             written = result.report_path if result is not None else None
             if is_newest:
                 _post_summary(panel, con, result, written, cfg=cfg)
-        started = now_fn()  # Historical files only after the new ones, then back to polling
-        while backlog:  # at least one file per poll, then more while within the poll interval
+        imported = bool(backlog)
+        started = now_fn()  # Historical files only after the new ones, and never while Rocket League runs
+        while backlog and not _rl_running_or_unknown(rl_up):  # at least one file per poll, then within poll interval
             path = backlog.pop(0)
-            state = watcher.still_stable(path)
-            if state is None:
-                historical.discard(str(path))  # vanished
-                continue
-            if state is False:
+            if not watcher.still_stable(path):
                 continue  # back in the watcher's pending queue, still historical; not skipped
             historical.discard(str(path))
-            _process_safely(cfg, con, path, outputs=False, media=False)
+            with replay_progress.TRACKER.other_reads():
+                _process_safely(cfg, con, path, outputs=False)
             if now_fn() - started >= max(poll_seconds, 2.0):
                 break
+        if (stored is not None and stored.waiting and stored_s < max(poll_seconds, 2.0) and not ready and not imported
+                and now_fn() >= stored_at and not _settling(watcher, now_fn())):
+            started = now_fn()
+            done = _read_stored(stored, rl_up)
+            if done:
+                # A replay that arrived during this read comes before the next read, and does not wait for a sleep
+                stored_s += now_fn() - started
+                continue
+            if done is False:
+                stored_at = now_fn() + STORED_RETRY_S
+        if need_detail_scan and not ready and not imported and not _settling(watcher, now_fn()):
+            check_rl = rl_up if rl_up is not None else opener.rl_up_or_unknown
+            if not check_rl():
+                pipeline.scan_missing_details(con, rl_up=lambda: False)
+                need_detail_scan = False
+        stored_s = 0.0
         if fetcher is not None:  # The Rocket League run is the session (no fetcher: playback, no runs)
             advance_sessions(cfg, con, fetcher=fetcher)
         idle.tick(con)  # Once per Rocket League close, never while it runs or its state is unknown
@@ -1999,8 +2343,9 @@ def _loop(cfg, con, folder, watcher, poll_seconds, panel, retry_newest, historic
         if launchlog_at is not None and now_fn() >= launchlog_at:
             launchlog_at = None
             launchlog.start_read(_db_path(con))  # Rating history from Launch.log; own thread, never raises
-        wait_s = _loop_sleep_s(con, watcher, backlog, fetcher, poll_seconds, idle_poll, rl_up=rl_up)
+        waiting = backlog or (stored is not None and stored.waiting)
+        wait_s = _loop_sleep_s(con, watcher, waiting, fetcher, poll_seconds, idle_poll, rl_up=rl_up)
         if sleep is not None:
             sleep(wait_s)
         else:
-            _sleep_interruptible(wait_s)
+            _sleep_interruptible(wait_s, wake=getattr(watcher, "_wake", None))

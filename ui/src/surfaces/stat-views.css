@@ -38,7 +38,7 @@ box-shadow:inset 0 0 0 1px var(--color-border-emphasized)}
 [data-ui-surface] .sv-ledger-wrap{min-width:0;container:sv-ledger / inline-size}
 @container sv-ledger (max-width:1060px){
 [data-ui-surface] .sv-ledger-wrap .lg{
---sv-w-session:124px;--sv-w-usual:100px;--sv-w-change:100px;--sv-w-rank:140px;--sv-w-ssl:168px}}
+--sv-w-session:124px;--sv-w-usual:100px;--sv-w-change:100px;--sv-w-rank:140px;--sv-w-ssl:124px}}
 [data-ui-surface] .sv-foot{margin-top:16px;font-size:var(--fs-caption);line-height:var(--lh-caption);
 color:var(--color-text-secondary);text-wrap:pretty}
 [data-ui-surface] .sv-foot-toward{color:var(--pr);font-weight:var(--font-weight-semibold)}

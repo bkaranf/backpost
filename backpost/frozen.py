@@ -30,17 +30,25 @@ def settings_path() -> Path:
 
 
 def valid_root(folder) -> Path | None:
-    """`folder` as a Path when it is an existing folder holding config.yaml, else None."""
+    """`folder` as a Path when it is an existing folder holding config.yaml, or, with no config.yaml, a
+    config.yaml.bak that app_settings.restore_config can put back (the start or the pick restores it), else None.
+    Reads only; never raises."""
     try:
         path = Path(folder)
-        return path if path.is_dir() and (path / "config.yaml").is_file() else None
+        if not path.is_dir():
+            return None
+        if (path / "config.yaml").is_file():
+            return path
+        from backpost import app_settings
+        return path if app_settings.restorable(path / "config.yaml") else None
     except (TypeError, ValueError, OSError):  # silent: an unusable folder is no root
         return None
 
 
 SETTINGS_PROBLEM = "Your data folder setting couldn't be read. Pick your data folder again in Settings."
 SETTINGS_RESTORED = "settings: restored settings.json from settings.json.bak"
-# settings.json names a data folder that is not there (a drive missing at logon) or that has no config.yaml.
+# settings.json names a data folder that is not there (a drive missing at logon) or that has no config.yaml
+# and no config.yaml.bak to restore it from.
 # The app holds the engine with this text; it never falls back to the default folder for that start.
 ROOT_NOT_FOUND = "Your data folder {path} was not found. Connect the drive or pick the folder in Settings."
 ROOT_NO_CONFIG = "Your data folder {path} has no config.yaml. Connect the drive or pick the folder in Settings."
@@ -50,9 +58,9 @@ def _settings_file_state(path: Path, *, named: bool = False) -> tuple[str, Path 
     """For one file: ("missing", None), ("ok", its valid data root or None) or ("unreadable", None)
     when the file exists and does not parse to a dict. named=True gives the data_root text the file names
     (valid or not) in place of the valid root. Reads only; never raises."""
-    if not path.exists():
-        return "missing", None
     try:
+        if not fsutil.exists(path):
+            return "missing", None
         data = json.loads(path.read_text(encoding="utf-8-sig"))
     except Exception:  # silent: the answer is the state "unreadable", which settings_problem reports
         return "unreadable", None
@@ -65,9 +73,9 @@ def _settings_file_state(path: Path, *, named: bool = False) -> tuple[str, Path 
 
 
 def missing_root() -> Path | None:
-    """The folder settings.json names when it is not a valid data root (not there, unreachable, or without
-    config.yaml), else None (no settings.json, no data_root in it, an unreadable file or a valid root). Reads only;
-    never raises."""
+    """The folder settings.json names when it is not a valid data root (not there, unreachable, or with no
+    config.yaml and no backup of it), else None (no settings.json, no data_root in it, an unreadable file or a
+    valid root). Reads only; never raises."""
     state, folder = _settings_file_state(settings_path(), named=True)
     if state != "ok" or not folder or valid_root(folder) is not None:
         return None
@@ -78,9 +86,9 @@ def missing_root() -> Path | None:
         return None
 
 
-def _missing_root_text(folder: Path) -> str:
+def missing_root_text(folder: Path) -> str:
     try:
-        exists = folder.is_dir()
+        exists = fsutil.is_dir(folder)
     except OSError as exc:  # an unreachable drive reads as not found
         warn("settings", exc, "data folder check", once="settings-root-check")
         exists = False
@@ -131,22 +139,27 @@ def configured_root_readonly() -> Path | None:
     return backup[1] if backup is not None else None
 
 
+def chosen_root() -> tuple[Path | None, str | None]:
+    """(the data root that is not the default, or None for the default root, settings_problem's text or None).
+    One decision: the folder that was judged is the folder that starts. Asked as two questions (settings_problem, then
+    data_root), a config.yaml.bak that loads for the first and not for the second would start the default folder."""
+    state, folder = _settings_file_state(settings_path(), named=True)
+    root, problem = None, None
+    if state == "unreadable":
+        root = configured_root()
+        problem = SETTINGS_PROBLEM if root is None else None
+    elif state == "ok" and folder:
+        root = valid_root(folder)
+        problem = missing_root_text(Path(folder)) if root is None else None
+    return _sandbox_root() or root, problem
+
+
 def settings_problem() -> str | None:
     """The owner-facing text when settings.json is still unreadable after the .bak restore attempt, or when
     it names a data folder that is not a valid root (ROOT_NOT_FOUND / ROOT_NO_CONFIG), else None (a missing file is
     a new install). The app holds the engine while this is a text: no default config.yaml, no database, no backup
     on the default folder."""
-    state, folder = _settings_file_state(settings_path(), named=True)
-    if state == "unreadable":
-        return None if configured_root() is not None else SETTINGS_PROBLEM
-    if state != "ok" or not folder or valid_root(folder) is not None:
-        return None
-    try:
-        missing = Path(folder)
-    except (TypeError, ValueError) as exc:
-        warn("settings", exc, "data_root path", once="settings-root-path")
-        return None
-    return _missing_root_text(missing)
+    return chosen_root()[1]
 
 
 def default_root(repo=REPO) -> Path:
@@ -155,15 +168,25 @@ def default_root(repo=REPO) -> Path:
     return state_dir() / "data" if is_frozen() else Path(repo)
 
 
-def data_root(repo=REPO) -> Path:
+def data_root(repo=REPO, checked=False) -> Path:
     """The folder holding config.yaml, backpost.db, reports/ and the watcher's backpost.lock: settings.json's
     folder when valid, else the repo root (dev) or %LOCALAPPDATA%\\Backpost\\data (frozen). Under playback only
-    (BACKPOST_PLAYBACK=1), a valid BACKPOST_DATA_ROOT (the playback sandbox) comes first."""
-    if os.environ.get("BACKPOST_PLAYBACK") == "1":
-        sandbox = valid_root(os.environ.get("BACKPOST_DATA_ROOT") or "")
-        if sandbox is not None:
-            return sandbox
-    return real_data_root(repo)
+    (BACKPOST_PLAYBACK=1), a valid BACKPOST_DATA_ROOT (the playback sandbox) comes first.
+    `checked` is for a caller that restores, copies or deletes by the folder's settings: FileNotFoundError with
+    settings_problem's text, never the default folder in place of the chosen one (one decision, chosen_root)."""
+    if checked:
+        root, problem = chosen_root()
+        if problem is not None:
+            raise FileNotFoundError(problem)
+        return root or default_root(repo)
+    return _sandbox_root() or real_data_root(repo)
+
+
+def _sandbox_root() -> Path | None:
+    """The playback sandbox (BACKPOST_DATA_ROOT) under BACKPOST_PLAYBACK=1 when it is a valid root, else None."""
+    if os.environ.get("BACKPOST_PLAYBACK") != "1":
+        return None
+    return valid_root(os.environ.get("BACKPOST_DATA_ROOT") or "")
 
 
 def real_data_root(repo=REPO) -> Path:

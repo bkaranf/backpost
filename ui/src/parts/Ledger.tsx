@@ -12,7 +12,6 @@ export interface LedgerCell {
   strong?: boolean;
   big?: boolean;
   quiet?: boolean;
-  word?: string;
 }
 
 export interface LedgerColumn {
@@ -90,7 +89,7 @@ export function Ledger({id, label, columns, rows, rowHeight, busy, even}: Ledger
       <div className="lg-body" role="rowgroup">
         {rows.map(row => (
           <div className="lg-row lg-brow" role="row" key={row.key} data-key={row.key}>
-            <div className="lg-name" role="rowheader" title={row.title ?? row.name}>
+            <div className="lg-name" role="rowheader" aria-label={row.title && row.title !== row.name ? row.title : undefined} title={row.title ?? row.name}>
               {row.name}
             </div>
             {columns.map(col => {
@@ -104,8 +103,7 @@ export function Ledger({id, label, columns, rows, rowHeight, busy, even}: Ledger
               }
               return (
                 <div key={col.key} className={cellClasses(cell)} role="cell" data-col={col.key}>
-                  {cell.word ? <span className="lg-word">{cell.word}</span> : null}
-                  <span className="lg-val">{cell.text}</span>
+                  {cell.text}
                 </div>
               );
             })}

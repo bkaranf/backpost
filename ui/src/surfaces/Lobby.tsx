@@ -1,12 +1,14 @@
 // The lobby, a small card over the game at the start of a ranked match,
-// on the right under the pill's place. A head line with the game label, then one line per player, the two teams as
+// on the right under the pill's place. A head line with the game label and, when known, the playlist's session
+// MMR total ("Session +27 MMR" / "Session ±0 MMR"), then one line per player, the two teams as
 // two groups (the team colour marks the group only: a 3 px bar). Each line: the name on the left (one line, cut with
 // an ellipsis), on the right the owner's own record with that player:
 //   another player  "With 0W 1L" for a teammate, "Vs 0W 1L" for an opponent (the other side when that one has no
-//                   games); "New" when the owner's history has no match with them.
-//   the owner       "You", then this session's record ("Session 4W 2L"; "First game").
-// States: "loading" (the history is being read: "Reading"), "ready", "failed" ("No history"); every state keeps one
-// line per player, so the card does not change height. A team with no player yet says "Waiting for players".
+//                   matches); "Not met" when the owner's history has no match with them.
+//   the owner       "You", then this session's record ("Session 4W 2L"; "First match").
+// States: "loading" (the history is being read: "Reading"), "ready", "failed" (the read failed: "Not read", on the
+// owner's line too, as the session's record comes from the same read); every state keeps one line per player, so the
+// card does not change height. A team with no player yet says "Waiting for players".
 // The hint follows the last input device. An unset option falls back to the other one (KeyHint.tsx hintOption).
 // The engine supplies the keycap names and device. Only a missing binding on both devices removes the line,
 // so a change of device or loading state cannot change the card height.
@@ -16,10 +18,11 @@
 // Wait for the drawn faces before reporting onCommit: a fallback font can overflow the one-line hint.
 import {useLayoutEffect, useRef, useState, type ReactElement} from 'react';
 import type {LobbyRecords} from '../bridge';
-import {num} from '../format';
+import {num, signed} from '../format';
 import {KeyHint, hintDevice, hintOption} from './KeyHint';
 import './lobby.css';
 import {JournalNotice, isJournalNotice} from './JournalNotice';
+import {RedNotice, isRedNotice} from './RedNotice';
 
 export interface LobbySide {
   games: number;
@@ -50,6 +53,8 @@ export interface LobbyData {
   records?: LobbyRecords;
   teams?: {team: number; players: LobbyPlayer[]}[];
   session?: {wins: number; losses: number} | null;
+  /** Ranked MMR total for this playlist in the current Rocket League run (0 shows "±0 MMR"); null or absent omits it. */
+  session_mmr?: number | null;
   /** The lobby chord the engine holds, one entry per key (["Ctrl", "Shift", "L"]); [] when none is held. */
   keys?: string[];
   /** The lobby's controller button as one keycap ("L3"); "" when the user set none. */
@@ -62,7 +67,7 @@ const HINT_WORDS = 'hides the pregame overlay';
 
 /** The faces the card draws, read from the drawn nodes (the head, a row, "You", the hint line and a keycap), so they
  *  follow the CSS tokens: a commit reported before they load is drawn in a stand-in face. */
-const FACE_NODES = '.lb-title, .lb-row, .lb-you, .lb-hint, .pl-key';
+const FACE_NODES = '.lb-title, .lb-mmr, .lb-row, .lb-you, .lb-hint, .pl-key';
 function facesOf(card: HTMLElement): string[] {
   const faces = [...card.querySelectorAll(FACE_NODES)].map(node => {
     const cs = getComputedStyle(node);
@@ -86,15 +91,16 @@ function rec(side: {wins: number; losses: number}): string {
 /** The right column of one line: [muted key or null, value, muted value]. */
 function value(p: LobbyPlayer, mate: boolean, state: string, session: LobbyData['session']): [string | null, string, boolean] {
   if (p.owner) {
-    return session && session.wins + session.losses ? ['Session', rec(session), false] : [null, 'First game', false];
+    if (session && session.wins + session.losses) return ['Session', rec(session), false];
+    return state === 'failed' ? [null, 'Not read', true] : [null, 'First match', false];
   }
   if (state === 'loading') return [null, 'Reading', true];
-  if (state === 'failed') return [null, 'No history', true];
-  if (!p.met) return [null, 'New', true];
+  if (state === 'failed') return [null, 'Not read', true];
+  if (!p.met) return [null, 'Not met', true];
   const first: [string, LobbySide] = mate ? ['With', p.met.with] : ['Vs', p.met.against];
   const other: [string, LobbySide] = mate ? ['Vs', p.met.against] : ['With', p.met.with];
   const [key, side] = first[1].games > 0 ? first : other;
-  return side.games > 0 ? [key, rec(side), false] : [null, 'New', true];
+  return side.games > 0 ? [key, rec(side), false] : [null, 'Not met', true];
 }
 
 function Row({
@@ -152,10 +158,23 @@ export function Lobby({data, seq, onCommit, inert}: LobbyProps): ReactElement {
     onCommit?.(seq);
   });
 
+  if (isRedNotice(data)) return <RedNotice notice={data.red} inert={inert} />;
   if (isJournalNotice(data)) return <JournalNotice notice={data.journal} inert={inert} />;
+  const sessionMmr = typeof data?.session_mmr === 'number' && Number.isFinite(data.session_mmr)
+    ? Math.round(data.session_mmr)
+    : null;
+  const mmrTone = sessionMmr == null ? '' : sessionMmr > 0 ? 'lb-mmr-up' : sessionMmr < 0 ? 'lb-mmr-down' : 'lb-mmr-zero';
   return (
     <div className="lb" data-state={state} ref={card}>
-      <div className="lb-title">{data?.label || 'Ranked'}</div>
+      <div className="lb-head">
+        <div className="lb-title">{data?.label || 'Ranked'}</div>
+        {sessionMmr != null ? (
+          <span className="lb-mmr">
+            <span className="lb-k">Session</span>{' '}
+            <span className={mmrTone}>{`${signed(sessionMmr, 0, {zero: '±'})} MMR`}</span>
+          </span>
+        ) : null}
+      </div>
       {teams.map((players, team) => (
         <ul key={team} className={`lb-team lb-t${team}`} data-team={team}>
           {players.length ? (

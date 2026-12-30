@@ -2,20 +2,20 @@
 # file | enclosing qualname | caught type | reason. One entry covers every silent handler with that key.
 # Reasons come from the site's old `# silent:` comment; 'baseline' marks a site that had none.
 
-backpost/app.py | _send.attempt | FileNotFoundError | no key file, or the pipe does not exist: no app holds it
+backpost/app_signal.py | _send.attempt | FileNotFoundError | no key file, or the pipe does not exist: no app holds it
 backpost/app.py | acquire_or_signal.signal | Exception | first instance still starting up, or gone: no key or no pipe
 backpost/app.py | _mtime | OSError | a missing file reads as no mtime
 backpost/app.py | _size | OSError | a missing file reads as no size
-backpost/app.py | _data_dir | Exception | the engine reports a config error itself (exit 2)
-backpost/app.py | _header_local_time | OSError | a missing replay file has no cache key
+backpost/app_log.py | _data_dir | Exception | the engine reports a config error itself (exit 2)
 backpost/app.py | Api.session | TypeError, ValueError | a bad id from the page is refused with player text
+backpost/app.py | Api.session_progress | TypeError, ValueError | a bad id from the page is refused with player text
 backpost/app.py | Api.match | TypeError, ValueError | a bad id from the page is refused with player text
 backpost/app.py | Api._cfg_or_none | Exception | the engine reports a config error itself
 backpost/app.py | Api.settings | config.ConfigError | the settings page shows check_config's text
 backpost/app.py | Api.save_settings | config.ConfigError | the settings page shows a fix-it message
 backpost/app.py | Api._account_warning | Exception | the engine reports a config error itself
 backpost/app.py | _App.open_session | TypeError, ValueError | a bad session id is ignored
-backpost/app.py | _TitleBar._frame | AttributeError | pre-1607 Windows: system metrics at system DPI
+backpost/title_bar.py | _TitleBar._frame | AttributeError | pre-1607 Windows: system metrics at system DPI
 backpost/app_engine.py | _terminate_job | OSError | cleanup: the job may already be gone
 backpost/app_engine.py | _Engine.send_stop | OSError, ValueError | cleanup: the engine's stdin is already closed
 backpost/app_engine.py | _Engine.close | subprocess.TimeoutExpired | the tree outlived its wait: killed
@@ -27,13 +27,13 @@ backpost/app_settings.py | _roundtrips | yaml.YAMLError | parse probe: a value t
 backpost/app_settings.py | save_text | FileNotFoundError | cleanup: no temp file left
 backpost/app_settings.py | save_text | OSError | cleanup: temp file removal
 backpost/app_settings.py | _int | TypeError, ValueError | parse fallback: not a number
-backpost/app_settings.py | check_replays | OSError | a replay deleted while scanning
+backpost/app_settings.py | restorable | config.ConfigError, OSError | the folder then reads as one without config.yaml
+backpost/app_settings.py | startup_blocked | FileNotFoundError | Windows makes the value at the user's first change there: no value means on
 backpost/app_settings.py | _apply_startup | FileNotFoundError | already off: no shortcut to remove
-backpost/app_settings.py | _guard | Exception | the log line itself failed: nowhere else to report
 backpost/app_settings.py | run_checks | Exception | the engine reports a config error itself
 backpost/backup.py | _decode | UnicodeDecodeError | decode fallback: schtasks output not UTF-8, read in the code page
 backpost/backup.py | _log | Exception | the logger itself: a failed stdout or sink write has nowhere else to report
-backpost/backfill.py | recompute_metrics | TypeError, ValueError | parse fallback: no progress stored, start over
+backpost/backfill.py | StoredReads._games_to_read | TypeError, ValueError | parse fallback: the marker of an older build, start over
 backpost/config.py | data_dir_at | Exception | the engine reports a config error itself
 backpost/config.py | lobby_at | OSError, ValueError, yaml.YAMLError | the defaults (the engine reports a bad file)
 backpost/config.py | lobby_at | ConfigError | an invalid key: its default (config.load names it)
@@ -52,7 +52,6 @@ backpost/epic.py | sign_out | FileNotFoundError | already signed out
 backpost/frozen.py | valid_root | TypeError, ValueError, OSError | an unusable folder is no root
 backpost/frozen.py | _settings_file_state | Exception | the answer is the state "unreadable", which settings_problem reports
 backpost/fsutil.py | can_open_exclusive | OSError | probe: a file that cannot be opened is the answer
-backpost/game_guard.py | GameGuard.run | KeyboardInterrupt | Ctrl+C: terminate and exit 130
 backpost/input_device.py | read_stored | FileNotFoundError | nothing stored yet, the key is the hint
 backpost/live.py | _frozen_build_info | OSError, ValueError, AttributeError | no build_info.json: next step of the version fallback
 backpost/live.py | _installed_sq_version | OSError, ET.ParseError | no sq.version: the version reads unknown
@@ -100,10 +99,16 @@ backpost/psynet.py | Rpc.request | PsyNetError, ValueError | a push message we d
 backpost/psynet.py | match_history | AttributeError | a plain list cannot carry the error
 backpost/psynet.py | _num | TypeError, ValueError | a field PsyNet left out or sent as text
 backpost/psynet.py | store_history | Exception | the connection itself is gone
+backpost/restore.py | _leftovers | FileNotFoundError | no such folder yet: nothing was left in it
+backpost/restore.py | _read_state | FileNotFoundError | no restore runs or waits
 backpost/rank_benchmarks.py | band_of_tier | TypeError, ValueError | parse fallback: not a tier
 backpost/replay.py | remote_id_str | TypeError, ValueError | parse fallback: not a local id
 backpost/replay.py | remote_id_str | Exception | an odd remote id is shown as its repr
 backpost/replay_fetch.py | _unlock_file | OSError | cleanup: unlock
+backpost/replay_count.py | _match_state | ValueError, TypeError | a cut row names no playlist or players
+backpost/replay_count.py | _here | FileNotFoundError | no folder, so no replay was saved there
+backpost/replay_count.py | _watched | TypeError, ValueError | no stretch is stored yet, or not in this form
+backpost/replay_fetch.py | _publish_new | FileExistsError | atomic non-replacing publish: destination already exists
 backpost/replay_fetch.py | _match_time | TypeError, ValueError | parse fallback: not epoch seconds, try ISO text
 backpost/replay_fetch.py | _match_time | TypeError, ValueError, OverflowError, OSError | parse fallback: not a stamp
 backpost/replay_fetch.py | _older | ValueError | parse fallback: an unreadable time counts as old, so its mark is dropped
@@ -111,17 +116,30 @@ backpost/replay_fetch.py | ReplayFetcher._say | Exception | the log line itself 
 backpost/replay_fetch.py | ReplayFetcher._locked_fetch | OSError | no lock file (e.g. no demos folder): the in-process lock only
 backpost/replay_fetch.py | ReplayFetcher._write_status | OSError | cleanup: temp file removal
 backpost/replay_fetch.py | ReplayFetcher._download | OSError | cleanup: temp file removal
-backpost/secrets.py | load_token | OSError | no readable token file: no token
-backpost/secrets.py | _yaml_token | yaml.YAMLError | no token from unreadable yaml (its text may hold the token: never logged)
+backpost/replay_progress.py | read_status | FileNotFoundError, NotADirectoryError | no run closes, or its status is not written yet
+backpost/replay_progress.py | _read_times | FileNotFoundError | no clean close yet
+backpost/replay_progress.py | Tracker.discard_all | FileNotFoundError | no run closed here yet
+backpost/replay_share.py | _read | FileNotFoundError | no file is the switch's Off
+backpost/replay_share.py | _call | ValueError | parse fallback: a body that is not JSON reads as empty
+backpost/replay_share.py | _clock_behind | TypeError, ValueError | parse fallback: no Date in the answer
+backpost/replay_share.py | Sharer._info | replay.ParseError | the engine read this header before it stored the path, so the file broke later
+backpost/replay_share.py | Sharer._info | OSError | the file moved or a program holds it: the next tick looks again
+backpost/replay_share.py | Sharer.tick | _Halted | the replay still waits, and the next tick starts again
+backpost/replay_share.py | Sharer._upload | OSError | the file moved or a program holds it: the next tick looks again
+backpost/secrets.py | load_token | FileNotFoundError | no token was stored: the normal state, load_token returns ""; every other read error is logged
+backpost/secrets.py | _yaml_token | yaml.YAMLError, ValueError | no token from unreadable yaml (its text may hold the token: never logged)
 backpost/secrets.py | _strip_bak | OSError, UnicodeDecodeError | no readable backup: nothing to strip
-backpost/secrets.py | _strip_bak | OSError | cleanup: temp file removal
 backpost/secrets.py | migrate | OSError, UnicodeDecodeError | no readable config: nothing to migrate
+backpost/session_strip.py | header_time | OSError | a missing replay file has no cache key
 backpost/stat_list.py | match_stat_list | TypeError, ValueError | a bad id from the page is refused with player text
+backpost/stats_ini.py | _folder_access_blocks | OSError | a look for the cause of a failed write that enable() logs: a value not there or not readable names none
+backpost/stats_ini.py | _write_refused | OSError | a look for the cause of a failed write that enable() logs: no file, so not read-only
+backpost/stats_ini.py | _changed_since | ValueError | not plain text any more: counts as changed, and the player is told so
 backpost/timeutil.py | parse_stored | TypeError, OverflowError, OSError, ValueError | parse fallback: not epoch seconds, try text
 backpost/timeutil.py | parse_stored | ValueError | parse fallback: not a stamp
 backpost/timeutil.py | local_played_at | ValueError | parse fallback: ISO text
 backpost/timeutil.py | try_local | TypeError, ValueError | parse fallback: not a stamp
-backpost/watcher.py | Watcher.poll_once | OSError | a replay gone between listing and stat
+backpost/watcher.py | Watcher._poll_folder | OSError | a replay gone between listing and stat
 backpost/watcher.py | Watcher.still_stable | OSError | transient: back to pending below, never dropped
 backpost/watcher.py | _mtime | OSError | a missing file sorts first
 backpost/watcher.py | _process_watched | Exception | cleanup: rollback
@@ -134,3 +152,7 @@ backpost/watcher.py | _requeue_parse_errors | Exception | cleanup: rollback
 backpost/watcher.py | _requeue_zero_length | Exception | cleanup: rollback
 backpost/watcher.py | _live_events_retention | Exception | cleanup: rollback
 backpost/watcher.py | _journal_flags.flags | OSError | no file: read answers with the defaults (and names its own fault)
+backpost/webview_data.py | sweep | FileNotFoundError | no window has drawn a page yet: nothing to remove
+backpost/webview_data.py | sweep | OSError | counted: launch_sweep logs how many folders stay
+backpost/steam.py | _reg_value | FileNotFoundError | Steam registry key is absent on Epic-only PCs
+backpost/system_facts.py | windows | FileNotFoundError | an older Windows has no such registry value

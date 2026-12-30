@@ -13,11 +13,13 @@ from dataclasses import dataclass
 from functools import cached_property
 from pathlib import Path
 
-from backpost import brand
+from backpost import brand, debrief_view
 from backpost.debrief_ui import LOBBY, PILL_ANALYSING, SHEET, lobby_place, pill_box, place
 from backpost.logutil import warn
 
-EXIT_QUIT, EXIT_EOF, EXIT_NO_SAFE_WINDOW = 0, 11, 20
+# EXIT_NO_SAFE_WINDOW: no window can start without taking the foreground, so another try is no use. EXIT_WINDOW_FAULT: a
+# window failed; the overlay starts the host again, within its respawn count (overlay._supervise_debrief).
+EXIT_QUIT, EXIT_EOF, EXIT_NO_SAFE_WINDOW, EXIT_WINDOW_FAULT = 0, 11, 20, 21
 OPS = {"monitor", "payload", "pill", "sheet", "chords", "hide", "quit", "rl", "pill_timer", "lobby"}
 SURFACES = ("pill", "sheet", "lobby")  # The host's three windows; the lobby is the third
 EX_STYLE = 0x08000000 | 0x80 | 0x80000 | 0x20  # NOACTIVATE | TOOLWINDOW | LAYERED | TRANSPARENT
@@ -27,6 +29,10 @@ LOBBY_FADE_MAX_MS, LOBBY_FADE_STEP_S = 1000, 0.016  # The lobby's close fade (op
 # ---------- non-activating pywebview start (moved from the removed report window) ----------
 GWL_EXSTYLE, WS_EX_NOACTIVATE = -20, 0x08000000
 _capture_allowed_logged = False  # The dev-switch line is printed once per process
+
+
+def _title(name) -> str:
+    return f"{brand.NAME} debrief {name}"
 
 
 def _block_activation_until_shown() -> bool:
@@ -63,7 +69,14 @@ def _block_activation_until_shown() -> bool:
     except Exception as exc:
         warn("debrief", exc, "activation patch")
         return False
-    winforms.BrowserView.BrowserForm = lambda window, cache_dir: _HiddenStartForm(_NoTopMostForm(window, cache_dir))
+
+    def make_form(window, cache_dir):
+        if getattr(window, "title", None) != _title("sheet"):
+            return _HiddenStartForm(_NoTopMostForm(window, cache_dir))
+        with debrief_view.drawn_in_process(winforms.Chromium):  # a click on it stays off the game
+            return _HiddenStartForm(_NoTopMostForm(window, cache_dir))
+
+    winforms.BrowserView.BrowserForm = make_form
     return True
 
 
@@ -401,7 +414,7 @@ class _Host:
     resume_owed = False  # A close found another window in front; RL is resumed once it is back
     island_blur = False  # The focused sheet lost the focus and stays open; refocus it once RL is back
     ISLAND_POLL_S = 0.25  # How often the run loop looks for the island's end
-    esc_key = None  # The _EscKey (main() starts it); None: no Esc hotkey (a refused sheet closes by the chord)
+    esc_key = None  # The _EscKey (main() starts it); None: no Esc hotkey (a refused sheet closes by the chord or its Close)
     _op_lock = threading.RLock()  # page_close (pywebview's bridge thread) and dispatch (run loop) in turn
 
     def __init__(self):
@@ -435,7 +448,7 @@ class _Host:
         for name, box in (("pill", PILL_ANALYSING), ("sheet", SHEET), ("lobby", LOBBY)):
             x, y, width, height = (lobby_place if name == "lobby" else place)(box, self.monitor)
             window = webview.create_window(
-                f"{brand.NAME} debrief {name}", page.resolve().as_uri() + f"#surface={name}",
+                _title(name), page.resolve().as_uri() + f"#surface={name}",
                 x=round(x / dpi), y=round(y / dpi), width=round(width / dpi), height=round(height / dpi),
                 hidden=True, frameless=True, easy_drag=False, focus=False, min_size=(0, 0),
                 on_top=False, transparent=True, background_color="#000000", js_api=_PageApi(self),
@@ -611,11 +624,65 @@ class _Host:
         self.paused_rl = True
         self._resume_rl(self.rl_paused_now)
 
+    def _restore_focus(self, hwnd) -> bool:
+        """When Windows refuses SetForegroundWindow (as after a controller button), minimize and restore the sheet
+        window (SW_SHOWMINNOACTIVE, then SW_RESTORE) so Windows grants it the front and clicks stay off the game.
+        Holds _lock on the run-loop thread around form.Invoke so the arrival thread cannot deadlock with the UI
+        thread and SW_RESTORE cannot asynchronously overwrite the physical rect or leave WebView2's bounds stale."""
+        try:
+            from System import Action
+
+            rect = self._rect("sheet")
+            form = self.windows["sheet"].native
+
+            def restore():
+                self.u32.ShowWindow(hwnd, 7)
+                self.u32.ShowWindow(hwnd, 9)
+                self.u32.SetWindowPos(hwnd, -1, *rect, 0x0010 | 0x0040)
+
+            with self._lock:
+                form.Invoke(Action(restore))
+            deadline = time.monotonic() + 0.15
+            granted = self.u32.GetForegroundWindow() == hwnd
+            while not granted and time.monotonic() < deadline:
+                time.sleep(0.015)
+                granted = self.u32.GetForegroundWindow() == hwnd
+            if granted:
+                focus_page = getattr(getattr(form, "webview", None), "focus_page", None)
+                if callable(focus_page):
+                    form.Invoke(Action(focus_page))
+            return granted
+        except Exception as exc:
+            warn("debrief", exc, "focus restore")
+            return False
+
+    def _sync_report_focus_name(self):
+        """Copy the report body's text group to the host panel's UI Automation name so screen readers announce the
+        focused report part as with WebView2's own control. Never raises."""
+        try:
+            form = self.windows["sheet"].native
+            view = getattr(form, "webview", None)
+            setter = getattr(view, "set_accessible_name", None)
+            if not callable(setter):
+                return
+            name = self.windows["sheet"].evaluate_js(
+                "(() => { const n = document.getElementById('sbody') || document.activeElement; "
+                "return n ? (n.innerText || '').replace(/\\s+/g, ' ').trim() : ''; })()"
+            )
+            if not isinstance(name, str):
+                return
+            from System import Action
+
+            form.Invoke(Action(lambda: setter(name)))
+        except Exception as exc:
+            warn("debrief", exc, "report focus name", once="debriefwin-focus-name")
+
     def _take_focus(self, paused=False):
         """The freshly opened sheet becomes the foreground window, so the mouse and keys reach it and
-        never Rocket League. Windows may refuse (no input event): the sheet then stays open without
-        the focus exactly as before (WS_EX_NOACTIVATE back), with one hint line and one log line; never retried.
-        b2: the hint goes to every refused open (no latch); a granted focus keeps the open-reason line."""
+        never Rocket League. When Windows refuses SetForegroundWindow (no input event, as after a controller
+        button), minimize and restore the sheet once (_restore_focus) so Windows grants it the front. If Windows
+        still refuses, the sheet stays open without the focus (WS_EX_NOACTIVATE back), with one hint line and one
+        log line; never retried."""
         hwnd = _hwnd(self.windows["sheet"])
         # pywebview's on_activated puts WS_EX_NOACTIVATE back on an activated window without focus
         self.windows["sheet"].focus = True
@@ -623,12 +690,13 @@ class _Host:
         try:
             ret = self.u32.SetForegroundWindow(hwnd)
             err = ctypes.get_last_error()  # The call's result names a refusal's cause
-            # The switch can land after SetForegroundWindow returns; wait up to 300 ms before judging it
-            deadline = time.monotonic() + 0.3
             granted = self.u32.GetForegroundWindow() == hwnd
-            while not granted and time.monotonic() < deadline:
-                time.sleep(0.015)
-                granted = self.u32.GetForegroundWindow() == hwnd
+            if ret and not granted:
+                # The switch can land after SetForegroundWindow returns; wait up to 300 ms before judging it
+                deadline = time.monotonic() + 0.3
+                while not granted and time.monotonic() < deadline:
+                    time.sleep(0.015)
+                    granted = self.u32.GetForegroundWindow() == hwnd
         except Exception as exc:
             warn("debrief", exc, "focus take")
             granted = False
@@ -637,6 +705,8 @@ class _Host:
         except (TypeError, ValueError):  # silent: parse fallback: no return code
             ret = -1
         print(f"debrief: sheet focus call ret={ret} err={err}", flush=True)  # Before the counted lines
+        if not granted:
+            granted = self._restore_focus(hwnd)
         if granted:
             print("debrief: sheet focused", flush=True)
             self._raw_input(hwnd)
@@ -689,8 +759,8 @@ class _Host:
             if not rl or target == rl or self.u32.GetForegroundWindow() != rl:
                 return
             ok = self.u32.SetForegroundWindow(target) or self.u32.GetForegroundWindow() == target
-            print(f"debrief: focus back to {opener.window_desc(target)}" if ok
-                  else f"debrief: focus back refused ({opener.window_desc(target)})", flush=True)
+            print(f"debrief: focus back to {opener.front_words(opener.window_desc(target))}" if ok
+                  else f"debrief: focus back refused ({opener.front_words(opener.window_desc(target))})", flush=True)
         except Exception as exc:
             warn("debrief", exc, "esc hand back")
 
@@ -715,7 +785,8 @@ class _Host:
     def _raw_input(self, hwnd):
         """The focused sheet registers Raw Input (mouse, keyboard; flags 0, so foreground only and the
         sheet keeps its normal mouse/keyboard messages) with itself as target. The keyboard is held back
-        from Rocket League's background feed; raw mouse input still reaches it.
+        from Rocket League's background feed, and so is a click on the sheet: the window under the mouse is
+        this process's own (debrief_view).
         WM_INPUT reaches the WinForms form, whose WndProc passes it to DefWindowProc. A failure
         logs one line; the sheet works as before."""
         devices = _raw_devices(0, hwnd)
@@ -750,7 +821,7 @@ class _Host:
         """The sheet closes while it holds the focus: the foreground goes back to the window in front before the
         open (allowed: our process is in front): Rocket League, so the car drives at once, or the other app the
         owner was in at the chord, which is never left for Rocket League. Another app in front keeps it.
-        A window of the host's own process tree (WebView2) counts as the host; a kept focus names the window."""
+        A window of the host's own process tree (WebView2) counts as the host; a kept focus logs one line."""
         self._raw_input_remove()
         self._esc_arm(False)  # Before any resume Esc of the host's own
         if not self.focused:
@@ -763,13 +834,13 @@ class _Host:
             ours = front in (sheet, self.rl_hwnd) or opener.in_tree(opener.window_pid(front), os.getpid())
             if self.rl_hwnd and ours:
                 self.u32.SetForegroundWindow(self.rl_hwnd)
-                print(f"debrief: focus back to {opener.window_desc(self.rl_hwnd)}" if self.open_other
+                print(f"debrief: focus back to {opener.front_words(opener.window_desc(self.rl_hwnd))}" if self.open_other
                       else "debrief: focus back to RL", flush=True)
                 deadline = time.monotonic() + HANDBACK_WAIT_S  # The hand-back is async; wait, read-only
                 while self.u32.GetForegroundWindow() != self.rl_hwnd and time.monotonic() < deadline:
                     time.sleep(0.015)
             elif not ours:
-                print(f"debrief: focus kept by {opener.window_desc(front)}", flush=True)
+                print(f"debrief: focus kept by {opener.front_words(opener.window_desc(front))}", flush=True)
         except Exception as exc:
             warn("debrief", exc, "focus give back")
 
@@ -805,13 +876,15 @@ class _Host:
         closes the open sheet; the host goes back to the pill by itself and hands the foreground back to Rocket
         League. The controller is not told (it follows the hidden window). A blur never closes it: the sheet
         stays, nothing is handed back, and the run loop refocuses it once Rocket League is back in front (the engine
-        hides it while another app holds the front). Every call logs one line with its reason and the front window."""
+        hides it while another app holds the front). A sheet Windows refused the focus still takes the mouse, so its
+        Close works as well; the front is not the host's to hand back then. Every call logs one line with its reason
+        and what is in front (_front_desc)."""
         if reason not in PAGE_REASONS:
             return
         with self._op_lock:
-            if "sheet" not in self.visible or not self.focused or self.stopped.is_set():
-                return  # an unfocused sheet (refused focus) closes only by the chord
-            island = self._shell_island_front() if reason in ("outside", BLUR) else None
+            if "sheet" not in self.visible or self.stopped.is_set() or (reason == BLUR and not self.focused):
+                return
+            island = self._shell_island_front() if self.focused and reason in ("outside", BLUR) else None
             if island or reason == BLUR:
                 # A Windows shell island (taskbar flyout, Task View) or any other window took the focus: the
                 # sheet stays open, nothing is handed back; the run loop refocuses it once Rocket League is back
@@ -847,10 +920,10 @@ class _Host:
         return None
 
     def _front_desc(self) -> str:
-        """The foreground window as "<image> <class>" for a log line; "unknown" when it cannot be read."""
+        """The foreground window for a log line (opener.front_words); "unknown" when it cannot be read."""
         try:
             from backpost import opener  # looked up at call time
-            return opener.foreground_desc() or "unknown"
+            return opener.front_words(opener.foreground_desc()) or "unknown"
         except Exception as exc:
             warn("debrief", exc, "front window", once="debriefwin-front-desc")
             return "unknown"
@@ -1031,7 +1104,7 @@ class _Host:
                     self.stopped.wait(min(.016, (len(curve) - 1 - elapsed) / 1000))
             except Exception as exc:
                 warn("debrief", exc, "window arrival")
-                self.request_close(EXIT_NO_SAFE_WINDOW)
+                self.request_close(EXIT_WINDOW_FAULT)
 
         threading.Thread(target=animate, name=f"{name}-arrival", daemon=True).start()
 
@@ -1213,6 +1286,8 @@ class _Host:
                     self._js(name, "load", data)
                     if name in self.visible:
                         self._overflow(name)
+                if "sheet" in self.visible:
+                    self._sync_report_focus_name()
         elif kind == "chords":
             for name in ("pill", "sheet"):
                 self._js(name, "op", msg)
@@ -1241,6 +1316,11 @@ class _Host:
                     self.focused = True
                 pill_was_visible = "pill" in self.visible
                 self._hide("pill")
+                if pill_was_visible:
+                    # Its ring stops before the paint and focus waits, which its page would count as time on screen.
+                    # Not the sheet op: the page would count the sheet as open until the next pill op, and a page
+                    # close shows the pill before that op comes
+                    self._js("pill", "op", {"op": "hide"})
                 if not self._show_or_log("sheet"):
                     self.focused = False
                     self._hide("sheet")
@@ -1267,6 +1347,7 @@ class _Host:
                         self.rl_paused_now = False
                         paused = False
                     if self.focused:
+                        self._sync_report_focus_name()
                         self._take_focus(paused)
             else:
                 self._log_sheet_close("engine sheet op")
@@ -1341,8 +1422,8 @@ class _Host:
                 self.dispatch(msg)
                 self.retry()  # Any later op retries a pill whose paint failed
         except Exception as exc:
-            print(f"debriefwin: no safe window: {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
-            self.request_close(EXIT_NO_SAFE_WINDOW)
+            print(f"debriefwin: window fault: {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
+            self.request_close(EXIT_WINDOW_FAULT)
         finally:
             try:
                 self._log_sheet_close(f"host exit {self.exit_code}")
@@ -1461,15 +1542,17 @@ def main(argv=None) -> int:
         threading.Thread(target=_watch_parent, args=(host,), name="debriefwin-parent", daemon=True).start()
         from backpost import replica_hook  # None (inert) unless BACKPOST_REPLICA=1, the replica sandbox
         hook = replica_hook.start_debrief(host.windows, lambda line: print(line, flush=True))
+        from backpost import playback, webview_data
+        data = webview_data.folder(playback.instance_dir(), webview_data.OVERLAY)
         try:
-            webview.start(host.run, gui="edgechromium")
+            webview.start(host.run, gui="edgechromium", storage_path=str(data))
         finally:
             if hook is not None:
                 hook.stop()
         return host.exit_code
     except Exception as exc:
-        print(f"debriefwin: no safe window: {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
-        return EXIT_NO_SAFE_WINDOW
+        print(f"debriefwin: window fault: {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
+        return EXIT_WINDOW_FAULT
 
 
 if __name__ == "__main__":

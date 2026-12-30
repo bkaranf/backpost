@@ -2,6 +2,7 @@
 file even when stdout is None (the windowed Backpost.exe), without double-writing _log_line."""
 from __future__ import annotations
 
+import contextlib
 import io
 import logging
 import multiprocessing.connection as mp_conn
@@ -12,7 +13,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from backpost import app, app_engine, app_settings, config, epic, live, logutil, playback, roster, winjob
+from backpost import app, app_engine, app_settings, config, epic, live, logutil, paths, playback, roster, winjob
 
 WAIT = 30.0  # generous wait limit for healthy worker threads; never a tight timing check
 
@@ -64,6 +65,67 @@ def test_windowed_stdout_none_writes_to_supervisor_log_file_once(tmp_path, monke
     text = files[0].read_text(encoding="utf-8")
     for line in expected:
         assert text.count(line) == 1, (line, text)
+
+
+def test_the_error_of_a_broken_check_reaches_the_log_file(tmp_path, monkeypatch):
+    """The row of a broken check says that the log has details; the installed app has no stdout, only the sink."""
+    sup = app_engine.Supervisor(["engine"], tmp_path, tmp_path / "logs")
+    logutil.set_sink(sup._log)
+    monkeypatch.setattr(sys, "stdout", None)
+
+    def broken(folder, **_):
+        raise RuntimeError("no such column")
+    monkeypatch.setattr(app_settings, "check_replays", broken)
+    config_path = tmp_path / "config.yaml"
+    config_path.write_text("player_ids: []\n", encoding="utf-8")
+    checks = {c.name: c for c in app_settings.run_checks(config_path, tmp_path, tmp_path, steam=lambda: None)}
+
+    assert checks["replays"].level == "problem" and "the log has details" in checks["replays"].text
+    text = next((tmp_path / "logs").glob("engine-*.txt")).read_text(encoding="utf-8")
+    assert text.count("app: warning replays check failed: RuntimeError: no such column") == 1, text
+
+
+def test_the_log_line_of_a_refused_check_gives_the_reason_and_no_folder(tmp_path, monkeypatch):
+    """A log can be older than the settings: no later setting names the folder that the player had then."""
+    sup = app_engine.Supervisor(["engine"], tmp_path, tmp_path / "logs")
+    logutil.set_sink(sup._log)
+    documents = tmp_path / "Moved Papers"
+    ini = documents / paths.TAGAME_SUBDIR / app_settings.STATS_USER_INI
+    ini.parent.mkdir(parents=True)
+    ini.write_text("", encoding="utf-8")
+
+    def refuse(path, *_, **_kw):
+        raise PermissionError(13, "Access is denied", str(path))
+    monkeypatch.setattr(app_settings, "_ini_values", refuse)
+    monkeypatch.setattr(app_settings, "check_replays", refuse)
+    config_path = tmp_path / "config.yaml"
+    config_path.write_text("player_ids: []\n", encoding="utf-8")
+    app_settings.run_checks(config_path, documents, tmp_path, steam=lambda: None)
+
+    text = next((tmp_path / "logs").glob("engine-*.txt")).read_text(encoding="utf-8")
+    reason = "PermissionError: [Errno 13] Access is denied"
+    assert f"stats api ini TAStatsAPI.ini could not be read: {reason}" in text, text
+    assert f"replays check failed: {reason}" in text and "Moved Papers" not in text, text
+
+
+def test_the_log_lines_of_an_unreadable_replay_folder_name_no_folder(tmp_path, monkeypatch):
+    sup = app_engine.Supervisor(["engine"], tmp_path, tmp_path / "logs")
+    logutil.set_sink(sup._log)
+    folder = tmp_path / "Moved Replays"
+    folder.mkdir()
+
+    def refuse(path):
+        raise PermissionError(13, "Access is denied", str(path))
+    entry = SimpleNamespace(name="a.replay", is_file=lambda: refuse(folder / "a.replay"))
+    monkeypatch.setattr(app_settings.os, "scandir", lambda path: contextlib.nullcontext([entry]))
+    assert app_settings.scan_replays(folder)[0] == 0
+    monkeypatch.setattr(app_settings.os, "scandir", refuse)
+    assert app_settings.scan_replays(folder)[1].level == "warning"
+
+    text = "\n".join(sup.ring)
+    reason = "PermissionError: [Errno 13] Access is denied"
+    assert f"replay entry stat: {reason}" in text and f"replay folder check: {reason}" in text, text
+    assert "Moved Replays" not in text, text
 
 
 def test_log_line_writes_once_with_and_without_sink(tmp_path, monkeypatch):
@@ -234,6 +296,9 @@ def test_supervisor_run_job_object_refusal_does_not_deadlock(tmp_path, monkeypat
             self.killed = False
             procs.append(self)
 
+        def poll(self):
+            return None
+
         def kill(self):
             self.killed = True
 
@@ -331,10 +396,17 @@ def test_polled_warns_dedupe_with_once(tmp_path, monkeypatch):
         res = api.replays_status()
         assert res["signed_in"] is False and res["last_fetch"] is None
 
-    # 3. app_settings.count_replays polled repeatedly when demos folder is missing
-    cfg = SimpleNamespace(demos_dir="")
+    # 3. app_settings.scan_replays polled repeatedly when demos folder cannot be read
+    bad_demos = tmp_path / "unreadable_demos"
+    bad_demos.mkdir()
+    real_scandir = app_settings.os.scandir
+    monkeypatch.setattr(
+        app_settings.os,
+        "scandir",
+        lambda p: (_ for _ in ()).throw(PermissionError("denied")) if str(p) == str(bad_demos) else real_scandir(p),
+    )
     for _ in range(5):
-        assert app_settings.count_replays(cfg, missing_docs) is None
+        assert app_settings.scan_replays(bad_demos)[0] is None
 
     # 4. Api.roster polled repeatedly when roster.candidates raises (no signed-in Epic account -> no auto-take)
     monkeypatch.setattr(epic, "account", lambda: None)
@@ -360,7 +432,7 @@ def test_polled_warns_dedupe_with_once(tmp_path, monkeypatch):
     for needle in (
         "app: warning fetch status read:",
         "app: warning Epic account:",
-        "app: warning replay folder scan:",
+        "app: warning replay folder check:",
         "app: warning roster:",
         "app: warning replay count:",
     ):
@@ -439,7 +511,7 @@ def _setup_app_run(tmp_path, monkeypatch, *, create_window=None, start=None, qui
     monkeypatch.setattr(app, "_App", FakeApp)
     monkeypatch.setattr(app, "Updater", FakeUpdater)
     monkeypatch.setattr(app.frozen, "is_frozen", lambda: False)
-    monkeypatch.setattr(app.frozen, "settings_problem", lambda: None)
+    monkeypatch.setattr(app, "_start_root", lambda: (root, None))
     monkeypatch.setattr(app.frozen, "data_root", lambda *a, **k: root)
     monkeypatch.setattr(app.frozen, "engine_command", lambda *a, **k: ["engine"])
     monkeypatch.setattr(app_engine, "Supervisor", Sup)
@@ -542,6 +614,7 @@ def test_acquire_or_signal_eof_from_running_holder_emits_no_warning(tmp_path, mo
     inst.mkdir()
     (inst / "app.key").write_bytes(b"k" * 32)
     monkeypatch.setattr(app.lock, "acquire", lambda _path: None)
+    monkeypatch.setattr(app, "CLOSE_LOCK_SECONDS", 0.0)
     monkeypatch.setattr(sys, "stdout", None)
 
     got: list[str] = []
@@ -607,12 +680,13 @@ def test_app_run_flushes_early_logs_on_early_exit(tmp_path, monkeypatch):
     monkeypatch.setattr(sys, "stdout", None)
 
     def forbid_data_root(*_a, **_k):
-        pytest.fail("frozen.data_root must not be called when another instance holds the app")
+        pytest.fail("the data root must not be asked for when another instance holds the app")
 
     # 1. busy: no log file written and data_root never resolved
     _setup_app_run(tmp_path / "busy", monkeypatch)
     monkeypatch.setattr(app, "acquire_or_signal", lambda *a, **k: "busy")
     monkeypatch.setattr(app.frozen, "data_root", forbid_data_root)
+    monkeypatch.setattr(app, "_start_root", forbid_data_root)
     assert app.run() == 3
     assert not (tmp_path / "busy" / "root" / "logs").exists()
     assert logutil.get_sink() is None
@@ -621,6 +695,7 @@ def test_app_run_flushes_early_logs_on_early_exit(tmp_path, monkeypatch):
     _setup_app_run(tmp_path / "sig-quiet", monkeypatch)
     monkeypatch.setattr(app, "acquire_or_signal", lambda *a, **k: "signalled")
     monkeypatch.setattr(app.frozen, "data_root", forbid_data_root)
+    monkeypatch.setattr(app, "_start_root", forbid_data_root)
     assert app.run() == 0
     assert not (tmp_path / "sig-quiet" / "root" / "logs").exists()
     assert logutil.get_sink() is None
@@ -634,6 +709,7 @@ def test_app_run_flushes_early_logs_on_early_exit(tmp_path, monkeypatch):
 
     monkeypatch.setattr(app, "acquire_or_signal", signal_with_warn)
     monkeypatch.setattr(app.frozen, "data_root", forbid_data_root)
+    monkeypatch.setattr(app, "_start_root", forbid_data_root)
     assert app.run() == 0
     assert not (tmp_path / "sig-warn" / "root" / "logs").exists()
     assert logutil.get_sink() is None

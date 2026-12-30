@@ -163,7 +163,8 @@ def _handler(window, token: str, log, prefix: str = "app"):
             super().setup()
             self.rfile.close()  # the stdlib reader: left open it would keep the socket open past its close
             self._reader = _DeadlineReader(self.connection, time.monotonic() + REQUEST_TIMEOUT_S)
-            self.rfile = io.BufferedReader(self._reader)
+            # Pin 8 KiB: Python 3.15 raised io.DEFAULT_BUFFER_SIZE to 128 KiB, which over-reads unread bodies before _linger() can enforce LINGER_BYTES.
+            self.rfile = io.BufferedReader(self._reader, buffer_size=8192)
 
         def _read_done(self) -> None:
             """The deadline ends here: the token check, the evaluate and the reply are outside it."""

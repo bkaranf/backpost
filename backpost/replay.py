@@ -92,6 +92,42 @@ class ReplayInfo:
     players: list[Player] = field(default_factory=list)
     record_fps: float = 30.0
     match_guid: str = ""
+    forfeit: bool = False
+    winning_team: int | None = None
+    started_at: float | None = None  # epoch seconds of the match start; None: a 2024-era header holds none
+
+
+def _winning_team(headers: dict) -> int | None:
+    raw = headers.get("WinningTeam")
+    if isinstance(raw, bool) or not isinstance(raw, (int, float)):
+        return None
+    team = int(raw)
+    return team if team in (0, 1) else None
+
+
+def _started_at(headers: dict) -> float | None:
+    raw = str(headers.get("MatchStartEpoch") or "")
+    return float(raw) if raw.isdecimal() else None
+
+
+def replay_won_decided(forfeit: bool, winning_team: int | None, owner_team: int, own_score: int,
+                       opp_score: int) -> bool | None:
+    """True/False when the replay settles the winner, or None when it cannot decide.
+    Rocket League omits WinningTeam when Blue (team 0) wins, so a forfeit with no WinningTeam means Blue won."""
+    if forfeit:
+        resolved = winning_team if winning_team in (0, 1) else 0
+        return owner_team == resolved
+    if own_score != opp_score:
+        return own_score > opp_score
+    if winning_team in (0, 1):
+        return owner_team == winning_team
+    return None
+
+
+def replay_won_from_headers(headers: dict, owner_team: int, own_score: int, opp_score: int) -> bool | None:
+    """replay_won_decided from raw replay all_headers."""
+    return replay_won_decided(bool(headers.get("bForfeit", False)), _winning_team(headers),
+                              owner_team, own_score, opp_score)
 
 
 def roster(meta: dict) -> list[Player]:
@@ -130,6 +166,7 @@ def load_info(path: str | os.PathLike) -> ReplayInfo:
         headers = dict(meta["all_headers"])
         game_type = meta.get("game_type") or {}
         playlist_id = game_type.get("playlist_id")
+        raw_guid = headers.get("MatchGUID")
         return ReplayInfo(
             path=str(path),
             playlist_id=int(playlist_id) if playlist_id is not None else None,
@@ -141,8 +178,13 @@ def load_info(path: str | os.PathLike) -> ReplayInfo:
             team1_score=int(headers.get("Team1Score", 0)),
             players=roster(meta),
             record_fps=float(headers.get("RecordFPS", 30.0)),
-            match_guid=str(headers.get("MatchGUID", "")),
+            match_guid="" if raw_guid is None else str(raw_guid),
+            forfeit=bool(headers.get("bForfeit", False)),
+            winning_team=_winning_team(headers),
+            started_at=_started_at(headers),
         )
+    except OSError:  # A file lock or missing file is not a corrupt replay
+        raise
     except Exception as exc:  # any subtr failure or unexpected shape
         raise _parse_error(path, exc) from exc
     except BaseException as exc:
@@ -169,9 +211,48 @@ def qualify(info: ReplayInfo, player_id: str, playlists: set[int]) -> tuple[bool
     return True, ""
 
 
+PREDICTED_PLACE_MAX = 0.5  # Game units. In ten measured replays a predicted place is up to 0.26 off the place that the
+# last velocity gives
+
+
+def _predicted(car: dict, before: dict, seconds: float) -> bool:
+    """True when a frame's car data is only the frame before it, moved on at the same velocity. Another place, boost,
+    jump or powerslide is data of the replay. The camera and the held keys go on without the car and prove nothing."""
+    body, last = car.get("rigid_body") or {}, before.get("rigid_body") or {}
+    if body.get("linear_velocity") != last.get("linear_velocity") or any(
+            before.get(k) != v for k, v in car.items() if k not in ("rigid_body", "camera", "input")):
+        return False
+    velocity, place, start = body.get("linear_velocity") or {}, body.get("location"), last.get("location")
+    return bool(place and start) and all(
+        abs(start[axis] + velocity.get(axis, 0.0) * seconds - place[axis]) <= PREDICTED_PLACE_MAX for axis in "xyz")
+
+
+def _drop_predicted(frames: dict) -> dict:
+    """Empty the car frames that hold no data of the replay. After a car's last update the parser moves it on at its
+    last velocity until the car is gone (the goal replay, the end of the match). The replay site stops at the last
+    update; counted, these frames put the percents up to 0.4 points off its numbers."""
+    data = frames.get("frame_data") or {}
+    times = [m["time"] for m in data.get("metadata_frames") or []]
+    for _, player in data.get("players") or []:
+        seq = player.get("frames") or []
+        cars = [f.get("Data") if isinstance(f, dict) else None for f in seq]
+        past_update = True
+        for i in range(len(seq) - 1, 0, -1):
+            car, before = cars[i], cars[i - 1]
+            if not car:
+                past_update = True
+            elif past_update and before and _predicted(car, before, times[i] - times[i - 1]):
+                seq[i] = "Empty"
+            else:
+                past_update = False
+    return frames
+
+
 def load_frames(path: str | os.PathLike) -> dict:
     try:
-        return _subtr().get_replay_frames_data(str(path))
+        return _drop_predicted(_subtr().get_replay_frames_data(str(path)))
+    except OSError:  # A file lock or missing file is not a corrupt replay
+        raise
     except Exception as exc:  # any subtr failure
         raise _parse_error(path, exc) from exc
     except BaseException as exc:

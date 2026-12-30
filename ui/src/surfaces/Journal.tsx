@@ -1,14 +1,15 @@
-// The session's journal entry card on the Journal page. Mood (five
-// drawn faces), hours of sleep last night (minus, the value, plus: one control that fills its box), and substances (one
-// field that shows the picks as text and opens one list: the fixed, exclusive "None" and the user's names). Each pick is
-// saved at once; a second press removes it. The title says which entry it is: the next session's (no Rocket League
-// session open, the entry's day is "next") or this session's. While this session's entry is not complete and reminders
-// are on, the head state is yellow with a warn mark and the warning box shows above the fields; the next session's entry
-// never warns. Stats only: no word judges a mood, a substance or a night.
+// The session's journal entry card on the Journal page. Mood (five drawn faces), hours of sleep last night (minus, the
+// value, plus, Clear: one control that fills its box), and substances (one field that shows the picks as text and opens
+// one list: the fixed, exclusive "None" and the user's names). Each pick is saved at once; a second press removes it.
+// The title says which entry it is: the next session's (no Rocket League session open, the entry's day is "next") or
+// this session's. While this session's entry is not complete and reminders are on, the head state is yellow with a warn
+// mark and the warning box shows above the fields; the next session's entry never warns. Stats only: no word judges a
+// mood, a substance or a night.
 import {useEffect, useRef, useState, type KeyboardEvent, type ReactElement} from 'react';
 import {Button} from '@astryxdesign/core/Button';
 import {Card} from '@astryxdesign/core/Card';
 import type {JournalEntry, JournalField, JournalName} from '../bridge';
+import {focusMoved} from '../focusKeep';
 import {useDelayedBusy} from '../loading';
 import {ToneIcon} from './Home';
 import {APP_NAME} from '../shell/words';
@@ -39,10 +40,13 @@ export interface JournalCardProps {
   onRenameName(id: number, name: string): void;
   onRemoveName(id: number): void;
   onRetry?(): void;
+  /** The footer's link to the past entries (JournalPast.tsx), on the Journal page. */
+  pastOpen?: boolean;
+  onPast?(): void;
 }
 
 const INCOMPLETE_WARN =
-  "Journal entry not complete. This session's games stay out of the Journal page until it is.";
+  "Journal entry not complete. This session's matches stay out of the Journal stats until it is.";
 
 // The five faces: one line weight, `currentColor`, no hue of their own (a low mood is not red)
 const MOUTH = [
@@ -112,7 +116,7 @@ function entryLine(entry: JournalEntry): string {
 
 /** The next session's entry (no session open) lives until Backpost quits or the PC restarts. The
  * line shows while that entry holds an answer; a blank entry and a session's entry show none. */
-const KEPT_LINE = 'Kept until you quit Backpost or restart the PC.';
+const KEPT_LINE = `Kept until you quit ${APP_NAME} or restart the PC.`;
 function entryKept(entry: JournalEntry): boolean {
   return entry.day === NEXT_DAY && (entry.mood !== null || entry.sleep !== null || entry.substances !== null);
 }
@@ -344,7 +348,7 @@ function SubstancesPick(props: {
         aria-haspopup="listbox"
         aria-expanded={open}
         aria-controls="journal-subs-list"
-        aria-labelledby="journal-subs-label journal-subs-text"
+        aria-labelledby="journal-subs-label journal-subs-text journal-subs-act"
         onKeyDown={onFieldKey}
         onClick={event => {
           if (open) close(false);
@@ -352,7 +356,7 @@ function SubstancesPick(props: {
         }}
       >
         <span className="jr-pick-text" id="journal-subs-text" title={text}>{text}</span>
-        <span className="jr-pick-act">{open ? 'Done' : 'Change'}</span>
+        <span className="jr-pick-act" id="journal-subs-act">{open ? 'Done' : 'Change'}</span>
       </button>
       {open ? (
         <div className="jr-pop" id="journal-subs-list" ref={pop} role="listbox" aria-multiselectable="true"
@@ -399,6 +403,7 @@ export function JournalCard(props: JournalCardProps): ReactElement {
   useEffect(() => {
     if (!retried.current || busy) return;
     retried.current = false;
+    if (focusMoved(document)) return;
     if (failed) document.getElementById('journal-retry')?.focus();
     else (document.querySelector<HTMLElement>('#journal-card .jr-face')
       ?? document.querySelector<HTMLElement>('#journal-card h2'))?.focus();
@@ -415,7 +420,7 @@ export function JournalCard(props: JournalCardProps): ReactElement {
         {failed ? (
           <div className="jr-err" role="alert">
             <p className="jr-wait" id="journal-wait" data-state="failed">
-              {"Couldn't read the journal."}
+              {"The Journal didn't load."}
             </p>
             {props.onRetry ? (
               <Button id="journal-retry" variant="secondary" label="Try again" onClick={handleRetry} />
@@ -457,7 +462,7 @@ export function JournalCard(props: JournalCardProps): ReactElement {
       <div className="jr-fields">
         <div className="jr-field">
           <span className="jr-label">
-            {entry.mood === null ? 'Mood · not recorded' : 'Mood'}
+            {entry.mood === null ? 'Mood · Not set' : 'Mood'}
           </span>
           <div className="jr-faces" role="group" aria-label="Mood">
             {moods.map((word, i) => (
@@ -478,7 +483,7 @@ export function JournalCard(props: JournalCardProps): ReactElement {
 
         <div className="jr-field">
           <span className="jr-label" id="journal-sleep-label">
-            {sleep === null ? 'Sleep last night · not recorded' : 'Sleep last night'}
+            {sleep === null ? 'Sleep last night · Not set' : 'Sleep last night'}
           </span>
           <div className="jr-step">
             <button type="button" className="backpost-plain jr-step-b" aria-label="Half an hour less" disabled={sleep === 0}
@@ -504,13 +509,20 @@ export function JournalCard(props: JournalCardProps): ReactElement {
               onClick={() => setSleep(sleepStep(sleep, 1, props.lastSleep))}>
               <StepMark plus />
             </button>
+            {/* It keeps its place while nothing is set: a Clear that came with the first press would move the plus
+                away from under the mouse */}
+            <button type="button" id="journal-sleep-clear" className="backpost-plain jr-step-b jr-step-clear"
+              aria-label="Clear sleep" disabled={sleep === null}
+              onClick={() => { setSleep(null); document.getElementById('journal-sleep')?.focus(); }}>
+              Clear
+            </button>
           </div>
         </div>
 
         <div className="jr-field">
           <div className="jr-label">
             <span id="journal-subs-label">
-              {entry.substances === null ? 'Substances · not recorded' : 'Substances'}
+              {entry.substances === null ? 'Substances · Not set' : 'Substances'}
             </span>
             <button
               type="button"
@@ -542,6 +554,12 @@ export function JournalCard(props: JournalCardProps): ReactElement {
 
       <div className="jr-foot">
         <span>{`Stored in the ${APP_NAME} data on this PC.`}</span>
+        {props.onPast ? (
+          <button type="button" id="journal-past-link" className="jr-link backpost-plain" aria-expanded={!!props.pastOpen}
+            aria-controls="journal-past" onClick={props.onPast}>
+            {props.pastOpen ? 'Hide past entries' : 'Past entries'}
+          </button>
+        ) : null}
       </div>
     </Card>
   );

@@ -27,11 +27,21 @@
 --rank-platinum:#7FD8EC;
 --rank-diamond:#4C8DFF;
 --rank-champion:#B07CFF;
---rank-grand-champion:#E8484F;
+--rank-grand-champion:#FF6B70;
 --rank-ssl:#FFD3EE;
+--rank-lobbies:#F58CC3;
 --band-colour:#8B7CF6;
 --band-fill:color-mix(in srgb, var(--band-colour) 25%, transparent);
 --band-edge:color-mix(in srgb, var(--band-colour) 80%, transparent);
+}
+
+/* The red notice over the game (RedNotice.tsx): a dark red that stays easy on the eyes beside a match, its border, its
+   mark and its last line. The two light ones stay above 4.5:1 on the fill. */
+[data-ui-surface]{
+--notice-red:#4A181C;
+--notice-red-edge:#963E42;
+--notice-red-mark:#FF9E98;
+--notice-red-hint:#ECBEBC;
 }
 
 /* The shadow of a list that drops over the page (the Progress stat search's list) */
@@ -40,16 +50,16 @@
 }
 
 /* The heat ramp of the match view's position map and its legend, a data colour only (not the loss red --dg).
-   One red hue (HSL 0): saturation 35% to 100% and lightness 22% to 50% both rise with the step, so the relative
-   luminance rises at every step (0.029 to 0.213) and the top step is 3.8:1 on the pitch surface (#262626). */
+   The low steps lift above the pitch surface (#262626) so little time stays visibly distinct from no time,
+   and luminance rises smoothly to bright red at step 8. */
 [data-ui-surface]{
---heat-1:#4C2424;
---heat-2:#602525;
---heat-3:#752424;
---heat-4:#8D2020;
---heat-5:#A71B1B;
---heat-6:#C21414;
---heat-7:#E00B0B;
+--heat-1:#6F2B2B;
+--heat-2:#7F2A2A;
+--heat-3:#8F2828;
+--heat-4:#A32424;
+--heat-5:#B71E1E;
+--heat-6:#CC1616;
+--heat-7:#E50A0A;
 --heat-8:#FF0000;
 }
 
@@ -57,7 +67,7 @@
    exits, colour changes and changes inside a page; base: things that enter (a side pane); page: a page that enters
    (tab change); line: the selected tab's line as it moves; press: the press-in of a button. Ease out: everything that
    enters or moves; ease in: exits only. Not the Astryx names (--duration-*, --ease-standard): ours would shadow the
-   theme. Stagger: the gap between the items of a list that arrive (motion.ts enterAll). --move multiplies every
+   theme. --move multiplies every
    translate a surface writes in CSS (1, or 0 under reduced motion). ui/src/motion.ts reads these.
    The tooltip delay prevents a passing pointer from opening a tip, even under reduced motion.
    Reduced motion (the Windows Animation effects switch) is no motion: every duration is

@@ -1,7 +1,7 @@
 """Tests for tools/preview_clips.py and tools/preview_clips.json.
 
 Fast tier: no ffmpeg and no recordings needed; one test verifies the committed backpost/static/previews/ folder.
-One slow-tier test exercises --recover end to end with real ffmpeg.
+The slow-tier tests exercise --source, --recover and --crop end to end with real ffmpeg.
 """
 from __future__ import annotations
 
@@ -182,6 +182,9 @@ def test_checked_in_list_loads_the_five_expected_clips():
         ({**_valid_entry(), "extra": 1}, "unknown key"),
         ({k: v for k, v in _valid_entry().items() if k != "shows"}, "missing key"),
         (_valid_entry(shows="   "), "non-empty"),
+        (_valid_entry(crop=[0, 0, 1920]), "four integers"),
+        (_valid_entry(crop=[368, 0, 1552, 990]), "multiples of 16"),
+        (_valid_entry(crop=[368, 0, 1568, 992]), "out of bounds"),
     ],
 )
 def test_loader_refuses_bad_entries(tmp_path: Path, bad_entry: dict, reason: str):
@@ -425,6 +428,70 @@ def test_check_previews_clean_and_each_fault_class(tmp_path: Path):
     assert any("lineup.jpg: picture size unreadable" in f for f in faults), faults
     (previews / "lineup.jpg").write_bytes(TINY_JPG)
     assert pc.check_previews(clips, previews) == []
+
+
+def test_check_and_crop_take_only_the_listed_part_of_the_stage(tmp_path: Path):
+    """The package holds only the part of the stage the Settings pictures show (the owner's "Package only the union of
+    the visible regions at the existing pixel scale"): a listed crop is the size --check wants of both files, so a
+    whole-stage file is a fault, and --crop refuses a clip of another size, whose place on the stage is not known,
+    before it writes."""
+    clips = [pc.ClipSpec("podium", "rec.mp4", 10.0, 2.5, "Podium", crop=(368, 0, 1552, 992))]
+    previews = tmp_path / "previews"
+    _populate(previews, clips, mp4=_make_mp4(b"vide", size=(1552, 992)), jpg=_make_jpg(1552, 992))
+    assert pc.check_previews(clips, previews) == []
+
+    _populate(previews, clips)
+    assert pc.check_previews(clips, previews) == [
+        "podium.mp4: picture 1920x1080, expected 1552x992",
+        "podium.jpg: picture 1920x1080, expected 1552x992",
+    ]
+
+    other = _make_mp4(b"vide", size=(1280, 720))
+    _populate(previews, clips, mp4=other)
+    started = []
+    err = io.StringIO()
+    code = pc.recover_previews(
+        clips, previews, ffmpeg="fake-ffmpeg", runner=lambda cmd, **_kw: started.append(cmd), err_stream=err,
+        crop_only=True,
+    )
+    assert (code, started) == (pc.EXIT_REFUSED, [])
+    assert "podium.mp4: picture 1280x720" in err.getvalue()
+    assert (previews / "podium.mp4").read_bytes() == other
+
+
+@pytest.mark.parametrize("remake", [pc.recover_previews, pc.cut_stills])
+def test_recover_and_stills_replace_no_file_when_one_clip_still_holds_the_whole_stage(tmp_path: Path, remake):
+    """Bug: with a whole-stage Free Play clip, which has a crop and no cover, --recover and --stills replaced the
+    other files first and reported its size after. Both now name the clip and write nothing; once it holds its crop
+    they run, and the clip with no cover keeps its video."""
+    paused = pc.ClipSpec(
+        "freeplay-paused", "rec.mp4", 20.0, 2.0, "Paused", covers=((896, 236, 84, 24),), crop=(448, 112, 1472, 864)
+    )
+    clips = [paused, dataclasses.replace(paused, name="freeplay", covers=())]
+    cropped, whole = _make_mp4(b"vide", size=(1472, 864)), _make_mp4(b"vide", size=(1920, 1080))
+    remade = _make_mp4(b"vide", size=(1472, 864), pad=8)
+    previews = tmp_path / "previews"
+    _populate(previews, clips, mp4=cropped)
+    (previews / "freeplay.mp4").write_bytes(whole)
+
+    def files() -> dict[str, bytes]:
+        return {path.name: path.read_bytes() for path in previews.iterdir()}
+
+    def runner(cmd, **_kw):
+        dest = Path(cmd[-1])
+        dest.write_bytes(remade if dest.suffix == ".mp4" else _make_jpg(1472, 864))
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+    before = files()
+    err = io.StringIO()
+    assert remake(clips, previews, ffmpeg="fake-ffmpeg", runner=runner, err_stream=err) == pc.EXIT_REFUSED
+    assert "freeplay.mp4: holds the whole stage" in err.getvalue()
+    assert files() == before
+
+    (previews / "freeplay.mp4").write_bytes(cropped)
+    out = io.StringIO()
+    assert remake(clips, previews, ffmpeg="fake-ffmpeg", runner=runner, out_stream=out) == pc.EXIT_OK, out.getvalue()
+    assert (previews / "freeplay.mp4").read_bytes() == cropped
 
 
 def test_cli_check_exit_codes_and_one_line_per_fault(tmp_path: Path):
@@ -1258,6 +1325,102 @@ def test_recover_with_real_ffmpeg_blurs_covered_region_and_strips_metadata(tmp_p
     uncovered_r = raw[(40 * 1920 + 311) * 3]
     assert covered_r < 120, f"expected blurred region (<120), got {covered_r}"
     assert uncovered_r > 220, f"expected sharp uncovered region (>220), got {uncovered_r}"
+
+
+def _pixels(path: Path, width: int, height: int):
+    """The first picture of a clip or still as luma, read by pixels[x, y]."""
+    raw = subprocess.run(
+        [pc.shutil.which("ffmpeg"), "-nostdin", "-v", "error", "-i", str(path), "-frames:v", "1", "-f", "rawvideo",
+         "-pix_fmt", "gray", "pipe:1"],
+        capture_output=True, check=True,
+    ).stdout
+    assert len(raw) == width * height, (path.name, len(raw))
+    return lambda x, y: raw[y * width + x]
+
+
+@pytest.mark.slow
+def test_crop_with_real_ffmpeg_keeps_the_pixels_and_recover_keeps_the_covers_place(tmp_path: Path):
+    """--crop cuts a whole-stage clip and its still to the listed part at the same pixel scale (the owner's "at the
+    existing pixel scale"), and leaves a cropped clip alone. --recover on the cropped clip still draws a cover at its
+    place on the stage ("Preserve every ... name mask") and writes no larger picture."""
+    ffmpeg_bin = pc.shutil.which("ffmpeg")
+    assert ffmpeg_bin, "ffmpeg is required to crop preview clips"
+    previews = tmp_path / "previews"
+    previews.mkdir()
+    clip = previews / "sample.mp4"
+    # White on the stage: 16 px squares in the crop at (928, 128) and (1200, 400), and lines 1 px wide and 1 px apart
+    # from (1008, 208), which any scaling turns grey
+    boxes = [(928, 128, 16), (1200, 400, 16), *((x, 208, 1) for x in range(1008, 1024, 2))]
+    marks = ",".join(f"drawbox=x={x}:y={y}:w={w}:h=16:color=white:t=fill" for x, y, w in boxes)
+    subprocess.run(
+        [ffmpeg_bin, "-nostdin", "-v", "error", "-f", "lavfi", "-i", "color=c=black:s=1920x1080:r=30:d=2.0", "-vf",
+         marks, "-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "ultrafast", "-qp", "0", str(clip)],
+        check=True,
+    )
+    spec_list = tmp_path / "clips.json"
+
+    def run(mode: str, **changes) -> str:
+        entry = _valid_entry(name="sample", length=2.0, crop=[912, 112, 1008, 576], **changes)
+        spec_list.write_text(json.dumps([entry]), encoding="utf-8")
+        out, err = io.StringIO(), io.StringIO()
+        code = pc.main([mode, "--list", str(spec_list)], out_stream=out, err_stream=err, previews_dir=previews)
+        assert code == pc.EXIT_OK, err.getvalue() + out.getvalue()
+        return out.getvalue()
+
+    assert "cropped 1 preview clips" in run("--crop")
+    for name in ("sample.mp4", "sample.jpg"):
+        at = _pixels(previews / name, 1008, 576)
+        assert at(24, 24) > 220 and at(296, 296) > 220, (name, at(24, 24), at(296, 296))
+        assert at(8, 24) < 40 and at(24, 8) < 40 and at(40, 24) < 40, name
+        assert at(104, 104) > 200 and at(105, 104) < 60, (name, "the lines are grey", at(104, 104), at(105, 104))
+
+    cropped = clip.read_bytes()
+    assert "cropped 0 preview clips" in run("--crop")
+    assert clip.read_bytes() == cropped
+
+    run("--recover", covers=[{"kind": "plate", "box": [1192, 392, 32, 32], "fill": "#000000"}])
+    for name in ("sample.mp4", "sample.jpg"):
+        at = _pixels(previews / name, 1008, 576)
+        assert at(24, 24) > 220 and at(296, 296) < 40, (name, "the cover left its place", at(24, 24), at(296, 296))
+
+
+@pytest.mark.slow
+def test_source_with_real_ffmpeg_refuses_a_recording_that_is_not_as_high_as_the_stage(tmp_path: Path):
+    """Bug: a 1920 x 1200 recording with 60 px above the game moves each name 60 px down, off its cover ("Preserve
+    every ... name mask"), and the cropped files have the right size. --source refuses a recording that is higher or
+    lower than the stage and keeps the files that are there. The same name in a 1920 x 1080 recording is covered."""
+    ffmpeg_bin = pc.shutil.which("ffmpeg")
+    assert ffmpeg_bin, "ffmpeg is required to cut preview clips"
+    previews = tmp_path / "previews"
+    spec_list = tmp_path / "clips.json"
+    cover = {"kind": "plate", "box": [912, 464, 96, 32], "fill": "#000000"}
+    entry = _valid_entry(name="lineup", start=0, length=2.0, crop=[880, 112, 1040, 592], covers=[cover])
+    spec_list.write_text(json.dumps([entry]), encoding="utf-8")
+
+    def cut(height: int, name_y: int) -> tuple[int, str]:
+        source = tmp_path / "recordings" / f"game-{height}.mp4"
+        source.parent.mkdir(exist_ok=True)
+        subprocess.run(
+            [ffmpeg_bin, "-nostdin", "-v", "error", "-f", "lavfi", "-i", f"color=c=black:s=1920x{height}:r=30:d=2.0",
+             "-vf", f"drawbox=x=928:y={name_y}:w=64:h=16:color=white:t=fill", "-c:v", "libx264", "-pix_fmt", "yuv420p",
+             "-preset", "ultrafast", str(source)],
+            check=True,
+        )
+        out, err = io.StringIO(), io.StringIO()
+        code = pc.main(
+            ["--source", str(source), "--list", str(spec_list)], out_stream=out, err_stream=err, previews_dir=previews
+        )
+        return code, err.getvalue() + out.getvalue()
+
+    code, said = cut(1080, 472)
+    assert code == pc.EXIT_OK, said
+    assert _pixels(previews / "lineup.mp4", 1040, 592)(80, 368) < 40, "the cover missed the name"
+
+    before = {path.name: path.read_bytes() for path in previews.iterdir()}
+    for height, name_y in ((1200, 532), (960, 412)):
+        code, said = cut(height, name_y)
+        assert code == pc.EXIT_FAULTS and "failed cutting lineup" in said, (height, said)
+        assert {path.name: path.read_bytes() for path in previews.iterdir()} == before, height
 
 
 # ------------------------------------------------------------------------------------------------ real folder check

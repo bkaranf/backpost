@@ -276,6 +276,25 @@ def test_update_stop_is_held():
     assert ("start", None) in seen, "a failed update starts the engine again"
 
 
+def test_no_start_runs_an_engine_while_an_update_installs(rig):
+    """Home's Restart, a save's restart and the data folder's all come through start(): none launches an engine
+    between the update's stop and its end."""
+    r = rig()
+    r.running()
+    installs = [True]
+    r.sup.updating = lambda: installs[0]
+    r.sup.stop(hold=True)
+    for source in ("page", "settings restart", "data folder"):
+        r.sup.start(source=source)
+    assert len(r.launches) == 1 and r.sup.status().state == "paused"
+    assert r.lines("app: engine not started") == [
+        f"app: engine not started ({s}): an update installs" for s in ("page", "settings restart", "data folder")]
+    installs[0] = False
+    r.sup.start()
+    r.started()
+    assert len(r.launches) == 2, "the update's end starts the engine"
+
+
 def test_rocket_league_start_ends_the_pause_once(rig):
     r = rig(rl=False)
     r.running()

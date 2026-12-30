@@ -39,9 +39,14 @@ const out = value => console.log(JSON.stringify(value));
 
 def run_ts(module: str, body: str) -> object:
     """Import ui/src/<module> as `m`, run `body` (JavaScript that calls out(value) once) and return the value."""
+    return run_node(_HOOKS + body, module)
+
+
+def run_node(script: str, module: str) -> object:
+    """Run `script` (an ES module; process.argv[1] is the URL of ui/src/<module>) and return its last line's JSON."""
     node = shutil.which("node")
     assert node, "node is not on PATH"
-    got = subprocess.run([node, "--input-type=module", "-e", _HOOKS + body, (UI / module).as_uri()],
+    got = subprocess.run([node, "--input-type=module", "-e", script, (UI / module).as_uri()],
                          capture_output=True, text=True, encoding="utf-8", timeout=60, cwd=ROOT)
     assert got.returncode == 0, got.stderr[-1500:]
     return json.loads(got.stdout.strip().splitlines()[-1])

@@ -9,16 +9,12 @@ ROOT = Path(SPECPATH).resolve().parent
 PKG = ROOT / "backpost"
 ICON = str(PKG / "static" / "app" / "icons" / "backpost.ico")
 
-# Dev-only modules left out of the build (no file under backpost/ or packaging/ imports them; tools/ and tests/
-# import them from the source tree). These four stay in the build:
+# Every module under backpost/ ships. These four look dev-only and must stay in the build:
 # - secrets: imported at the top of app.py, by __main__.py and config.py
 # - replica_hook: debriefwin.py, app.py and tools/replica.py use it (gated on BACKPOST_REPLICA=1)
 # - subtr_probe and detail_probe: the release step runs them inside the Portable (tools/replica_probes.py)
-# game_guard, detectors and touches: no shipped module reads them (detectors reads touches; tests read all three).
-# tools/build_release.py EXCLUDED_OWNER_MODULES and the `!backpost/...` lines of tools/public_allow.txt carry the same
-# five names; EXCLUDES below takes this list whole.
-_OWNER_ONLY = ("backpost.rank_refresh", "backpost.ssl_benchmarks", "backpost.game_guard", "backpost.detectors",
-               "backpost.touches")
+# No retired module is excluded here: one that comes back must reach the archive, where RETIRED_MODULES in
+# tools/build_release.py refuses the build. An exclusion would hide it.
 # Not core: torch, RocketSim, rlgym and the dev-only tooling (the Python sim modules are deleted).
 EXCLUDES = sorted({
     "torch", "torchvision", "torchaudio", "RocketSim", "rocketsim", "rlgym", "rlgym_sim", "tensorboard",
@@ -39,7 +35,6 @@ EXCLUDES = sorted({
     "webview.platforms.cocoa", "webview.platforms.qt", "webview.platforms.gtk", "webview.platforms.android",
     # Dev-only modules (no file under backpost/ or packaging/ imports them; tools/ and tests/ use the source tree).
     "codex", "astra", "tools.astra",
-    *_OWNER_ONLY,
 })
 
 # Files the x64 Windows build never reads: the Android .jar of pywebview and pythonnet's API doc XML. Matched
@@ -104,7 +99,7 @@ else:
     print(f"warning: {_build_info} missing (build with tools/build_release.py); coach_version falls back")
 
 # tools/build_release.py writes build/build_info/version-<exe stem>.txt, a PyInstaller version
-# file per EXE (FileVersion = the build version); without it the EXE builds with no version resource.
+# file per EXE (FileVersion = the fixed version resource in packaging/start_files.json); without it the EXE builds with no version resource.
 _versions = {}
 for _stem in ("Backpost", "backpost-engine"):
     _vf = ROOT / "build" / "build_info" / f"version-{_stem}.txt"
@@ -114,8 +109,7 @@ for _stem in ("Backpost", "backpost-engine"):
         print(f"warning: {_vf} missing (build with tools/build_release.py); {_stem}.exe has no version resource")
 
 # runpy targets (--module) and other modules only reached by name.
-hiddenimports = [m for m in collect_submodules("backpost")
-                 if m not in _OWNER_ONLY and not m.startswith(tuple(f"{x}." for x in _OWNER_ONLY))]
+hiddenimports = collect_submodules("backpost")
 hiddenimports += ["webview.platforms.winforms", "webview.platforms.edgechromium", "pystray._win32", "clr",
                   "subtr_actor.subtr_actor"]  # the replay parser's extension, imported through importlib
 
@@ -142,6 +136,7 @@ app_exe = EXE(
     icon=ICON,
     console=False,  # windowed: the app (window + tray)
     version=_versions.get("Backpost"),
+    append_pkg=False,  # sidecar Backpost.pkg keeps Backpost.exe bytes fixed across versions
     upx=False,
 )
 engine_exe = EXE(
@@ -151,6 +146,7 @@ engine_exe = EXE(
     icon=ICON,
     console=True,  # always started with CREATE_NO_WINDOW (or inheriting the engine's hidden console)
     version=_versions.get("backpost-engine"),
+    append_pkg=False,  # sidecar backpost-engine.pkg keeps backpost-engine.exe bytes fixed across versions
     upx=False,
 )
 coll = COLLECT(app_exe, engine_exe, a.binaries, a.datas, name="Backpost", upx=False)

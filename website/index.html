@@ -21,7 +21,7 @@
 <meta property="og:image:height" content="630">
 <meta
   property="og:image:alt"
-  content="Backpost demo: a 3-1 win in Ranked 2v2, with boost, powerslides and time high in the air compared to usual and Champion stats."
+  content="Backpost demo: a 3-1 win in Ranked 2v2, with distance to opponent's ball, small pads per 5 min and supersonic time compared to usual and Champion I stats."
 >
 <meta name="twitter:card" content="summary_large_image">
 <link rel="stylesheet" href="site.css">
@@ -80,11 +80,13 @@
           <code data-release="sha256">0000000000000000000000000000000000000000000000000000000000000000</code><span
             class="ph">placeholder, the real hash comes with the release</span>
         </p>
-        <pre class="cmd"><code>Get-FileHash .\BackpostApp-win-Setup.exe <span
+        <pre class="cmd"><code>Get-FileHash "$env:USERPROFILE\Downloads\BackpostApp-win-Setup.exe" <span
           class="nowrap">-Algorithm SHA256</span></code></pre>
         <p class="hash-note">
-          Run in PowerShell before installing: the result must equal the hash on this page; if it does not match, do
-          not run the file.
+          Before you install, open a new PowerShell window from the Start menu, paste this line and press Enter. The
+          text under Hash must be the hash on this page; capital and small letters count as the same. If the two differ,
+          do not run the file. If your browser saved the file in another folder or with another name, change that part of
+          the line.
         </p>
       </div>
 
@@ -96,8 +98,8 @@
           <code>BackpostApp-win-Setup.exe</code>, then Run anyway.
         </p>
         <p>
-          Smart App Control in enforcement mode blocks unsigned apps it does not recognize; Backpost cannot run with
-          it enforced until the installer is signed.
+          Smart App Control (Windows Security, App and browser control, Smart App Control) in enforcement mode blocks
+          unsigned apps it does not recognize; Backpost cannot run with it enforced until the installer is signed.
         </p>
       </div>
     </div>
@@ -123,43 +125,71 @@
 
 <section id="new">
   <div class="wrap">
-    <h2>New in 0.2</h2>
-    <p class="sub">The main changes since 0.1.1. The changelog lists the notable changes of each version.</p>
+    <h2>New in 0.3</h2>
+    <p class="sub">The main changes since 0.2.7. The changelog lists the notable changes of each version.</p>
     <ul class="rows news">
       <li>
-        <b>Ranked 1v1 rank bands</b>
+        <b>Exact ranks</b>
         <span>
-          Ranked 1v1 has rank-band comparisons. Most bands of 2v2 and 3v3 rest on a larger sample of replays, and
-          a band under 500 replays shows its replay count.
+          In 2v2 and 3v3 you compare with your exact rank from Gold to Grand Champion (in 3v3, Grand Champion has I and
+          II only), such as Diamond II. A rank with fewer than 500 matches shows that number.
         </span>
       </li>
       <li>
-        <b>Progress</b>
+        <b>Target rank</b>
+        <span>You choose the rank that you want to reach. Before, it was always SSL.</span>
+      </li>
+      <li>
+        <b>Rank at kickoff</b>
         <span>
-          The Rank chart marks the season start. The recent mean of a stat shows above its chart in larger type.
+          The match page shows your rank and MMR at kickoff, and Home, Matches, Session, the match page and the report
+          compare each match with that rank. This works for ranked matches that Backpost read from your match history.
         </span>
       </li>
       <li>
-        <b>Overlay</b>
+        <b>Restore a backup</b>
         <span>
-          The pregame overlay, the pill and the report sheet fade in. With reduced motion on, they show at once.
-          The pill and the sheet have a darker background.
+          A page in Settings brings your matches, reports and Journal back from a backup copy. Undo requires an
+          undamaged original database and lasts until you restore another copy, change data folders or quit Backpost.
         </span>
       </li>
       <li>
-        <b>Live stats status</b>
-        <span>
-          The status chip and Session say when Rocket League runs without sending live stats. Session counts the
-          replays it could not read.
-        </span>
-      </li>
-      <li>
-        <b>Speed</b>
-        <span>The app starts sooner, and its pages load faster as match history grows.</span>
+        <b>Replays in Session</b>
+        <span>Session shows what happens to each replay after you close Rocket League.</span>
       </li>
       <li>
         <b>Backups</b>
-        <span>The automatic database backup keeps its newest 3 copies.</span>
+        <span>The automatic backup keeps 3 copies: the newest, one a day old and one a week old. At times a 4th stays for about a day, and it also keeps an older copy that holds more matches or Journal entries than the newest one.</span>
+      </li>
+      <li>
+        <b>Your lobbies</b>
+        <span>Compare yourself with the other players of your own ranked matches this season. It needs 50 ranked matches of this season in the mode with a read replay.</span>
+      </li>
+      <li>
+        <b>Your settings</b>
+        <span>Settings has a Display size, a folder choice for backups and downloaded replays, Share ranked replays, and shortcuts that save at once.</span>
+      </li>
+      <li>
+        <b>Report over the game</b>
+        <span>A click on the open report no longer reaches Rocket League. The first click after you clicked the game can still reach it.</span>
+      </li>
+      <li>
+        <b>Session MMR in the pregame overlay</b>
+        <span>
+          The pregame overlay shows your ranked MMR total for that playlist since Rocket League opened, before every
+          ranked match (starting at ±0, including in parties). Backpost counts each win and loss at match end, keeps the
+          total across restarts of Backpost from stored matches of the open game run in <code>backpost.db</code>, and
+          corrects itself from the game's own solo queue number in <code>Launch.log</code>, so it can be off by about 1
+          per match until then (a match left early without a known result can be off by more until then). In a party the
+          game logs less, so the total can stay off by about 1 per match until a later solo reading corrects it.
+        </span>
+      </li>
+      <li>
+        <b>Updates behind a web filter</b>
+        <span>
+          Backpost finds and downloads updates on PCs where a company or school filter reads web traffic.
+          Versions up to 0.2.7 cannot find this update there: download Setup once.
+        </span>
       </li>
     </ul>
     <div class="priv-links">
@@ -176,16 +206,18 @@
       <a class="shot" href="img/lobby.png">
         <img
           src="img/lobby.png"
-          width="776"
-          height="435"
+          width="780"
+          height="439"
           loading="lazy"
-          alt="Pregame overlay: both teams in Ranked 2v2, your session record and past results with each player"
+          alt="Pregame overlay: both teams in Ranked 2v2, your session record, session MMR total and past results with each player"
         >
       </a>
       <figcaption>
         <b>Pregame overlay</b>
-        Before kickoff, Backpost shows your session record and your wins and losses with teammates and against
-        opponents. It reads these records only from your local database.
+        Before kickoff, Backpost shows your session record, your session MMR total for that playlist and your wins and
+        losses with teammates and against opponents. Player history reads only from your local database, and session MMR
+        uses your match results, stored matches and ratings from your local database (read-only) and Rocket League's
+        local log in memory.
       </figcaption>
     </figure>
 
@@ -199,7 +231,7 @@
               width="720"
               height="192"
               loading="lazy"
-              alt="Post-match pill: a 3–1 win in 2v2, 39% of the match at 0 to 25 boost and the report shortcut"
+              alt="Post-match pill: a 3–1 win in 2v2, distance to opponent's ball (25.1 m) and the report shortcut"
             >
           </a>
           <figcaption>
@@ -212,14 +244,14 @@
             <img
               src="img/report.png"
               width="720"
-              height="860"
+              height="1001"
               loading="lazy"
-              alt="Report sheet for the same 3–1 win: 3 saves, boost, powerslides and time high in the air"
+              alt="Report sheet for the same 3–1 win: 2 saves, distance to opponent's ball, small pads per 5 min and supersonic time"
             >
           </a>
           <figcaption>
             <b>Report sheet.</b> By default, <code>Ctrl+Shift+F8</code> opens the sheet over the game.
-            It compares this match with your usual stats and a rank's typical values.
+            It compares this match with your usual stats, your rank and your target rank.
           </figcaption>
         </figure>
       </div>
@@ -247,14 +279,14 @@
             <img
               src="img/progress.png"
               width="1280"
-              height="936"
+              height="996"
               loading="lazy"
-              alt="Progress: rank MMR, win rate, games per week and a stat over time"
+              alt="Progress: rank MMR, win rate, matches per week and a stat over time"
             >
           </picture>
         </a>
         <figcaption>
-          <b>Progress.</b> Rank MMR, win rate, weekly games and any stat over time against a rank's band.
+          <b>Progress.</b> Rank MMR, win rate, matches per week and any stat over time beside a rank's range.
         </figcaption>
       </figure>
 
@@ -266,12 +298,12 @@
               width="1280"
               height="800"
               loading="lazy"
-              alt="Session: one session's record, MMR and stats per game"
+              alt="Session: one session's record, MMR and stats per match"
             >
           </picture>
         </a>
         <figcaption>
-          <b>Session.</b> One session's record, MMR and stats per game.
+          <b>Session.</b> One session's record, MMR and stats per match.
         </figcaption>
       </figure>
 
@@ -283,13 +315,47 @@
               width="1280"
               height="800"
               loading="lazy"
-              alt="Journal: per-session mood, sleep and substances entry beside games grouped by mood, win rate and MMR"
+              alt="Journal: the entry with mood, sleep and substances, above a table of matches by mood with win rate and MMR change"
             >
           </picture>
         </a>
         <figcaption>
           <b>Journal.</b> Optional local log of mood, sleep and substances tied to your sessions, grouped beside
           your win rate and MMR.
+        </figcaption>
+      </figure>
+
+      <figure>
+        <a class="shot" href="img/replays.png">
+          <picture>
+            <img
+              src="img/replays.png"
+              width="1280"
+              height="800"
+              loading="lazy"
+              alt="Replays in Session: the state of each of 7 replays after Rocket League closes"
+            >
+          </picture>
+        </a>
+        <figcaption>
+          <b>Replays in Session.</b> After you close Rocket League, Session shows the state of each replay.
+        </figcaption>
+      </figure>
+
+      <figure>
+        <a class="shot clip clip-session" href="img/restore.png">
+          <picture>
+            <img
+              src="img/restore.png"
+              width="1280"
+              height="800"
+              loading="lazy"
+              alt="Restore a backup: three backup copies with their dates, matches and Journal entries"
+            >
+          </picture>
+        </a>
+        <figcaption>
+          <b>Restore a backup.</b> Each copy with its date, matches and Journal entries.
         </figcaption>
       </figure>
     </div>
@@ -310,23 +376,27 @@
           <li>
             <b>The game's Stats API</b>
             <span>
-              A connection to <code>127.0.0.1</code>, port 49124, while Rocket League runs and Backpost is On.
+              A connection to <code>127.0.0.1</code>, port 49124 by default (the <code>WebPort</code> in
+              <code>TAStatsAPI.ini</code>), while Rocket League runs and Backpost is On.
             </span>
           </li>
           <li>
             <b>Replay files</b>
             <span>
-              New <code>.replay</code> files in <code>Documents\My Games\Rocket League\TAGame\DemosEpic</code>.
+              New <code>.replay</code> files in <code>Documents\My Games\Rocket League\TAGame\DemosEpic</code>, or in the
+              folder that you choose. When downloaded replays go to Backpost's own folder or another folder you choose,
+              it reads that folder too.
             </span>
           </li>
           <li>
             <b>The game's log files</b>
-            <span>For your rating history. The sign-in codes in them are not stored.</span>
+            <span>For your rating history and, while the game runs, to correct your ranked session MMR total on the pregame overlay. The sign-in codes in them are not stored.</span>
           </li>
           <li>
             <b>What it keeps</b>
             <span>
-              Settings, the database and logs, in <code>%LOCALAPPDATA%\Backpost\</code>. The database holds the names,
+              Settings, the database and logs, in <code>%LOCALAPPDATA%\Backpost\</code>. When you choose another data
+              folder, the settings and the database go there and the logs stay. The database holds the names,
               ids and stats of every player in your matches, plus saved Journal entries (mood, substances and hours of
               sleep).
             </span>
@@ -341,9 +411,12 @@
           <li>
             <b>Delete your data</b>
             <span>
-              Uninstall Backpost in Windows Settings, Apps, then delete <code>%LOCALAPPDATA%\Backpost\</code> (and
-              any other data folder you chose) and your backup folder (default <code>OneDrive\BackpostBackup</code>).
-              Uninstalling does not delete your data or backups.
+              First, click <b>Restore</b> in Settings, Help, with Rocket League closed: it puts the game's live stats file
+              back. If you changed that file after <b>Turn on</b>, Restore changes nothing and says so. Then uninstall
+              Backpost in Windows Settings, Apps, and delete <code>%LOCALAPPDATA%\Backpost\</code> and your backup
+              folder (<code>BackpostBackup</code> in the place you chose; when a second PC or other files of yours use
+              that folder, delete only the dated folders of this PC). In another data folder that you chose, delete
+              the files of Backpost; the full privacy page names them. Uninstalling does not delete your data or backups.
             </span>
           </li>
         </ul>
@@ -352,28 +425,31 @@
       <div class="card">
         <h3>What leaves your PC</h3>
         <p class="lead">
-          The update check and WebView2 by default, plus optional replay download and, when backup is on, uploads of backups from a cloud-synced folder.
+          The update check and WebView2 by default, plus optional replay download, optional replay sharing and, when backup is on, backups in a cloud-synced folder or a network folder.
         </p>
         <ul class="rows">
           <li>
             <b>The update check</b>
             <span>
-              To GitHub releases, at start and every 4 hours. GitHub sees your IP address. It cannot be turned off.
+              To GitHub releases, at start and every 4 hours, sooner after a failed check. It waits while Rocket League
+              runs. GitHub sees your IP address and the app's name. It cannot be turned off.
             </span>
           </li>
           <li>
             <b>Replay download, off by default</b>
             <span>
               When you turn it on in Settings, it signs in with your Epic account and downloads your replays and ranks.
-              Epic does not support third-party tools and could act against an account that uses one.
+              Epic does not support third-party tools and could act against an account that uses one. A cloud service
+              that syncs the folder of your replays copies them too.
             </span>
           </li>
           <li>
             <b>Build table during replay download</b>
             <span>
               If Backpost does not recognize the game version, it can fetch the public <code>dank/rlapi</code> build
-              table from <code>raw.githubusercontent.com</code>. For the same version, Backpost waits at least 6 hours
-              before an automatic retry. With <strong>Download now</strong>, you can retry after 60 seconds.
+              table from <code>raw.githubusercontent.com</code>. GitHub sees your IP address and the app's name.
+              For the same version, Backpost waits at least 6 hours before an automatic retry.
+              With <strong>Download now</strong>, you can retry after 60 seconds.
             </span>
           </li>
           <li>
@@ -385,10 +461,20 @@
             </span>
           </li>
           <li>
+            <b>Share ranked replays, off by default</b>
+            <span>
+              When you turn it on in Settings with your own ballchasing.com upload key, it sends each new ranked replay
+              to ballchasing.com, where it is public. A shared replay holds the names and account ids of everyone in the
+              match.
+            </span>
+          </li>
+          <li>
             <b>Backups, off by default</b>
             <span>
-              If backup is on and a cloud service syncs the backup folder, the service uploads a copy of your database,
-              including saved Journal entries.
+              A backup holds your database, including saved Journal entries, your match reports and your settings with
+              your account ids. A cloud service that syncs the backup folder uploads it, and Backpost writes it to
+              another computer or drive when you choose a network folder. Backpost leaves the Epic sign-in and keys out
+              of a backup.
             </span>
           </li>
         </ul>
@@ -412,30 +498,35 @@
       <li>
         <h3>Install</h3>
         <p>
-          Run the installer. With Rocket League closed, open <b>Setup</b> and click <b>Turn on</b> for the Stats API.
+          Run the installer (about 45 MB). With Rocket League closed, open <b>Setup</b> and click <b>Turn on</b> for the
+          Stats API. Set Rocket League to <b>Borderless</b> or <b>Windowed</b>: exclusive Fullscreen hides the overlay.
         </p>
       </li>
       <li>
         <h3>Play a ranked match</h3>
         <p>
-          Save the replay at match end for full stats. Backpost reads saved <code>.replay</code> files by itself.
+          Save the replay at match end for full stats, or turn on optional <b>Replay download</b> in <b>Settings</b>.
+          Backpost reads saved <code>.replay</code> files by itself.
         </p>
       </li>
       <li>
         <h3>Open the app</h3>
-        <p>Setup asks <b>Which player are you?</b> Pick your name. Your match card is on <b>Home</b>.</p>
+        <p>
+          Setup asks <b>Which player are you?</b> Pick your own name. Your match card is on <b>Home</b>. The post-match
+          pill and the report over the game start with the next match.
+        </p>
       </li>
     </ol>
     <div class="how">
       <h3>How it works</h3>
       <p>
-        Backpost connects to Rocket League's local Stats API (<code>127.0.0.1</code>, port 49124) and reads saved
-        <code>.replay</code> files on disk; it does not inject code into the game or read or change game memory. When
-        you click <b>Turn on</b> on Setup with Rocket League closed, it writes <code>PacketSendRate</code> and
-        <code>WebPort</code> into <code>TAStatsAPI.ini</code> and keeps a backup of the original file that
-        <b>Restore</b> in Settings puts back; it changes no other game file. Its overlay draws ordinary Windows
-        windows over the game, so Rocket League must be in <b>Borderless</b> or <b>Windowed</b> display mode
-        (exclusive Fullscreen hides external windows).
+        Backpost connects to Rocket League's local Stats API (<code>127.0.0.1</code>, port 49124 by default: the
+        <code>WebPort</code> in <code>TAStatsAPI.ini</code>) and reads saved
+        <code>.replay</code> files on disk. When you click <b>Turn on</b> on Setup with Rocket League closed, it writes
+        <code>PacketSendRate</code>, and <code>WebPort</code> when the file has no port, into
+        <code>TAStatsAPI.ini</code> and keeps a backup of the original file that <b>Restore</b> in Settings puts back;
+        it changes no other game file. Its overlay draws ordinary Windows windows over the game, so Rocket League must
+        be in <b>Borderless</b> or <b>Windowed</b> display mode (exclusive Fullscreen hides external windows).
       </p>
     </div>
   </div>

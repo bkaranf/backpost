@@ -1,5 +1,5 @@
 {
-  "source": "rlstats.net/distribution (Division I minimums; strafe.com 3v3 tier minimums ~15 higher); season unconfirmed, approximate +-15. 1v1 (\"10\"): the Division I minimums of backpost/rank_distribution.json (season f23, psyonix-s23-official + rlstats-mmr, built 2026-11-27)",
+  "source": "rlstats.net/distribution (Division I minimums; strafe.com 3v3 tier minimums ~15 higher); season unconfirmed, approximate +-15. 1v1 (\"10\"): the Division I minimums of backpost/rank_distribution.json (rlstats.net)",
   "url": "https://rlstats.net/distribution",
   "read": "2026-10-11",
   "10": {"bronze": 0, "silver": 260, "gold": 440, "platinum": 620, "diamond": 800, "champion": 980,

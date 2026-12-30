@@ -26,7 +26,7 @@ CONFLICT = "{chord} already {what}. Pick other keys."
 OFF = "off"
 NOT_SET = "Not set"
 _OFF_NAMES = ("off", "not set", "not_set")
-# The reasons of the Apply answer's "saved" and "taken" slots (the taken text is the Settings page's own line)
+# The reasons of the save answer's "saved" and "taken" slots (the taken text is the Settings page's own line)
 SAVED_WAITING = "Works when Rocket League runs."
 TAKEN = ("Another program held {chord} the last time Rocket League started, so " + brand.NAME
          + " could not use it. Close that program, or pick other keys with Change.")

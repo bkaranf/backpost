@@ -6,12 +6,13 @@ The entry is keyed to the play session (one Rocket League run in rl_sessions, 's
 session is open (its rl_sessions row has no ended_at) the current entry is that session's. With no session open the
 current entry is a blank entry for the next session, stored under NEXT_KEY: when the next session starts in the
 same app run it becomes that session's entry (move_next). The app clears NEXT_KEY at a tray quit and at each start
-that is not an update restart (clear_next), so the entry lives for one app run. A save never
+that is not an update restart (clear_next), so the entry lives for one app run. A restore of a backup copy leaves no
+entry for the next session, and Undo brings back the one from before the restore. A save never
 touches a session that has ended. Older calendar-day rows (session_key IS NULL) stay in the database; they no longer
 count as a session's current entry or for the reminders, and the stats still read them for the sessions of their day.
 
-Complete = all three fields (mood, substances, sleep). An incomplete session's games stay out of the Journal page until
-all three are recorded. With `journal_reminders` off: no notice, no incomplete state shown, and no tab dot.
+Complete = all three fields (mood, substances, sleep). An incomplete session's games stay out of the Journal stats
+until all three are recorded. With `journal_reminders` off: no notice, no incomplete state shown, and no tab dot.
 
 The engine side (`Tracker`) runs on the overlay thread: two notices only (menu at game start, and the last one after
 the first ranked game), once per play session; no Windows notification. With `journal_enabled` off nothing fires and
@@ -23,6 +24,7 @@ from __future__ import annotations
 import queue
 import sqlite3
 import time
+import zlib
 from bisect import bisect_left
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -55,9 +57,9 @@ TOTAL_COLUMNS = ("mmr_2v2", "mmr_3v3", "mmr_1v1", "mmr_total")
 COLUMNS = ("win", "mmr", "mmr_2v2", "mmr_3v3", "mmr_1v1", "mmr_total")
 MMR_MATCH_GAP_S = 1200.0  # a listed match (psynet_matches) goes to the nearest counted game within 20 minutes
 
-INCOMPLETE_NOTE = "Journal entry not complete. This session's games stay out of the Journal page until it is."
+INCOMPLETE_NOTE = "Journal entry not complete. This session's matches stay out of the Journal stats until it is."
 SAVE_FAULT = "Couldn't save the journal."
-READ_FAULT = "Couldn't read the journal."
+READ_FAULT = "The Journal didn't load."
 NAME_TAKEN = "That name is in the list."
 NAME_LENGTH = f"Use 1 to {NAME_MAX} characters."
 NAMES_FULL = f"The list holds {NAMES_MAX} names at most."
@@ -140,17 +142,19 @@ def live_session_of(con, now: datetime | None = None, tz=None) -> str | None:
 
 def open_write(path, timeout: float = 2.0) -> sqlite3.Connection:
     """A plain read-write connection for a journal write. Never migrates and never creates a file: a missing file or
-    one at another schema version raises Unavailable (db.connect would migrate and back up)."""
+    one at another schema version raises Unavailable (db.connect would migrate and back up). A commit copies nothing
+    from the -wal file into the database (the engine does that): the app writes here before any check read the file."""
     file = Path(path)
     if not file.is_file():
         raise Unavailable(f"no database at {file}")
     con = sqlite3.connect(str(file), timeout=timeout)
     try:
+        con.execute("PRAGMA wal_autocheckpoint = 0")
         version = db.schema_version(con)
         if version != db.SCHEMA_VERSION:
             raise Unavailable(f"database at v{version}, this build writes the journal at v{db.SCHEMA_VERSION}")
     except BaseException:
-        con.close()
+        db.close_unwritten(con)
         raise
     return con
 
@@ -264,8 +268,8 @@ def _session_day(con, key: str) -> str | None:
     row = con.execute("SELECT started_at FROM rl_sessions WHERE id = ?", (sid,)).fetchone()
     if row is None or not row[0]:
         return None
-    from backpost.timeutil import try_local
-    when = try_local(row[0])
+    from backpost.focus import stored_local
+    when = stored_local(row[0])
     return day_of(when) if when is not None else None
 
 
@@ -356,6 +360,13 @@ def move_next(con, key: str) -> bool:
     return True
 
 
+def saved_entries(con) -> int:
+    """How many entries the player saved, without the one that waits under NEXT_KEY. 0 in a schema with no Journal."""
+    if con.execute("PRAGMA table_info(journal_days)").fetchone() is None:
+        return 0
+    return int(con.execute("SELECT COUNT(*) FROM journal_days WHERE day != ?", (NEXT_KEY,)).fetchone()[0])
+
+
 def clear_next(con) -> int:
     """Delete the NEXT_KEY entry (its row, its names and its marks) in one writer transaction; only rows whose
     day is NEXT_KEY, never a session's row or an old calendar-day row. No commit: the caller commits (opens BEGIN
@@ -441,11 +452,6 @@ def entry(con, day: str, *, reminders: bool = True) -> dict:
         picked = ids if ids else [NONE]
     sleep = None if half is None else half / 2
     return _build_entry(day, skey, mood, picked, sleep, reminders)
-
-
-def is_empty(con, day: str) -> bool:
-    """True when no field of `day`'s entry is recorded (no row, or a cleared session's empty row)."""
-    return entry(con, day)["recorded"] == 0
 
 
 def is_complete(con, day: str) -> bool:
@@ -679,17 +685,44 @@ class Tracker:
         finally:
             con.close()
 
+    def _db_stamp(self) -> tuple:
+        """Lightweight (mtime_ns, size) of the database and its -wal file so rl_check skips opening SQLite when
+        settled and nothing has written to the database."""
+        p = Path(self.db_path)
+        out = []
+        for path in (p, p.with_name(p.name + "-wal")):
+            if not path.is_file():
+                out.append(None)
+                continue
+            try:
+                st = path.stat()
+                out.append((st.st_mtime_ns, st.st_size))
+            except OSError as exc:
+                warn("journal", exc, "db stamp", once="journal-db-stamp")
+                out.append(None)
+        return tuple(out)
+
     def rl_check(self, up: bool, phase: str = "unknown") -> None:
         """Each Rocket League check (overlay._check_rl_closed). Only a check that saw the game (`up`) counts. Always
         moves/drops NEXT_KEY for the new session first (even with reminders or Journal off). When enabled, stores
         MARK_RL and makes the start prompt due when reminders are on, the entry is not complete, and no prompt is
         spent. In a match (Backpost started mid-match) the start prompt is spent instead."""
         if not up:
+            self._rl_settled = None
             return
         enabled = self.is_enabled()
         on = self._reminders_on()
         if not on:
             self.due = None
+        settled = getattr(self, "_rl_settled", None)
+        if self.due is None and settled is not None and settled[:2] == (enabled, on):
+            if phase in MATCH_PHASES:
+                return
+            stamp = self._db_stamp()
+            if settled[2] == stamp:
+                return
+        else:
+            stamp = self._db_stamp()
 
         def step(con):
             key = live_session_of(con, self.clock())
@@ -723,15 +756,21 @@ class Tracker:
             self._rl_marked = key
         if outcome in ("off", "quiet"):
             self.due = None
+            self._rl_settled = (enabled, on, stamp)
             return
         if outcome == "clear":
             self.due = None
+            self._rl_settled = (enabled, on, stamp)
             return
         if outcome == "same":
+            if self.due is None:
+                self._rl_settled = (enabled, on, stamp)
             return
         self._rl_key = key
         if outcome and self.due is None:
             self._set_due("start", key, DUE_START_LINE)
+        elif self.due is None:
+            self._rl_settled = (enabled, on, stamp)
 
     def match_ended(self, state) -> None:
         """Live thread: a counted ranked match ended (the caller applied watcher.counted_match). Only queued here;
@@ -797,8 +836,9 @@ class Tracker:
                     front: bool = True) -> str | None:
         """Overlay thread, each tick, after `step`: show, keep or hide the notice of `due` through `send(op)` (the
         overlay host's lobby window: {"op": "lobby", "open": ..., "data": {"journal": notice_view}}; None or a False
-        answer: no host, nothing shows). Two notices only (start in "menu", popup in "ended"/"menu"), once per play
-        session, off when Journal or `reminders` is False. Returns the kind on screen. Never raises."""
+        answer: no host, nothing shows). `lobby_active`: the lobby card or the red notice has that window. Two notices
+        only (start in "menu", popup in "ended"/"menu"), once per play session, off when Journal or `reminders` is False.
+        Returns the kind on screen. Never raises."""
         at = time.monotonic() if now is None else now
         if not self._reminders_on():
             self.due = None
@@ -831,6 +871,11 @@ class Tracker:
                     self._notice_send(send, {"op": "lobby", "open": False})
                 self._shown, self._shown_at = None, None
         return self._shown
+
+    def waits(self, phase: str) -> bool:
+        """A prompt is due in this phase and did not have its time on screen yet: the red notice steps aside for it."""
+        return (self.due is not None and phase in NOTICE_PHASES[self.due]
+                and not (self._count_kind == self.due and self._notice_spent))
 
     def _notice_send(self, send, op) -> bool:
         if send is None:
@@ -872,26 +917,49 @@ def _entry_complete(item: dict | None) -> bool:
     return item is not None and item["mood"] is not None and item["half"] is not None and item["subs"] is not None
 
 
+def _norm_key(value) -> str | None:
+    text = str(value or "").replace("-", "").strip().upper()
+    return text or None
+
+
 def mmr_steps(rows: list[dict], history: list[dict]) -> dict[int, float]:
     """{row index: MMR after - MMR before} for each counted game with a listed match (psynet_matches) that holds both
-    values; a listed match goes to the nearest free counted game within MMR_MATCH_GAP_S of its start or its end."""
+    values. Pairs by normalized match key first; falls back to the nearest free game within MMR_MATCH_GAP_S only when
+    either side lacks a match key."""
     out: dict[int, float] = {}
     if not rows or not history:
+        return out
+    used = [False] * len(rows)
+    row_keys = [_norm_key(r.get("match_key") or r.get("match_guid")) for r in rows]
+    by_key: dict[str, list[int]] = {}
+    for i, key in enumerate(row_keys):
+        if key:
+            by_key.setdefault(key, []).append(i)
+    unmatched: list[dict] = []
+    for h in history:
+        if h.get("mmr") is None or h.get("prev_mmr") is None:
+            continue
+        # The rule of progress._rows: an abandoned, no-contest or result-less listed match counts nowhere
+        if h.get("abandoned") or h.get("no_contest") or h.get("won") is None:
+            continue
+        h_key = _norm_key(h.get("key"))
+        if h_key and h_key in by_key:
+            hit = next((idx for idx in by_key[h_key] if not used[idx]), None)
+            if hit is not None:
+                used[hit] = True
+                out[hit] = float(h["mmr"]) - float(h["prev_mmr"])
+                continue
+        unmatched.append(h)
+    if not unmatched:
         return out
     pad = timedelta(seconds=MMR_MATCH_GAP_S)
     order = sorted(range(len(rows)), key=lambda i: (rows[i]["when"], i))
     times = [rows[i]["when"] for i in order]
-    used = [False] * len(rows)
     ptr = 0
     prev_lo = None
     n = len(times)
-    for h in history:
-        if h.get("mmr") is None or h.get("prev_mmr") is None:
-            continue
-        # The rule of progress._rows (progress.py:125): an abandoned, no-contest or result-less listed match counts
-        # nowhere, so its step goes to no game
-        if h.get("abandoned") or h.get("no_contest") or h.get("won") is None:
-            continue
+    for h in unmatched:
+        h_key = _norm_key(h.get("key"))
         h_start, h_end = h["start"], h["end"]
         lo_t = (h_start if h_start <= h_end else h_end) - pad
         hi_t = (h_end if h_end >= h_start else h_start) + pad
@@ -905,7 +973,7 @@ def mmr_steps(rows: list[dict], history: list[dict]) -> dict[int, float]:
         j = ptr
         while j < n and times[j] <= hi_t:
             i = order[j]
-            if not used[i]:
+            if not used[i] and (not h_key or not row_keys[i]):
                 when = times[j]
                 g = min(abs((when - h_start).total_seconds()), abs((when - h_end).total_seconds()))
                 if g < gap or (g == gap and best is not None and i < best):
@@ -917,11 +985,12 @@ def mmr_steps(rows: list[dict], history: list[dict]) -> dict[int, float]:
     return out
 
 
-def _games_and_days(con, range_: str, now: datetime) -> tuple[list[dict], dict[str, str]]:
+def _games_and_days(con, range_: str, now: datetime, *, player_ids=None) -> tuple[list[dict], dict[str, str]]:
     """(counted ranked games in `range_`, {session_key: local start day}) from one run_windows read; the range is cut
-    before mmr_steps runs (keeping a boundary pad of MMR_MATCH_GAP_S so boundary matches stay identical)."""
+    before mmr_steps runs (keeping a boundary pad of MMR_MATCH_GAP_S so boundary matches stay identical). The games are
+    those of progress.owner_id(con, player_ids=player_ids)."""
     from backpost import focus, progress as pg
-    owner = pg.owner_id(con)
+    owner = pg.owner_id(con, player_ids=player_ids)
     every: list[dict] = []
     parts_by_pid: dict[int, list[dict]] = {}
     hist_by_pid: dict[int, list[dict]] = {}
@@ -983,20 +1052,13 @@ def _games_and_days(con, range_: str, now: datetime) -> tuple[list[dict], dict[s
             for idx, r in enumerate(sub_part):
                 if id(r) in ids:
                     r["mmr"] = steps.get(idx)
-    from backpost.timeutil import try_local
     windows = focus.run_windows(con)
     start_days = {session_key(w["id"]): day_of(t)
-                  for w in windows if (t := try_local(w["started_at"])) is not None}
+                  for w in windows if (t := focus.stored_local(w["started_at"])) is not None}
     for r in rows:
         run = focus.run_holding(windows, r["when"])
         r["session_key"] = session_key(run["id"]) if run is not None else None
     return rows, start_days
-
-
-def _games(con, range_: str, now: datetime) -> list[dict]:
-    """The counted games across all ranked playlists (2v2, 3v3, 1v1) in `range_`, oldest first, each with its
-    playlist, its local day, its play session key (from rl_sessions, if any) and its MMR step."""
-    return _games_and_days(con, range_, now)[0]
 
 
 def _tier(games: int, sessions: int) -> str:
@@ -1010,12 +1072,17 @@ def _tier(games: int, sessions: int) -> str:
 def _text(column: str, val):
     if val is None:
         return None
+    from backpost import report_fmt
     if column == "win":
-        return f"{int(val + 0.5)}%"
+        return f"{report_fmt.whole(val)}%"
     if column == "mmr":
-        return "0.0" if round(val, 1) == 0 else f"{val:+.1f}".replace("-", "−")
+        q = report_fmt._away(val, 1)
+        if q == 0:
+            return "0.0"
+        sign = "+" if q > 0 else "−"
+        return f"{sign}{abs(q):.1f}"
     if column in TOTAL_COLUMNS:
-        rounded = int(round(val))
+        rounded = report_fmt.whole(val)
         return "0" if rounded == 0 else f"{rounded:+d}".replace("-", "−")
     return None
 
@@ -1042,9 +1109,12 @@ def _row(label: str, picks: list[dict], key=None) -> dict:
         "mmr": {"games": len(mmr_vals), "mean": mmr_mean, "text": _text("mmr", mmr_mean)},
     }
     for pid, col in PLAYLIST_COLUMNS:
-        pvals = [p["mmr"] for p in picks if p["playlist"] == pid and p["mmr"] is not None]
+        played = [p for p in picks if p["playlist"] == pid]
+        pvals = [p["mmr"] for p in played if p["mmr"] is not None]
         ptotal = sum(pvals) if pvals else None
-        cells[col] = {"games": len(pvals), "total": ptotal, "mean": ptotal, "text": _text(col, ptotal)}
+        # `games` holds the matches with an MMR reading (the look goes by it), `played` every match of the playlist
+        cells[col] = {"games": len(pvals), "played": len(played), "total": ptotal, "mean": ptotal,
+                      "text": _text(col, ptotal)}
     cells["mmr_total"] = {
         "games": len(mmr_vals),
         "total": mmr_total,
@@ -1095,7 +1165,7 @@ def empty_stats(playlist_id: int | None = None, range_: str = "90d", sides: dict
     """Zero-games journal stats before backpost.db exists on a first start."""
     if sides is None:
         sides = {"win": "higher", "mmr": "higher"}
-    base = _row("All journal sessions", [], key="all")
+    base = _row("All entries", [], key="all")
     mood = [_row(MOODS[i - 1], [], key=i) for i in range(1, 6)]
     sleep = [_row(label, [], key=label) for label, _lo, _hi in SLEEP_GROUPS]
     groups = {"mood": mood, "substances": [], "sleep": sleep}
@@ -1110,23 +1180,42 @@ def empty_stats(playlist_id: int | None = None, range_: str = "90d", sides: dict
         "games": 0,
         "games_no_entry": 0,
         "journal_sessions": 0,
-        "journal_days": 0,
         "base": base,
         "groups": groups,
         "sides": sides,
-        "counts_differ": False,
     }
 
 
+# Every stored field that decides which games the table counts, when they were and their MMR steps (progress._rows,
+# progress._history). A column added to those reads belongs here too; last_seen stays out: each history fetch moves it.
+_COUNTED_FROM = (
+    ("games", "id, player_id, playlist_id, played_at, won, match_guid"),
+    ("matches", "match_guid, player_id, playlist, ended_at, won, outcome, game_id"),
+    ("psynet_matches", "match_key, account_id, playlist, started_at, seconds, won, abandoned, no_contest, mmr, "
+                       "prev_mmr"),
+)
+
+
+def games_mark(con) -> str:
+    """A short text that changes when a game the table can count comes or is corrected: a checksum of the stored fields
+    that decide it (_COUNTED_FROM). A history fetch that stores the same matches again leaves it as it is."""
+    from backpost import progress as pg
+    crc = 0
+    for table, cols in _COUNTED_FROM:
+        for part in pg._key_row(con, f"SELECT json_group_array(json_array({cols})) FROM {table}", (), table):
+            crc = zlib.crc32(part.encode("utf-8"), crc)
+    return f"{crc:08x}"
+
+
 def stats(con, playlist_id: int | None = None, range_: str = "90d", now: datetime | None = None,
-          sides: dict | None = None) -> dict:
+          sides: dict | None = None, *, player_ids=None) -> dict:
     """The journal stats: one table over all ranked playlists (2v2, 3v3, 1v1) in `range_`. Only games from sessions
     with a complete entry (all three fields; session-keyed entry first, else legacy day entry) are included. Grouped
     by mood (all five levels), by substance ("None" first, then listed names, then removed names with games) and by
     sleep group (all four). Columns: win rate, +/- MMR per game, 2v2, 3v3, 1v1 MMR gained, total MMR gained with its
     running series. Read-only."""
     when = now or local_now()
-    rows, start_days = _games_and_days(con, range_, when)
+    rows, start_days = _games_and_days(con, range_, when, player_ids=player_ids)
     by_session, by_day = _entries(con)
     on = []
     for r in rows:
@@ -1142,7 +1231,7 @@ def stats(con, playlist_id: int | None = None, range_: str = "90d", now: datetim
             on.append(dict(r, entry=item, session=skey or r["day"]))
     if sides is None:
         sides = {"win": "higher", "mmr": "higher"}
-    base = _row("All journal sessions", on, key="all")
+    base = _row("All entries", on, key="all")
     mood = [_row(MOODS[i - 1], [p for p in on if p["entry"]["mood"] == i], key=i) for i in range(1, 6)]
     subs = [_row(NONE_LABEL, [p for p in on if p["entry"]["subs"] == set()], key=NONE)]
     every_name = names(con, removed=True)
@@ -1165,9 +1254,109 @@ def stats(con, playlist_id: int | None = None, range_: str = "90d", now: datetim
         "games": len(on),
         "games_no_entry": len(rows) - len(on),
         "journal_sessions": base["sessions"],
-        "journal_days": base["sessions"],
         "base": base,
         "groups": groups,
         "sides": sides,
-        "counts_differ": any(base["cells"][c]["games"] < base["games"] for c in ("win", "mmr", "mmr_total")),
     }
+
+
+# ---------------------------------------------------------------- the past entries
+PAST_ROWS = 3  # the sessions of one page
+
+
+def empty_past() -> dict:
+    """A page of no past entries: no database yet, no saved entry, or the Journal off."""
+    return {"rows": [], "newer": False, "older": False}
+
+
+def _strangers(con, windows, owner: str | None) -> set[int]:
+    """The ids of the sessions that hold stored matches of another account and none of the owner's: the entry of such a
+    session is not the owner's to see. With no owner known, every account is another one. A match goes to the session
+    it ended in, as the counted games do (progress._rows)."""
+    from backpost import focus, stat_list, timeutil
+    mine: set[int] = set()
+    others: set[int] = set()
+    # A replay's played_at has a form of its own (progress._rows reads it with try_local too)
+    for sql, local in (("SELECT player_id, played_at, 0 FROM games WHERE player_id IS NOT NULL", timeutil.try_local),
+                       ("SELECT player_id, ended_at, 0 FROM matches WHERE player_id IS NOT NULL", focus.stored_local),
+                       ("SELECT account_id, started_at, seconds FROM psynet_matches WHERE account_id IS NOT NULL",
+                        focus.stored_local)):
+        try:
+            found = con.execute(sql).fetchall()
+        except sqlite3.OperationalError as exc:
+            if not stat_list.is_missing_table(exc):
+                raise
+            warn("journal", exc, "past entries: a match table is missing", once="journal-past-tables")
+            continue
+        for account, stamp, seconds in found:
+            when = local(stamp)
+            run = focus.run_holding(windows, when and when + timedelta(seconds=float(seconds or 0)))
+            if run is not None:
+                (mine if str(account).lower() == str(owner or "").lower() else others).add(run["id"])
+    return others - mine
+
+
+def past(con, session=None, way: str = "at", now: datetime | None = None, *, player_ids=None) -> dict:
+    """One page of the saved entries of closed play sessions, newest first: {"rows", "newer", "older"}. Read-only.
+
+    A page hangs on a session, not on a number, so a session that closes between two reads moves no row: `way` "at"
+    is the page that starts at `session`, "older" the page after it (`session` again when it is the last) and "newer"
+    the page before it, which ends above `session`: fewer than PAST_ROWS rows when fewer are left there, so no row comes
+    twice. No session, or one that is no longer listed: the newest page.
+
+    A session is listed when it has ended, did not start after `now`, holds at least one saved field and is not another
+    account's (`player_ids`: the accounts picked in Setup, following progress.owner_id). Its entry is found as in
+    `stats`: its own, else the old entry of its start day. A cleared entry keeps an empty row of its own, so its session
+    is not listed and does not fall back to the day. A day entry that no session started on is not listed: there is no
+    session to open."""
+    from backpost import focus, progress as pg
+    when = now or local_now()
+    windows = focus.run_windows(con)
+    by_session, by_day = _entries(con)
+    found = []
+    for run in windows:
+        if run["ended_at"] is None or run["start"] > when:
+            continue
+        item = by_session.get(session_key(run["id"]), by_day.get(day_of(run["start"])))
+        if item is not None and any(item[f] is not None for f in ("mood", "half", "subs")):
+            found.append((run, item))
+    if found:
+        hidden = _strangers(con, windows, pg.owner_id(con, player_ids=player_ids))
+        found = [f for f in found if f[0]["id"] not in hidden]
+    found.reverse()  # run_windows is oldest first, by start and id
+    at = next((i for i, (run, _item) in enumerate(found) if run["id"] == session), None)
+    first = at or 0
+    if at is not None and way == "older" and at + 1 < len(found):
+        first = at + 1
+    end = first + PAST_ROWS
+    if at and way == "newer":
+        first, end = max(0, at - PAST_ROWS), at
+    page = found[first:end]
+    if not page:
+        return empty_past()
+    # Every ranked game, as the table's All time: an MMR step is matched over the whole history, so the games of three
+    # sessions alone could match other steps than the table shows
+    games: dict[str, list[dict]] = {}
+    for g in _games_and_days(con, "all", when, player_ids=player_ids)[0]:
+        if g["session_key"] is not None:
+            games.setdefault(g["session_key"], []).append(g)
+    labels = names(con, removed=True)
+    rows = []
+    for run, item in page:
+        played = games.get(session_key(run["id"]), [])
+        known = [g["mmr"] for g in played if g["mmr"] is not None]
+        wins = sum(1 for g in played if g["won"])
+        rows.append({
+            "session": run["id"],
+            "started_at": run["start"].isoformat(timespec="seconds"),
+            "mood": item["mood"],
+            "sleep": None if item["half"] is None else item["half"] / 2,
+            "substances": None if item["subs"] is None else [n["name"] for n in labels if n["id"] in item["subs"]],
+            "complete": _entry_complete(item),
+            "games": len(played),
+            "wins": wins,
+            "losses": len(played) - wins,
+            "mmr_games": len(known),
+            "mmr_text": _text("mmr_total", sum(known)) if known else None,
+        })
+    return {"rows": rows, "newer": first > 0, "older": end < len(found)}

@@ -45,7 +45,7 @@ export function LostFacts({m, score, id, compact}: {m: LostFields & {overtime?: 
       <dl className="lx-cells">
         <div className="lx-cell">
           <dt>Clock</dt>
-          <dd>{clock ? `${clock}${m.overtime ? ' OT' : ''}` : '–'}</dd>
+          <dd>{clock ? `${clock}${m.overtime ? ' Overtime' : ''}` : '–'}</dd>
         </div>
         {score ? (
           <div className="lx-cell">

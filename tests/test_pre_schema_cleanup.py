@@ -16,7 +16,7 @@ from types import SimpleNamespace
 import pytest
 
 import backpost.__main__ as main_mod
-from backpost import app, backup, brand, config, db, frozen, lock
+from backpost import app_log, backup, brand, config, db, frozen, lock
 
 NOW = datetime(2026, 11, 20, 3, 0, 0)
 
@@ -36,8 +36,21 @@ def _make_db(path: Path) -> Path:
     return path
 
 
+def _payload(*, matches: int = 0, games: int = 0) -> bytes:
+    """The bytes of a small database with that many rows in the two tables cleanup counts."""
+    con = sqlite3.connect(":memory:")
+    try:
+        for table, rows in (("matches", matches), ("games", games)):
+            con.execute(f"CREATE TABLE {table} (id INTEGER PRIMARY KEY)")
+            con.executemany(f"INSERT INTO {table} VALUES (?)", [(i,) for i in range(rows)])
+        con.commit()
+        return con.serialize()
+    finally:
+        con.close()
+
+
 def _make_copy(target: Path, from_v: int, to_v: int, when: datetime, *, suffix: int = 1,
-               payload: bytes = b"not-a-db-placeholder", readonly: bool = False) -> Path:
+               payload: bytes | None = None, readonly: bool = False) -> Path:
     name = f"{db.SCHEMA_BACKUP_PREFIX}v{from_v}-v{to_v}-{_stamp_text(when)}"
     if suffix > 1:
         name = f"{name}-{suffix}"
@@ -45,7 +58,7 @@ def _make_copy(target: Path, from_v: int, to_v: int, when: datetime, *, suffix: 
     folder.mkdir(parents=True, exist_ok=True)
     db.backup_marker(folder).touch()
     db_file = folder / brand.DB_NAME
-    db_file.write_bytes(payload)
+    db_file.write_bytes(_payload() if payload is None else payload)
     if readonly:
         os.chmod(db_file, stat.S_IREAD)
         os.chmod(folder, stat.S_IREAD)
@@ -84,8 +97,8 @@ def test_nightly_deletes_only_oldest_beyond_two_and_keeps_two(env, tmp_path, mon
     c3 = _make_copy(env.target, 3, 4, NOW - timedelta(days=2))
     logs = tmp_path / "logs"
     monkeypatch.setattr(frozen, "data_root", lambda *a: env.root)
-    monkeypatch.setattr(app, "_logs_dir", lambda root: logs)
-    monkeypatch.setattr(config, "load", lambda path: _cfg(env.target))
+    monkeypatch.setattr(app_log, "_logs_dir", lambda root: logs)
+    monkeypatch.setattr(config, "load", lambda path, **k: _cfg(env.target))
 
     real_run = backup.run
     times = iter([NOW, NOW + timedelta(seconds=1)])
@@ -113,21 +126,21 @@ def test_no_stamp_from_run_deletes_nothing(env, tmp_path, monkeypatch):
     copies = [_make_copy(env.target, i, i + 1, NOW - timedelta(days=10 - i)) for i in range(3)]
     logs = tmp_path / "logs"
     monkeypatch.setattr(frozen, "data_root", lambda *a: env.root)
-    monkeypatch.setattr(app, "_logs_dir", lambda root: logs)
+    monkeypatch.setattr(app_log, "_logs_dir", lambda root: logs)
 
     # 1) Backup off
-    monkeypatch.setattr(config, "load", lambda path: _cfg(env.target, enabled=False))
+    monkeypatch.setattr(config, "load", lambda path, **k: _cfg(env.target, enabled=False))
     assert main_mod.run_backup() == 0
     assert all(c.is_dir() for c in copies)
 
     # 2) Backup folder's parent missing (run returns None)
     missing_target = tmp_path / "GoneOneDrive" / "BackpostBackup"
-    monkeypatch.setattr(config, "load", lambda path: _cfg(missing_target, enabled=True))
+    monkeypatch.setattr(config, "load", lambda path, **k: _cfg(missing_target, enabled=True))
     assert main_mod.run_backup() == 1
     assert all(c.is_dir() for c in copies)
 
     # 3) Copy fails quick_check (run returns None)
-    monkeypatch.setattr(config, "load", lambda path: _cfg(env.target, enabled=True))
+    monkeypatch.setattr(config, "load", lambda path, **k: _cfg(env.target, enabled=True))
     monkeypatch.setattr(db, "quick_check", lambda path, **kw: "malformed")
     assert main_mod.run_backup() == 1
     assert all(c.is_dir() for c in copies)
@@ -237,8 +250,8 @@ def test_failed_delete_logs_one_line_and_others_continue(env, tmp_path, monkeypa
 
     monkeypatch.setattr(shutil, "rmtree", flaky_rmtree)
     monkeypatch.setattr(frozen, "data_root", lambda *a: env.root)
-    monkeypatch.setattr(app, "_logs_dir", lambda root: tmp_path / "logs")
-    monkeypatch.setattr(config, "load", lambda path: _cfg(env.target))
+    monkeypatch.setattr(app_log, "_logs_dir", lambda root: tmp_path / "logs")
+    monkeypatch.setattr(config, "load", lambda path, **k: _cfg(env.target))
     real_run = backup.run
     monkeypatch.setattr(backup, "run", lambda cfg, path, **kw: real_run(cfg, path, now=NOW, **kw))
 
@@ -251,53 +264,54 @@ def test_failed_delete_logs_one_line_and_others_continue(env, tmp_path, monkeypa
     assert lines[-1] == "backup: removed 1 old pre-schema copy", lines
 
 
-def test_deleting_never_opens_or_reads_copy_and_handles_readonly(env, monkeypatch):
-    """Deleting opens no file inside the pre-schema copy (OneDrive placeholder safety) and clears read-only bits."""
+def test_cleanup_opens_only_the_copy_due_for_removal_and_handles_readonly(env, monkeypatch):
+    """Opening a cloud-only file downloads it: the two copies that stay are never opened. The due one is read, its
+    read-only bits are cleared and it goes."""
     c1 = _make_copy(env.target, 1, 2, NOW - timedelta(days=10), readonly=True)
     c2 = _make_copy(env.target, 2, 3, NOW - timedelta(days=5))
     c3 = _make_copy(env.target, 3, 4, NOW - timedelta(days=2))
-    forbidden = {c1, c2, c3}
+    opened = set()
 
-    def _is_forbidden(path) -> bool:
-        try:
-            p = Path(path)
-        except TypeError:
-            return False
-        return any(f == p or f in p.parents for f in forbidden)
+    def recorded(real):
+        def call(file, *a, **kw):
+            opened.update(c.name for c in (c1, c2, c3) if f"/{c.name}/" in str(file).replace("\\", "/"))
+            return real(file, *a, **kw)
+        return call
 
-    real_open = builtins.open
-    real_io_open = io.open
-    real_connect = sqlite3.connect
-    real_quick_check = db.quick_check
-
-    def guarded_open(file, *a, **kw):
-        if isinstance(file, (str, os.PathLike)) and _is_forbidden(file):
-            raise AssertionError(f"pre-schema copy opened: {file}")
-        return real_open(file, *a, **kw)
-
-    def guarded_io_open(file, *a, **kw):
-        if isinstance(file, (str, os.PathLike)) and _is_forbidden(file):
-            raise AssertionError(f"pre-schema copy io.opened: {file}")
-        return real_io_open(file, *a, **kw)
-
-    def guarded_connect(database, *a, **kw):
-        if isinstance(database, (str, os.PathLike)) and _is_forbidden(database):
-            raise AssertionError(f"pre-schema copy sqlite connected: {database}")
-        return real_connect(database, *a, **kw)
-
-    def guarded_quick_check(path, *a, **kw):
-        if _is_forbidden(path):
-            raise AssertionError(f"pre-schema copy quick_checked: {path}")
-        return real_quick_check(path, *a, **kw)
-
-    monkeypatch.setattr(builtins, "open", guarded_open)
-    monkeypatch.setattr(io, "open", guarded_io_open)
-    monkeypatch.setattr(sqlite3, "connect", guarded_connect)
-    monkeypatch.setattr(db, "quick_check", guarded_quick_check)
-
+    for module, name in ((builtins, "open"), (io, "open"), (sqlite3, "connect"), (db, "quick_check")):
+        monkeypatch.setattr(module, name, recorded(getattr(module, name)))
     got = backup.run(_cfg(env.target), env.src, now=NOW, prune_pre_schema=True)
     assert got == env.target / _stamp_text(NOW)
     assert not c1.exists() and c2.is_dir() and c3.is_dir()
+    assert opened == {c1.name}, opened
+
+
+def test_a_copy_with_more_matches_or_one_that_cannot_be_read_stays(env, capsys):
+    """The copies made before an upgrade of a larger database stay beside the two newest; an equal one goes. The live
+    database holds three matches, each with its replay game, and a second game row for one of them."""
+    con = sqlite3.connect(env.src)
+    try:
+        for i in range(3):
+            game = con.execute("INSERT INTO games (path) VALUES (?)", (f"C:/made-up/{i}.replay",)).lastrowid
+            con.execute("INSERT INTO matches (match_guid, game_id) VALUES (?, ?)", (f"match-{i}", game))
+        con.execute("INSERT INTO games (path, match_guid) VALUES ('C:/made-up/again.replay', 'MATCH0')")
+        con.commit()
+    finally:
+        con.close()
+    distinct = _make_copy(env.target, 0, 1, NOW - timedelta(days=13), payload=_payload(matches=2, games=2))
+    larger = _make_copy(env.target, 1, 2, NOW - timedelta(days=12), payload=_payload(matches=400))
+    replay_games = _make_copy(env.target, 2, 3, NOW - timedelta(days=11), payload=_payload(games=300))
+    unread = _make_copy(env.target, 3, 4, NOW - timedelta(days=10), payload=b"not a database " * 400)
+    equal = _make_copy(env.target, 4, 5, NOW - timedelta(days=9), payload=_payload(matches=3))
+    newest = [_make_copy(env.target, 5 + k, 6 + k, NOW - timedelta(days=3 - k)) for k in range(2)]
+    capsys.readouterr()
+    got = backup.run(_cfg(env.target), env.src, now=NOW, prune_pre_schema=True)
+    lines = _backup_lines(capsys)
+    assert _names(env.target) == sorted(p.name for p in (got, distinct, larger, replay_games, unread, *newest)), lines
+    assert not equal.exists() and lines[-1] == "backup: removed 1 old pre-schema copy", lines
+    assert (f"backup: kept {distinct.name}: it holds more than {got.name} "
+            "(matches 2 and 3, games 2 and 4, distinct matches 4 and 3, Journal entries 0 and 0)") in lines, lines
+    assert f"backup: kept {unread.name}: it cannot be read" in lines, lines
 
 
 @pytest.mark.parametrize("var", ["BACKPOST_PLAYBACK", "BACKPOST_REPLICA"])

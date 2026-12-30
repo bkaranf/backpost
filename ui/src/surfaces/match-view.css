@@ -82,6 +82,31 @@ overflow-wrap:anywhere;
 text-wrap:pretty;
 }
 [data-ui-surface="match-view"] .mv-dot{display:inline-block;flex:none;width:8px;height:8px;border-radius:var(--radius-full);background:var(--color-text-secondary)}
+[data-ui-surface="match-view"] .mv-keycap{
+display:inline-flex;
+align-items:center;
+justify-content:center;
+min-width:22px;
+height:20px;
+padding:0 5px;
+border:1px solid var(--color-border-emphasized);
+border-radius:5px;
+background:var(--color-background-surface);
+font-family:var(--font-family-body);
+font-size:12px;
+line-height:1;
+font-weight:var(--font-weight-semibold);
+color:var(--color-text-secondary);
+}
+[data-ui-surface="match-view"] .mv-colour-key{
+margin:0;
+font-size:var(--fs-caption);
+line-height:var(--lh-caption);
+color:var(--color-text-secondary);
+}
+[data-ui-surface="match-view"] .mv-key-pos{color:var(--pr);font-weight:var(--font-weight-semibold)}
+[data-ui-surface="match-view"] .mv-key-neg{color:var(--dg);font-weight:var(--font-weight-semibold)}
+[data-ui-surface="match-view"] .mv-pin-name{font-style:normal;font-weight:var(--font-weight-medium);margin-left:4px}
 
 /* the meter: the bar is you, the tick the reference, the triangle your own rank */
 [data-ui-surface="match-view"] .mv-meter{
@@ -156,9 +181,19 @@ font-weight:var(--font-weight-medium);
 [data-ui-surface="match-view"] .mv-cmp{
 display:flex;
 flex-wrap:wrap;
-align-items:center;
+align-items:flex-start;
 gap:var(--spacing-2) 12px;
 padding-left:var(--spacing-3);
+}
+[data-ui-surface="match-view"] .mv-cmp .pg-cmp-l{
+padding-top:10px;
+}
+[data-ui-surface="match-view"] .mv-cmp .pg-cmp-stack{
+align-items:flex-start;
+}
+[data-ui-surface="match-view"] .mv-cmp .pg-cmp-note{
+margin-top:0;
+text-align:left;
 }
 /* The result box beside the team tables holds the result and the day played. The result takes the team
    row's height (its caption line and 4 px under it) and the day a player row's (3 px, the caption line, 3 px), so
@@ -180,7 +215,7 @@ padding-left:var(--spacing-3);
    The query container is the shell's pane (shell.css, container-type:inline-size): its content box is the card's
    width up to the page's 1176 px. No new container, so no new containing block for a positioned child. */
 @container (min-width:920px){
-[data-ui-surface="match-view"] .mv-head:has(> .mv-boards){display:grid;grid-template-columns:fit-content(152px) minmax(0,886px);justify-content:space-between;align-items:start;gap:0 var(--spacing-4)}
+[data-ui-surface="match-view"] .mv-head:has(> .mv-boards){display:grid;grid-template-columns:fit-content(152px) minmax(0,886px);justify-content:space-between;align-items:start;gap:var(--spacing-3) var(--spacing-4)}
 [data-ui-surface="match-view"] .mv-head:has(> .mv-boards) .mv-head-main{flex-direction:column;flex-wrap:nowrap;align-items:flex-start;gap:0}
 [data-ui-surface="match-view"] .mv-head:has(> .mv-boards) .mv-result{margin-block:calc((var(--mv-board-head) - var(--lh-highlight)) / 2)}
 [data-ui-surface="match-view"] .mv-head:has(> .mv-boards) .mv-meta{padding-block:calc((var(--mv-board-row) - var(--lh-caption)) / 2)}
@@ -199,7 +234,7 @@ line-height:var(--lh-highlight);
 font-weight:var(--font-weight-bold);
 letter-spacing:-0.01em;
 }
-[data-ui-surface="match-view"] .mv-result:focus,[data-ui-surface="match-view"] .mv-result:focus-visible{outline:none;}
+[data-ui-surface="match-view"] .mv-result:focus{outline:none;}
 [data-ui-surface="match-view"] .mv-score{display:inline-flex;gap:var(--spacing-1);font-variant-numeric:tabular-nums}
 [data-ui-surface="match-view"] .mv-meta{
 display:flex;
@@ -213,6 +248,24 @@ color:var(--color-text-secondary);
 font-variant-numeric:tabular-nums;
 }
 [data-ui-surface="match-view"] .mv-meta > span{min-width:0;overflow-wrap:anywhere}
+/* your rank at kickoff: the head card's last line, under both blocks in every form of the head */
+[data-ui-surface="match-view"] .mv-kickoff{
+display:flex;
+flex-wrap:wrap;
+align-items:baseline;
+gap:0 var(--spacing-4);
+grid-column:1/-1;
+width:100%;
+padding-top:var(--spacing-3);
+border-top:1px solid var(--color-border);
+font-size:var(--fs-caption);
+line-height:var(--lh-caption);
+font-weight:var(--font-weight-medium);
+color:var(--color-text-secondary);
+font-variant-numeric:tabular-nums;
+}
+[data-ui-surface="match-view"] .mv-kickoff-rank{font-weight:var(--font-weight-semibold);color:var(--band-colour,var(--color-text-primary))}
+[data-ui-surface="match-view"] .mv-kickoff-change{font-weight:var(--font-weight-semibold)}
 
 /* The underline marks the current tab instead of a selected fill. Its transparent rest colour must not
    mask the hover and pressed fills from states.css. */
@@ -303,6 +356,7 @@ color:var(--color-text-secondary);
 /* The Overview's table (.mv-tg): five fixed tracks, spread over the card. The live table
    (.mv-live-table) shares .mv-row and keeps its look */
 [data-ui-surface="match-view"] .mv-tg .mv-row{grid-template-columns:160px 88px minmax(120px,240px) 148px 188px;justify-content:space-between}
+[data-ui-surface="match-view"] .mv-tg.mv-no-usual .mv-row{grid-template-columns:160px 88px minmax(120px,360px) 148px}
 [data-ui-surface="match-view"] .mv-c{text-align:center}
 [data-ui-surface="match-view"] .mv-tg .mv-row-l{white-space:normal}
 [data-ui-surface="match-view"] .mv-tg .mv-row-v{text-align:center;white-space:nowrap}
@@ -333,8 +387,8 @@ gap:var(--spacing-1);
 min-width:0;
 }
 [data-ui-surface="match-view"] .mv-flow-who .mv-as-player{white-space:nowrap}
-[data-ui-surface="match-view"] .mv-flow-who .mv-as-other{max-width:220px}
-[data-ui-surface="match-view"] .mv-flow-who .mv-as-other > span{min-width:0;overflow:hidden;text-overflow:ellipsis}
+[data-ui-surface="match-view"] .mv-flow-who .mv-as-other{max-width:none}
+[data-ui-surface="match-view"] .mv-flow-who .mv-as-other > span{min-width:0;white-space:normal;overflow-wrap:anywhere}
 [data-ui-surface="match-view"] .mv-as-pop.mv-flow-pop{left:auto;right:var(--pop-right,0)}
 [data-ui-surface="match-view"] .mv-flow-wait{
 margin-right:var(--spacing-2);
@@ -367,7 +421,7 @@ transition:opacity var(--dur-fast) var(--ease-out);
 [data-ui-surface="match-view"] .mv-key > li{display:flex;align-items:center;gap:var(--spacing-2);min-width:0;overflow-wrap:anywhere}
 [data-ui-surface="match-view"] .mv-key-name{font-weight:var(--font-weight-semibold);color:var(--color-text-primary);white-space:nowrap}
 [data-ui-surface="match-view"] .mv-swatch{display:inline-block;flex:none;width:10px;height:10px;border-radius:2px}
-[data-ui-surface="match-view"] .mv-swatch-zero{background:var(--color-border-emphasized)}
+[data-ui-surface="match-view"] .mv-swatch-zero{background:#676F82}
 /* The goals under their own word, each team's sample the goal mark's upright line; a gap between the teams */
 [data-ui-surface="match-view"] .mv-key > li.mv-key-goals{flex-wrap:wrap;gap:var(--spacing-1) var(--spacing-3)}
 [data-ui-surface="match-view"] .mv-key-word{font-weight:var(--font-weight-medium);color:var(--color-text-secondary);white-space:nowrap}
@@ -387,14 +441,15 @@ font-size:var(--fs-caption);line-height:var(--lh-caption);font-weight:700;letter
 }
 /* an atomic inline box: the own band button's underline does not reach the code */
 [data-ui-surface="match-view"] .mv-emblem > span{display:inline-block;vertical-align:top}
-[data-ui-surface="match-view"] .mv-emblem[data-chip-band="bronze"]{--mv-band-colour:#C27C3E}
-[data-ui-surface="match-view"] .mv-emblem[data-chip-band="silver"]{--mv-band-colour:#B9C0CA}
-[data-ui-surface="match-view"] .mv-emblem[data-chip-band="gold"]{--mv-band-colour:#F2C14E}
-[data-ui-surface="match-view"] .mv-emblem[data-chip-band="platinum"]{--mv-band-colour:#7FD8EC}
-[data-ui-surface="match-view"] .mv-emblem[data-chip-band="diamond"]{--mv-band-colour:#4C8DFF}
-[data-ui-surface="match-view"] .mv-emblem[data-chip-band="champion"]{--mv-band-colour:#B07CFF}
-[data-ui-surface="match-view"] .mv-emblem[data-chip-band="grand-champion"]{--mv-band-colour:#E8484F}
-[data-ui-surface="match-view"] .mv-emblem[data-chip-band="ssl"]{--mv-band-colour:#FFD3EE}
+[data-ui-surface="match-view"] .mv-emblem[data-chip-band="bronze"]{--mv-band-colour:var(--rank-bronze)}
+[data-ui-surface="match-view"] .mv-emblem[data-chip-band="silver"]{--mv-band-colour:var(--rank-silver)}
+[data-ui-surface="match-view"] .mv-emblem[data-chip-band="gold"]{--mv-band-colour:var(--rank-gold)}
+[data-ui-surface="match-view"] .mv-emblem[data-chip-band="platinum"]{--mv-band-colour:var(--rank-platinum)}
+[data-ui-surface="match-view"] .mv-emblem[data-chip-band="diamond"]{--mv-band-colour:var(--rank-diamond)}
+[data-ui-surface="match-view"] .mv-emblem[data-chip-band="champion"]{--mv-band-colour:var(--rank-champion)}
+[data-ui-surface="match-view"] .mv-emblem[data-chip-band="grand-champion"]{--mv-band-colour:var(--rank-grand-champion)}
+[data-ui-surface="match-view"] .mv-emblem[data-chip-band="ssl"]{--mv-band-colour:var(--rank-ssl)}
+[data-ui-surface="match-view"] .mv-emblem[data-chip-band="unknown"]{--mv-band-colour:var(--color-text-secondary)}
 
 /* ---- One small table per team in the head card: caption rows (13/18), fixed number columns,
    every row the same cell padding; a long name wraps (no text of the view is cut) */
@@ -428,7 +483,7 @@ font-size:var(--fs-caption);line-height:var(--lh-caption);font-weight:700;letter
 /* the plan: under 1100 px of window the teams stack. No rail there, so the card is 952 to 1051 px wide: result and
    meta on the left, the two team tables one above the other, the number columns spread over the table */
 @media (max-width:1099px){
-[data-ui-surface="match-view"] .mv-head:has(> .mv-boards){display:grid;grid-template-columns:fit-content(200px) minmax(0,1fr);justify-content:normal;align-items:start;gap:0 var(--spacing-4)}
+[data-ui-surface="match-view"] .mv-head:has(> .mv-boards){display:grid;grid-template-columns:fit-content(200px) minmax(0,1fr);justify-content:normal;align-items:start;gap:var(--spacing-3) var(--spacing-4)}
 [data-ui-surface="match-view"] .mv-head:has(> .mv-boards) .mv-head-main{flex-direction:column;flex-wrap:nowrap;align-items:flex-start;gap:0}
 [data-ui-surface="match-view"] .mv-head:has(> .mv-boards) .mv-result{margin-block:calc((var(--mv-board-head) - var(--lh-highlight)) / 2)}
 [data-ui-surface="match-view"] .mv-head:has(> .mv-boards) .mv-meta{padding-block:calc((var(--mv-board-row) - var(--lh-caption)) / 2)}
@@ -555,7 +610,7 @@ font-variant-numeric:tabular-nums;
 [data-ui-surface="match-view"] .mv-map-half.mv-map-blue{stroke:var(--team-blue)}
 [data-ui-surface="match-view"] .mv-map-half.mv-map-orange{stroke:var(--team-orange)}
 [data-ui-surface="match-view"] .mv-map-mid{stroke:var(--color-text-primary);stroke-opacity:.45;stroke-width:1px}
-[data-ui-surface="match-view"] .mv-map-third{stroke:var(--color-text-primary);stroke-opacity:.14;stroke-width:1px;stroke-dasharray:3 4}
+[data-ui-surface="match-view"] .mv-map-third{stroke:var(--color-text-primary);stroke-opacity:.32;stroke-width:1px;stroke-dasharray:3 4}
 [data-ui-surface="match-view"] .mv-pos-ends{display:flex;justify-content:space-between;margin-top:6px;font-size:var(--fs-caption);line-height:var(--lh-caption);color:var(--color-text-secondary)}
 [data-ui-surface="match-view"] .mv-pos-trends{display:grid;gap:var(--spacing-2);margin-top:var(--spacing-2)}
 [data-ui-surface="match-view"] .mv-pos-trends-h{margin:0;font-size:var(--fs-row);line-height:var(--lh-row);font-weight:var(--font-weight-semibold)}
@@ -576,7 +631,7 @@ font-weight:var(--font-weight-semibold);
 text-align:right;
 white-space:nowrap;
 }
-/* no rank numbers (1v1, casual): two columns */
+/* no rank numbers (casual): two columns */
 [data-ui-surface="match-view"] .mv-kv:not(.mv-kv-vs) thead th:nth-child(2){padding-right:0}
 [data-ui-surface="match-view"] .mv-kv:not(.mv-kv-vs) tbody td.mv-kv-v{padding-right:0}
 [data-ui-surface="match-view"] .mv-trends{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));align-items:start;gap:var(--spacing-3)}
@@ -636,10 +691,18 @@ font-weight:var(--font-weight-semibold);
 text-align:right;
 white-space:nowrap;
 }
+[data-ui-surface="match-view"] .mv-speed-none{color:var(--color-text-secondary)}
 
-/* The stat highlight tiles at the top of This game (highlight.css) */
+/* The stat highlight tiles at the top of This match (highlight.css) */
 [data-ui-surface="match-view"] #m-highlights{margin-bottom:var(--spacing-4)}
 [data-ui-surface="match-view"] #m-this-game .hl-empty{margin-bottom:var(--spacing-3)}
+/* Under 512 px page width (a small window at a high Display size): highlight tiles stack in one column with no
+   extra gap and no vertical divider so baseline labels stay readable. Nothing changes from 512 px up. */
+@media (max-width:511px){
+[data-ui-surface="match-view"] #m-highlights.hl-tiles{grid-template-columns:minmax(0,1fr);gap:0}
+[data-ui-surface="match-view"] #m-highlights.hl-tiles > .hl-tile{padding:10px 2px}
+[data-ui-surface="match-view"] #m-highlights.hl-tiles > .hl-tile + .hl-tile{border-left-color:transparent}
+}
 
 /* ---- The stored frame detail's states. Pending: still grey placeholder bars (no motion: every rule stays
    at the host, so no @keyframes here), no spinner, no colour. Unavailable: the minus mark and the reason, no bars. A failed load of the

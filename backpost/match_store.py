@@ -8,9 +8,9 @@ The numeric per-player stats stay in stat_values.
 
 A game with no detail row, or a row of an older DETAIL_VERSION (with its replay file on disk), reads "pending": a
 readable older row is still returned so the page keeps drawing its old detail, and request() queues one rebuild in an
-idle-priority child process (one game at a time; it waits while Rocket League runs or its state is unknown). The
-rebuild writes the row; the next read has it. Bump DETAIL_VERSION when derive() changes: old rows are rebuilt lazily by
-the same queue and by the backfill tool (tools/subtr_backfill.py).
+idle-priority child process (one game at a time; it waits while Rocket League runs or its state is unknown, and until a
+restore ends). The rebuild writes the row; the next read has it. Bump DETAIL_VERSION when derive() changes: old rows
+are rebuilt lazily by the same queue and by the backfill tool (tools/subtr_backfill.py).
 """
 from __future__ import annotations
 
@@ -27,11 +27,12 @@ from pathlib import Path
 from backpost import timeutil
 from backpost.logutil import warn
 
-DETAIL_VERSION = 3
+DETAIL_VERSION = 4
 DISABLE_ENV = "BACKPOST_NO_DETAIL_REBUILD"  # "1": request() queues nothing (the test suite sets it; a test clears it)
 READY, PENDING, UNAVAILABLE = "ready", "pending", "unavailable"
-RL_WAIT_S = 30.0  # The rebuild queue looks again this often while Rocket League runs
+RL_WAIT_S = 30.0  # The rebuild queue looks again this often while it has to wait
 IDLE_PRIORITY_CLASS = 0x40
+CHILD_TIMEOUT_S = 60.0  # Bound on one detail rebuild child; a hung parser is killed instead of blocking the queue
 
 
 # ---------- derive (pipeline time: the frames are in hand) ----------
@@ -42,7 +43,7 @@ def derive(frames: dict, player_id: str, *, bundle: dict | None = None) -> dict:
     from backpost import live, report
     from backpost.replay import roster
     from backpost.report_data import derived as frame_bundle
-    from backpost.game_clock import goal_seconds_remaining
+    from backpost.game_clock import GoalClock, goal_seconds_remaining
 
     bundle = frame_bundle(frames, player_id) if bundle is None else bundle
     clock = bundle["clock"]
@@ -51,9 +52,11 @@ def derive(frames: dict, player_id: str, *, bundle: dict | None = None) -> dict:
     owner = next((p for p in players if p.remote_id == player_id), None)
     own_team = owner.team if owner else 0  # report._scoreboard_facts' rule
     cells, speed = report._heat_and_speed(bundle["times"], bundle["player_frames"], own_team)
+    goal_frames = report._goal_frames(frames, len(clock))
+    prepared_clock = GoalClock(frames) if goal_frames else None
     goals = []
-    for fr, team, name in report._goal_frames(frames, len(clock)):
-        seconds, overtime = goal_seconds_remaining(frames, fr)
+    for fr, team, name in goal_frames:
+        seconds, overtime = goal_seconds_remaining(frames, fr, prepared=prepared_clock)
         goals.append([team, name, seconds, bool(overtime)])
     guid = headers.get("MatchGUID")
     boost_by_player = bundle["boost_by_player"]
@@ -81,11 +84,20 @@ def derive(frames: dict, player_id: str, *, bundle: dict | None = None) -> dict:
             "cells": cells, "heat_players": heat_players, "speed": speed}
 
 
-def header_detail(path) -> dict:
-    """The detail of a replay whose frames cannot be derived: the header's roster and MatchGUID (replay.load_info, a
-    header read), no frame parts ("frames": False). The page then shows the scoreboard as it did from the header."""
+def player_parts(detail: dict) -> set[tuple[str, str]]:
+    """(player, "boost" or "heat") for every boost series and heat grid that a detail holds. derive leaves the list of
+    a player empty when the frames lack the player or cannot be read."""
+    return {(player.get("id"), part) for part, players, values in (("boost", "boost_players", "series"),
+                                                               ("heat", "heat_players", "cells"))
+            for player in detail.get(players) or [] if player.get(values)}
+
+
+def header_detail(path, info=None) -> dict:
+    """The detail of a replay whose frames cannot be derived: the header's roster and MatchGUID (`info`, else
+    replay.load_info, a header read), no frame parts ("frames": False). The page then shows the scoreboard as it did
+    from the header."""
     from backpost import live, replay
-    info = replay.load_info(path)
+    info = info or replay.load_info(path)
     return {"version": DETAIL_VERSION, "frames": False,
             "players": [asdict(p) for p in info.players],
             "match_guid": live.normalize_guid(info.match_guid) if info.match_guid else None, "map": None,
@@ -100,8 +112,9 @@ _SCOREBOARD_KEYS = {"core.goals": "goals", "core.shots": "shots", "core.saves": 
 def roster_without_detail(con: sqlite3.Connection, game) -> list:
     """The scoreboard roster of a game with no stored frame detail, never from the frames: the stored subtr rows
     (stat_values, every player's name, team and core counts) when the match has them, else the replay HEADER
-    (replay.load_info: subtr's get_replay_meta, about 0.02 s, as the Home card reads it), else []."""
-    from backpost import replay, stats_store
+    (replay.load_info: subtr's get_replay_meta, about 0.02 s, as the Home card reads it) when the file still holds
+    this match, else []."""
+    from backpost import backfill as stored_games, replay, stats_store
     from backpost.replay import Player
     try:
         key = stats_store.match_key_for_game(con, game["id"])
@@ -124,8 +137,10 @@ def roster_without_detail(con: sqlite3.Connection, game) -> list:
     if not path or not Path(path).is_file():
         return []
     try:
-        return replay.load_info(path).players
-    except replay.ParseError as exc:
+        info = replay.load_info(path)
+        stored_games.check_stored_match(game, info.match_guid, info.date)
+        return info.players
+    except (replay.ParseError, OSError) as exc:
         warn("match_store", exc, "replay header roster")
         return []
 
@@ -163,7 +178,8 @@ def lookup(con: sqlite3.Connection, game) -> tuple[str, dict | None]:
     """(state, detail) of a games row (a mapping with id and path); never parses, never writes.
     READY: the stored detail of the current version, or a readable older detail whose replay file is gone.
     UNAVAILABLE: the frames could not be read at this version (the detail is the header's, header_detail, or None
-    when the header failed too), or no replay file to build from (with no readable older detail).
+    when the header failed too), the file was not shown to hold this match (None, or the older header's detail), or
+    no replay file to build from (with no readable older detail).
     PENDING: no row, an unreadable payload, or a readable older detail with the replay file present (returns
     `(PENDING, old)` so callers still draw the old detail while one rebuild runs)."""
     try:
@@ -236,18 +252,20 @@ def _existing_detail(con: sqlite3.Connection, game_id: int) -> dict | None:
 
 def rebuild(con: sqlite3.Connection, game_id: int, loader: Callable | None = None) -> bool:
     """Parse the game's replay and write its detail (no commit). True when the frame detail was written. A failed
-    parse or derivation keeps a readable older frame detail at the current version with the error text (False: the
-    page keeps drawing it, nothing queues it again). Without one, frames the parser cannot read write the header's
-    detail (header_detail), or a failed row when the header fails too (False both); any other error raises as before
-    (the child exits 1, the backfill counts it failed and tries again on its next run). A missing games row raises
-    KeyError."""
-    from backpost import replay
-    row = con.execute("SELECT path, player_id FROM games WHERE id = ?", (int(game_id),)).fetchone()
-    if row is None:
+    parse or derivation, or a file not shown to hold this match (backfill.check_stored_match), keeps a readable older
+    frame detail at the current version with the error text (False: the page keeps drawing it, nothing queues it
+    again). Without one, frames the parser cannot read write the header's detail (header_detail), or a failed row when
+    the header fails too or is not this match's (False both); any other error raises as before (the child exits 1, the
+    backfill counts it failed and tries again on its next run). A missing games row raises KeyError."""
+    from backpost import backfill as stored_games, replay
+    # Read outside the try block: a database fault there would mark the older detail as current, with no second try
+    game = stored_games.stored_match(con, game_id)
+    if game is None:
         raise KeyError(f"game {game_id} not found")
-    path, player_id = row
+    path, player_id = game["path"], game["player_id"]
     try:
         frames = (loader or replay.load_frames)(path)
+        stored_games.check_stored_match(game, *stored_games.match_identity(frames.get("meta")))
         detail = derive(frames, player_id)
     except Exception as exc:
         error = f"{type(exc).__name__}: {exc}"[:500]
@@ -258,7 +276,9 @@ def rebuild(con: sqlite3.Connection, game_id: int, loader: Callable | None = Non
         if not isinstance(exc, (replay.ParseError, OSError)):
             raise
         try:
-            write(con, game_id, header_detail(path), error)
+            info = replay.load_info(path)
+            stored_games.check_stored_match(game, info.match_guid, info.date)
+            write(con, game_id, header_detail(path, info), error)
         except (replay.ParseError, OSError) as header_exc:
             write(con, game_id, existing, f"{error}; header: {type(header_exc).__name__}: {header_exc}"[:1000])
         return False
@@ -348,7 +368,12 @@ def _run_one(db_path: str, game_id: int) -> bool:
     _current = proc
     print(f"match detail: game {game_id}: child started pid {proc.pid}", flush=True)
     try:
-        proc.join()
+        proc.join(CHILD_TIMEOUT_S)
+        if proc.exitcode is None:
+            _child_failed("timeout", f"game {game_id}: child pid {proc.pid} timed out after {CHILD_TIMEOUT_S:g}s")
+            proc.kill()
+            proc.join(2)
+            return False
     finally:
         _current = None
     if proc.exitcode != 0:
@@ -379,7 +404,10 @@ def _run_queue() -> None:
                 return
             db_path, game_id = _queue[0]
         try:
-            if rl_up():  # never parse beside a running game: wait, the queue keeps its order
+            from backpost import restore
+            # Never parse beside a running game, and write nothing until a restore ends. The queue waits and keeps its
+            # order: a child that failed instead would leave its match pending until the app starts again.
+            if rl_up() or restore.unfinished(Path(db_path).parent):
                 _sleep(RL_WAIT_S)
                 continue
             ok = _run_one(db_path, game_id)
@@ -485,10 +513,11 @@ def backfill(con: sqlite3.Connection, *, limit: int | None = None, dry_run: bool
             continue
         finally:
             gc.collect()  # the frames of one replay are hundreds of MB: let them go before the next
-        size = con.execute("SELECT length(payload) FROM match_detail WHERE game_id = ?", (game_id,)).fetchone()[0]
+        size, error = con.execute("SELECT length(payload), error FROM match_detail WHERE game_id = ?",
+                                  (game_id,)).fetchone()
         result["bytes"] += size or 0
         result["done" if ok else "failed"] += 1
-        out(f"[{i}/{len(todo)}] game {game_id}: {'stored ' + str(size) + ' bytes' if ok else 'replay unreadable'}, "
+        out(f"[{i}/{len(todo)}] game {game_id}: {'stored ' + str(size) + ' bytes' if ok else 'failed: ' + error}, "
             f"{time.perf_counter() - mark:.1f} s")
     result["seconds"] = time.perf_counter() - t0
     if not dry_run:

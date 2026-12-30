@@ -3,12 +3,11 @@ Used by the watcher and the tests."""
 from __future__ import annotations
 
 import sqlite3
-import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from backpost import backfill, db, leaks, replay_stats, stats_store
+from backpost import backfill, db, focus, leaks, replay_stats, stats_store, timeutil
 from backpost import benchmarks as bm
 from backpost.logutil import warn
 
@@ -84,17 +83,19 @@ def _store_length_s(con: sqlite3.Connection, game_row) -> None:
         warn("pipeline", exc, "match list length")
 
 
-def _link_match(con: sqlite3.Connection, frames: dict | None, game_id: int, playlist) -> None:
+def _link_match(con: sqlite3.Connection, frames: dict | None, game_id: int, playlist, *, player_id: str,
+                won=None) -> None:
     """Join the match's outcome ledger row by the replay header MatchGUID in its own savepoint: sets its
-    game_id and playlist so a failure never leaves a partial update or aborts the game row. No MatchGUID or
-    no ledger row changes nothing; a failure is reported on one line."""
+    game_id, playlist and win/loss result so a failure never leaves a partial update or aborts the game row. No
+    MatchGUID or no ledger row changes nothing; a failure is reported on one line."""
     try:
         guid = dict((frames or {}).get("meta", {}).get("all_headers") or {}).get("MatchGUID")
         if not guid:
             return
         con.execute("SAVEPOINT link_match_write")
         try:
-            db.link_match(con, str(guid), game_id, playlist)
+            db.link_match(con, str(guid), game_id, playlist, won=won,
+                          finished=lambda: backfill.finished_with_owner(frames, player_id))
         except BaseException:
             con.execute("ROLLBACK TO SAVEPOINT link_match_write")
             con.execute("RELEASE SAVEPOINT link_match_write")
@@ -102,6 +103,19 @@ def _link_match(con: sqlite3.Connection, frames: dict | None, game_id: int, play
         con.execute("RELEASE SAVEPOINT link_match_write")
     except Exception as exc:
         print(f"ledger join failed: {type(exc).__name__}: {exc}", flush=True)
+
+
+def _reopen_empty_run(con: sqlite3.Connection, played_at) -> None:
+    """A run (rl_sessions) judged 'empty' before this game's replay came goes back to 'analysing', in the game's
+    transaction: watcher.advance_sessions judges it again, as any closed run. It counts as opened (app_opened_at), so
+    a late replay never brings the app to the front. A failure is one line and never costs the game."""
+    try:
+        run = focus.run_holding(focus.run_windows(con), focus.try_local(played_at))
+        if run is not None and run["state"] == "empty":
+            con.execute("UPDATE rl_sessions SET state = 'analysing', app_opened_at = COALESCE(app_opened_at, ?) "
+                        "WHERE id = ? AND state = 'empty'", (timeutil.now_iso(), run["id"]))
+    except Exception as exc:
+        print(f"session: late game not added: {type(exc).__name__}: {exc}", flush=True)
 
 
 def _store_stats(con: sqlite3.Connection, game_id: int, game: dict) -> None:
@@ -114,13 +128,10 @@ def _store_stats(con: sqlite3.Connection, game_id: int, game: dict) -> None:
 
 
 def process_game(cfg, con: sqlite3.Connection, path, *, outputs: bool = True, defer_parse_error: bool = False,
-                 overlay_enqueue=None, media: bool = True, on_early=None,
-                 media_async: bool = False) -> GameResult:
+                 overlay_enqueue=None, on_early=None) -> GameResult:
     """One replay: insert as 'parsed', then (outputs=True) publish the debrief, then mark 'game'.
     A replay already 'parsed' is resumed: no parse, no insert. outputs=False (the backlog)
-    stores the game only. With `media_async` (the watcher's live files) the debrief comes right after the insert and
-    leaks.recompute, and the media queue then marks the replay 'game' (a game still queued at watch stop stays
-    'parsed' and is resumed at the next start); without it the mark runs inline."""
+    stores the game only."""
     path = Path(path)
     t0 = time.perf_counter()
     timing: dict[str, float] = {}
@@ -160,19 +171,21 @@ def process_game(cfg, con: sqlite3.Connection, path, *, outputs: bool = True, de
             print(f"DUP {path.name} = game {duplicate}", flush=True)
             return GameResult(duplicate, False, f"duplicate of game {duplicate}")
         _store_stats(con, game_id, game)  # The owner's metrics also as stat_values rows (same transaction)
-        _link_match(con, frames, game_id, game.get("playlist_id"))
+        _link_match(con, frames, game_id, game.get("playlist_id"), won=game.get("_won_decided"),
+                    player_id=game["player_id"])
+        _reopen_empty_run(con, game.get("played_at"))
         db.mark_replay(con, path, "parsed", None, game_id)
         con.commit()
-        replay_stats.start(con, game_id)  # Every subtr stat, in an idle-priority child (the call holds the GIL)
+        replay_stats.start(con, game_id)  # The subtr stats, in an idle-priority child (the call holds the GIL)
         _stage(overlay_enqueue, "stored", game_id)
         leaks.recompute_if_changed(con, benches)
 
     cur = con.cursor()
     cur.row_factory = sqlite3.Row
     game_row = cur.execute("SELECT * FROM games WHERE id = ?", (game_id,)).fetchone()
+    if resume:
+        frames = _resume_missing_stats(con, game_id, path)
     timing["parse"] = time.perf_counter() - t0
-    db_path = _db_path(con) if media_async else ""
-    media_async = bool(db_path)  # an in-memory database has no second connection: media stays inline
     result = GameResult(game_id, True, "")
     if not resume:
         print(backfill.game_line(dict(game_row), benches), flush=True)
@@ -212,104 +225,100 @@ def process_game(cfg, con: sqlite3.Connection, path, *, outputs: bool = True, de
             on_early(result)
     elif frames is not None:
         _store_length_s(con, game_row)
-    if media_async:
-        try:
-            _print_timing(game_id, timing)
-        except Exception as err:
-            warn("pipeline", err, "timing print")
-        _queue_media((db_path, game_id, path))
-        return result
     try:
         _print_timing(game_id, timing)
     except Exception as err:
         warn("pipeline", err, "timing print")
-        pass  # a closed log pipe must never keep the replay 'parsed'
     db.mark_replay(con, path, "game", None, game_id)
     con.commit()
     return result
 
 
-def _db_path(con) -> str:
-    """The file of the connection's main database ('' for an in-memory one)."""
-    try:
-        return next((r[2] for r in con.execute("PRAGMA database_list") if r[1] == "main"), "") or ""
-    except Exception as exc:
-        warn("pipeline", exc, "db path")
-        return ""
+def _has_stats(con: sqlite3.Connection, match_key: str, source: str) -> bool:
+    return con.execute("SELECT 1 FROM stat_values WHERE match_key = ? AND source = ? LIMIT 1",
+                       (match_key, source)).fetchone() is not None
 
 
-# ---------- The media queue (the replay's 'game' mark) off the poll thread ----------
-
-_media_cv = threading.Condition()
-_media_jobs: list[tuple] = []
-_media_busy = 0  # jobs queued or running
-media_games: dict[int, int] = {}  # Game id -> media jobs queued or running for it (under _media_cv)
-_media_thread: threading.Thread | None = None
-
-
-def _queue_media(job: tuple) -> None:
-    """FIFO; one daemon worker runs while jobs are queued (started on demand, ends when the queue is empty)."""
-    global _media_busy, _media_thread
-    with _media_cv:
-        _media_jobs.append(job)
-        _media_busy += 1
-        media_games[job[1]] = media_games.get(job[1], 0) + 1
-        if _media_thread is None:
-            _media_thread = threading.Thread(target=_media_worker, name="backpost-media", daemon=True)
-            _media_thread.start()
+def _missing_stats(con: sqlite3.Connection, game_id: int) -> tuple[bool, bool, bool]:
+    """(missing_detail, missing_site_aligned, missing_subtr) for a stored game."""
+    from backpost import match_store, site_stats
+    has_detail = match_store.has_current(con, int(game_id))
+    mk = stats_store.match_key_for_game(con, int(game_id))
+    has_site = bool(mk) and _has_stats(con, mk, site_stats.SOURCE)
+    has_subtr = bool(mk) and _has_stats(con, mk, replay_stats.SOURCE)
+    return (not has_detail), (not has_site), (not has_subtr)
 
 
-def _media_worker() -> None:
-    global _media_busy, _media_thread
-    while True:
-        with _media_cv:
-            if not _media_jobs:
-                _media_thread = None
-                _media_cv.notify_all()
-                return
-            job = _media_jobs.pop(0)
+def _resume_missing_stats(con: sqlite3.Connection, game_id: int, path: Path) -> dict | None:
+    """When resuming a 'parsed' replay, build any detailed stats that did not finish before the stop."""
+    missing_detail, missing_site, missing_subtr = _missing_stats(con, game_id)
+    if missing_subtr and path.is_file():
+        replay_stats.start(con, game_id)
+    if (missing_detail or missing_site) and path.is_file():
         try:
-            _run_media(*job)
+            return backfill.load_frames(path)
         except Exception as exc:
-            print(f"media failed: {type(exc).__name__}: {exc}", flush=True)
-        finally:
-            with _media_cv:
-                _media_busy -= 1
-                left = media_games.get(job[1], 1) - 1
-                if left > 0:
-                    media_games[job[1]] = left
-                else:
-                    media_games.pop(job[1], None)
-                _media_cv.notify_all()
+            warn("pipeline", exc, "resume frames")
+    return None
 
 
-def media_busy_games() -> set[int]:
-    """The game ids with a media job queued or running in this process."""
-    with _media_cv:
-        return set(media_games)
-
-
-def drain_media(timeout: float = 10.0) -> bool:
-    """Wait until the media queue is empty and idle (True) or `timeout` seconds passed (False)."""
-    deadline = time.monotonic() + timeout
-    with _media_cv:
-        while _media_busy:
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                return False
-            _media_cv.wait(remaining)
-    return True
-
-
-def _run_media(db_path: str, game_id: int, path) -> None:
-    """One game on the media worker, on its own connection: mark the replay 'game'. Failures log one line and
-    never block."""
-    con = db.connect(db_path, timeout=30.0)
+def scan_missing_details(con: sqlite3.Connection, limit: int = 20, *, rl_up=None) -> int:
+    """Queue detailed-stat builds for stored games missing current match_detail or subtr stats.
+    Returns 0 while Rocket League runs (the watcher runs the scan once Rocket League closes), checks file
+    existence before applying `limit`, reuses match_store.has_current (so failed rebuilds are not retried),
+    skips replays still 'parsed', and queues each game at most once."""
+    from backpost import match_store, opener
+    is_rl_up = rl_up if rl_up is not None else opener.rl_up_or_unknown
     try:
-        db.mark_replay(con, path, "game", None, game_id)
-        con.commit()
-    finally:
-        con.close()
+        if is_rl_up():
+            return 0
+    except Exception as exc:
+        warn("pipeline", exc, "scan missing details rl check")
+        return 0
+    queued = 0
+    seen_detail: set[int] = set()
+    seen_subtr: set[int] = set()
+    try:
+        parsed_ids = {
+            int(r[0]) for r in con.execute(
+                "SELECT game_id FROM replays WHERE status = 'parsed' AND game_id IS NOT NULL"
+            ).fetchall()
+        }
+        detail_count = 0
+        for gid, raw_path in con.execute(
+            "SELECT g.id, g.path FROM games g "
+            "LEFT JOIN match_detail d ON d.game_id = g.id AND d.detail_version = ? "
+            "WHERE d.game_id IS NULL ORDER BY g.played_at DESC, g.id DESC",
+            (match_store.DETAIL_VERSION,),
+        ).fetchall():
+            if detail_count >= limit:
+                break
+            gid = int(gid)
+            if gid in parsed_ids or gid in seen_detail or not raw_path or not Path(raw_path).is_file():
+                continue
+            if match_store.has_current(con, gid):
+                continue
+            seen_detail.add(gid)
+            match_store.request(con, gid)
+            detail_count += 1
+            queued += 1
+        subtr_count = 0
+        for gid, raw_path in con.execute("SELECT id, path FROM games ORDER BY played_at DESC, id DESC").fetchall():
+            if subtr_count >= limit:
+                break
+            gid = int(gid)
+            key = stats_store.match_key_for_game(con, gid)
+            if not key or _has_stats(con, key, replay_stats.SOURCE):  # No key: no stat row can be stored for it
+                continue
+            if gid in parsed_ids or gid in seen_subtr or not raw_path or not Path(raw_path).is_file():
+                continue
+            seen_subtr.add(gid)
+            replay_stats.start(con, gid)
+            subtr_count += 1
+            queued += 1
+    except Exception as exc:
+        warn("pipeline", exc, "scan missing details")
+    return queued
 
 
 def _print_timing(game_id, timing: dict) -> None:

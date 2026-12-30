@@ -159,6 +159,42 @@ def test_place_unchanged_on_16_9_and_wider_with_negative_origins():
     assert place(SHEET, (-1921, 0, 1921, 1080)) == (-745, 130, 720, 820)
 
 
+def _fake_host_start(monkeypatch):
+    """overlay._start_debrief with no process, job or writer thread."""
+    class _FakeProc:
+        pid = 4242
+        _handle = 1
+
+    class _NoopThread:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def start(self):
+            pass
+
+    monkeypatch.setattr(overlay.subprocess, "Popen", lambda *a, **kw: _FakeProc())
+    monkeypatch.setattr(overlay, "_job_for", lambda proc: 99)
+    monkeypatch.setattr(overlay.threading, "Thread", _NoopThread)
+
+
+def test_each_new_host_gets_the_monitor_once(tmp_path, monkeypatch):
+    ov = _make_overlay(tmp_path / "config.yaml")
+    _fake_host_start(monkeypatch)
+    monitor = {"op": "monitor", "rect": [1920, 0, 1920, 1080]}
+
+    def host_reads(*ops):
+        for op in ops:
+            ov._send_debrief(op)
+        return [json.loads(line) for line in _drain(ov._debrief_writer_q)]
+    ov._start_debrief()
+    assert host_reads(monitor, monitor) == [monitor]
+    ov._start_debrief()  # A respawn replays it
+    assert host_reads(monitor) == [monitor]
+    ov._debrief_ops.clear()  # Rocket League closed: the next host starts with no replay
+    ov._start_debrief()
+    assert host_reads(monitor) == [monitor]
+
+
 def test_overlay_respawn_replay_never_sends_scale_op(tmp_path, monkeypatch):
     cfg = tmp_path / "config.yaml"
     cfg.write_text("display_scale: 170\n", encoding="utf-8")
@@ -170,27 +206,7 @@ def test_overlay_respawn_replay_never_sends_scale_op(tmp_path, monkeypatch):
     }
     ov._send_debrief({"op": "pill", "state": "ready"})
     _drain(ov._debrief_writer_q)
-
-    class _FakeProc:
-        pid = 4242
-        _handle = 1
-
-    class _FakeNtdll:
-        def NtResumeProcess(self, handle):
-            return 0
-
-    class _NoopThread:
-        def __init__(self, *args, **kwargs):
-            pass
-
-        def start(self):
-            pass
-
-    monkeypatch.setattr(overlay.subprocess, "Popen", lambda *a, **kw: _FakeProc())
-    monkeypatch.setattr(overlay, "_job_for", lambda proc: 99)
-    monkeypatch.setattr(overlay, "_ntdll", _FakeNtdll())
-    monkeypatch.setattr(overlay.threading, "Thread", _NoopThread)
-
+    _fake_host_start(monkeypatch)
     ov._start_debrief()
     replayed = [json.loads(line) for line in _drain(ov._debrief_writer_q)]
     assert [m["op"] for m in replayed] == ["monitor", "chords", "payload", "pill"]

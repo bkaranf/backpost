@@ -179,10 +179,14 @@ def _fake_npm(tmp_path):
 
 def test_build_flag_builds_first_then_runs(tmp_path):
     root = _tree(tmp_path, bundle_at=SOURCES_AT - 10)  # stale
+    lock_data, inst_data = _sample_locks()
+    lock_file = root / "ui" / "package-lock.json"
+    lock_file.write_text(json.dumps(lock_data), encoding="utf-8")
+    os.utime(lock_file, (SOURCES_AT, SOURCES_AT))
     (root / "ui" / "node_modules").mkdir()
     lock = root / "ui" / "node_modules" / ".package-lock.json"
-    lock.write_text("{}", encoding="utf-8")
-    os.utime(lock, (SOURCES_AT + 5, SOURCES_AT + 5))  # installed after the lockfile: no npm ci
+    lock.write_text(json.dumps(inst_data), encoding="utf-8")
+    os.utime(lock, (SOURCES_AT + 5, SOURCES_AT + 5))  # matching lockfile: no npm ci
     bin_dir, env = _fake_npm(tmp_path)
     res = _probe(root, "--only", "x", "--build", env=env)
     assert res.returncode == 0, res.stderr
@@ -255,20 +259,27 @@ buildUi(process.argv[2]);
 """
 
 
-@pytest.mark.parametrize("installed_at, want", [
-    (None, ["ci", "run typecheck", "run build"]),
-    (SOURCES_AT - 5, ["ci", "run typecheck", "run build"]),
-    (SOURCES_AT + 5, ["run typecheck", "run build"]),
-], ids=["no node_modules", "node_modules older than the lock", "node_modules newer than the lock"])
-def test_node_and_python_builds_make_the_same_npm_calls(tmp_path, monkeypatch, installed_at, want):
+@pytest.mark.parametrize("installed_version, installed_at, want", [
+    (None, None, ["ci", "run typecheck", "run build"]),
+    ("0.9.0", SOURCES_AT - 5, ["ci", "run typecheck", "run build"]),
+    ("0.9.0", SOURCES_AT + 5, ["ci", "run typecheck", "run build"]),
+    ("1.0.0", SOURCES_AT - 5, ["run typecheck", "run build"]),
+    ("1.0.0", SOURCES_AT + 5, ["run typecheck", "run build"]),
+], ids=["no node_modules", "mismatched older", "mismatched newer", "matching older", "matching newer"])
+def test_node_and_python_builds_make_the_same_npm_calls(tmp_path, monkeypatch, installed_version, installed_at, want):
     """one build rule. The node tools' `--build` (ui_bundle_check.mjs buildUi) and ui_bundle_check.py
-    ui_build_steps (the gate, the release build, the Python tools' `--build`) call npm the same way on the same tree:
-    `npm ci` when node_modules is missing or older than package-lock.json, then typecheck, then build."""
+    ui_build_steps call npm the same way on the same tree: `npm ci` when node_modules is missing or its installed lock
+    differs from package-lock.json (regardless of mtime), then typecheck, then build."""
     root = _tree(tmp_path, bundle=())  # package-lock.json at SOURCES_AT
-    if installed_at is not None:
+    lock_data, _ = _sample_locks(version="1.0.0")
+    lock_file = root / "ui" / "package-lock.json"
+    lock_file.write_text(json.dumps(lock_data), encoding="utf-8")
+    os.utime(lock_file, (SOURCES_AT, SOURCES_AT))
+    if installed_version is not None:
+        _, inst_data = _sample_locks(version=installed_version)
         installed = root / "ui" / "node_modules" / ".package-lock.json"
         installed.parent.mkdir()
-        installed.write_text("{}", encoding="utf-8")
+        installed.write_text(json.dumps(inst_data), encoding="utf-8")
         os.utime(installed, (installed_at, installed_at))
     (root / "tools" / "build.mjs").write_text(BUILD_PROBE, encoding="utf-8")
     bin_dir, env = _fake_npm(tmp_path)
@@ -410,6 +421,50 @@ def test_changed_lockfile_refuses_npm_ci_through_junction_and_under_no_npm_ci(tm
     assert not log.exists()
 
 
+def test_older_mismatched_lockfile_requires_npm_ci_and_refuses_junction(tmp_path, monkeypatch):
+    """When package-lock.json is older than node_modules/.package-lock.json (mtimes 50 vs 99) but resolves different
+    packages, both Python and Node detect the mismatch and refuse npm ci through a junction."""
+    import _winapi
+
+    root = _tree(tmp_path, bundle=())
+    target_nm = tmp_path / "shared_nm"
+    target_nm.mkdir()
+    sentinel = target_nm / "keep.txt"
+    sentinel.write_text("intact", encoding="utf-8")
+
+    lock_v1, _ = _sample_locks(version="1.0.0")
+    _, installed_v2 = _sample_locks(version="2.0.0")
+    lock_file = root / "ui" / "package-lock.json"
+    lock_file.write_text(json.dumps(lock_v1), encoding="utf-8")
+    os.utime(lock_file, (SOURCES_AT + 50, SOURCES_AT + 50))  # older than installed lock
+    inst_file = target_nm / ".package-lock.json"
+    inst_file.write_text(json.dumps(installed_v2), encoding="utf-8")
+    os.utime(inst_file, (SOURCES_AT + 99, SOURCES_AT + 99))  # newer than package-lock.json
+
+    link_nm = root / "ui" / "node_modules"
+    _winapi.CreateJunction(str(target_nm), str(link_nm))
+    try:
+        (root / "tools" / "build.mjs").write_text(BUILD_PROBE, encoding="utf-8")
+        bin_dir, env = _fake_npm(tmp_path)
+        log = bin_dir / "npm.log"
+        monkeypatch.setenv("PATH", env["PATH"])
+
+        twin = _twin()
+        assert twin.npm_ci_needed(root / "ui") is True
+        err = twin.ui_build_steps(root / "ui")
+        assert err and "npm ci refused" in err and "link" in err, err
+        assert not log.exists()
+
+        node = shutil.which("node")
+        res = subprocess.run([node, str(root / "tools" / "build.mjs"), str(root)], capture_output=True, text=True,
+                             encoding="utf-8", cwd=root, env={**os.environ, **env}, timeout=60)
+        assert res.returncode != 0 and "npm ci refused" in res.stderr and "link" in res.stderr, res.stderr
+        assert not log.exists() and sentinel.read_text(encoding="utf-8") == "intact"
+    finally:
+        if os.path.isjunction(link_nm):
+            os.rmdir(link_nm)
+
+
 def test_lock_matches_installed_detects_missing_and_extra_packages(tmp_path):
     """lock_matches_installed catches added non-optional deps, added current-platform optional deps, and extra
     installed deps while ignoring foreign-platform optional deps."""
@@ -451,9 +506,3 @@ def test_win_tray_refuses_a_stale_bundle(tmp_path, monkeypatch, capsys):
         tray.main(["run"])
     assert ex.value.code == 2
     assert capsys.readouterr().err.startswith("ui bundle: STALE ")
-
-
-# ---------------------------------------------------------------- every tool that loads the bundle checks it
-HELPERS = {"ui_smoke_home.mjs", "ui_smoke_pages.mjs", "ui_smoke_progress_setup.mjs", "ui_bundle_check.mjs"}  # imported, not run
-
-

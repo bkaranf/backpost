@@ -15,6 +15,9 @@
 [data-ui-surface="settings"] .st{position:relative}
 
 [data-ui-surface="settings"] .st-card:has(.st-row.has-pv){overflow:clip}
+/* The open list of sizes is longer than its card, and both the rule above and the Card component cut what leaves a
+   card. This rule must follow the one above: the two weigh the same. */
+[data-ui-surface="settings"] .st-card:has(.st-sizes > .st-sizes-list){overflow:visible}
 [data-ui-surface="settings"] .st-card:has(.st-row.has-pv) > .st-rows{margin-inline:calc(-1 * var(--spacing-5))}
 [data-ui-surface="settings"] .st-card:has(.st-row.has-pv) > .st-rows > .st-row{padding-inline:var(--spacing-5)}
 [data-ui-surface="settings"] .st-card:has(.st-row.has-pv) > .st-rows > .st-row + .st-row{
@@ -114,8 +117,14 @@ background:var(--pv-tint);
 box-shadow:var(--shadow-pop);
 overflow-y:auto;
 }
+[data-ui-surface="settings"] .pv.pv-one[data-layout="across"]{
+padding:var(--spacing-4) var(--spacing-5);
+}
 [data-ui-surface="settings"] .pv.pv-one > .pv-in{
 flex:1 1 auto;
+}
+[data-ui-surface="settings"] .pv.pv-one[data-layout="across"] > .pv-in{
+gap:var(--spacing-3);
 }
 [data-ui-surface="settings"] .pv.pv-one .pv-body{
 justify-content:safe center;
@@ -254,12 +263,9 @@ transform-origin:0 0;
 pointer-events:none;
 user-select:none;
 }
+/* a clip or its still; SettingPreview.tsx sets its box on the stage (CLIP_BOXES) */
 [data-ui-surface="settings"] .pv-media{
 position:absolute;
-left:0;
-top:0;
-width:1920px;
-height:1080px;
 display:block;
 object-fit:cover;
 }
@@ -284,7 +290,7 @@ display:block;
 position:absolute;
 inset:0;
 }
-/* the playing picture's poster until its canvas holds a frame (the clip's first frame, same 1920 x 1080 shape) */
+/* the playing picture's poster until its canvas holds a frame (the clip's first frame, the same shape) */
 [data-ui-surface="settings"] .pv-poster{background:center / cover no-repeat}
 [data-ui-surface="settings"] .pv-layer-pill{opacity:0}
 [data-ui-surface="settings"] .pv-layer-pill[data-shown]{opacity:1}

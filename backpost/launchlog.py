@@ -5,7 +5,7 @@ after each session close (`start_read`). Three parts:
 
 - `parse_lines`: pure. Text lines of one log in, typed records out (`QueueStart`) plus the count of lines that hold
   a known marker but do not parse. No file, no database.
-- `read_folder` / `read_file`: the file side. Read-only on the game's folder: every file is opened with shared
+- `read_file`: the file side. Read-only on the game's folder: every file is opened with shared
   read, write and delete access (the game holds Launch.log open and renames it at its next launch), streamed line by
   line; a last line with no newline (the game is still writing it) is left for the next read.
 - `store`: the database side. `queue_row` (the core rule) turns a queue start into the stored rows; a unique key
@@ -238,12 +238,6 @@ def _read_logs(folder: Path | None = None, *, skip=None) -> tuple[list[ParseResu
         except OSError as exc:
             logutil.warn("launchlog", exc, f"{path.name} not read")
     return results, stamps
-
-
-def read_folder(folder: Path | None = None) -> list[ParseResult]:
-    """Every `Launch*.log` in the folder (the current log and the backups); a file that cannot be read is logged
-    and skipped."""
-    return _read_logs(folder)[0]
 
 
 # --- database -----------------------------------------------------------------------------------------------------

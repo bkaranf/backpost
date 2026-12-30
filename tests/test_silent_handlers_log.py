@@ -24,7 +24,7 @@ def _lines(capsys, needle):
 
 # ---------------------------------------------------------------- debrief_ui.band_reference
 def test_band_reference_logs_once_and_falls_back(monkeypatch, capsys):
-    def broken(con, playlist):
+    def broken(con, playlist, **_):
         raise LookupError("no thresholds")
 
     monkeypatch.setattr(benchmarks, "own_reference", broken)

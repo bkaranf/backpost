@@ -18,19 +18,26 @@ import type {CSSProperties, ReactElement} from 'react';
 import type {StatHighlight} from '../bridge';
 import {num as numText} from '../format';
 import {Diff} from '../parts/Diff';
+import {inSentence, LOBBIES, theMedian} from '../parts/lobbies';
 import {changeText, highlightSide, type DiffSide} from './change';
 import './highlight.css';
 
 export const EMPTY_TEXT = 'No stat differed much from your usual.';
 /** The own baseline's name. */
 export const USUAL = 'Your usual';
-/** A band's name in full: "Grand Champ" (the engine's short band label) reads "Grand Champion". */
-export const bandFull = (label: string): string => (/^Grand Champ$/i.test(label.trim()) ? 'Grand Champion' : label);
+/** A band's name in full: "Grand Champ" from older stored payloads reads "Grand Champion". */
+export const bandFull = (label: string): string => label.trim().replace(/^Grand Champ\b/i, 'Grand Champion');
 
-const RANK_SLUGS = new Set(['bronze', 'silver', 'gold', 'platinum', 'diamond', 'champion', 'grand-champion', 'ssl']);
-/** The rank's colour for the marks under an element: --band-colour as the rank's token; no known rank: the token's default. */
-export const bandStyle = (band: unknown): CSSProperties | undefined =>
-  typeof band === 'string' && RANK_SLUGS.has(band) ? ({'--band-colour': `var(--rank-${band})`} as CSSProperties) : undefined;
+const RANK_SLUGS = new Set(['bronze', 'silver', 'gold', 'platinum', 'diamond', 'champion', 'grand-champion', 'ssl', LOBBIES]);
+/** The rank's colour (or your lobbies' colour) for the marks under an element: --band-colour as its token; no known rank:
+ * the token's default. */
+export const bandStyle = (band: unknown): CSSProperties | undefined => {
+  if (typeof band !== 'string') {
+    return undefined;
+  }
+  const base = band.replace(/-[123]$/, '');
+  return RANK_SLUGS.has(base) ? ({'--band-colour': `var(--rank-${base})`} as CSSProperties) : undefined;
+};
 
 const str = (value: unknown): string => (typeof value === 'string' ? value : typeof value === 'number' && Number.isFinite(value) ? numText(value, null) : '');
 const num = (value: unknown): number | null => (typeof value === 'number' && Number.isFinite(value) ? value : null);
@@ -66,8 +73,8 @@ export function lineDiff(h: StatHighlight): {text: string; ref: string; good: bo
   }
   const band = signed(h.band_diff_text);
   if (band && h.band_median_text != null) {
-    const name = bandFull(str(h.band_label));
-    return {text: band, ref: `vs ${name || 'rank'}`, good: flag(h.band_good), side: highlightSide(h), against: `the ${name || 'rank'} median`};
+    const name = bandFull(str(h.band_label)) || 'rank';
+    return {text: band, ref: `vs ${inSentence(name)}`, good: flag(h.band_good), side: highlightSide(h), against: theMedian(name)};
   }
   return null;
 }
@@ -112,7 +119,7 @@ function scale(h: StatHighlight): ((v: number | null) => number | null) | null {
 }
 
 /** The tile size: label, value, the bar with its two ticks, a caption row per baseline. */
-export function HighlightTile({h, short = false}: {h: StatHighlight; short?: boolean}): ReactElement {
+export function HighlightTile({h}: {h: StatHighlight}): ReactElement {
   const at = scale(h);
   const bar = at ? at(num(h.value)) : null;
   const ownMean = h.own_mean_text != null ? num(h.own_mean) : null;
@@ -123,8 +130,10 @@ export function HighlightTile({h, short = false}: {h: StatHighlight; short?: boo
   const own = h.own_mean_text != null && str(h.own_mean_text) !== '';
   const band = h.band_median_text != null && str(h.band_median_text) !== '';
   const bandName = bandFull(str(h.band_label)) || 'Rank';
+  // three tiles share a 1,000 px window: the caption takes one word there, its title says the name in full
+  const bandShort = h.band === LOBBIES ? 'Lobbies' : bandName;
   // Every tile names a stat by its tile name (stat_list `short`, as the line and the stat tiles beside it); the
-  // full name is the title. The `short` prop no longer changes the name (kept for its callers).
+  // full name is the title.
   const label = str(h.short) || str(h.label);
   return (
     <li className="hl-tile" data-key={str(h.key)} aria-label={lineText(h)} style={bandStyle(h.band)}>
@@ -140,7 +149,7 @@ export function HighlightTile({h, short = false}: {h: StatHighlight; short?: boo
         </span>
       ) : null}
       {own ? (
-        <span className="hl-row hl-row-own" title={`${USUAL} ${str(h.own_mean_text)}${ownN ? `, your last ${numText(ownN, 0)} ${ownN === 1 ? 'game' : 'games'}` : ''} ${signed(h.own_diff_text)}`}>
+        <span className="hl-row hl-row-own" title={`${USUAL} ${str(h.own_mean_text)}${ownN ? `, your last ${numText(ownN, 0)} ${ownN === 1 ? 'match' : 'matches'}` : ''} ${signed(h.own_diff_text)}`}>
           <i className="hl-key hl-tick-own" aria-hidden="true" />
           <span className="hl-row-name">{USUAL}</span>
           <span className="hl-row-num">{str(h.own_mean_text)}</span>
@@ -150,9 +159,9 @@ export function HighlightTile({h, short = false}: {h: StatHighlight; short?: boo
       {band ? (
         <span className="hl-row hl-row-band" title={`${bandName} median ${str(h.band_median_text)} ${signed(h.band_diff_text)}`}>
           <i className="hl-key hl-tick-band" aria-hidden="true" />
-          <span className="hl-row-name">{bandName}</span>
+          <span className="hl-row-name">{bandShort}</span>
           <span className="hl-row-num">{str(h.band_median_text)}</span>
-          <Diff className={`hl-diff ${toneOf(flag(h.band_good))}`} text={h.band_diff_text} side={highlightSide(h)} against={`the ${bandName} median`} />
+          <Diff className={`hl-diff ${toneOf(flag(h.band_good))}`} text={h.band_diff_text} side={highlightSide(h)} against={theMedian(bandName)} />
         </span>
       ) : null}
     </li>
@@ -163,7 +172,7 @@ export function HighlightTile({h, short = false}: {h: StatHighlight; short?: boo
  * Up to `max` tiles in one row; `[]` shows the empty caption; null draws nothing. The list's class names the count
  * (hl-n1, hl-n2, hl-n3), so a surface can size the row.
  */
-export function HighlightTiles({list, max = 3, id, short = false}: {list: StatHighlight[] | null; max?: number; id?: string; short?: boolean}): ReactElement | null {
+export function HighlightTiles({list, max = 3, id}: {list: StatHighlight[] | null; max?: number; id?: string}): ReactElement | null {
   if (list === null) {
     return null;
   }
@@ -174,7 +183,7 @@ export function HighlightTiles({list, max = 3, id, short = false}: {list: StatHi
   return (
     <ul id={id} className={`hl-tiles hl-n${shown.length}`} aria-label="Stat highlights">
       {shown.map((h, i) => (
-        <HighlightTile key={`${i}-${str(h.key)}`} h={h} short={short} />
+        <HighlightTile key={`${i}-${str(h.key)}`} h={h} />
       ))}
     </ul>
   );

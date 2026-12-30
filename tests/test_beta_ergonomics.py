@@ -1,4 +1,4 @@
-"""Fast unit tests for the beta ergonomics: non-OneDrive backup guard,
+"""Fast unit tests for the beta ergonomics: a backup folder whose drive is away,
 the Epic sign-in poll answer, open_issues, open_folder("logs"), and Updater.check_now / Api.check_updates."""
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ from types import ModuleType, SimpleNamespace
 
 import pytest
 
-from backpost import app, backup, frozen, rl_launch, update_feed
+from backpost import app, frozen, rl_launch, update_feed
 
 REPO = Path(__file__).resolve().parent.parent
 
@@ -28,41 +28,7 @@ def _make_api(tmp_path, monkeypatch, *, extra_config: str = "", log_dir=None):
     return api, cfg
 
 
-# ---------------------------------------------------------------- non-OneDrive backup guard
-def test_backup_on_refused_without_onedrive_when_no_custom_folder(tmp_path, monkeypatch):
-    api, cfg = _make_api(tmp_path, monkeypatch)
-    missing_onedrive = tmp_path / "no-onedrive" / "BackpostBackup"
-    monkeypatch.setattr(backup, "default_dir", lambda: missing_onedrive)
-    before = cfg.read_bytes()
-
-    refused = api.save_settings({"backup": True})
-    assert refused == {"ok": False, "field": "backup_dir", "message": app.BACKUP_ONEDRIVE_MISSING}
-    assert cfg.read_bytes() == before
-
-    # Turning backup on WITH an existing custom folder parent succeeds even without OneDrive.
-    custom = tmp_path / "MyBackups"
-    saved = api.save_settings({"backup": True, "backup_dir": str(custom)})
-    assert saved["ok"] is True, saved
-
-    # Clearing backup_dir back to default while backup stays on is refused without OneDrive.
-    cleared = api.save_settings({"backup_dir": ""})
-    assert cleared == {"ok": False, "field": "backup_dir", "message": app.BACKUP_ONEDRIVE_MISSING}
-
-    # Turning backup off succeeds without OneDrive.
-    turned_off = api.save_settings({"backup": False})
-    assert turned_off["ok"] is True, turned_off
-
-
-def test_unrelated_settings_save_not_blocked_when_onedrive_missing(tmp_path, monkeypatch):
-    api, _ = _make_api(tmp_path, monkeypatch, extra_config="backup: true\n")
-    missing_onedrive = tmp_path / "no-onedrive" / "BackpostBackup"
-    monkeypatch.setattr(backup, "default_dir", lambda: missing_onedrive)
-
-    # Unrelated change (overlay) must never be blocked by the OneDrive backup guard.
-    saved = api.save_settings({"overlay": False})
-    assert saved["ok"] is True, saved
-
-
+# ---------------------------------------------------------------- the backup folder
 def test_missing_custom_backup_parent_keeps_existing_error_message(tmp_path, monkeypatch):
     api, _ = _make_api(tmp_path, monkeypatch)
     gone = tmp_path / "missing-drive" / "Backups"
@@ -342,7 +308,7 @@ def test_a_failed_download_ends_the_downloading_state(tmp_path, monkeypatch):
     assert api.update_status()["check_error"] is None
     u.check()
     assert not u.ready() and u.downloading is None and u.version is None
-    assert lines[-1] == "app: update check failed: OSError: connection reset"
+    assert lines[-1] == "app: update download failed: OSError: connection reset"
     # The page's "downloading" note becomes this sentence (update_status), not "downloading" forever
     assert api.update_status()["check_error"] == app.UPDATE_CHECK_FAILED_TEXT
 

@@ -1,33 +1,41 @@
-// The journal stats table, shown on the Journal page (id="jr-stats") and on Progress (default
-// id="pg-journal"). One table over all ranked playlists, complete entries only. Columns: group
-// name, Sessions, Games, Win rate, +/− MMR per game, 2v2, 3v3, 1v1, MMR gain, Trend (running MMR gain sparkline).
-// Stats only: no arrows, no cell colours, no judgement words.
+// The journal stats table of the Journal page (JournalPage.tsx, id="jr-stats"). One table over all ranked playlists,
+// complete entries only, for one group and one period. The first row is the engine's own row over every complete entry,
+// each game once; it is never worked out from the rows under it, because a game with two substances stands in two.
+// Columns: group name, Sessions, Matches, Win rate, MMR per match, MMR change (1v1, 2v2, 3v3, All), Trend (running MMR
+// change sparkline). Stats only: no arrows, no cell colours, no judgement words.
 import {useEffect, useRef, useState, type ReactElement} from 'react';
 import {Button} from '@astryxdesign/core/Button';
 import {Card} from '@astryxdesign/core/Card';
 import type {JournalCell, JournalRow, JournalStatsReply} from '../bridge';
+import {focusMoved} from '../focusKeep';
+import {DASH} from '../format';
 import {useDelayedBusy} from '../loading';
 import {Seg} from './Seg';
 import {count} from './journalLogic';
 import './journal-stats.css';
 
 export type JournalGroup = 'mood' | 'substances' | 'sleep';
+export type JournalRange = '30d' | '90d' | 'all';
 
 export interface JournalStatsProps {
   /** "loading" until the first answer; "failed" when the call failed. */
   status: 'loading' | 'failed' | 'ready';
   data: JournalStatsReply | null;
-  /** A reload is in flight: rows stay visible without dimming. */
-  busy: boolean;
+  /** `data` is another period's than `range`: the picked period's answer is on its way. */
+  stale: boolean;
   group: JournalGroup;
   onGroup(group: JournalGroup): void;
+  range: JournalRange;
+  onRange(range: JournalRange): void;
   onRetry(): void;
-  /** Root element id (default "pg-journal"; JournalPage passes "jr-stats"). */
+  /** Root element id (default "jr-stats"). */
   id?: string;
 }
 
 /** Local extension for engine fields not yet typed in bridge.ts. */
 interface CellExt extends JournalCell {
+  /** Every match of the playlist (`games` holds those with an MMR reading). */
+  played?: number;
   total?: number | null;
   series?: number[];
 }
@@ -38,6 +46,12 @@ interface RowExt extends JournalRow {
 }
 
 const GROUPS: [JournalGroup, string][] = [['mood', 'Mood'], ['sleep', 'Sleep'], ['substances', 'Substances']];
+const RANGES: [JournalRange, string][] = [['30d', '30 days'], ['90d', '90 days'], ['all', 'All time']];
+const NONE_IN: Record<JournalRange, string> = {
+  '30d': 'No complete entries in the last 30 days',
+  '90d': 'No complete entries in the last 90 days',
+  all: 'No complete entries yet',
+};
 const TREND_W = 176;
 const TREND_H = 40;
 const PAD_X = 6;
@@ -65,11 +79,30 @@ function smoothPath(pts: [number, number][]): string {
   return d.join(' ');
 }
 
-function Trend({series, totalText, uid}: {series: number[]; totalText: string; uid: string}): ReactElement {
+function signedWhole(v: number): string {
+  const n = Math.round(v);
+  if (n > 0) return `+${n}`;
+  if (n < 0) return `\u2212${Math.abs(n)}`;
+  return '0';
+}
+
+function Trend({
+  series,
+  totalText,
+  uid,
+  scaleMin,
+  scaleMax,
+}: {
+  series: number[];
+  totalText: string;
+  uid: string;
+  scaleMin?: number;
+  scaleMax?: number;
+}): ReactElement {
   if (!series.length) return <div className="js-trend" role="cell" />;
   const values = series.length === 1 ? [0, series[0]!] : [0, ...series];
-  const min = Math.min(0, ...values);
-  const max = Math.max(0, ...values);
+  const min = scaleMin !== undefined ? Math.min(0, scaleMin) : Math.min(0, ...values);
+  const max = scaleMax !== undefined ? Math.max(0, scaleMax) : Math.max(0, ...values);
   const span = max - min || 1;
   const innerW = TREND_W - PAD_X * 2;
   const innerH = TREND_H - PAD_Y * 2;
@@ -85,7 +118,7 @@ function Trend({series, totalText, uid}: {series: number[]; totalText: string; u
   const area = `${line} L${last[0].toFixed(1)},${yZero.toFixed(1)} L${first[0].toFixed(1)},${yZero.toFixed(1)} Z`;
   const lastVal = series[series.length - 1] ?? 0;
   const dotTone = lastVal >= 0 ? 'var(--pr)' : 'var(--dg)';
-  const label = `MMR gain over ${count(series.length, 'game', 'games')}, ends at ${totalText}`;
+  const label = `MMR change over ${count(series.length, 'match', 'matches')}, ends at ${totalText}`;
   return (
     <div className="js-trend" role="cell">
       <svg className="js-svg" viewBox={`0 0 ${TREND_W} ${TREND_H}`} role="img" aria-label={label}>
@@ -121,21 +154,15 @@ function Trend({series, totalText, uid}: {series: number[]; totalText: string; u
 }
 
 function PlaylistCell({cell, col}: {cell: CellExt | undefined; col: string}): ReactElement {
-  if (!cell || !cell.games || cell.text == null) {
-    return (
-      <div className="js-n js-nogames" role="cell" data-col={col}>
-        no games
-      </div>
-    );
-  }
+  const none = !cell?.played;
   return (
-    <div className="js-n" role="cell" data-col={col}>
-      {cell.text}
+    <div className={none ? 'js-n js-nogames' : 'js-n'} role="cell" data-col={col}>
+      {none ? 'no matches' : (cell.text ?? DASH)}
     </div>
   );
 }
 
-function Row({row, uid}: {row: RowExt; uid: string}): ReactElement {
+function Row({row, uid, scaleMin, scaleMax}: {row: RowExt; uid: string; scaleMin: number; scaleMax: number}): ReactElement {
   const sessions = row.sessions ?? row.days;
   if (row.tier === 'count') {
     return (
@@ -143,8 +170,14 @@ function Row({row, uid}: {row: RowExt; uid: string}): ReactElement {
         <div className="js-name-cell" role="rowheader" title={row.label}>
           <span className="js-name">{row.label}</span>
         </div>
-        <div className="js-too-few" role="cell">
-          {`${count(row.games, 'game', 'games')}: too few to show`}
+        <div className="js-n" role="cell" data-col="sessions">
+          {sessions}
+        </div>
+        <div className="js-n" role="cell" data-col="games">
+          {row.games}
+        </div>
+        <div className="js-too-few" role="cell" aria-colspan={7}>
+          {row.games ? 'Stats start at 5 matches across 2 sessions' : 'no matches'}
         </div>
       </div>
     );
@@ -166,34 +199,38 @@ function Row({row, uid}: {row: RowExt; uid: string}): ReactElement {
         {row.games}
       </div>
       <div className="js-n js-win" role="cell" data-col="win">
-        {win?.text ?? '—'}
+        {win?.text ?? DASH}
       </div>
       <div className="js-n" role="cell" data-col="mmr">
-        {mmr?.text ?? '—'}
+        {mmr?.text ?? DASH}
       </div>
+      <PlaylistCell cell={row.cells.mmr_1v1} col="mmr_1v1" />
       <PlaylistCell cell={row.cells.mmr_2v2} col="mmr_2v2" />
       <PlaylistCell cell={row.cells.mmr_3v3} col="mmr_3v3" />
-      <PlaylistCell cell={row.cells.mmr_1v1} col="mmr_1v1" />
       <div className="js-n" role="cell" data-col="mmr_total">
-        {total?.text ?? '—'}
+        {total?.text ?? DASH}
       </div>
-      <Trend series={series} totalText={totalText} uid={uid} />
+      <Trend series={series} totalText={totalText} uid={uid} scaleMin={scaleMin} scaleMax={scaleMax} />
     </div>
   );
 }
 
-function Shapes({shown, id}: {shown: boolean; id: string}): ReactElement {
+function Shapes({shown, id, rows}: {shown: boolean; id: string; rows: number}): ReactElement {
   return (
     <div className="js-sk" id={`${id}-loading`} role="status" aria-busy="true"
       aria-label="Loading the journal stats">
-      {shown ? [0, 1, 2].map(n => <span key={n} className="backpost-skeleton js-sk-row" aria-hidden="true" />) : null}
+      {/* One placeholder row for each row of the table stands before the shapes show, so the card does not fall
+          together at a new period; a row whose long name wraps is taller than its placeholder */}
+      {Array.from({length: rows}, (_, n) => (
+        <span key={n} className={shown ? 'backpost-skeleton js-sk-row' : 'js-sk-row'} aria-hidden="true" />
+      ))}
     </div>
   );
 }
 
 export function JournalStats(props: JournalStatsProps): ReactElement {
-  const rootId = props.id ?? 'pg-journal';
-  const shapes = useDelayedBusy(props.status === 'loading');
+  const rootId = props.id ?? 'jr-stats';
+  const shapes = useDelayedBusy(props.status === 'loading' || props.stale);
   const data = props.data;
   const failed = props.status === 'failed' || (props.status === 'ready' && (!data || !data.groups));
   const busy = props.status === 'loading';
@@ -202,91 +239,120 @@ export function JournalStats(props: JournalStatsProps): ReactElement {
   useEffect(() => {
     if (!retried.current || busy) return;
     retried.current = false;
+    if (focusMoved(document)) return;
     if (failed) document.getElementById(`${rootId}-retry`)?.focus();
-    else (document.querySelector<HTMLElement>(`#${rootId} button, #${rootId} [role="tab"]`)
-      ?? document.querySelector<HTMLElement>(`#${rootId} h2`))?.focus();
+    else (document.querySelector(`#${rootId} .js-table`)
+      ? document.querySelector<HTMLElement>(`#${rootId}-group [aria-selected="true"]`)
+      : document.querySelector<HTMLElement>(`#${rootId} h2`))?.focus();
   }, [busy, failed, rootId, retryTick]);
   const handleRetry = (): void => {
     retried.current = true;
     setRetryTick(t => t + 1);
     props.onRetry();
   };
-  const head = (withSeg: boolean): ReactElement => (
-    <div className="js-head">
-      <div className="js-title-group">
-        <h2 className="js-h" tabIndex={-1}>Your games by journal entry</h2>
-      </div>
-      {withSeg ? (
-        <Seg
-          id={`${rootId}-group`}
-          label="Journal group"
-          attr="jg"
-          options={GROUPS}
-          value={props.group}
-          className="js-seg"
-          onPick={g => props.onGroup(g as JournalGroup)}
-        />
-      ) : null}
-    </div>
-  );
-  if (failed) {
-    return (
-      <Card className="js-card" id={rootId} padding={5} elevation="none">
-        {head(false)}
-        <div className="js-err" role="alert" id={`${rootId}-error`}>
-          <p className="js-none-h">{"Couldn't load the journal stats."}</p>
-          <Button id={`${rootId}-retry`} variant="secondary" label="Try again" onClick={handleRetry} />
-        </div>
-      </Card>
-    );
-  }
-  if (props.status === 'loading' || !data || !data.groups) {
-    return (
-      <Card className="js-card" id={rootId} padding={5} elevation="none">
-        {head(false)}
-        <Shapes shown={shapes} id={rootId} />
-      </Card>
-    );
-  }
-  if (!data.games) {
-    return (
-      <Card className="js-card" id={rootId} padding={5} elevation="none">
-        {head(false)}
-        <div className="js-none" id={`${rootId}-none`}>
-          <p className="js-none-h">No complete entries yet</p>
-          <p className="js-none-note">
-            A session shows here when its entry has all three fields and it has a game.
-          </p>
-        </div>
-      </Card>
-    );
-  }
-  const rows = (data.groups[props.group] ?? []) as RowExt[];
+  const groupRows = (data?.groups?.[props.group] ?? []) as RowExt[];
+  const rows = data?.base ? [data.base as RowExt, ...groupRows] : groupRows;
   const groupLabel = GROUPS.find(g => g[0] === props.group)?.[1] ?? 'Mood';
   const spoken = props.group === 'mood' ? 'mood' : props.group === 'sleep' ? 'sleep' : 'substance';
+  const body = (): ReactElement => {
+    if (failed) {
+      return (
+        <div className="js-err" role="alert" id={`${rootId}-error`}>
+          <p className="js-none-h">{"Journal stats didn't load."}</p>
+          <Button id={`${rootId}-retry`} variant="secondary" label="Try again" onClick={handleRetry} />
+        </div>
+      );
+    }
+    if (busy || !data || props.stale) return <Shapes shown={shapes} id={rootId} rows={Math.max(3, rows.length)} />;
+    const few = !!data.games && rows.some(row => row.tier === 'few');
+    const allTrendValues = rows.flatMap(r => (r.tier !== 'count' && Array.isArray(r.cells?.mmr_total?.series) ? r.cells.mmr_total.series : []));
+    const hasTrend = allTrendValues.length > 0;
+    const trendMin = hasTrend ? Math.min(0, ...allTrendValues) : 0;
+    const trendMax = hasTrend ? Math.max(0, ...allTrendValues) : 0;
+    return (
+      <>
+        <p className="js-line">
+          {'All ranked playlists · '}
+          <strong>{count(data.games ?? 0, 'match', 'matches')}</strong>
+          {` with complete entries · ${data.games_no_entry ?? 0} without`}
+          {few ? ' · Dim win rates: under 15 matches or under 3 sessions' : null}
+        </p>
+        {data.games && hasTrend ? (
+          <p className="js-line js-trend-key" id={`${rootId}-trend-key`}>
+            {'Trend: your MMR change, match by match. '}
+            <span className="js-key-pos">Green</span>
+            {': above zero. '}
+            <span className="js-key-neg">Red</span>
+            {`: below zero. One scale for every row, ${signedWhole(trendMin)} to ${signedWhole(trendMax)}.`}
+          </p>
+        ) : null}
+        {data.games ? (
+          <div className="js-table" role="table" aria-label={`Journal stats by ${spoken}`}>
+            <div className="js-th-group" role="row" aria-hidden="true">
+              <span className="js-th-mmr-group">MMR change</span>
+            </div>
+            <div className="js-r js-th" role="row">
+              <span role="columnheader" className="js-th-name">{groupLabel}</span>
+              <span role="columnheader" className="js-n">Sessions</span>
+              <span role="columnheader" className="js-n">Matches</span>
+              <span role="columnheader" className="js-n">Win rate</span>
+              <span role="columnheader" className="js-n js-th-ppg">MMR per match</span>
+              <span role="columnheader" className="js-n" aria-label="1v1 MMR change">1v1</span>
+              <span role="columnheader" className="js-n" aria-label="2v2 MMR change">2v2</span>
+              <span role="columnheader" className="js-n" aria-label="3v3 MMR change">3v3</span>
+              <span role="columnheader" className="js-n" aria-label="All MMR change">All</span>
+              <span role="columnheader" className="js-th-trend">Trend</span>
+            </div>
+            {rows.map((row, i) => (
+              <Row
+                row={row}
+                key={String(row.key ?? row.label)}
+                uid={`${rootId}-t-${props.group}-${i}`}
+                scaleMin={trendMin}
+                scaleMax={trendMax}
+              />
+            ))}
+          </div>
+        ) : (
+          <div className="js-none" id={`${rootId}-none`}>
+            <p className="js-none-h">{NONE_IN[props.range]}</p>
+            <p className="js-none-note">
+              A session shows here when its entry has all three fields and it has a match.
+            </p>
+          </div>
+        )}
+      </>
+    );
+  };
+  // The head stands in every state: a pick keeps its focus, and an empty or failed period can be left
   return (
     <Card className="js-card" id={rootId} padding={5} elevation="none">
-      {head(true)}
-      <p className="js-line">
-        Complete entries only, all ranked playlists. MMR is your rating change over those games.
-      </p>
-      <div className="js-table" role="table" aria-label={`Journal stats by ${spoken}`}>
-        <div className="js-r js-th" role="row">
-          <span role="columnheader" className="js-th-name">{groupLabel}</span>
-          <span role="columnheader" className="js-n">Sessions</span>
-          <span role="columnheader" className="js-n">Games</span>
-          <span role="columnheader" className="js-n">Win rate</span>
-          <span role="columnheader" className="js-n js-th-ppg">+/− MMR per game</span>
-          <span role="columnheader" className="js-n">2v2</span>
-          <span role="columnheader" className="js-n">3v3</span>
-          <span role="columnheader" className="js-n">1v1</span>
-          <span role="columnheader" className="js-n">MMR gain</span>
-          <span role="columnheader" className="js-th-trend">Trend</span>
+      <div className="js-head">
+        <div className="js-title-group">
+          <h2 className="js-h" tabIndex={-1}>Your matches by journal entry</h2>
         </div>
-        {rows.map((row, i) => (
-          <Row row={row} key={String(row.key ?? row.label)} uid={`${rootId}-t-${props.group}-${i}`} />
-        ))}
+        <div className="js-picks">
+          <Seg
+            id={`${rootId}-range`}
+            label="Time range"
+            attr="jrng"
+            options={RANGES}
+            value={props.range}
+            className="js-seg"
+            onPick={r => props.onRange(r as JournalRange)}
+          />
+          <Seg
+            id={`${rootId}-group`}
+            label="Journal group"
+            attr="jg"
+            options={GROUPS}
+            value={props.group}
+            className="js-seg"
+            onPick={g => props.onGroup(g as JournalGroup)}
+          />
+        </div>
       </div>
+      {body()}
     </Card>
   );
 }

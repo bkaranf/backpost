@@ -132,17 +132,12 @@ def lock_matches_installed(lock_path, installed_path, *, os_name: str | None = N
 
 
 def npm_ci_needed(ui):
-    """True when <ui>/node_modules is missing, or when package-lock.json is newer than
-    node_modules/.package-lock.json and its resolved packages do not match the installed lock."""
+    """True when <ui>/node_modules/.package-lock.json is missing or its resolved packages do not match
+    ui/package-lock.json for this platform, regardless of file modification times."""
     ui = Path(ui)
     installed = ui / "node_modules" / ".package-lock.json"
     lock = ui / "package-lock.json"
-    if not installed.is_file():
-        return True
-    try:
-        if lock.stat().st_mtime <= installed.stat().st_mtime:
-            return False
-    except OSError:
+    if not installed.is_file() or not lock.is_file():
         return True
     return not lock_matches_installed(lock, installed)
 

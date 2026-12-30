@@ -4,6 +4,7 @@
     python tools/preview_clips.py --source <file>     the same, reading that one recording for every source in the list
     python tools/preview_clips.py --stills            re-extract stills from existing clips in previews/
     python tools/preview_clips.py --recover           apply covers to existing clips in place and re-extract stills
+    python tools/preview_clips.py --crop              cut existing whole-stage clips and their stills down to their crop
     python tools/preview_clips.py --check             check backpost/static/previews/ against the list and caps
 
 Reads tools/preview_clips.json. The list names its source by a neutral file name; a recording kept under its own
@@ -11,7 +12,13 @@ name is passed as the --source file. Source recordings are opened read-only; the
 anything outside backpost/static/previews/. Stale files inside that folder are removed only when the list no longer
 names them.
 
-Exit codes: 0 ok; 1 check faults; 2 missing ffmpeg, missing source file, bad arguments or invalid list.
+Every place in the list (covers, tracks, crop) is on the 1920 x 1080 stage. A clip's `crop` is the part of the stage
+its files hold, at the stage's own pixel scale; CLIP_BOXES in ui/src/parts/SettingPreview.tsx puts it back there.
+A picture whose place on the stage is not known is refused before any file is replaced: a recording that is not 16:9,
+or a clip that holds neither the whole stage nor its crop. --stills, and --recover for a clip with no covers, also
+refuse a whole-stage clip that has a crop: run --crop first.
+
+Exit codes: 0 ok; 1 check faults; 2 missing ffmpeg, missing source file, refused clip, bad arguments or invalid list.
 """
 from __future__ import annotations
 
@@ -34,6 +41,10 @@ PREVIEWS_DIR = ROOT / "backpost" / "static" / "previews"
 
 WIDTH = 1920
 HEIGHT = 1080
+STAGE = (0, 0, WIDTH, HEIGHT)
+# A crop lies on the stage's 16 px grid: H.264 and 4:2:0 JPEG code 16 px blocks, so a clip cut from a cut clip keeps
+# its block edges, and the smaller copies a browser draws a still from average the same pixels as before the crop.
+CROP_GRID = 16
 FPS = 30
 MIN_LENGTH = 2.0
 MAX_LENGTH = 4.0
@@ -50,7 +61,7 @@ MAX_STILL_BYTES = 500_000
 MAX_TOTAL_BYTES = 16_000_000
 
 REQUIRED_KEYS = frozenset({"name", "source", "start", "length", "shows"})
-OPTIONAL_KEYS = frozenset({"still_at", "covers"})
+OPTIONAL_KEYS = frozenset({"still_at", "covers", "crop"})
 ALLOWED_KEYS = REQUIRED_KEYS | OPTIONAL_KEYS
 # The blur hides as much as a radius of 10 did on a 480 wide picture.
 COVER_BLUR_MAX_RADIUS = 40
@@ -119,6 +130,7 @@ class ClipSpec:
     shows: str
     still_at: float = 0.0
     covers: tuple = ()
+    crop: tuple[int, int, int, int] = STAGE
 
 
 def _is_number(value: object) -> bool:
@@ -138,6 +150,13 @@ def _check_rect(rect: object, where: str) -> tuple[int, int, int, int]:
             f"{where} {list(rect)!r} out of bounds (x>=0, y>=0, w>0, h>0, x+w<={WIDTH}, y+h<={HEIGHT})"
         )
     return (x, y, w, h)
+
+
+def _check_crop(value: object, where: str) -> tuple[int, int, int, int]:
+    crop = _check_rect(value, where)
+    if any(v % CROP_GRID for v in crop):
+        raise ValueError(f"{where} {list(crop)!r} must be multiples of {CROP_GRID}")
+    return crop
 
 
 def _check_color(value: object, where: str) -> str:
@@ -344,8 +363,20 @@ def _plate_source(cover: Cover, idx: int) -> str:
     )
 
 
-def _build_vf(covers: tuple[Cover, ...]) -> str:
-    parts = [f"scale={WIDTH}:-2:flags=lanczos"]
+def _crop_filter(crop: tuple[int, int, int, int]) -> str:
+    x, y, w, h = crop
+    return f"crop={w}:{h}:{x}:{y}"
+
+
+def _build_vf(covers: tuple[Cover, ...], crop: tuple[int, int, int, int] = STAGE, *, cropped: bool = False) -> str:
+    """Filter chain that draws the covers on the whole stage, then keeps `crop` of it. With `cropped` the input
+    already holds only that crop, and goes back to its place on the stage first."""
+    if cropped:
+        parts = [f"pad={WIDTH}:{HEIGHT}:{crop[0]}:{crop[1]}"]
+    else:
+        # The pad changes nothing at the stage's height and makes ffmpeg fail at any other: the covers would miss the
+        # names, and after the crop the picture size no longer shows it.
+        parts = [f"scale={WIDTH}:-2:flags=lanczos", f"pad={WIDTH}:'if(eq(ih,{HEIGHT}),{HEIGHT},1)'"]
     for idx, cover in enumerate(_validate_covers(covers)):
         x, y, w, h = cover.box
         if cover.kind == "blur":
@@ -368,6 +399,8 @@ def _build_vf(covers: tuple[Cover, ...]) -> str:
             parts.append(
                 f"null[m{idx}];{_plate_source(cover, idx)};[m{idx}][n{idx}]overlay={place}:shortest=1"
             )
+    if crop != STAGE:
+        parts.append(_crop_filter(crop))
     return ",".join(parts)
 
 
@@ -440,6 +473,7 @@ def parse_clips(raw: object) -> list[ClipSpec]:
             )
 
         covers = _validate_covers(item["covers"], f"entry {idx} ({name}): ") if "covers" in item else ()
+        crop = _check_crop(item["crop"], f"entry {idx} ({name}): crop") if "crop" in item else STAGE
 
         clips.append(
             ClipSpec(
@@ -450,6 +484,7 @@ def parse_clips(raw: object) -> list[ClipSpec]:
                 shows=shows.strip(),
                 still_at=float(still_at),
                 covers=covers,
+                crop=crop,
             )
         )
     return clips
@@ -541,7 +576,7 @@ def clip_ffmpeg_args(
         "-map_metadata",
         "-1",
         "-vf",
-        _build_vf(covers),
+        _build_vf(covers, clip.crop),
         "-r",
         str(FPS),
         "-c:v",
@@ -569,8 +604,10 @@ def recover_ffmpeg_args(
     ffmpeg: str = "ffmpeg",
     input_name: str | None = None,
     output_name: str | None = None,
+    cropped: bool = False,
 ) -> list[str]:
-    """Pure function: deterministic ffmpeg command line to apply covers to an existing preview MP4."""
+    """Pure function: deterministic ffmpeg command line to apply covers to an existing preview MP4 and keep its crop.
+    `cropped` says that the MP4 already holds only the crop."""
     _validate_clip_name(clip.name)
     covers = _validate_covers(clip.covers)
     src_clip = _safe_child(out_dir, input_name or f"{clip.name}.mp4")
@@ -590,7 +627,7 @@ def recover_ffmpeg_args(
         "-map_metadata",
         "-1",
         "-vf",
-        _build_vf(covers),
+        _build_vf(covers, clip.crop, cropped=cropped),
         "-r",
         str(FPS),
         "-c:v",
@@ -618,10 +655,12 @@ def still_ffmpeg_args(
     ffmpeg: str = "ffmpeg",
     input_name: str | None = None,
     output_name: str | None = None,
+    whole_stage: bool = False,
 ) -> list[str]:
-    """Pure function: deterministic ffmpeg command line to extract a clip's still frame as a full size JPEG.
+    """Pure function: deterministic ffmpeg command line to extract a clip's still frame at the clip's own size.
 
-    The still comes from the cut clip, which already carries the covers, so no cover is drawn twice."""
+    The still comes from the cut clip, which already carries the covers, so no cover is drawn twice. `whole_stage`
+    says that the clip still holds the whole stage: the still then keeps its crop."""
     _validate_clip_name(clip.name)
     if not _is_number(clip.still_at) or clip.still_at < 0 or clip.still_at >= clip.length:
         raise ValueError(f"still_at {clip.still_at!r} must be a number in [0, {clip.length})")
@@ -645,8 +684,7 @@ def still_ffmpeg_args(
         "1",
         "-map_metadata",
         "-1",
-        "-vf",
-        f"scale={WIDTH}:-2",
+        *(["-vf", _crop_filter(clip.crop)] if whole_stage and clip.crop != STAGE else []),
         "-q:v",
         str(STILL_QUALITY),
         str(dest),
@@ -820,6 +858,7 @@ def check_previews(
         return faults
 
     for clip in clips:
+        size = clip.crop[2:]
         mp4_name = f"{clip.name}.mp4"
         mp4_path = previews_dir / mp4_name
         if not mp4_path.is_file():
@@ -847,9 +886,9 @@ def check_previews(
                         except ValueError as exc:
                             faults.append(f"{mp4_name}: picture size unreadable ({exc})")
                         else:
-                            if picture != (WIDTH, HEIGHT):
+                            if picture != size:
                                 faults.append(
-                                    f"{mp4_name}: picture {picture[0]}x{picture[1]}, expected {WIDTH}x{HEIGHT}"
+                                    f"{mp4_name}: picture {picture[0]}x{picture[1]}, expected {size[0]}x{size[1]}"
                                 )
 
         jpg_name = f"{clip.name}.jpg"
@@ -858,23 +897,23 @@ def check_previews(
             faults.append(f"{jpg_name}: missing")
         else:
             try:
-                size = jpg_path.stat().st_size
+                still_bytes = jpg_path.stat().st_size
             except OSError as exc:
                 faults.append(f"{jpg_name}: unreadable ({exc})")
             else:
-                if size == 0:
+                if still_bytes == 0:
                     faults.append(f"{jpg_name}: empty file")
                 else:
-                    if size > max_still_bytes:
-                        faults.append(f"{jpg_name}: {size} bytes exceeds cap {max_still_bytes}")
+                    if still_bytes > max_still_bytes:
+                        faults.append(f"{jpg_name}: {still_bytes} bytes exceeds cap {max_still_bytes}")
                     try:
                         picture = jpeg_picture_size(jpg_path.read_bytes())
                     except (OSError, ValueError) as exc:
                         faults.append(f"{jpg_name}: picture size unreadable ({exc})")
                     else:
-                        if picture != (WIDTH, HEIGHT):
+                        if picture != size:
                             faults.append(
-                                f"{jpg_name}: picture {picture[0]}x{picture[1]}, expected {WIDTH}x{HEIGHT}"
+                                f"{jpg_name}: picture {picture[0]}x{picture[1]}, expected {size[0]}x{size[1]}"
                             )
 
     total_bytes = 0
@@ -1061,6 +1100,13 @@ def cut_stills(
         print(f"error: missing preview clip(s) in {previews_dir}: {names}", file=err_stream, flush=True)
         return EXIT_REFUSED
 
+    try:
+        for clip in clips:
+            _holds_whole_stage(clip, previews_dir, stays=True)
+    except ValueError as exc:
+        print(f"error: {exc}", file=err_stream, flush=True)
+        return EXIT_REFUSED
+
     pid = os.getpid()
     staged: list[tuple[Path, Path]] = []
     try:
@@ -1105,6 +1151,23 @@ def cut_stills(
     return EXIT_OK
 
 
+def _holds_whole_stage(clip: ClipSpec, previews_dir: Path, *, stays: bool) -> bool:
+    """True when the clip's MP4 holds the whole stage, False when it holds only the clip's crop. Raises ValueError for
+    any other picture: its place on the stage is not known. An MP4 that `stays` as it is must hold its crop."""
+    name = f"{clip.name}.mp4"
+    try:
+        picture = mp4_picture_size(_safe_child(previews_dir, name).read_bytes())
+    except (OSError, ValueError) as exc:
+        raise ValueError(f"{name}: picture size unreadable ({exc})") from exc
+    if picture == clip.crop[2:]:
+        return clip.crop == STAGE
+    if picture != STAGE[2:]:
+        raise ValueError(f"{name}: picture {picture[0]}x{picture[1]} is neither the whole stage nor the clip's crop")
+    if stays:
+        raise ValueError(f"{name}: holds the whole stage, not the clip's crop; run --crop first")
+    return True
+
+
 def recover_previews(
     clips: list[ClipSpec],
     previews_dir: Path = PREVIEWS_DIR,
@@ -1113,8 +1176,12 @@ def recover_previews(
     runner: Callable[..., subprocess.CompletedProcess] = subprocess.run,
     err_stream=None,
     out_stream=None,
+    crop_only: bool = False,
 ) -> int:
-    """Apply covers to existing .mp4 clips in place and re-extract all stills."""
+    """Apply covers to existing .mp4 clips in place and re-extract all stills.
+
+    With `crop_only` no cover is drawn: each clip that still holds the whole stage is cut down to its crop, its still
+    comes from the same frame of the whole-stage clip, and every other file stays as it is."""
     err_stream = err_stream or sys.stderr
     out_stream = out_stream or sys.stdout
 
@@ -1142,32 +1209,54 @@ def recover_previews(
         print(f"error: missing preview clip(s) in {previews_dir}: {names}", file=err_stream, flush=True)
         return EXIT_REFUSED
 
+    try:
+        whole = {
+            clip.name: _holds_whole_stage(clip, previews_dir, stays=not (crop_only or clip.covers))
+            for clip in clips
+        }
+    except ValueError as exc:
+        print(f"error: {exc}", file=err_stream, flush=True)
+        return EXIT_REFUSED
+    rewrite = [clip for clip in clips if whole[clip.name] and clip.crop != STAGE] if crop_only else clips
+
     pid = os.getpid()
     staged: list[tuple[Path | None, Path, Path, Path]] = []
-    covered_count = 0
+    rewritten = 0
     try:
-        for clip in clips:
+        for clip in rewrite:
             tmp_jpg_name = f".tmp-{clip.name}-{pid}.jpg"
             tmp_jpg = _safe_child(previews_dir, tmp_jpg_name)
             final_mp4 = _safe_child(previews_dir, f"{clip.name}.mp4")
             final_jpg = _safe_child(previews_dir, f"{clip.name}.jpg")
             tmp_mp4: Path | None = None
             still_input: str | None = None
-            if clip.covers:
-                covered_count += 1
+            if crop_only or clip.covers:
+                rewritten += 1
                 tmp_mp4_name = f".tmp-{clip.name}-{pid}.mp4"
                 tmp_mp4 = _safe_child(previews_dir, tmp_mp4_name)
-                still_input = tmp_mp4_name
+                if not crop_only:
+                    still_input = tmp_mp4_name
             staged.append((tmp_mp4, tmp_jpg, final_mp4, final_jpg))
             try:
                 if tmp_mp4 is not None:
                     _run_ffmpeg(
-                        recover_ffmpeg_args(clip, previews_dir, ffmpeg=ffmpeg_bin, output_name=tmp_mp4.name),
+                        recover_ffmpeg_args(
+                            replace(clip, covers=()) if crop_only else clip,
+                            previews_dir,
+                            ffmpeg=ffmpeg_bin,
+                            output_name=tmp_mp4.name,
+                            cropped=not whole[clip.name],
+                        ),
                         runner,
                     )
                 _run_ffmpeg(
                     still_ffmpeg_args(
-                        clip, previews_dir, ffmpeg=ffmpeg_bin, input_name=still_input, output_name=tmp_jpg_name
+                        clip,
+                        previews_dir,
+                        ffmpeg=ffmpeg_bin,
+                        input_name=still_input,
+                        output_name=tmp_jpg_name,
+                        whole_stage=crop_only,
                     ),
                     runner,
                 )
@@ -1203,8 +1292,9 @@ def recover_previews(
             print(line, file=out_stream, flush=True)
         return EXIT_FAULTS
 
+    verb = "cropped" if crop_only else "recovered"
     print(
-        f"ok: recovered {covered_count} preview clips and wrote {len(clips)} stills in {previews_dir}",
+        f"ok: {verb} {rewritten} preview clips and wrote {len(rewrite)} stills in {previews_dir}",
         file=out_stream,
         flush=True,
     )
@@ -1230,14 +1320,17 @@ def main(
     parser.add_argument(
         "--recover", action="store_true", help="apply covers to existing clips in place and re-extract stills"
     )
+    parser.add_argument(
+        "--crop", action="store_true", help="cut existing whole-stage clips and their stills down to their crop"
+    )
     parser.add_argument("--check", action="store_true", help="check existing preview files without cutting")
     parser.add_argument("--list", dest="list_path", default=str(DEFAULT_LIST), help="path to preview_clips.json")
     args = parser.parse_args(argv)
 
-    modes = int(bool(args.source)) + int(bool(args.stills)) + int(bool(args.recover)) + int(bool(args.check))
+    modes = sum(map(bool, (args.source, args.stills, args.recover, args.crop, args.check)))
     if modes != 1:
         print(
-            "error: pass exactly one of --source <folder or file>, --stills, --recover or --check",
+            "error: pass exactly one of --source <folder or file>, --stills, --recover, --crop or --check",
             file=err_stream,
             flush=True,
         )
@@ -1261,8 +1354,10 @@ def main(
     if args.stills:
         return cut_stills(clips, Path(previews_dir), out_stream=out_stream, err_stream=err_stream)
 
-    if args.recover:
-        return recover_previews(clips, Path(previews_dir), out_stream=out_stream, err_stream=err_stream)
+    if args.recover or args.crop:
+        return recover_previews(
+            clips, Path(previews_dir), out_stream=out_stream, err_stream=err_stream, crop_only=args.crop
+        )
 
     source = Path(args.source)
     if not source.exists():

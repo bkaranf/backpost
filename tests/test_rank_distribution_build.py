@@ -83,7 +83,7 @@ def test_valid_csv_builds_expected_json(tmp_path: Path) -> None:
     assert data["season"] == "f23"
     assert data["season_end"] == "2026-09-23"
     assert data["built_at"].endswith("+00:00")
-    assert data["source"] == "esportstales-s23-shares + rlstats-mmr"
+    assert data["source"] == "https://example.invalid/source"
     assert set(data["playlists"].keys()) == {"10", "11", "13"}
     for pl in ("10", "11", "13"):
         tiers = data["playlists"][pl]["tiers"]
@@ -91,6 +91,28 @@ def test_valid_csv_builds_expected_json(tmp_path: Path) -> None:
         assert tiers[0] == ["bronze-1", 0, 1.0]
         assert tiers[-1][0] == "ssl"
         assert 0.0 < tiers[-1][2] < 1.0
+
+
+def test_the_source_label_names_each_page_that_the_rows_name(tmp_path: Path) -> None:
+    """Reported fault: the label named Esports Tales for every table, also for one read from another page."""
+    rows = _valid_rows()
+    for row in rows[:44]:
+        row["source_url"] = "https://www.rocketleague.com/rundown"
+    out_path = tmp_path / "out.json"
+    proc = _run_build(_write_csv(tmp_path / "two_pages.csv", rows), out_path)
+    assert proc.returncode == 0, proc.stderr
+    source = json.loads(out_path.read_text(encoding="utf-8"))["source"]
+    assert source == "https://www.rocketleague.com/rundown; https://example.invalid/source"
+
+
+def test_a_row_with_no_source_exits_1(tmp_path: Path) -> None:
+    rows = _valid_rows()
+    rows[2]["source_url"] = " "
+    out_path = tmp_path / "out.json"
+    proc = _run_build(_write_csv(tmp_path / "no_source.csv", rows), out_path)
+    assert proc.returncode == 1
+    assert "row 4" in proc.stderr and "source_url" in proc.stderr
+    assert not out_path.exists()
 
 
 def test_missing_tier_exits_1(tmp_path: Path) -> None:

@@ -6,6 +6,8 @@ import type {NewHighest, SessionUsual, UsualRow} from '../bridge';
 import {num} from '../format';
 import {reducedMotion, tokenMs} from '../motion';
 import {Ledger, type LedgerCell, type LedgerColumn, type LedgerRow} from '../parts/Ledger';
+import {inSentence} from '../parts/lobbies';
+import {TargetRankBar, targetColourStyle, targetRankKey, targetRankLabel} from '../parts/TargetRankBar';
 import {Seg} from './Seg';
 import {changeText} from './change';
 import './stat-views.css';
@@ -24,7 +26,6 @@ type UsualRowExtra = UsualRow & {
   change_side?: 'toward' | 'away' | 'same' | null;
   rank_gap?: number | null;
   ssl_text?: string | null;
-  ssl_word?: string | null;
 };
 
 type SortKey = 'rank' | 'toward' | 'away';
@@ -114,7 +115,19 @@ function NewLine({items, label, id}: {items: NewHighest[]; label: string; id?: s
   );
 }
 
-export function SessionUsualCard({u}: {u: SessionUsual}): ReactElement | null {
+export function SessionUsualCard({
+  u,
+  onTargetRank,
+  targetError,
+  idPrefix = 's-usual',
+  modeHeading,
+}: {
+  u: SessionUsual;
+  onTargetRank?(rank: string): void;
+  targetError?: string | null;
+  idPrefix?: string;
+  modeHeading?: string;
+}): ReactElement | null {
   const w = u.words ?? {};
   const rows = useMemo(
     () => ((u.rows ?? []) as UsualRowExtra[]).filter(r => r && r.key),
@@ -147,21 +160,39 @@ export function SessionUsualCard({u}: {u: SessionUsual}): ReactElement | null {
     return () => anim.cancel();
   }, [bandKey]);
 
+  const mode = str(u.mode);
+  const targetKey = targetRankKey(u.target?.key);
+  const targetLabel = targetRankLabel(targetKey, u.target?.label);
+  const hasSsl = rows.some(r => Boolean(str(r.ssl_text)) || r.change_side === 'toward' || r.change_side === 'away');
+  const solo = mode === '1v1' || (!band && !hasSsl);
+  const sortOptions: [string, string][] = [];
+  if (!solo) {
+    if (band) {
+      sortOptions.push(['rank', `Largest gap to ${inSentence(str(band.label))}`]);
+    }
+    sortOptions.push(['toward', `Largest move toward ${targetLabel}`], ['away', `Largest move away from ${targetLabel}`]);
+  }
+  const activeSort: SortKey = sortOptions.some(([k]) => k === sort)
+    ? sort
+    : ((sortOptions[0]?.[0] as SortKey | undefined) ?? 'rank');
+
+  const sorted = useMemo(
+    () => (ready && !solo ? sortUsualRows(rows, activeSort) : rows),
+    [ready, solo, rows, activeSort],
+  );
+
   if (!ready && u.state !== 'thin' && u.state !== 'ready' && !filling) {
     return null;
   }
 
-  const mode = str(u.mode);
-  const hasSsl = rows.some(r => Boolean(str(r.ssl_text)) || r.change_side === 'toward' || r.change_side === 'away');
-  const solo = mode === '1v1' || (!band && !hasSsl);
   const games = u.games ?? 0;
-  const gamesWord = games === 1 ? 'game' : 'games';
-  const title = str(w.usual_title) || 'This session and your usual';
+  const gamesWord = games === 1 ? 'match' : 'matches';
+  const title = modeHeading || str(w.usual_title) || 'This session and your usual';
   const usualN = isNum(u.n) ? Math.max(0, Math.floor(u.n)) : 0;
-  const usualWord = usualN === 1 ? 'game' : 'games';
-  const usualDetail = usualN > 0 ? `: your mean over the ${num(usualN, 0)} ${usualWord} before` : '';
+  const usualWord = usualN === 1 ? 'match' : 'matches';
+  const usualDetail = usualN > 0 ? `: your average over the ${num(usualN, 0)} ${usualWord} before` : '';
   const subtitle = `${num(games, 0)} ${gamesWord} of ${mode} against your usual${usualDetail}.${
-    solo ? '' : ' The 10 stats where SSL differs most from the other ranks.'
+    solo ? '' : ` The ${num(rows.length, 0)} ${rows.length === 1 ? 'stat' : 'stats'} where ${targetLabel} differs most from the other ranks.`
   }`;
 
   const leftOut = (u.left_out ?? [])
@@ -178,36 +209,19 @@ export function SessionUsualCard({u}: {u: SessionUsual}): ReactElement | null {
   const fillN = u.fill && isNum(u.fill.n) && isNum(u.fill.m) && u.fill.n < u.fill.m ? u.fill : null;
   const fillMode = mode ? `${mode} ` : '';
 
-  const sortOptions: [string, string][] = [];
-  if (!solo) {
-    if (band) {
-      sortOptions.push(['rank', str(band.label)]);
-    }
-    sortOptions.push(['toward', 'Largest move toward'], ['away', 'Largest move away']);
-  }
-  const activeSort: SortKey = sortOptions.some(([k]) => k === sort)
-    ? sort
-    : ((sortOptions[0]?.[0] as SortKey | undefined) ?? 'rank');
-
-  const sorted = useMemo(
-    () => (ready && !solo ? sortUsualRows(rows, activeSort) : rows),
-    [ready, solo, rows, activeSort],
-  );
-
-  // widths: 150/130/130/170/200 px; stat-views.css narrows them when the card is small (the 1000 px window)
+  // widths: 150/130/130/170/150 px; stat-views.css narrows them when the card is small (the 1000 px window)
   const columns: LedgerColumn[] = [
     {key: 'session', head: 'This session', width: 'var(--sv-w-session,150px)'},
     {key: 'usual', head: 'Usual', width: 'var(--sv-w-usual,130px)'},
     {key: 'change', head: 'Change', width: 'var(--sv-w-change,130px)'},
   ];
-  // The picked rank SSL is the fixed SSL column (its band key, stat_views._picked_band): no
-  // second SSL column; the sort keeps its one "SSL" entry (rank gap to the picked rank)
-  const rankColumn = !solo && band !== null && str(band.key) !== 'ssl';
+  // When the compared rank is the same as the target rank, show that rank once.
+  const rankColumn = !solo && band !== null && str(band.key) !== targetKey;
   if (rankColumn) {
     columns.push({key: 'rank', head: str(band.label), width: 'var(--sv-w-rank,170px)', colour: 'rank'});
   }
   if (!solo) {
-    columns.push({key: 'ssl', head: 'SSL', width: 'var(--sv-w-ssl,200px)', colour: 'ssl'});
+    columns.push({key: 'ssl', head: targetLabel, width: 'var(--sv-w-ssl,150px)', colour: 'ssl'});
   }
 
   const ledgerRows: LedgerRow[] = sorted.map(row => {
@@ -235,35 +249,44 @@ export function SessionUsualCard({u}: {u: SessionUsual}): ReactElement | null {
     }
     if (!solo) {
       const sslText = str(row.ssl_text);
-      cells.ssl = sslText ? {text: sslText, quiet: true, word: str(row.ssl_word) || undefined} : null;
+      cells.ssl = sslText ? {text: sslText, quiet: true} : null;
     }
     return {key: row.key, name, cells};
   });
 
   return (
-    <Card className="sv sv-usual" id="s-usual" padding={5} elevation="none">
+    <Card className="sv sv-usual" id={idPrefix} padding={5} elevation="none" style={targetColourStyle(targetKey)}>
       <div className="sv-head">
         <h2 className="sv-h">{title}</h2>
         {ready ? <p className="sv-legend">{subtitle}</p> : null}
         {leftOut.length && !filling ? (
-          <p className="sv-legend sv-left" id="s-usual-left">
+          <p className="sv-legend sv-left" id={`${idPrefix}-left`}>
             {leftOut.join(' ')}
           </p>
         ) : null}
         {fillN ? (
-          <p className="sv-legend sv-fill" id="s-usual-fill" role="status">
-            {`Stats for ${num(fillN.n, 0)} of ${num(fillN.m, 0)} ${fillMode}games${fillN.filling ? ' so far' : ''}`}
+          <p className="sv-legend sv-fill" id={`${idPrefix}-fill`} role="status">
+            {`Stats for ${num(fillN.n, 0)} of ${num(fillN.m, 0)} ${fillMode}matches${fillN.filling ? ' so far' : ''}`}
           </p>
+        ) : null}
+        {ready && !solo && onTargetRank ? (
+          <TargetRankBar
+            targetKey={targetKey}
+            targetLabel={targetLabel}
+            onPick={onTargetRank}
+            error={targetError}
+            idPrefix={`${idPrefix}-target`}
+          />
         ) : null}
       </div>
       {ready ? (
         <>
           {!solo && sortOptions.length > 0 ? (
-            <div className="sv-sort" id="s-usual-sort-row">
+            <div className="sv-sort" id={`${idPrefix}-sort-row`}>
               <span className="sv-sort-l">Sort</span>
               <Seg
-                id="s-usual-sort"
-                label="Sort"
+                id={`${idPrefix}-sort`}
+                label={modeHeading ? `Sort ${mode}` : 'Sort'}
                 attr="sort"
                 className="sv-seg"
                 options={sortOptions}
@@ -273,21 +296,21 @@ export function SessionUsualCard({u}: {u: SessionUsual}): ReactElement | null {
             </div>
           ) : null}
           <div className="sv-ledger-wrap" ref={tableRef}>
-            <Ledger id="s-usual-table" label={title} columns={columns} rows={ledgerRows} rowHeight={52} />
+            <Ledger id={`${idPrefix}-table`} label={title} columns={columns} rows={ledgerRows} rowHeight={52} />
           </div>
         </>
       ) : filling ? null : (
-        <p className="sv-none" id="s-usual-thin">
+        <p className="sv-none" id={`${idPrefix}-thin`}>
           {fill(w.usual_thin, {need: num(u.need ?? 10, 0), mode, n: num(u.n ?? 0, 0)})}
         </p>
       )}
       {ready && !solo ? (
-        <p className="sv-foot" id="s-usual-foot">
-          <span className="sv-foot-toward">Green:</span> moved the way SSL sits.{' '}
+        <p className="sv-foot" id={`${idPrefix}-foot`}>
+          <span className="sv-foot-toward">Green:</span> moved the way {targetLabel} sits.{' '}
           <span className="sv-foot-away">Red:</span> moved the other way. Grey: about the same as your usual.
         </p>
       ) : null}
-      <NewLine items={(u.new ?? []).filter(n => n && n.key)} label={str(w.new_highest)} id="s-usual-new" />
+      <NewLine items={(u.new ?? []).filter(n => n && n.key)} label={str(w.new_highest)} id={`${idPrefix}-new`} />
     </Card>
   );
 }

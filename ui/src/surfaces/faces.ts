@@ -23,8 +23,8 @@ export const PILL_FACES: readonly Face[] = [
 ];
 
 /** sheet.css: the result 700 hero; the word result, the values and the tiles 700 highlight; the labels 600 title; the
- *  body text in 600, 500 and 400; the moved lists: the values 700 body, the titles, the Higher or Lower word and
- *  the change 600 row, the rows and the "About the same" line 400 row. */
+ *  body text in 600, 500 and 400; the moved lists: the values 700 body, the titles, the Above SSL or Below
+ *  SSL word and the change 600 row, the rows and the "About the same" line 400 row. */
 export const SHEET_FACES: readonly Face[] = [
   [700, 'hero'],
   [700, 'highlight'],

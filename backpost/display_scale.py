@@ -25,6 +25,7 @@ _DEFAULT_WORK: Rect = (0, 0, BASE_WIDTH, BASE_HEIGHT)
 _MONITOR_DEFAULTTOPRIMARY = 1
 _MONITOR_DEFAULTTONEAREST = 2
 _MDT_EFFECTIVE_DPI = 0
+_MONITORINFOF_PRIMARY = 1
 
 
 def _dpi_scale(dpi: int | float | None) -> float:
@@ -145,15 +146,34 @@ if sys.platform == "win32":
         _u32.SetProcessDpiAwarenessContext.restype = wintypes.BOOL
 
 
-def _work_rect_for_monitor(user32, hmon) -> Rect:
+def _monitor_info(user32, hmon) -> "_MONITORINFO":
     if not hmon:
         raise OSError("null monitor handle")
     info = _MONITORINFO()
     info.cbSize = ctypes.sizeof(_MONITORINFO)
     if not user32.GetMonitorInfoW(hmon, ctypes.byref(info)):
         raise OSError("GetMonitorInfoW failed")
-    rc = info.rcWork
+    return info
+
+
+def _work_rect_for_monitor(user32, hmon) -> Rect:
+    rc = _monitor_info(user32, hmon).rcWork
     return (int(rc.left), int(rc.top), int(rc.right - rc.left), int(rc.bottom - rc.top))
+
+
+def workspace_offset(rect: Rect) -> tuple[int, int]:
+    """(dx, dy) to add to a WINDOWPLACEMENT place for screen pixels; never raises. Windows counts that place from the
+    corner of the monitor's work area, so a taskbar at the top or left moves it."""
+    if sys.platform != "win32":
+        return (0, 0)
+    try:
+        x, y, w, h = rect
+        info = _monitor_info(_u32, _u32.MonitorFromPoint(wintypes.POINT(x + w // 2, y + h // 2),
+                                                         _MONITOR_DEFAULTTONEAREST))
+        return (int(info.rcWork.left - info.rcMonitor.left), int(info.rcWork.top - info.rcMonitor.top))
+    except Exception as exc:
+        logutil.warn("display_scale", exc, "workspace_offset", once="display_scale.workspace_offset")
+        return (0, 0)
 
 
 def primary_monitor_info() -> tuple[Rect, int]:
@@ -229,6 +249,34 @@ def all_monitor_work_rects() -> list[Rect]:
     except Exception as exc:
         logutil.warn("display_scale", exc, "all_monitor_work_rects", once="display_scale.all_monitor_work_rects")
         return []
+
+
+def screens() -> list[tuple[int, int, int, bool]]:
+    """(width, height, dpi, primary) of each attached monitor, for the diagnostics text. Raises OSError when Windows
+    gives no list. The sizes are in real pixels only in a per-monitor DPI aware process, as the app is."""
+    if sys.platform != "win32":
+        raise OSError("not on Windows")
+    found: list[tuple[int, int, int, bool]] = []
+    shcore = ctypes.WinDLL("shcore")
+    shcore.GetDpiForMonitor.argtypes = [
+        wintypes.HMONITOR, ctypes.c_int, ctypes.POINTER(ctypes.c_uint), ctypes.POINTER(ctypes.c_uint),
+    ]
+    shcore.GetDpiForMonitor.restype = ctypes.c_long
+
+    def _cb(hmon, _hdc, _lprect, _lparam):
+        info = _MONITORINFO()
+        info.cbSize = ctypes.sizeof(_MONITORINFO)
+        dpi_x, dpi_y = ctypes.c_uint(0), ctypes.c_uint(0)
+        if _u32.GetMonitorInfoW(hmon, ctypes.byref(info)):
+            hr = shcore.GetDpiForMonitor(hmon, _MDT_EFFECTIVE_DPI, ctypes.byref(dpi_x), ctypes.byref(dpi_y))
+            rc = info.rcMonitor
+            found.append((int(rc.right - rc.left), int(rc.bottom - rc.top),
+                          int(dpi_x.value) if hr == 0 else 0, bool(info.dwFlags & _MONITORINFOF_PRIMARY)))
+        return True
+
+    if not _u32.EnumDisplayMonitors(None, None, _MONITORENUMPROC(_cb), 0) or not found:
+        raise OSError("EnumDisplayMonitors gave no monitor")
+    return found
 
 
 def set_per_monitor_dpi_aware() -> bool:

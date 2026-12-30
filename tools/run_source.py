@@ -5,8 +5,6 @@ import argparse
 import os
 from pathlib import Path
 
-import yaml
-
 from backpost import app_settings, brand, config, frozen, playback
 
 
@@ -29,8 +27,8 @@ def prepare(profile: Path) -> Path:
     if not profile.exists() or not any(profile.iterdir()):
         data.mkdir(parents=True)
         with path.open("x", encoding="utf-8", newline="\n") as out:
-            out.write(config.bootstrap_text())
-            yaml.safe_dump({"data_dir": str(data), "backup_dir": str(backups), "backup": False}, out)
+            out.write(app_settings.apply_form(config.bootstrap_text(), {
+                "data_dir": str(data), "backup_dir": str(backups), "backup": False}))
         problem = app_settings.save_data_root(data)
         if problem:
             raise OSError(problem)

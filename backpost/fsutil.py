@@ -2,12 +2,48 @@
 from __future__ import annotations
 
 import ctypes
+import errno
 import os
+import re
 import shutil
+import stat
 import sys
 import threading
 import time
 from pathlib import Path
+
+
+_TEMP_RE = re.compile(r".+\.\d+\.\d+\.tmp")
+# Errors Python 3.12 pathlib Path.is_file/is_dir/exists treated as False; Python 3.15 swallows every OSError.
+_MISSING_ERRNOS = (errno.ENOENT, errno.ENOTDIR, errno.EBADF, errno.ELOOP)
+_MISSING_WINERRORS = (21, 123, 1921)
+
+
+def _stat_or_none(path) -> os.stat_result | None:
+    try:
+        return Path(path).stat()
+    except (OSError, ValueError) as exc:
+        if (isinstance(exc, ValueError) or exc.errno in _MISSING_ERRNOS
+                or getattr(exc, "winerror", None) in _MISSING_WINERRORS):
+            return None
+        raise
+
+
+def is_file(path) -> bool:
+    """True for an existing regular file; raises OSError on access or device errors instead of returning False."""
+    st = _stat_or_none(path)
+    return st is not None and stat.S_ISREG(st.st_mode)
+
+
+def is_dir(path) -> bool:
+    """True for an existing directory; raises OSError on access or device errors instead of returning False."""
+    st = _stat_or_none(path)
+    return st is not None and stat.S_ISDIR(st.st_mode)
+
+
+def exists(path) -> bool:
+    """True when `path` exists; raises OSError on access or device errors instead of returning False."""
+    return _stat_or_none(path) is not None
 
 
 def temp_path(path) -> Path:
@@ -15,32 +51,48 @@ def temp_path(path) -> Path:
     return path.with_name(f"{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
 
 
-def replace_with_retry(src, dest, *, clock=None, sleep=None) -> None:
+def is_temp(name: str) -> bool:
+    """True for a file name that temp_path makes."""
+    return _TEMP_RE.fullmatch(name) is not None
+
+
+def move_with_retry(src, dest, *, wait: float = 1.0, clock=None, sleep=None) -> None:
+    """os.replace, tried again for `wait` seconds while Windows refuses it: a program holds one side open. `src` stays
+    when it fails."""
     clock = time.monotonic if clock is None else clock
     sleep = time.sleep if sleep is None else sleep
-    deadline = clock() + 1.0
+    deadline = clock() + wait
+    while True:
+        try:
+            os.replace(src, dest)
+            return
+        except PermissionError:
+            remaining = deadline - clock()
+            if remaining <= 0:
+                raise
+            sleep(min(0.05, remaining))
+
+
+def replace_with_retry(src, dest, *, clock=None, sleep=None) -> None:
+    """move_with_retry for a temp file that is worth nothing after a failure: `src` is then deleted."""
     try:
-        while True:
-            try:
-                os.replace(src, dest)
-                return
-            except PermissionError:
-                remaining = deadline - clock()
-                if remaining <= 0:
-                    raise
-                sleep(min(0.05, remaining))
+        move_with_retry(src, dest, clock=clock, sleep=sleep)
     except BaseException:
         Path(src).unlink(missing_ok=True)
         raise
 
 
 def publish_text(path, text: str) -> None:
+    publish_bytes(path, text.encode("utf-8"))
+
+
+def publish_bytes(path, data: bytes) -> None:
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = temp_path(path)
     try:
-        with tmp.open("w", encoding="utf-8", newline="\n") as fh:
-            fh.write(text)
+        with tmp.open("wb") as fh:
+            fh.write(data)
             fh.flush()
             os.fsync(fh.fileno())
         replace_with_retry(tmp, path)

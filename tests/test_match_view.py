@@ -154,7 +154,7 @@ def test_stat_list_lists_the_site_set_with_its_words(tmp_path):
     assert stats_store.MATCH_PLAYER not in got["values"] and stat_list.PLAY not in got["stats"], sorted(got["values"])
     assert got["values"][MATE] == {"boost.count_stolen_small": 2.0}
     assert got["values"][OPP] == {"movement.count_powerslide": 40.0}
-    assert got["stats"]["boost.amount_stolen"] == {"label": "Boost stolen", "short": "Boost stolen",
+    assert got["stats"]["boost.amount_stolen"] == {"label": "Boost stolen per 5 min", "short": "Boost stolen per 5 min",
                                                    "unit": "", "scale": 1.0, "precision": 0, "group": "boost"}
     assert set(got["stats"]) <= set(stat_list.KEPT)
     assert [g["key"] for g in got["groups"]] == ["boost", "movement"]
@@ -167,7 +167,7 @@ def test_stat_list_refuses_and_answers_empty(tmp_path):
     assert stat_list.match_stat_list(con, gid) == {"ok": True, "game_id": gid, "players": [], "groups": [],
                                                    "stats": {}, "values": {}, "baseline": {},
                                                    "baseline_label": None, "variance": {}}
-    assert stat_list.match_stat_list(con, 999) == {"ok": False, "error": "Game 999 not found."}
+    assert stat_list.match_stat_list(con, 999) == {"ok": False, "error": "This match wasn't found."}
     assert stat_list.match_stat_list(con, "x; DROP TABLE games") == {"ok": False, "error": "Unknown match."}
     assert con.execute("SELECT COUNT(*) FROM games").fetchone()[0] == 1
     con.close()
@@ -199,13 +199,11 @@ def test_api_match_stats_reads_the_data_root_read_only(tmp_path):
 
 def test_match_view_has_no_leak_flag_and_no_ssl_medians(tmp_path):
     """No benchmark row carries a leak flag or an SSL median (the meter scale is the value, the stored benchmark and
-    the bands). test_match_view_private.py proves the old medians module is never read."""
+    the bands)."""
     con = db.connect(tmp_path / brand.DB_NAME)
     gid = _game(con, tmp_path / "gone.replay")
     page = matches.match_detail(con, gid, tmp_path / "reports")
-    assert page["ok"] and page["benchmarks"], page.get("benchmarks")
-    for row in page["benchmarks"]:
-        assert not {k for k in row if "leak" in k or "ssl" in k or "median" in k}, row
+    assert page["ok"] and "benchmarks" not in page, sorted(page)
     assert not re.search(r'"(?:leak|ssl_median)"', json.dumps(page)), "a leak or SSL median key in the payload"
     con.close()
 
@@ -234,7 +232,7 @@ def test_match_view_band_block_reads_band_baseline(tmp_path, monkeypatch):
     (stat_list.band_baseline: the stat site's computed stats), with the same band choice (rank_benchmarks.current_band);
     the rank_benchmarks rows never reach it. Its rows carry no GC average and no judging field (gc_avg, gap, neutral)
     and the payload no bench_note."""
-    from backpost import rank_benchmarks, report
+    from backpost import rank_benchmarks
     site = {"champion": {"core.score": 412.5, "core.saves": 1.25, "positioning.percent_behind_ball": 66.0,
                          "movement.avg_speed": 1600.0, "boost.bcpm": 401.0, "boost.bpm": 999.0,
                          "movement.percent_supersonic_speed": 12.0, "boost.amount_stolen": 300.0},
@@ -254,41 +252,33 @@ def test_match_view_band_block_reads_band_baseline(tmp_path, monkeypatch):
                     [(b, m, 1.0) for b in ("diamond", "champion") for m in ("score", "avg_speed", "bcpm", "bpm")])
     con.commit()
 
-    def check(band):
+    def check(band, *, known=True):
         page = matches.match_detail(con, gid, tmp_path / "reports")
         base = stat_list.band_baseline(con, 13)
         assert base["band"] == band == rank_benchmarks.current_band(con, 13)
         rank = page["rank"]
-        assert (rank["default"], rank["own"], rank["reference_label"]) == ([band], band, base["label"]), rank
+        want_own = band if known else None
+        assert (rank["default"], rank["own"], rank["reference_label"]) == ([band], want_own, base["label"]), rank
         assert [b["band"] for b in rank["available"]] == ["champion", "grand-champion"], rank["available"]
         assert rank["updated_at"] == "2026-11-17T08:50:26+00:00"
-        rows = {r["metric"]: r for r in page["benchmarks"]}
-        # Only kept stats with a band median (score, speed, bcpm are cut; bpm is hidden)
-        assert set(rows) == {"percent_supersonic_speed", "amount_stolen"}, sorted(rows)
-        for metric, row in rows.items():
-            key = stat_list.REPLAY_KEYS[metric]
-            assert not {"gc_avg", "gap", "neutral"} & set(row), row
-            if key in base["values"]:  # the same number as band_baseline gives Progress, Home and Session
-                cell = row["bands"][band]
-                assert cell["text"] == report.fmt(metric, base["values"][key], True), (metric, cell, base["values"])
-                assert cell["gap_text"] == report.shown_gap(metric, row["value"], cell["text"]), cell
-        assert "bench_note" not in page
-        return rows
+        assert "benchmarks" not in page and "bench_note" not in page
+        by_band = {b["band"]: b["values"] for b in rank["available"]}
+        # Only kept stats with a band median (score, speed, bcpm are cut; bpm is hidden).
+        assert not {"score", "avg_speed", "bcpm", "bpm"} & set(by_band[band]), by_band[band]
+        assert by_band[band]["percent_supersonic_speed"] == base["values"]["movement.percent_supersonic_speed"]
+        return by_band
 
-    rows = check("champion")  # no reading yet: the default band
-    sonic = rows["percent_supersonic_speed"]["bands"]["champion"]["text"]
-    assert sonic == report.fmt("percent_supersonic_speed", 12.0, True) != "1"
-    assert set(rows["amount_stolen"]["bands"]) == {"champion"}  # one band holds boost stolen
+    by_band = check("champion", known=False)  # no reading yet: Champion reference without claiming own rank
+    assert by_band["champion"]["percent_supersonic_speed"] == 12.0
     db.insert_mmr(con, 13, 1500, source="psynet")  # thresholds: Grand Champ
     con.commit()
-    rows = check("grand-champion")
-    assert rows["percent_supersonic_speed"]["bands"]["grand-champion"]["text"] == report.fmt(
-        "percent_supersonic_speed", 14.0, True)
+    by_band = check("grand-champion")
+    assert by_band["grand-champion"]["percent_supersonic_speed"] == 14.0
     # a playlist outside the file (casual): no band block, no rows
     con.execute("UPDATE games SET playlist_id = 6 WHERE id = ?", (gid,))
     con.commit()
     page = matches.match_detail(con, gid, tmp_path / "reports")
-    assert page["rank"] is None and page["benchmarks"] == [] and stat_list.band_baseline(con, 6) is None
+    assert page["rank"] is None and "benchmarks" not in page and stat_list.band_baseline(con, 6) is None
     con.close()
 
 

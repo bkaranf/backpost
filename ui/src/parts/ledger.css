@@ -28,7 +28,7 @@ text-overflow:ellipsis;
 }
 :where([data-ui-surface]) .lg-th-stat{text-align:left}
 :where([data-ui-surface]) .lg-col-rank{color:var(--band-colour)}
-:where([data-ui-surface]) .lg-col-ssl{color:var(--rank-ssl)}
+:where([data-ui-surface]) .lg-col-ssl{color:var(--target-colour,var(--rank-ssl))}
 :where([data-ui-surface]) .lg-brow{
 min-height:var(--lg-row-h,48px);
 border-bottom:1px solid var(--color-border);
@@ -38,9 +38,8 @@ color:var(--color-text-primary);
 }
 :where([data-ui-surface]) .lg-name{
 min-width:0;
-overflow:hidden;
-text-overflow:ellipsis;
-white-space:nowrap;
+white-space:normal;
+overflow-wrap:anywhere;
 text-align:left;
 color:var(--color-text-primary);
 }
@@ -48,7 +47,6 @@ color:var(--color-text-primary);
 display:inline-flex;
 align-items:baseline;
 justify-content:flex-end;
-gap:10px;
 white-space:nowrap;
 text-align:right;
 }
@@ -71,9 +69,3 @@ color:var(--color-text-primary);
 :where([data-ui-surface]) .lg-tone-away{color:var(--dg);font-weight:var(--font-weight-semibold)}
 :where([data-ui-surface]) .lg-tone-same{color:var(--color-text-secondary);font-weight:var(--font-weight-medium)}
 :where([data-ui-surface]) .lg-tone-none{color:var(--color-text-primary)}
-:where([data-ui-surface]) .lg-word{
-font-size:var(--fs-row);
-line-height:var(--lh-row);
-font-weight:var(--font-weight-semibold);
-color:var(--rank-ssl);
-}

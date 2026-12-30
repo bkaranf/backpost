@@ -9,13 +9,15 @@ no PsyNet, no network). The database is real. The commit after the run write fai
 (no real lock), `fails` times in a row. The fetcher gets the database path as the app does, so each write opens its
 own connection ("own"), or one shared connection ("shared"), on which no transaction may stay open after the failure.
 The rows are read through a separate connection: only what was committed counts."""
+import json
 import sqlite3
+import threading
 import types
 from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from backpost import brand, db, replay_fetch
+from backpost import brand, db, epic, focus, launchlog, replay_fetch, replay_progress, session_strip, watcher
 
 WALL_START = datetime(2026, 12, 1, 20, 0, 0, tzinfo=timezone.utc)  # the wall time at fake clock 0 s
 EXIT = 20.0  # Rocket League closes (fake clock, s)
@@ -24,6 +26,7 @@ LONG = 600.0  # a write that keeps failing, watched this long (s)
 LOCKED = "replays: session error OperationalError: database is locked"
 CLOSE_WRITE = "SET ended_at = ?, state = 'fetching'"
 RELEASE_WRITE = "SET state = 'analysing'"
+READY_WRITE = "SET state = 'ready'"
 ALWAYS = 10 ** 6
 
 
@@ -165,6 +168,127 @@ def test_a_failed_run_write_is_tried_again(tmp_path, monkeypatch, write, shared,
     finally:
         if w.con is not None:
             w.con.close()
+
+
+@pytest.mark.parametrize("trouble, kept", [
+    ("none", 5), (CLOSE_WRITE, 4), (RELEASE_WRITE, 4), ("another fetch", 4), ("poll", 4), ("runs", 4), (READY_WRITE, 4),
+    ("unread exit", 4), ("relaunch", 5),
+], ids=["none", "close", "release", "another fetch", "poll", "runs", "ready", "unread exit", "relaunch"])
+def test_a_close_that_had_to_try_again_is_no_sample_of_the_usual_time(tmp_path, monkeypatch, trouble, kept):
+    """The owner's approved plan for the match strip: the usual time comes from "comparable successful sessions with no
+    retries". The close still ends 'ready' with its match read, so nothing but the retry tells it from a clean one. A
+    relaunch right after an exit is no close, and the close that follows it is a clean one. "unread exit": the run could
+    not be read when the exit was seen, so the failed write that follows had no status to go to."""
+    write = CLOSE_WRITE if trouble == "unread exit" else trouble if trouble.startswith("SET ") else None
+    w = _world(tmp_path, monkeypatch, fail=write, fails=1)
+    tracker = w.f.progress = replay_progress.Tracker(clock=lambda: w.now)
+    monkeypatch.setattr(replay_progress, "TRACKER", tracker)
+    for name in ("_signal_app", "_schedule_backup_after_close"):
+        monkeypatch.setattr(watcher, name, lambda *_a: None)
+    monkeypatch.setattr(launchlog, "start_read", lambda _path: None)
+    for _ in range(4):
+        replay_progress.add_sample(1, 9.0)
+    _run(w, EXIT)
+    con = db.connect(w.path)
+    try:
+        guid = f"5E{1:030d}"
+        ended = WALL_START + timedelta(seconds=EXIT - 5.0)
+        db.insert_match(con, guid, _iso(ended), "2v2", 11, 3, 2, 1, "win", "rules")
+        db.link_match(con, guid, db.insert_game(con, {
+            "path": "1.replay", "player_id": "Epic:me", "playlist_id": 11, "team_size": 2, "duration_s": 5.0, "won": 1,
+            "played_at": f"{ended:%Y-%m-%d %H-%M-%S}", "own_score": 3, "opp_score": 2, "match_guid": guid}), 11)
+        con.commit()
+        broken = [trouble in ("poll", "runs")]
+
+        def once_locked(*args):
+            broken[0] = False
+            raise sqlite3.OperationalError("database is locked")
+
+        def followed():
+            assert tracker.flush()
+            return len(list(replay_progress.folder().glob("*")))
+
+        w.rl, connection = False, w.f._connection
+
+        def refused(*_args):
+            w.f._connection = connection
+            raise sqlite3.OperationalError("database is locked")
+
+        if trouble == "unread exit":
+            w.f._connection = refused
+        while not w.exits:
+            assert w.now < END, "the exit was not seen"
+            _run(w, w.now + 0.5)
+        assert followed() == (0 if trouble == "unread exit" else 1)
+        if trouble == "relaunch":
+            w.rl = True
+            _run(w, w.now + 1.0)
+            assert followed() == 0, "a run that plays has a status"
+            w.rl = False
+        monkeypatch.setattr(replay_fetch, "_FETCH_LOCK", threading.Lock())
+        if trouble == "another fetch":
+            replay_fetch._FETCH_LOCK.acquire()
+        while w.now < END and _rows(w)[0][3] != "ready":
+            _run(w, w.now + 0.5)
+            if trouble == "another fetch" and w.f.last_error == "busy" and replay_fetch._FETCH_LOCK.locked():
+                assert not w.fetches
+                replay_fetch._FETCH_LOCK.release()
+            if _rows(w)[0][3] == "analysing":
+                tracker.reading("1")
+                tracker.read_over("1")
+            with monkeypatch.context() as m:
+                poll = con
+                if broken[0] and _rows(w)[0][3] == "analysing":
+                    if trouble == "poll":
+                        m.setattr(focus, "run_games", once_locked)
+                    else:
+                        poll = types.SimpleNamespace(execute=once_locked)
+                watcher.advance_sessions(None, poll)
+                assert watcher.drain_sessions(timeout=60.0) is True, "session worker still busy after 60 s"
+        assert [r[3] for r in _rows(w)] == ["ready"], (_rows(w), w.lines)
+        assert broken == [False] and w.fails == (1 if write is None else 0), "the trouble never came"
+        assert len(w.fetches) == 1 and session_strip.progress_of(
+            con, session_strip.run_of(con, 1), "ready")[2] == {"read": 1, "total": 1}
+        assert tracker.flush()
+        assert len(json.loads(replay_progress.times_path().read_text(encoding="utf-8"))["1-3"]) == kept
+    finally:
+        tracker.discard_all()
+        con.close()
+
+
+@pytest.mark.parametrize("fails", [0, 2, ALWAYS], ids=["none", "twice", "always"])
+def test_no_usual_time_while_the_write_of_the_runs_end_is_tried_again(tmp_path, monkeypatch, fails):
+    """The owner's approved plan for the match strip: "Suppress estimates on stalls, uncertain totals, retries and sparse
+    samples". The run's row still says 'playing' then. A page that opens in the middle of the tries knows no more."""
+    w = _world(tmp_path, monkeypatch, fail=CLOSE_WRITE, fails=fails)
+    tracker = w.f.progress = replay_progress.Tracker(clock=lambda: w.now)
+    monkeypatch.setattr(epic, "signed_in", lambda: True)
+    monkeypatch.setattr(session_strip, "_status", None)
+    for _ in range(5):
+        replay_progress.add_sample(1, 20.0)
+    _run(w, EXIT)
+    con = db.connect(w.path)
+    try:
+        db.insert_match(con, f"5E{1:030d}", _iso(WALL_START + timedelta(seconds=EXIT - 5.0)), "2v2", 11, 3, 2, 1, "win", "rules")
+        con.commit()
+        w.rl, told = False, {}
+        while w.now < EXIT + (replay_fetch.CLOSE_TRIES + 3) * replay_fetch.RL_CLOSE_DEBOUNCE_S:
+            _run(w, w.now + 0.5)
+            if not w.exits:
+                continue
+            assert tracker.flush()
+            monkeypatch.setattr(session_strip, "_paces", {})  # The page opens now
+            run = session_strip.run_of(con, 1)
+            strip = session_strip.progress_of(con, run, session_strip.shown_state(run, lambda: False), follow=True, clock=w.now)[1]
+            told.setdefault((run.state, len(w.tries) - (run.state != "playing")), set()).add(strip["eta"])
+        assert told.pop(("playing", 0)) == {"Usually about 20 s"}, told
+        assert {tries for state, tries in told if state == "playing"} == set(range(1, len(w.tries) + (fails == ALWAYS))), told
+        assert not any("Usually" in line for said in told.values() for line in said), "the run closes after a retry or lists its match late"
+        if fails == ALWAYS:
+            assert len(w.tries) == replay_fetch.CLOSE_TRIES and not list(replay_progress.folder().glob("*")), "given up"
+    finally:
+        tracker.discard_all()
+        con.close()
 
 
 def test_a_close_write_that_keeps_failing_stops_and_the_next_launch_closes_the_run(tmp_path, monkeypatch):

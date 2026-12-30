@@ -11,7 +11,7 @@ export interface DiffProps {
   text: string | null | undefined;
   /** The side to draw. The page passes it on; it does not work it out. */
   side: DiffSide;
-  /** What the difference is against, for the spoken text only: "the Grand Champ median", "your usual". */
+  /** What the difference is against, for the spoken text only: "the Grand Champion median", "your usual". */
   against?: string;
   /** The host's own class. Layout only (place, size, min-width). Never a colour. */
   className?: string;

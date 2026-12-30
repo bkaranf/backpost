@@ -256,6 +256,7 @@ footer nav a {
 }
 
 .hash code {
+  font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
   color: var(--text);
 }
 
@@ -275,6 +276,7 @@ footer nav a {
 }
 
 .cmd code {
+  font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
   font-weight: 600;
   user-select: all;
 }
@@ -491,7 +493,7 @@ h2 {
   line-height: 20px;
 }
 
-.rows li b {
+.rows li > b {
   display: block;
   font-weight: 600;
   font-size: var(--fs-body);

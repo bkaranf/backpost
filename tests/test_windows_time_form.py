@@ -102,21 +102,35 @@ def test_windows_answers_both_pictures():
 
 
 def test_setup_last_download_time_follows_the_form(tmp_path, restore):
-    """Setup's "Last download" time (Api._last_fetch, the stored UTC stamp shown on the local clock) in the form."""
+    """Settings' "Last download" time (Api._last_fetch, the stored UTC stamp shown in the Windows form,
+    with the day when it is not today)."""
     import json
     from datetime import datetime, timezone
     from backpost import replay_fetch
     (tmp_path / "logs").mkdir()
-    stamp = datetime(2026, 11, 28, 20, 25, tzinfo=timezone.utc)
+    now_local = datetime.now().astimezone()
+    stamp_today = now_local.astimezone(timezone.utc)
     (tmp_path / "logs" / replay_fetch.STATUS_NAME).write_text(
-        json.dumps({"time": stamp.isoformat(), "count": 2}), encoding="utf-8")
+        json.dumps({"time": stamp_today.isoformat(), "count": 2}), encoding="utf-8")
     cfg = tmp_path / "config.yaml"
     cfg.write_text(f"data_dir: {tmp_path.as_posix()}\n", encoding="utf-8")
     api = app.Api(types.SimpleNamespace(), tmp_path / "reports", cfg)
-    local = stamp.astimezone()
     restore.setenv(win_format.SEAM, "24 dmy")
     win_format.refresh()
-    assert api._last_fetch()["time"] == f"{local:%H:%M}"
+    assert api._last_fetch()["time"] == f"{now_local:%H:%M}"
     restore.setenv(win_format.SEAM, "12 mdy")
     win_format.refresh()
-    assert api._last_fetch()["time"] == f"{local.hour % 12 or 12}:{local:%M} {'AM' if local.hour < 12 else 'PM'}"
+    assert api._last_fetch()["time"] == f"{now_local.hour % 12 or 12}:{now_local:%M} {'AM' if now_local.hour < 12 else 'PM'}"
+    # A stamp from another day shows its day beside the clock.
+    old_year = now_local.year - 1
+    stamp_old = datetime(old_year, 11, 28, 20, 25, tzinfo=timezone.utc)
+    (tmp_path / "logs" / replay_fetch.STATUS_NAME).write_text(
+        json.dumps({"time": stamp_old.isoformat(), "count": 2}), encoding="utf-8")
+    local_old = stamp_old.astimezone()
+    restore.setenv(win_format.SEAM, "24 dmy")
+    win_format.refresh()
+    assert api._last_fetch()["time"] == f"{local_old.day} Nov {local_old.year}, {local_old:%H:%M}"
+    restore.setenv(win_format.SEAM, "12 mdy")
+    win_format.refresh()
+    clock_12h = f"{local_old.hour % 12 or 12}:{local_old:%M} {'AM' if local_old.hour < 12 else 'PM'}"
+    assert api._last_fetch()["time"] == f"Nov {local_old.day}, {local_old.year}, {clock_12h}"

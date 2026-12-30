@@ -123,7 +123,7 @@ def test_host_main_keeps_new_windows_out_of_the_browser(monkeypatch, capsys):
     monkeypatch.setattr(debriefwin, "_block_activation_until_shown", lambda: True)
     monkeypatch.setattr(debriefwin, "_block_transparent_activation", lambda: True)
     monkeypatch.setattr(debriefwin, "_Host", host)
-    assert debriefwin.main([]) == debriefwin.EXIT_NO_SAFE_WINDOW
+    assert debriefwin.main([]) == debriefwin.EXIT_WINDOW_FAULT
     assert "Stop: stopped" in capsys.readouterr().err
     assert seen["at_host"]["OPEN_EXTERNAL_LINKS_IN_BROWSER"] is False, seen
 

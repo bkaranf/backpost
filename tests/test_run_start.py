@@ -108,9 +108,9 @@ def _function(js, name):
 
 
 def _session_run(tmp_path, answers):
-    """loadSession and pollSession of controller.ts in node (types stripped by node). `answers`: the run list
-    answers in order (then the last again); api.session(id) answers a playing run. Returns the drawn props and the
-    poll timers set, after each answer."""
+    """loadSession, pollSession and the strip's poll of controller.ts in node (types stripped by node). `answers`: the
+    run list answers in order (then the last again); api.session(id) answers a playing run. Returns the drawn props,
+    the poll timers set and the arguments of each api.session call, after each answer."""
     node = shutil.which("node")
     assert node, "node runs the controller check"
     ts = CONTROLLER.read_text(encoding="utf-8")
@@ -118,6 +118,7 @@ def _session_run(tmp_path, answers):
         "type A = any;\n"
         "const SH: A = {page: 'session'};\n"
         "const SX: A = {id: null, seq: 0, timer: 0, data: undefined, failed: false, sign: null, last: undefined};\n"
+        "const PG: A = {bands: {}};\n"
         f"const LIST: A[] = {json.dumps(answers)};\n"
         "let calls = 0; const out: A[] = []; let pending: A = null;\n"
         "function takeEmpty(r: A): A { return r; }\n"
@@ -128,16 +129,18 @@ def _session_run(tmp_path, answers):
         "const pageHidden = (): boolean => document.hidden;\n"
         "function bridgeUp(): boolean { return true; }\n"
         "function need(res: A): A { if (!res.ok) throw new Error(res.kind); return res.data; }\n"
-        "function ask(name: A, ...args: A[]): A { const data = name === 'sessions'"
+        "function ask(name: A, ...args: A[]): A { if (name === 'session') out.push({session: args});"
+        " const data = name === 'sessions'"
         " ? LIST[Math.min(calls++, LIST.length - 1)] : {ok: true, id: args[0], state: 'playing'};"
         " return Promise.resolve({ok: true, data}); }\n"
         "(globalThis as A).setTimeout = (fn: A, ms: A) => { pending = fn; out.push({poll: ms}); return 1; };\n"
         "(globalThis as A).clearTimeout = () => { pending = null; };\n"
-        # pollSession asks sessionWaits (and its SESSION_BUSY list), the two consts just above it
-        + ts[ts.index("const SESSION_BUSY"):ts.index("function pollSession(")]
-        + _function(ts, "pollSession") + "\n" + _function(ts, "loadSession") + "\n"
+        # from pollSession's lists (SESSION_BUSY, sessionWaits) to the end of the strip's poll, which it starts
+        + ts[ts.index("const SESSION_BUSY"):ts.index("// The 5 s poll starts the 2 s chain")]
+        + _function(ts, "loadSession") + "\n"
         "async function main() { loadSession(); for (let i = 0; i < 6; i++) { await new Promise(r => setImmediate(r));"
         " if (pending && i % 2 === 1) { const f = pending; pending = null; f(); } }"
+        " out.push({page: 'left'}); SH.page = 'home'; loadSession(); await new Promise(r => setImmediate(r));"
         " console.log(JSON.stringify(out)); }\nmain();\n")
     path = tmp_path / "session_poll.mts"
     path.write_text(script, encoding="utf-8")
@@ -150,8 +153,16 @@ def test_no_run_yet_is_asked_again_and_the_run_lands(tmp_path):
     none = {"ok": True, "sessions": []}
     playing = {"ok": True, "sessions": [{"id": 1, "state": "playing"}]}
     out = _session_run(tmp_path, [none, playing])
-    assert out[:2] == [{"draw": "none"}, {"poll": 2000}], out  # "No session yet" polls again in 2 s
+    assert out[:2] == [{"draw": "none"}, {"poll": 5000}], out  # "No session yet" polls again in 5 s
     assert {"draw": "playing"} in out, out  # the run that started lands on the page
+
+
+def test_only_the_shown_session_page_follows_a_closing_run(tmp_path):
+    """The approved plan for the match strip: the engine's status is read "during visible closing only"."""
+    out = _session_run(tmp_path, [{"ok": True, "sessions": [{"id": 1, "state": "playing"}]}])
+    calls = [step["session"] if "session" in step else None for step in out if "session" in step or "page" in step]
+    left = calls.index(None)
+    assert left and calls[:left] == [[1, None, None, True]] * left and calls[left + 1:] == [[1, None, None, False]], calls
 
 
 def test_a_failed_list_read_is_a_failed_load(tmp_path):

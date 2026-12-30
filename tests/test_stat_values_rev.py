@@ -9,11 +9,14 @@ import pytest
 
 from backpost import backfill, brand, config, db, leaks, logutil, progress, replay, stat_views, stats_store
 from backpost.metrics import METRICS
+from conftest import stand_in_frames
 
 OWNER = "Epic:me"
 MATE = "Epic:m1"
 OPP1 = "Epic:o1"
 OPP2 = "Epic:o2"
+OLD_VERSION = "2"  # meta metrics_version as builds before the parser's version was part of it stored it
+NEW_VERSION = "backpost-metrics 3; subtr-actor-py 9.9.9"
 
 
 @pytest.fixture(autouse=True)
@@ -22,6 +25,7 @@ def _isolated_env(tmp_path, monkeypatch):
     stat_views._CACHE.clear()
     progress._CACHE.clear()
     logutil.reset()
+    stand_in_frames(monkeypatch)
     yield
     stat_views._CACHE.clear()
     progress._CACHE.clear()
@@ -172,8 +176,7 @@ def test_backfill_run_inserting_no_game_leaves_rev_unchanged(tmp_path, monkeypat
 
 
 def test_recompute_metrics_updates_replay_stats_and_moves_stamp(tmp_path, monkeypatch):
-    new_version = int(backfill.METRICS_VERSION) + 1
-    monkeypatch.setattr(backfill, "METRICS_VERSION", new_version)
+    monkeypatch.setattr(stats_store, "replay_version", lambda: NEW_VERSION)
     db_path = tmp_path / brand.DB_NAME
     con = db.connect(db_path)
     ro = db.connect_readonly(db_path)
@@ -189,7 +192,7 @@ def test_recompute_metrics_updates_replay_stats_and_moves_stamp(tmp_path, monkey
             {"player": OWNER, "key": "core.score", "value": 420.0, "is_owner": True},
         ], "subtr", "v1")
         con.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
-                    (backfill.METRICS_VERSION_KEY, str(new_version - 1)))
+                    (backfill.METRICS_VERSION_KEY, OLD_VERSION))
         con.commit()
 
         rev_before = db.stat_values_rev(con)
@@ -237,8 +240,7 @@ def test_recompute_metrics_updates_replay_stats_and_moves_stamp(tmp_path, monkey
 
 
 def test_recompute_metrics_unchanged_rewrites_nothing_and_keeps_rev(tmp_path, monkeypatch):
-    new_version = int(backfill.METRICS_VERSION) + 1
-    monkeypatch.setattr(backfill, "METRICS_VERSION", new_version)
+    monkeypatch.setattr(stats_store, "replay_version", lambda: NEW_VERSION)
     db_path = tmp_path / brand.DB_NAME
     con = db.connect(db_path)
     try:
@@ -248,7 +250,7 @@ def test_recompute_metrics_unchanged_rewrites_nothing_and_keeps_rev(tmp_path, mo
         same_vals = _metrics(20.0, bcpm=390.0)
         _insert_stored_game(con, r1, guid1, values=same_vals, write_stats=True)
         con.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
-                    (backfill.METRICS_VERSION_KEY, str(new_version - 1)))
+                    (backfill.METRICS_VERSION_KEY, OLD_VERSION))
         con.commit()
 
         rev_before = db.stat_values_rev(con)
@@ -284,8 +286,7 @@ def test_recompute_metrics_unchanged_rewrites_nothing_and_keeps_rev(tmp_path, mo
 
 
 def test_recompute_metrics_fills_missing_replay_stats_even_when_games_match(tmp_path, monkeypatch):
-    new_version = int(backfill.METRICS_VERSION) + 1
-    monkeypatch.setattr(backfill, "METRICS_VERSION", new_version)
+    monkeypatch.setattr(stats_store, "replay_version", lambda: NEW_VERSION)
     con = db.connect(tmp_path / brand.DB_NAME)
     try:
         r1 = tmp_path / "legacy.replay"
@@ -295,7 +296,7 @@ def test_recompute_metrics_fills_missing_replay_stats_even_when_games_match(tmp_
         # Simulates a legacy game stored in games without stat_values replay rows
         _insert_stored_game(con, r1, guid1, values=vals, write_stats=False)
         con.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
-                    (backfill.METRICS_VERSION_KEY, str(new_version - 1)))
+                    (backfill.METRICS_VERSION_KEY, OLD_VERSION))
         con.commit()
         assert db.stat_values_rev(con) == 0
 
@@ -312,8 +313,7 @@ def test_recompute_metrics_fills_missing_replay_stats_even_when_games_match(tmp_
 
 
 def test_recompute_metrics_clears_stale_rows_when_all_metrics_become_none(tmp_path, monkeypatch):
-    new_version = int(backfill.METRICS_VERSION) + 1
-    monkeypatch.setattr(backfill, "METRICS_VERSION", new_version)
+    monkeypatch.setattr(stats_store, "replay_version", lambda: NEW_VERSION)
     con = db.connect(tmp_path / brand.DB_NAME)
     try:
         r1 = tmp_path / "cleared.replay"
@@ -321,7 +321,7 @@ def test_recompute_metrics_clears_stale_rows_when_all_metrics_become_none(tmp_pa
         guid1 = "4" * 32
         _insert_stored_game(con, r1, guid1, values=_metrics(10.0), write_stats=True)
         con.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
-                    (backfill.METRICS_VERSION_KEY, str(new_version - 1)))
+                    (backfill.METRICS_VERSION_KEY, OLD_VERSION))
         con.commit()
         rev_before = db.stat_values_rev(con)
 
@@ -384,8 +384,7 @@ def test_backfill_run_stat_write_fault_keeps_the_game_without_rows_or_bump(tmp_p
 
 
 def test_recompute_metrics_mid_pass_fault_rolls_back_failing_game_and_continues(tmp_path, monkeypatch, capsys):
-    new_version = int(backfill.METRICS_VERSION) + 1
-    monkeypatch.setattr(backfill, "METRICS_VERSION", new_version)
+    monkeypatch.setattr(stats_store, "replay_version", lambda: NEW_VERSION)
     con = db.connect(tmp_path / brand.DB_NAME)
     try:
         paths, guids = [], []
@@ -397,7 +396,7 @@ def test_recompute_metrics_mid_pass_fault_rolls_back_failing_game_and_continues(
             guids.append(g)
             _insert_stored_game(con, p, g, values=_metrics(10.0, bcpm=300.0 + i), write_stats=True)
         con.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
-                    (backfill.METRICS_VERSION_KEY, str(new_version - 1)))
+                    (backfill.METRICS_VERSION_KEY, OLD_VERSION))
         con.commit()
         rev_before = db.stat_values_rev(con)
 
@@ -409,7 +408,7 @@ def test_recompute_metrics_mid_pass_fault_rolls_back_failing_game_and_continues(
 
         def flaky_write(c, game_id, game):
             if game_id == 2:
-                raise sqlite3.OperationalError("injected stat write error")
+                raise stats_store.StatValueError("injected odd value")
             return real_write(c, game_id, game)
 
         monkeypatch.setattr(stats_store, "write_game_metrics", flaky_write)
@@ -427,16 +426,15 @@ def test_recompute_metrics_mid_pass_fault_rolls_back_failing_game_and_continues(
         ]
         assert stat_bcpms == pytest.approx([500.0, 301.0, 500.0])
         assert db.stat_values_rev(con) == rev_before + 2
-        assert "backfill: warning stat values g1.replay: OperationalError: injected stat write error" in out
+        assert "backfill: warning stat values g1.replay: StatValueError: injected odd value" in out
     finally:
         con.close()
 
 
 def _stale_version(con: sqlite3.Connection, monkeypatch) -> None:
-    new_version = int(backfill.METRICS_VERSION) + 1
-    monkeypatch.setattr(backfill, "METRICS_VERSION", new_version)
+    monkeypatch.setattr(stats_store, "replay_version", lambda: NEW_VERSION)
     con.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
-                (backfill.METRICS_VERSION_KEY, str(new_version - 1)))
+                (backfill.METRICS_VERSION_KEY, OLD_VERSION))
     con.commit()
 
 
@@ -463,7 +461,7 @@ def test_recompute_metrics_database_fault_in_the_games_update_is_raised(tmp_path
         assert db.stat_values_rev(con) == rev_before
         # the version is not stored, so the next start tries the game again
         assert con.execute("SELECT value FROM meta WHERE key = ?",
-                           (backfill.METRICS_VERSION_KEY,)).fetchone()[0] != str(backfill.METRICS_VERSION)
+                           (backfill.METRICS_VERSION_KEY,)).fetchone()[0] == OLD_VERSION
     finally:
         con.close()
 
@@ -531,8 +529,7 @@ def test_a_reader_sees_old_rows_and_counter_until_the_game_commits(tmp_path, mon
 
 
 def test_mid_transaction_abort_leaves_no_unbumped_rows(tmp_path, monkeypatch):
-    new_version = int(backfill.METRICS_VERSION) + 1
-    monkeypatch.setattr(backfill, "METRICS_VERSION", new_version)
+    monkeypatch.setattr(stats_store, "replay_version", lambda: NEW_VERSION)
     db_path = tmp_path / brand.DB_NAME
     con = db.connect(db_path)
     try:
@@ -543,7 +540,7 @@ def test_mid_transaction_abort_leaves_no_unbumped_rows(tmp_path, monkeypatch):
         _insert_stored_game(con, r1, g1, values=_metrics(10.0, bcpm=310.0), write_stats=True)
         _insert_stored_game(con, r2, g2, values=_metrics(10.0, bcpm=320.0), write_stats=True)
         con.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
-                    (backfill.METRICS_VERSION_KEY, str(new_version - 1)))
+                    (backfill.METRICS_VERSION_KEY, OLD_VERSION))
         con.commit()
         rev_before = db.stat_values_rev(con)
 
@@ -553,9 +550,9 @@ def test_mid_transaction_abort_leaves_no_unbumped_rows(tmp_path, monkeypatch):
 
         real_write = stats_store.write_game_metrics
 
-        def abort_on_second(c, game_id, game):
+        def abort_on_second(c, game_id, game):  # the newest game, id 2, is read first
             written = real_write(c, game_id, game)
-            if game_id == 2:
+            if game_id == 1:
                 raise KeyboardInterrupt("stop mid-transaction")
             return written
 
@@ -564,22 +561,22 @@ def test_mid_transaction_abort_leaves_no_unbumped_rows(tmp_path, monkeypatch):
             backfill.recompute_metrics(con, {})
         assert not con.in_transaction
 
-        # Game 1 committed cleanly (+1 bump); game 2 rolled back completely (no new rows, no bump)
+        # Game 2 committed cleanly (+1 bump); game 1 rolled back completely (no new rows, no bump)
         bcpms = [r[0] for r in con.execute("SELECT bcpm FROM games ORDER BY id").fetchall()]
-        assert bcpms == pytest.approx([450.0, 320.0])
+        assert bcpms == pytest.approx([310.0, 450.0])
         s1 = next(r["value"] for r in stats_store.match_stats(con, g1, source=stats_store.REPLAY_SOURCE)
                   if r["stat_key"] == "bcpm")
         s2 = next(r["value"] for r in stats_store.match_stats(con, g2, source=stats_store.REPLAY_SOURCE)
                   if r["stat_key"] == "bcpm")
-        assert (s1, s2) == pytest.approx((450.0, 320.0))
+        assert (s1, s2) == pytest.approx((310.0, 450.0))
         assert db.stat_values_rev(con) == rev_before + 1
 
-        # Next start resumes from game 2 and completes cleanly
+        # Next start goes on with game 1 and completes cleanly
         monkeypatch.setattr(stats_store, "write_game_metrics", real_write)
         assert backfill.recompute_metrics(con, {}) == 1
         assert db.stat_values_rev(con) == rev_before + 2
-        s2_after = next(r["value"] for r in stats_store.match_stats(con, g2, source=stats_store.REPLAY_SOURCE)
+        s1_after = next(r["value"] for r in stats_store.match_stats(con, g1, source=stats_store.REPLAY_SOURCE)
                         if r["stat_key"] == "bcpm")
-        assert s2_after == pytest.approx(450.0)
+        assert s1_after == pytest.approx(450.0)
     finally:
         con.close()

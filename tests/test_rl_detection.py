@@ -105,16 +105,6 @@ def test_clock_seam_is_monotonic():
 
 
 # --- Game closed, not strict: one snapshot per SEEN_TTL_S across all callers.
-def test_closed_not_strict_shares_one_snapshot_inside_the_ttl(fakes, monkeypatch):
-    for step in (0.0, 0.1, 0.5, 1.0, 1.9):
-        fakes.now = 1000.0 + step
-        assert opener.rl_process_running() is False, step
-        assert opener.rl_running() is False, step
-    assert fakes.snapshots == 1, f"{fakes.snapshots} snapshots for 10 calls inside 2 s"
-    assert fakes.opened == [] and fakes.waited == [] and fakes.closed == [], (
-        "no game, no handle call", fakes.opened, fakes.waited, fakes.closed)
-
-
 def test_closed_not_strict_snapshots_again_after_the_ttl(fakes, monkeypatch):
     assert opener.rl_process_running() is False and fakes.snapshots == 1
     fakes.inventory = list(RUNNING)  # the game starts; a "not seen" answer up to 5 s old is allowed
@@ -208,6 +198,8 @@ def test_closed_strict_answer_serves_the_not_strict_callers(fakes, monkeypatch):
     assert opener.rl_process_running() is False
     assert opener.rl_running() is False
     assert fakes.snapshots == 2, "the strict snapshot did not refresh the shared state"
+    assert fakes.opened == [] and fakes.waited == [] and fakes.closed == [], (
+        "no game, no handle call", fakes.opened, fakes.waited, fakes.closed)
     fakes.now = 1006.6
     assert opener.rl_process_running() is False and fakes.snapshots == 3
 
@@ -457,15 +449,12 @@ def test_reset_closes_a_held_handle_and_the_next_call_snapshots(fakes, monkeypat
     assert opener.rl_process_running() is False, "reset kept the handle's answer"
     assert fakes.snapshots == 2 and len(fakes.waited) == waits, (fakes.snapshots, fakes.waited)
     assert fakes.closed == [HANDLE], fakes.closed
-
-
-def test_reset_clears_a_stored_answer(fakes, monkeypatch):
-    assert opener.rl_process_running() is False and fakes.snapshots == 1
+    # A reset with no held handle also clears the stored False answer without closing anything else.
     opener._reset_rl_state()
-    assert fakes.closed == [], ("reset closed a handle that was never held", fakes.closed)
+    assert fakes.closed == [HANDLE], ("reset closed a handle that was never held", fakes.closed)
     fakes.inventory = list(RUNNING)
     assert opener.rl_process_running() is True, "reset kept the stored 'not running'"
-    assert fakes.snapshots == 2, "after reset the call inside 2 s made no snapshot"
+    assert fakes.snapshots == 3, "after reset the call inside 2 s made no snapshot"
 
 
 # --- The window measure: once per game start, the seconds from the process creation to its window. Decides nothing.

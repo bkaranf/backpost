@@ -201,9 +201,9 @@ def test_pipeline_3v3_stores_v2_boost_players_and_match_detail_answers_players_a
         gid = res.game_id
 
         row_ver = con.execute("SELECT detail_version FROM match_detail WHERE game_id = ?", (gid,)).fetchone()
-        assert row_ver == (3,)
+        assert row_ver == (match_store.DETAIL_VERSION,)
         state, stored = match_store.lookup(con, {"id": gid, "path": str(replay_path)})
-        assert state == match_store.READY and stored["version"] == 3
+        assert state == match_store.READY and stored["version"] == match_store.DETAIL_VERSION
         assert len(stored["boost_players"]) == 6
         assert [(bp["id"], bp["name"], bp["team"]) for bp in stored["boost_players"]] == [
             (pid, name, team) for pid, name, team, _g, _s in PLAYERS
@@ -359,22 +359,27 @@ def test_v1_row_missing_file_reads_ready_and_failed_rebuild_preserves_old_payloa
         assert page2["hero"]["played"] == "0:05 played"
         assert match_store.has_current(con, gid_fail) is True
 
+        def _no_frames(guid):
+            return lambda _p: {"meta": {"all_headers": [("MatchGUID", guid)]}}
+
         # 3. File present, rebuild fails inside derive() -> old payload also preserved
         broken2 = tmp_path / "broken2.replay"
         broken2.write_bytes(b"corrupt2")
         gid_drv = _insert_game(con, str(broken2), guid=GUID[:-1] + "3", n=3)
         v1_drv = _write_v1_detail(con, gid_drv, v2_direct)
-        assert match_store.rebuild(con, gid_drv, loader=lambda _p: {"meta": {}}) is False
+        assert match_store.rebuild(con, gid_drv, loader=_no_frames(GUID[:-1] + "3")) is False
         con.commit()
         state3, detail3 = match_store.lookup(con, {"id": gid_drv, "path": str(broken2)})
         assert state3 == match_store.READY and detail3 == v1_drv
+        assert con.execute("SELECT error FROM match_detail WHERE game_id = ?", (gid_drv,)).fetchone()[0].startswith(
+            "KeyError")  # the derivation failed, not the match check
 
         # 4. A derive failure with no older detail to keep raises as before: no header-only row hides the game
         broken3 = tmp_path / "broken3.replay"
         broken3.write_bytes(b"corrupt3")
         gid_new = _insert_game(con, str(broken3), guid=GUID[:-1] + "4", n=4)
         with pytest.raises(KeyError):
-            match_store.rebuild(con, gid_new, loader=lambda _p: {"meta": {}})
+            match_store.rebuild(con, gid_new, loader=_no_frames(GUID[:-1] + "4"))
         con.rollback()
         assert con.execute("SELECT 1 FROM match_detail WHERE game_id = ?", (gid_new,)).fetchone() is None
         assert match_store.has_current(con, gid_new) is False
@@ -415,7 +420,7 @@ def test_live_only_and_header_only_matches_answer_empty_players_and_teams(tmp_pa
         replay_path.write_bytes(b"hdr")
         monkeypatch.setattr(replay, "load_info", lambda _p: _replay_info(replay_path))
         hdr = match_store.header_detail(replay_path)
-        assert hdr["version"] == 3 and hdr["boost_players"] == [] and hdr["heat_players"] == []
+        assert hdr["version"] == match_store.DETAIL_VERSION and hdr["boost_players"] == [] and hdr["heat_players"] == []
         gid_hdr = _insert_game(con, str(replay_path), guid=GUID[:-1] + "5", n=2)
         match_store.write(con, gid_hdr, hdr)
         con.commit()

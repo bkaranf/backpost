@@ -29,12 +29,13 @@ import {fullBand, str, teamOf, type MatchStatsState} from './MatchViewModel';
 import {OtherPick, Section} from './MatchViewParts';
 import {bandWord, replaysText} from './StatSummary';
 import {Diff} from '../parts/Diff';
+import {isLobbies, theMedian} from '../parts/lobbies';
 import {sideName} from './change';
 import {Icon} from './icons';
 
 export const STATS_LOADING = 'Loading every stat of this match';
 export const STATS_EMPTY = 'No stats for this match yet. They come when the replay is read.';
-export const STATS_FAILED = "Couldn't load the stats of this match.";
+export const STATS_FAILED = "The stats of this match didn't load.";
 export const STATS_NO_HITS = 'No stat fits the filter.';
 export const SORT_WORD = 'Sort';
 export const SORT_MODES = [['best', 'Best'], ['worst', 'Worst']] as const;
@@ -181,7 +182,7 @@ function Picker({players, sel, onPick}: {players: StatPlayer[]; sel: string; onP
   );
 }
 
-const HINT = "Every stat of this match in the stat site's set.";
+const HINT = 'Every stat of this match.';
 
 /** The words and the rows' shapes (.backpost-skeleton, a row's line high), drawn only once the load
  * took 200 ms (`shapes`, ui/src/loading.ts useDelayedBusy); before that the status box is empty. */
@@ -216,6 +217,7 @@ export function AllStats({state, onRetry}: {state: MatchStatsState | null | unde
   const band = bandWord(legend);
   // "Grand Champ · 3v3 median" reads "Grand Champion 3v3 median" in the hint and the thin-rank note
   const words = fullBand(legend).replace(' · ', ' ');
+  const against = isLobbies(band) ? theMedian(band) : `the ${words}`;
   // The baseline is a per-player median; a team chip holds the team's sums and the match chip the play
   // time, so neither shows the baseline column or its caption (the median is not scaled: no stat of our own making).
   const isPlayer = !!who && who.kind !== 'team' && who.kind !== 'match';
@@ -277,7 +279,7 @@ export function AllStats({state, onRetry}: {state: MatchStatsState | null | unde
           ) : null}
         </div>
         {shown.groups.length === 0 ? <p className="mv-as-empty mv-hint">{STATS_NO_HITS}</p> : null}
-        <div id="as-groups" className="mv-as-groups" aria-label={who ? `Stats of ${playerWord(who)}` : undefined}>
+        <div id="as-groups" className="mv-as-groups" role="region" aria-label={who ? `Stats of ${playerWord(who)}` : undefined}>
           {shown.groups.map(g => (
             <section className="mv-as-group" data-group={g.key} key={g.key}>
               <h3 className="mv-as-h">
@@ -296,7 +298,7 @@ export function AllStats({state, onRetry}: {state: MatchStatsState | null | unde
                     ) : null}
                     {hasVar ? (
                       <dd className="mv-as-var" aria-label={r.vari ? undefined : 'No baseline to compare'}>
-                        {r.vari ? <Diff text={r.vari.text} side={sideName(r.vari.side)} against={band ? `the ${band} median` : undefined} /> : DASH}
+                        {r.vari ? <Diff text={r.vari.text} side={sideName(r.vari.side)} against={band ? theMedian(band) : undefined} /> : DASH}
                       </dd>
                     ) : null}
                   </div>
@@ -309,7 +311,7 @@ export function AllStats({state, onRetry}: {state: MatchStatsState | null | unde
     );
   }
   return (
-    <Section title="All stats" id="m-all-stats" hint={hasBase && words ? `${HINT} Each row: this match, the ${words}, the difference.` : HINT}>
+    <Section title="All stats" id="m-all-stats" hint={hasBase && words ? `${HINT} Each row: this match, ${against}, the difference.` : HINT}>
       {body}
     </Section>
   );

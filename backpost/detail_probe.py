@@ -47,7 +47,7 @@ def main(argv=None) -> int:
     reports = Path(args.db).resolve().parent / "reports"
     con = db.connect(args.db)
     try:
-        result = pipeline.process_game(cfg, con, Path(args.replay), outputs=False, media=False)
+        result = pipeline.process_game(cfg, con, Path(args.replay), outputs=False)
         gid = result.game_id
         out.update(game_id=gid, qualifying=result.qualifying, reason=result.reason)
         out["stored_at_pipeline"] = con.execute("SELECT COUNT(*) FROM match_detail WHERE game_id = ?",

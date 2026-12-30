@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 
 from backpost import update_feed
-from helpers_release_packages import downloads, package
+from helpers_release_packages import describe, downloads, package
 from tests import test_website_page as twp
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -159,13 +159,15 @@ def test_fill_real_website_replaces_only_release_spots_and_copies_all_assets(wf,
     twp.test_release_placeholders_intact(tracked_doc)
 
 
-def test_fill_without_url_uses_public_repo_latest_release_url_and_fills_all_links(wf, tmp_path, capsys):
+def test_fill_without_url_uses_public_repo_versioned_release_url_and_fills_all_links(wf, tmp_path, capsys):
     src = _copy_real_website(tmp_path)
     dest = tmp_path / "filled"
 
     wf.fill_website(src, dest, version=SAMPLE_VERSION, sha256=SAMPLE_SHA, url=None)
-    expected_url = f"https://github.com/{update_feed.PUBLIC_REPO}/releases/latest/download/BackpostApp-win-Setup.exe"
-    assert wf.default_download_url() == expected_url
+    expected_url = (
+        f"https://github.com/{update_feed.PUBLIC_REPO}/releases/download/v{SAMPLE_VERSION}/BackpostApp-win-Setup.exe"
+    )
+    assert wf.default_download_url(version=SAMPLE_VERSION) == expected_url
     out = capsys.readouterr().out
     assert expected_url in out
 
@@ -360,8 +362,8 @@ def test_pack_writes_filled_website_matching_sha256sums_and_reads_download_url(b
 
     monkeypatch.setattr(importlib.util, "spec_from_file_location", counted_spec)
 
-    # First run without BACKPOST_DOWNLOAD_URL: fills the default latest-release URL from PUBLIC_REPO.
-    expected_default_url = f"https://github.com/{update_feed.PUBLIC_REPO}/releases/latest/download/{br.SETUP_EXE}"
+    # First run without BACKPOST_DOWNLOAD_URL: fills the default versioned release URL from PUBLIC_REPO.
+    expected_default_url = f"https://github.com/{update_feed.PUBLIC_REPO}/releases/download/v0.2.0/{br.SETUP_EXE}"
     br.pack("0.2.0", out_dir, run=fake_run)
     out = capsys.readouterr().out
     assert expected_default_url in out
@@ -395,7 +397,7 @@ def test_pack_writes_filled_website_matching_sha256sums_and_reads_download_url(b
     assert len(fill_runs) <= 1, fill_runs
 
 
-def test_promote_github_stage_and_prune_feed_ignore_website_folder(br, tmp_path, monkeypatch):
+def test_no_release_step_copies_or_changes_the_website_folder(br, tmp_path, monkeypatch):
     monkeypatch.setattr(update_feed, "GITHUB_REPO", "https://github.com/example/backpost")
     pid = br.PACK_ID
     staging = tmp_path / "staging"
@@ -424,13 +426,7 @@ def test_promote_github_stage_and_prune_feed_ignore_website_folder(br, tmp_path,
     br.write_sha256sums("0.2.0", staging)
     sums_text = (staging / br.SHA256SUMS).read_text(encoding="utf-8")
     assert ".website" not in sums_text and "website" not in sums_text
-    br.fill_website(
-        REAL_WEBSITE,
-        staging / br.WEBSITE_DIR,
-        version="0.2.0",
-        sha256=br._sha256(staging / br.SETUP_EXE).lower(),
-        url=SAMPLE_URL,
-    )
+    describe(br, staging, "0.2.0", SAMPLE_URL)
     assert not crashed_tmp.exists()
     website_before = (staging / br.WEBSITE_DIR / "index.html").read_bytes()
 
@@ -449,11 +445,12 @@ def test_promote_github_stage_and_prune_feed_ignore_website_folder(br, tmp_path,
     assert not (feed / br.WEBSITE_DIR).exists()
     assert copied[-3:] == ["RELEASES", "releases.win.json", "assets.win.json"]
 
-    # github_stage() copies no website/ folder.
+    # github_stage() reads the filled page, with its custom download link, and copies no website/ folder.
     gh_out = tmp_path / "gh"
     staged = br.github_stage(staging, gh_out, feed=tmp_path / "other-feed", onedir=tmp_path / "onedir")
     assert br.WEBSITE_DIR not in staged
     assert not (gh_out / "0.2.0" / br.WEBSITE_DIR).exists()
+    assert (staging / br.WEBSITE_DIR / "index.html").read_bytes() == website_before
 
 
 def test_html_edge_cases_fill_correctly_or_refuse_without_writing(wf, tmp_path):
@@ -562,6 +559,7 @@ def test_refuses_unsafe_version_characters(wf, tmp_path, bad_version):
     "https://github.com/a&b/BackpostApp-win-Setup.exe",
     "https://github.com/a`b/BackpostApp-win-Setup.exe",
     "https://github.com/example/backpost/releases/download/v0.2.0/evilBackpostApp-win-Setup.exe",
+    "https://github.com/example/backpost/releases/latest/download/BackpostApp-win-Setup.exe",
     "https://BackpostApp-win-Setup.exe",  # the file name as the host: no path
 ])
 def test_refuses_unsafe_or_malformed_download_urls(wf, tmp_path, bad_url):
@@ -718,11 +716,11 @@ def test_pack_checks_built_version_from_onedir_and_handles_empty_env_and_missing
         br.pack("0.2.1", out_dir, run=fake_run, onedir=onedir)
     assert not (out_dir / br.WEBSITE_DIR).exists()
 
-    # Empty BACKPOST_DOWNLOAD_URL env falls back to default PUBLIC_REPO latest-release URL.
+    # Empty BACKPOST_DOWNLOAD_URL env falls back to default PUBLIC_REPO versioned release URL.
     monkeypatch.setenv(br.DOWNLOAD_URL_ENV, "")
     br.pack("0.2.0", out_dir, run=fake_run, onedir=onedir)
     out = capsys.readouterr().out
-    assert f"https://github.com/{update_feed.PUBLIC_REPO}/releases/latest/download/{br.SETUP_EXE}" in out
+    assert f"https://github.com/{update_feed.PUBLIC_REPO}/releases/download/v0.2.0/{br.SETUP_EXE}" in out
     assert (out_dir / br.WEBSITE_DIR / "index.html").is_file()
 
     # Missing build_info.json when onedir is provided is refused.

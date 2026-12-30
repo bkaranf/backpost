@@ -218,8 +218,7 @@ def test_highlights_and_match_list_follow_range_rule(con, tmp_path, monkeypatch)
 
 def test_session_table_follows_range_rule(con, tmp_path, monkeypatch):
     _ladder_baseline(tmp_path, monkeypatch)
-    # Champion own -> band above is Grand Champion (i=6):
-    # HIGH_AIR [14, 18] higher, SONIC [20, 24] higher, LOW_AIR [20, 30] flat
+    # The own rank, Champion (i=5): HIGH_AIR [12, 16] higher, SONIC [18, 22] higher, LOW_AIR [20, 30] flat
     for i in range(12):
         gid = _game(con, 10 + i, playlist=11, days=20 - i)
         _write_aligned(con, gid, {HIGH_AIR: 10.0 + (i % 2), SONIC: 10.0 + (i % 2), LOW_AIR: 10.0 + (i % 2)})
@@ -227,8 +226,8 @@ def test_session_table_follows_range_rule(con, tmp_path, monkeypatch):
     _write_aligned(con, s1, {HIGH_AIR: 16.0, SONIC: 28.0, LOW_AIR: 40.0})
     got = stat_views.session_usual(con, [s1])
     by = {r["key"]: r for r in got["rows"]}
-    assert by[HIGH_AIR]["side"] == "neutral"   # 16 inside [14, 18]
-    assert by[SONIC]["side"] == "better"       # 28 > 24
+    assert by[HIGH_AIR]["side"] == "neutral"   # 16 inside [12, 16]
+    assert by[SONIC]["side"] == "better"       # 28 > 22
     assert by[LOW_AIR]["side"] is None         # no better side
 
 

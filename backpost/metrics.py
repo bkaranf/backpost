@@ -14,10 +14,10 @@ import math
 from collections import Counter
 
 from backpost.constants import BOOST_MAX_RAW, SUPERSONIC_SPEED
-from backpost.replay import remote_id_str, roster
+from backpost.replay import _winning_team, remote_id_str, roster
 
 # Bump when metric definitions change.
-METRICS_VERSION = 2
+METRICS_VERSION = 3
 
 METRICS: tuple[str, ...] = (
     "goals", "shots", "saves", "assists", "score", "shooting_percentage",
@@ -26,6 +26,7 @@ METRICS: tuple[str, ...] = (
 )
 
 PAD_AMOUNT = {"Big": 100.0, "Small": 12.0}  # boost percent a pad gives (capped at 100)
+RESPAWN_S = 3.5  # a demolished car is back on the field after 3.0 to 3.1 s
 COUNTDOWN_MAX_SECONDS = 5.0  # longest single kickoff countdown span accepted
 
 
@@ -101,10 +102,12 @@ def active_seconds(frames: dict) -> float:
 
 def play_end(frames: dict) -> int:
     """Index of the first frame after play: the frame where the clock first reaches zero, unless a goal
-    follows it (overtime); otherwise the frame count."""
+    follows it or the clock counts up after 0:00 (overtime); otherwise the frame count."""
     meta = frames["frame_data"]["metadata_frames"]
     zero = next((i for i, m in enumerate(meta) if m.get("seconds_remaining") == 0), None)
     if zero is None or any((g.get("frame") or 0) > zero for g in frames.get("goal_events") or []):
+        return len(meta)
+    if any((m.get("seconds_remaining") or 0) > 0 for m in meta[zero + 1:]):
         return len(meta)
     return zero + 1
 
@@ -112,7 +115,8 @@ def play_end(frames: dict) -> int:
 def play_seconds(frames: dict) -> float:
     """Ballchasing's "(mm:ss played)": time in the active and kickoff countdown states.
 
-    Time after the clock first reaches zero is left out unless a goal follows it (overtime).
+    Time after the clock first reaches zero is left out unless a goal follows it or the clock
+    counts up after 0:00 (overtime).
     """
     meta = frames["frame_data"]["metadata_frames"]
     states = {active_game_state(frames), countdown_game_state(frames)} - {None}
@@ -144,6 +148,42 @@ def _body(frame):
 def _tracked(frame) -> bool:
     body = _body(frame)
     return body is not None and body.get("linear_velocity") is not None
+
+
+def measured(frames: dict, player_id: str) -> bool:
+    """True when the frames hold a time step in play with the player tracked at both ends and a ball position at its
+    start. Missing frame data can produce zeros instead of an error. Require a measured interval before replacing stored
+    values."""
+    fd = frames["frame_data"]
+    meta, ball, in_play = fd["metadata_frames"], fd["ball_data"]["frames"], in_play_mask(frames)
+    car = {remote_id_str(rid): (d or {}).get("frames") or [] for rid, d in fd["players"]}.get(player_id, [])
+    return any(in_play[i - 1] and in_play[i] and meta[i]["time"] > meta[i - 1]["time"]
+               and _tracked(car[i - 1]) and _tracked(car[i]) and _body(ball[i - 1]) is not None
+               for i in range(1, min(len(car), len(meta), len(ball))))
+
+
+def played_to_end(frames: dict, player_id: str) -> bool:
+    """True when the replay holds the match to its end (a named winner, a forfeit or the clock at zero) and the
+    player's car was on the field at the end of its play. A car that is away then counts only while it waits for its
+    respawn after a demolition: a player who left has no car either."""
+    fd = frames["frame_data"]
+    meta, headers = fd["metadata_frames"], dict(frames["meta"].get("all_headers") or {})
+    # Rocket League names no winner when Blue wins in time, and a replay saved during the match names none either:
+    # only the clock tells them apart
+    if not (headers.get("bForfeit") or _winning_team(headers) is not None
+            or any(m.get("seconds_remaining") == 0 for m in meta)):
+        return False
+    car = {remote_id_str(rid): (d or {}).get("frames") or [] for rid, d in fd["players"]}.get(player_id, [])
+    last = max((i for i, on in enumerate(in_play_mask(frames)) if on), default=None)
+    seen = max((i for i, f in enumerate(car[:len(meta)]) if _tracked(f)), default=None)
+    if last is None or seen is None:
+        return False
+    if seen >= last:
+        return True
+    gone = meta[seen]["time"]
+    return meta[last]["time"] - gone <= RESPAWN_S and any(
+        remote_id_str(d.get("victim")) == player_id and 0 <= d["time"] - gone <= 0.5
+        for d in frames.get("demolish_infos") or [])
 
 
 def _boost_pct(frame) -> float:
@@ -272,11 +312,6 @@ def _compute(frames: dict, only: str | None = None) -> dict[str, dict[str, float
         if only is None or p.remote_id == only:
             out[p.remote_id] = _player(frames, p, by_id.get(p.remote_id, []), in_play, play_s)
     return out
-
-
-def compute_all(frames: dict) -> dict[str, dict[str, float | None]]:
-    """remote_id ("Epic:<id>") -> {metric: value} for every player on the rosters."""
-    return _compute(frames)
 
 
 def compute_for(frames: dict, player_id: str) -> dict[str, float | None]:

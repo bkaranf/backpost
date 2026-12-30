@@ -202,7 +202,7 @@ def test_window_rect_store_roundtrip_and_broken_file(tmp_path, monkeypatch):
 
         monkeypatch.setattr(app_settings.fsutil, "publish_text", boom)
         err = app_settings.save_window_rect(rect)
-        assert isinstance(err, str) and "Permission denied" in err
+        assert isinstance(err, str) and "Windows refused access" in err
     finally:
         logutil.set_sink(None)
 

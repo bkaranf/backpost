@@ -9,101 +9,103 @@
  },
  "latest_report": {
   "latest": {
-   "name": "2026-10-09 20-47 Ranked Standard 3v3 W 2-1 g105.html",
-   "url": "about:blank",
+   "game_id": 105,
+   "url": "#match/105",
    "own": 2,
    "opp": 1,
    "won": true,
    "mode": "3v3",
    "team": "blue",
-   "playlist": "Ranked Standard 3v3",
+   "playlist_id": 13,
+   "playlist": "Ranked 3v3",
    "arena": "Neo Tokyo Arcade",
    "played": "5:00",
-   "_highlights_note": "No coach headline or Fix; the card leads with the first stat highlight (insights.highlights)",
-   "insights": {"highlights": [{"key": "percent_behind_ball", "label": "Time behind the ball", "short": "Behind ball", "unit": "%", "precision": 0, "direction": "higher", "value": 79, "value_text": "79%", "own_mean": 71, "own_mean_text": "71%", "own_n": 20, "own_diff": 8, "own_diff_text": "+8", "own_good": true, "band": "champion", "band_label": "Champion", "band_median": 73, "band_median_text": "73%", "band_date": "2026-11-14T03:00:00", "band_replay_dates": null, "band_diff": 6, "band_diff_text": "+6", "band_good": true, "good": true}, {"key": "percent_zero_boost", "label": "Time at zero boost", "short": "Zero boost", "unit": "%", "precision": 0, "direction": "lower", "value": 28, "value_text": "28%", "own_mean": 20, "own_mean_text": "20%", "own_n": 20, "own_diff": 8, "own_diff_text": "+8", "own_good": false, "band": null, "band_label": null, "band_median": null, "band_median_text": null, "band_date": null, "band_replay_dates": null, "band_diff": null, "band_diff_text": null, "band_good": null, "good": false}]},
    "band_label": "Champion I",
    "stats": [
     {
      "label": "Shots",
-     "value": "0",
+     "site_key": null,
+     "value": "3",
      "ref": "2",
-     "ref_label": "Grand Champ",
+     "ref_label": "Champion",
+     "ref_band": "champion",
+     "ref_legend": "Champion · 3v3 median",
      "ref_mode": "3v3",
-     "bar": 0,
+     "ref_known": true,
+     "bar": 0.6,
      "tick": 0.4,
-     "delta": "your last 10: 2.5",
-     "ref_legend": "Grand Champ · 3v3 median"
+     "delta": "+1"
     },
     {
      "label": "Score",
-     "value": "194",
-     "ref": "324",
-     "ref_label": "Grand Champ",
+     "site_key": null,
+     "value": "360",
+     "ref": "300",
+     "ref_label": "Champion",
+     "ref_band": "champion",
+     "ref_legend": "Champion · 3v3 median",
      "ref_mode": "3v3",
-     "bar": 0.3233333333333333,
-     "tick": 0.54,
-     "delta": "your last 10: 378",
-     "ref_legend": "Grand Champ · 3v3 median"
+     "ref_known": true,
+     "bar": 0.6,
+     "tick": 0.5,
+     "delta": "+60"
     },
     {
      "label": "Saves",
+     "site_key": null,
      "value": "1",
-     "ref": "1",
-     "ref_label": "Grand Champ",
+     "ref": "2",
+     "ref_label": "Champion",
+     "ref_band": "champion",
+     "ref_legend": "Champion · 3v3 median",
      "ref_mode": "3v3",
+     "ref_known": true,
      "bar": 0.25,
-     "tick": 0.25,
-     "delta": "your last 10: 1.6",
-     "ref_legend": "Grand Champ · 3v3 median"
+     "tick": 0.5,
+     "delta": "−1"
     },
     {
-     "label": "Behind ball",
-     "value": "68%",
-     "ref": "71%",
-     "ref_label": "Grand Champ",
+     "label": "Behind the ball",
+     "site_key": null,
+     "value": "79%",
+     "ref": "73%",
+     "ref_label": "Champion",
+     "ref_band": "champion",
+     "ref_legend": "Champion · 3v3 median",
      "ref_mode": "3v3",
-     "bar": 0.6847624227285095,
-     "tick": 0.71180285,
-     "delta": "your last 10: 71%",
-     "ref_legend": "Grand Champ · 3v3 median"
+     "ref_known": true,
+     "bar": 0.79,
+     "tick": 0.73,
+     "delta": "+6"
     },
     {
      "label": "Supersonic",
-     "value": "14%",
-     "ref": "16%",
-     "ref_label": "Grand Champ",
+     "site_key": "movement.percent_supersonic_speed",
+     "value": "15%",
+     "ref": "10%",
+     "ref_label": "Champion",
+     "ref_band": "champion",
+     "ref_legend": "Champion · 3v3 median",
      "ref_mode": "3v3",
-     "bar": 0.5738517369122779,
-     "tick": 0.63471113,
-     "delta": "your last 10: 11%",
-     "ref_legend": "Grand Champ · 3v3 median"
+     "ref_known": true,
+     "bar": 0.6,
+     "tick": 0.4,
+     "delta": "+5"
     }
    ],
    "text": {
-    "report_ready": "Report ready",
-    "review_ready": "Report ready for review.",
+    "replay_pending": "Replay coming",
     "tag_for": "Your team",
     "tag_against": "Against",
-    "clean_sheet": null,
-    "replaying": "Replaying goal {n} of {total}",
-    "replaying_next": "Replaying goal {n} of {total} · then from goal 1",
-    "goal_pin": "goal {clock}",
-    "goal_poster": "Goal {num} · {clock}",
-    "empty_span": "boost 0 for {s} s",
-    "last": "your last {n}: {value}",
-    "last_label": "your last {n}",
-    "no_pattern": "No confirmed pattern",
-    "flow_hint": "boost held, 0 to 100 · goals as pins at their clock",
-    "rated": "rated {verdict}",
-    "pattern_across": "Pattern across the 1 goal against",
-    "gc_label": "GC avg"
-   }
+    "last": "your last {n}: {value}"
+   },
+   "insights": {"highlights": [{"key": "percent_behind_ball", "label": "Time behind the ball", "short": "Behind ball", "unit": "%", "precision": 0, "direction": "higher", "value": 79, "value_text": "79%", "own_mean": 71, "own_mean_text": "71%", "own_n": 20, "own_diff": 8, "own_diff_text": "+8", "own_good": true, "band": "champion", "band_label": "Champion", "band_median": 73, "band_median_text": "73%", "band_date": "2026-11-14T03:00:00", "band_replay_dates": null, "band_diff": 6, "band_diff_text": "+6", "band_good": true, "good": true}, {"key": "percent_zero_boost", "label": "Time at zero boost", "short": "Zero boost", "unit": "%", "precision": 0, "direction": "lower", "value": 28, "value_text": "28%", "own_mean": 20, "own_mean_text": "20%", "own_n": 20, "own_diff": 8, "own_diff_text": "+8", "own_good": false, "band": null, "band_label": null, "band_median": null, "band_median_text": null, "band_date": null, "band_replay_dates": null, "band_diff": null, "band_diff_text": null, "band_good": null, "good": false}]}
   },
   "empty": {
    "no_goals": "No goals",
-   "no_goals_yet": "No goals yet",
    "no_goals_against": "No goals against",
-   "no_replay": "Replay not analysed yet"
+   "no_replay": "The replay has no data for this.",
+   "no_matches": "No matches yet"
   }
  },
  "checks": {
@@ -147,10 +149,7 @@
    "empty_span": "boost 0 for {s} s",
    "last": "your last {n}: {value}",
    "last_label": "your last {n}",
-   "no_pattern": "No confirmed pattern",
    "flow_hint": "boost held, 0 to 100 · goals as pins at their clock",
-   "rated": "rated {verdict}",
-   "pattern_across": "Pattern across the {goals}",
    "gc_label": "GC avg"
   }
  },
@@ -176,6 +175,11 @@
    "overlay": true,
    "pause_rl_on_sheet": false
   },
+  "backup_info": {
+   "folder": "", "line": "Choose any folder: this PC, another drive, your network or a cloud folder.", "warn": false,
+   "task_time": "3:00 AM", "task_hour_short": "3:00", "catch_up_hours": 24, "copies": [], "total_copies": 0,
+   "other_copies": 0, "other_copies_here": 0, "newest_day_time": ""
+  },
   "error": null
  },
  "config_text": {
@@ -186,7 +190,8 @@
  },
  "startup": {
   "enabled": false,
-  "available": false
+  "available": false,
+  "note": "The engine's words about this switch"
  },
  "replays_status": {
   "signed_in": false,
@@ -213,7 +218,7 @@
   },
   "verdict": {
    "line": null,
-   "sub": "2nd of 6 on score (194) · 0 saves"
+   "sub": "2nd of 6 on score (360) · 1 save"
   },
   "highlights": [{"key": "percent_behind_ball", "label": "Time behind the ball", "short": "Behind ball", "unit": "%", "precision": 0, "direction": "higher", "value": 79, "value_text": "79%", "own_mean": 71, "own_mean_text": "71%", "own_n": 20, "own_diff": 8, "own_diff_text": "+8", "own_good": true, "band": "champion", "band_label": "Champion", "band_median": 73, "band_median_text": "73%", "band_date": "2026-11-14T03:00:00", "band_replay_dates": null, "band_diff": 6, "band_diff_text": "+6", "band_good": true, "good": true}, {"key": "percent_zero_boost", "label": "Time at zero boost", "short": "Zero boost", "unit": "%", "precision": 0, "direction": "lower", "value": 28, "value_text": "28%", "own_mean": 20, "own_mean_text": "20%", "own_n": 20, "own_diff": 8, "own_diff_text": "+8", "own_good": false, "band": null, "band_label": null, "band_median": null, "band_median_text": null, "band_date": null, "band_replay_dates": null, "band_diff": null, "band_diff_text": null, "band_good": null, "good": false}],
   "report_url": null,
@@ -252,7 +257,7 @@
    },
    "verdict": {
     "line": null,
-    "sub": "2nd of 6 on score (194) · 0 saves"
+    "sub": "2nd of 6 on score (360) · 1 save"
    },
    "highlights": [{"key": "percent_behind_ball", "label": "Time behind the ball", "short": "Behind ball", "unit": "%", "precision": 0, "direction": "higher", "value": 79, "value_text": "79%", "own_mean": 71, "own_mean_text": "71%", "own_n": 20, "own_diff": 8, "own_diff_text": "+8", "own_good": true, "band": "champion", "band_label": "Champion", "band_median": 73, "band_median_text": "73%", "band_date": "2026-11-14T03:00:00", "band_replay_dates": null, "band_diff": 6, "band_diff_text": "+6", "band_good": true, "good": true}, {"key": "percent_zero_boost", "label": "Time at zero boost", "short": "Zero boost", "unit": "%", "precision": 0, "direction": "lower", "value": 28, "value_text": "28%", "own_mean": 20, "own_mean_text": "20%", "own_n": 20, "own_diff": 8, "own_diff_text": "+8", "own_good": false, "band": null, "band_label": null, "band_median": null, "band_median_text": null, "band_date": null, "band_replay_dates": null, "band_diff": null, "band_diff_text": null, "band_good": null, "good": false}],
    "report_url": null,
@@ -282,107 +287,108 @@
     "empty_span": "boost 0 for {s} s",
     "last": "your last {n}: {value}",
     "last_label": "your last {n}",
-    "no_pattern": "No confirmed pattern",
     "flow_hint": "boost held, 0 to 100 · goals as pins at their clock",
-    "rated": "rated {verdict}",
-    "pattern_across": "Pattern across the 5 goals against",
     "gc_label": "GC avg"
    }
   },
   "latest_180": {
    "latest": {
-    "name": "2026-10-20 22-14 Ranked Standard 3v3 L 1-3 g180.html",
-    "url": "about:blank",
+    "game_id": 180,
+    "url": "#match/180",
     "own": 1,
     "opp": 3,
     "won": false,
     "mode": "3v3",
     "team": "blue",
-    "playlist": "Ranked Standard 3v3",
+    "playlist_id": 13,
+    "playlist": "Ranked 3v3",
     "arena": "Neo Tokyo Arcade",
     "played": "5:00",
+    "band_label": "Champion I",
     "stats": [
      {
       "label": "Shots",
-      "value": "0",
+      "site_key": null,
+      "value": "3",
       "ref": "2",
-      "ref_label": "Grand Champ",
+      "ref_label": "Champion",
+      "ref_band": "champion",
+      "ref_legend": "Champion · 3v3 median",
       "ref_mode": "3v3",
-      "bar": 0,
+      "ref_known": true,
+      "bar": 0.6,
       "tick": 0.4,
-      "delta": "your last 10: 2.5",
-      "ref_legend": "Grand Champ · 3v3 median"
+      "delta": "+1"
      },
      {
       "label": "Score",
-      "value": "194",
-      "ref": "324",
-      "ref_label": "Grand Champ",
+      "site_key": null,
+      "value": "360",
+      "ref": "300",
+      "ref_label": "Champion",
+      "ref_band": "champion",
+      "ref_legend": "Champion · 3v3 median",
       "ref_mode": "3v3",
-      "bar": 0.3233333333333333,
-      "tick": 0.54,
-      "delta": "your last 10: 378",
-      "ref_legend": "Grand Champ · 3v3 median"
+      "ref_known": true,
+      "bar": 0.6,
+      "tick": 0.5,
+      "delta": "+60"
      },
      {
       "label": "Saves",
+      "site_key": null,
       "value": "1",
-      "ref": "1",
-      "ref_label": "Grand Champ",
+      "ref": "2",
+      "ref_label": "Champion",
+      "ref_band": "champion",
+      "ref_legend": "Champion · 3v3 median",
       "ref_mode": "3v3",
+      "ref_known": true,
       "bar": 0.25,
-      "tick": 0.25,
-      "delta": "your last 10: 1.6",
-      "ref_legend": "Grand Champ · 3v3 median"
+      "tick": 0.5,
+      "delta": "−1"
      },
      {
-      "label": "Behind ball",
-      "value": "68%",
-      "ref": "71%",
-      "ref_label": "Grand Champ",
+      "label": "Behind the ball",
+      "site_key": null,
+      "value": "79%",
+      "ref": "73%",
+      "ref_label": "Champion",
+      "ref_band": "champion",
+      "ref_legend": "Champion · 3v3 median",
       "ref_mode": "3v3",
-      "bar": 0.6847624227285095,
-      "tick": 0.71180285,
-      "delta": "your last 10: 71%",
-      "ref_legend": "Grand Champ · 3v3 median"
+      "ref_known": true,
+      "bar": 0.79,
+      "tick": 0.73,
+      "delta": "+6"
      },
      {
       "label": "Supersonic",
-      "value": "14%",
-      "ref": "16%",
-      "ref_label": "Grand Champ",
+      "site_key": "movement.percent_supersonic_speed",
+      "value": "15%",
+      "ref": "10%",
+      "ref_label": "Champion",
+      "ref_band": "champion",
+      "ref_legend": "Champion · 3v3 median",
       "ref_mode": "3v3",
-      "bar": 0.5738517369122779,
-      "tick": 0.63471113,
-      "delta": "your last 10: 11%",
-      "ref_legend": "Grand Champ · 3v3 median"
+      "ref_known": true,
+      "bar": 0.6,
+      "tick": 0.4,
+      "delta": "+5"
      }
     ],
     "text": {
-     "report_ready": "Report ready",
-     "review_ready": "Report ready for review.",
+     "replay_pending": "Replay coming",
      "tag_for": "Your team",
      "tag_against": "Against",
-     "clean_sheet": null,
-     "replaying": "Replaying goal {n} of {total}",
-     "replaying_next": "Replaying goal {n} of {total} · then from goal 1",
-     "goal_pin": "goal {clock}",
-     "goal_poster": "Goal {num} · {clock}",
-     "empty_span": "boost 0 for {s} s",
-     "last": "your last {n}: {value}",
-     "last_label": "your last {n}",
-     "no_pattern": "No confirmed pattern",
-     "flow_hint": "boost held, 0 to 100 · goals as pins at their clock",
-     "rated": "rated {verdict}",
-     "pattern_across": "Pattern across the 3 goals against",
-     "gc_label": "GC avg"
+     "last": "your last {n}: {value}"
     }
    },
    "empty": {
     "no_goals": "No goals",
-    "no_goals_yet": "No goals yet",
     "no_goals_against": "No goals against",
-    "no_replay": "Replay not analysed yet"
+    "no_replay": "The replay has no data for this.",
+    "no_matches": "No matches yet"
    }
   },
   "match_113": {
@@ -404,7 +410,7 @@
    },
    "verdict": {
     "line": null,
-    "sub": "2nd of 6 on score (194) · 0 saves"
+    "sub": "2nd of 6 on score (360) · 1 save"
    },
    "highlights": [{"key": "percent_behind_ball", "label": "Time behind the ball", "short": "Behind ball", "unit": "%", "precision": 0, "direction": "higher", "value": 79, "value_text": "79%", "own_mean": 71, "own_mean_text": "71%", "own_n": 20, "own_diff": 8, "own_diff_text": "+8", "own_good": true, "band": "champion", "band_label": "Champion", "band_median": 73, "band_median_text": "73%", "band_date": "2026-11-14T03:00:00", "band_replay_dates": null, "band_diff": 6, "band_diff_text": "+6", "band_good": true, "good": true}, {"key": "percent_zero_boost", "label": "Time at zero boost", "short": "Zero boost", "unit": "%", "precision": 0, "direction": "lower", "value": 28, "value_text": "28%", "own_mean": 20, "own_mean_text": "20%", "own_n": 20, "own_diff": 8, "own_diff_text": "+8", "own_good": false, "band": null, "band_label": null, "band_median": null, "band_median_text": null, "band_date": null, "band_replay_dates": null, "band_diff": null, "band_diff_text": null, "band_good": null, "good": false}],
    "report_url": null,
@@ -441,7 +447,7 @@
    },
    "verdict": {
     "line": null,
-    "sub": "2nd of 6 on score (194) · 0 saves"
+    "sub": "2nd of 6 on score (360) · 1 save"
    },
    "highlights": [{"key": "percent_behind_ball", "label": "Time behind the ball", "short": "Behind ball", "unit": "%", "precision": 0, "direction": "higher", "value": 79, "value_text": "79%", "own_mean": 71, "own_mean_text": "71%", "own_n": 20, "own_diff": 8, "own_diff_text": "+8", "own_good": true, "band": "champion", "band_label": "Champion", "band_median": 73, "band_median_text": "73%", "band_date": "2026-11-14T03:00:00", "band_replay_dates": null, "band_diff": 6, "band_diff_text": "+6", "band_good": true, "good": true}, {"key": "percent_zero_boost", "label": "Time at zero boost", "short": "Zero boost", "unit": "%", "precision": 0, "direction": "lower", "value": 28, "value_text": "28%", "own_mean": 20, "own_mean_text": "20%", "own_n": 20, "own_diff": 8, "own_diff_text": "+8", "own_good": false, "band": null, "band_label": null, "band_median": null, "band_median_text": null, "band_date": null, "band_replay_dates": null, "band_diff": null, "band_diff_text": null, "band_good": null, "good": false}],
    "report_url": null,
@@ -533,6 +539,7 @@
    "started_at": null,
    "ended_at": null,
    "duration": "40 min",
+   "replays": {"read": 0, "total": 4},
    "matches": 4,
    "wins": 1,
    "losses": 3,
@@ -551,6 +558,7 @@
    "started_at": null,
    "ended_at": null,
    "duration": "40 min",
+   "replays": {"read": 0, "total": 5},
    "matches": 5,
    "wins": 4,
    "losses": 1,
@@ -625,7 +633,7 @@
    "source": "Built-in replay fetch (signed in to Epic)",
    "source_level": "ok",
    "fetching": false,
-   "fetch_message": "Could not download 3 replays: OSError: download failed: HTTP 403",
+   "fetch_message": "3 replays didn't download. Backpost tries again.",
    "last_fetch": {
     "time": "18:42",
     "count": 0,
@@ -671,13 +679,13 @@
    "available": [
     {
      "band": "grand-champion",
-     "label": "Grand Champ"
+     "label": "Grand Champion"
     }
    ],
    "default": [
     "grand-champion"
    ],
-   "current_label": "Grand Champ",
+   "current_label": "Grand Champion",
    "playlist_label": "3v3",
    "detected_at": "2026-10-11"
   },
@@ -745,6 +753,7 @@
    "started_at": null,
    "ended_at": null,
    "duration": "40 min",
+   "replays": {"read": 0, "total": 4},
    "matches": 4,
    "wins": 1,
    "losses": 3,
@@ -785,8 +794,8 @@
    "report_url": null,
    "gsa": [1, 3, 2, 1],
    "live_metrics": [
-    {"metric": "score", "label": "Score", "value": "412", "ref": "380", "ref_label": "Grand Champ", "delta": "+32", "status": "par", "bar": 0.62, "tick": 0.57},
-    {"metric": "saves", "label": "Saves", "value": "2", "ref": "1.6", "ref_label": "Grand Champ", "delta": "+0.4", "status": "par", "bar": 0.5, "tick": 0.4}
+    {"metric": "score", "label": "Score", "value": "412", "ref": "380", "ref_label": "Grand Champion", "delta": "+32", "status": "par", "bar": 0.62, "tick": 0.57},
+    {"metric": "saves", "label": "Saves", "value": "2", "ref": "1.6", "ref_label": "Grand Champion", "delta": "+0.4", "status": "par", "bar": 0.5, "tick": 0.4}
    ],
    "live_headline": {"line": "Win 2-1", "sub": "Score 412 · 1 goal · 1 assist · 2 saves · 3 shots"},
    "goals_live": [
@@ -798,7 +807,7 @@
  },
  "progress": {"_comment": "An api.progress answer, the engine's 90 days of 2v2 over tests/helpers_progress_page.py's database (ui/smoke/progress-setup.fixtures.json pg2_90d)", "ok": true, "playlist": "2v2", "range": "90d", "ranges": ["last20", "30d", "90d", "all"], "empty": false, "need": 0, "total_games": 207, "games": 137, "with_replay": 135, "first": "2026-08-15", "last": "2026-11-12", "sessions": 31, "rank": {"value": 1148, "label": "Champion II", "readings": 15, "first": 1050, "since": "2026-09-01", "delta": 98, "series": [[1788300000000, 1050], [1788732000000, 1057], [1789164000000, 1064], [1789596000000, 1071], [1790028000000, 1078], [1790460000000, 1085], [1790892000000, 1092], [1791324000000, 1099], [1791756000000, 1106], [1792188000000, 1113], [1792620000000, 1120], [1793052000000, 1127], [1793484000000, 1134], [1793916000000, 1141], [1794348000000, 1148]]}, "record": {"wins": 76, "losses": 61, "rate": 55.5, "rolling": [40.0, 30.0, 30.0, 40.0, 50.0, 50.0, 60.0, 50.0, 60.0, 50.0, 50.0, 60.0, 70.0, 60.0, 50.0, 60.0, 50.0, 60.0, 50.0, 60.0, 60.0, 50.0, 40.0, 40.0, 40.0, 40.0, 50.0, 40.0, 40.0, 30.0, 30.0, 40.0, 40.0, 50.0, 60.0, 60.0, 50.0, 50.0, 60.0, 60.0, 60.0, 60.0, 60.0, 60.0, 50.0, 50.0, 50.0, 50.0, 50.0, 60.0, 50.0, 50.0, 50.0, 50.0, 60.0, 60.0, 60.0, 60.0, 50.0, 50.0, 50.0, 50.0, 50.0, 50.0, 50.0, 40.0, 50.0, 50.0, 50.0, 40.0, 50.0, 40.0, 50.0, 40.0, 30.0, 40.0, 40.0, 50.0, 60.0, 70.0, 60.0, 70.0, 70.0, 80.0, 90.0, 80.0, 80.0, 80.0, 80.0, 80.0, 80.0, 80.0, 70.0, 60.0, 50.0, 50.0, 50.0, 50.0, 40.0, 30.0, 40.0, 40.0, 40.0, 50.0, 50.0, 60.0, 60.0, 60.0, 60.0, 70.0, 70.0, 70.0, 80.0, 70.0, 80.0, 80.0, 80.0, 80.0, 90.0, 80.0, 80.0, 80.0, 80.0, 80.0, 80.0, 70.0, 60.0, 50.0, 40.0, 50.0, 40.0, 30.0, 20.0, 30.0, 30.0, 30.0, 40.0]}, "activity": {"unit": "week", "buckets": [{"start": "2026-08-10", "games": 4, "wins": 2}, {"start": "2026-08-17", "games": 10, "wins": 6}, {"start": "2026-08-24", "games": 13, "wins": 6}, {"start": "2026-08-31", "games": 11, "wins": 5}, {"start": "2026-09-07", "games": 10, "wins": 5}, {"start": "2026-09-14", "games": 12, "wins": 7}, {"start": "2026-09-21", "games": 9, "wins": 4}, {"start": "2026-09-28", "games": 9, "wins": 5}, {"start": "2026-10-05", "games": 11, "wins": 9}, {"start": "2026-10-12", "games": 8, "wins": 3}, {"start": "2026-10-19", "games": 9, "wins": 5}, {"start": "2026-10-26", "games": 12, "wins": 10}, {"start": "2026-11-02", "games": 10, "wins": 5}, {"start": "2026-11-09", "games": 9, "wins": 4}]}},
  "_walk": {
-  "_comment": "tools/ui_walk.mjs: answers for the controls the shared answers give no target: the Progress blocks (progress), the Epic sign-in steps (replays_sign_in, replays_sign_in_poll, replays_browser_sign_in, replays_sign_out), the saves (save_settings, save_config_text), the folder dialog (choose_data_folder), startup (set_startup) and a run with games (sessions, session). Keys without _ override the api answers in the walk only; _-keys are the answers a row switches to (_session_sign_in, _replays_signed_in, _save_restart).",
+  "_comment": "tools/ui_walk.mjs: answers for the controls the shared answers give no target: the Progress blocks (progress), the Epic sign-in steps (replays_sign_in, replays_sign_in_poll, replays_browser_sign_in, replays_sign_out), the Share ranked replays question (replays_status, replays_share_page, replays_share_on, replays_share_off), the saves (save_settings, save_config_text), the folder dialog (choose_data_folder), startup (set_startup) and a run with games (sessions, session). Keys without _ override the api answers in the walk only; _-keys are the answers a row switches to (_session_sign_in, _replays_signed_in, _save_restart).",
   "progress": {
    "ok": true,
    "playlist": "2v2",
@@ -1864,7 +1873,7 @@
     "words": {
      "band_title": "You and {band}",
      "band_rank": "your rank band",
-     "band_legend": "Shaded: the middle half of {band} {mode} players (25th to 75th percentile). Tick: their median. Dot: your average over {n} games.",
+     "band_legend": "Shaded: the middle half of 10-match averages of {band} {mode} players. Tick: their median. Dot: your average over {n} matches.",
      "band_above": "above",
      "band_middle": "in the middle half",
      "band_below": "below",
@@ -1884,7 +1893,7 @@
     "state": "ready",
     "mode": "2v2",
     "own": "grand-champion",
-    "own_label": "Grand Champ",
+    "own_label": "Grand Champion",
     "base_band": "ssl",
     "base_label": "SSL",
     "top": false,
@@ -2114,6 +2123,33 @@
    "ok": true,
    "message": "Signed out."
   },
+  "replays_status": {
+   "signed_in": false,
+   "source": "Local replays folder",
+   "fetching": false,
+   "count": 214,
+   "share": {
+    "state": "off",
+    "text": "Off. Sends each new ranked replay to ballchasing.com."
+   }
+  },
+  "replays_share_page": {
+   "ok": true
+  },
+  "replays_share_on": {
+   "ok": true,
+   "share": {
+    "state": "on",
+    "text": "On since Mon, Jan 18. 0 replays sent, 0 waiting. Off stops new ones. Delete sent ones on ballchasing.com."
+   }
+  },
+  "replays_share_off": {
+   "ok": true,
+   "share": {
+    "state": "off",
+    "text": "Off. Sends each new ranked replay to ballchasing.com."
+   }
+  },
   "save_settings": {
    "ok": true,
    "message": "Saved."
@@ -2126,7 +2162,7 @@
    "ok": true,
    "changed": true,
    "path": "D:\\BackpostData",
-   "message": "Data folder moved."
+   "message": "Now using this data folder"
   },
   "set_startup": {
    "enabled": true,
@@ -2150,6 +2186,7 @@
    "started_at": null,
    "ended_at": null,
    "duration": "40 min",
+   "replays": {"read": 0, "total": 2},
    "matches": 2,
    "wins": 1,
    "losses": 1,
@@ -2191,6 +2228,7 @@
    "started_at": null,
    "ended_at": null,
    "duration": "40 min",
+   "replays": {"read": 0, "total": 2},
    "matches": 2,
    "wins": 1,
    "losses": 1,

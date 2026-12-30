@@ -2,9 +2,10 @@
 pytest==9.1.1
 pytest-xdist==3.8.0
 execnet==2.1.2
+velopack==1.2.161  # The update tests use the same package as the installer build.
 # Not shipped in the frozen build (packaging/backpost.spec excludes them). Install with
 # pip install -r requirements.txt -r requirements-dev.txt
-numpy==2.5.3  # owner-side analysis tools (tools/band_pull.py, tools/rank_analysis.py, tools/meta_report.py)
+numpy==2.5.3  # subtr-actor-py brings it; the app runs without it
 scipy==1.18.1  # tests/test_watcher_poll_slow.py: the stdin-stop helper loads SciPy's OpenBLAS
 pillow==13.0.0  # tests/test_brand_icons.py decodes the icon files; the app's tray icon needs no Pillow
-coverage==7.18.0  # tools/suite_report.py: the coverage per area of the test report (docs/TESTING.md)
+coverage==7.18.0  # measures which code the tests run

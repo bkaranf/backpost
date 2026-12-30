@@ -102,7 +102,7 @@ transition:background-color var(--dur-fast) var(--ease-out);
 @media (hover:hover){[data-ui-surface="sheet"] .hdr .close:hover{background:var(--step-2)}}
 [data-ui-surface="sheet"] .hdr .close svg{width:14px;height:14px;fill:currentColor;flex:none}
 [data-ui-surface="sheet"] .hdr .meta{grid-area:meta;min-width:0;display:grid;gap:2px;font:500 var(--fs-body)/var(--lh-body) var(--font-family-body);color:var(--mu)}
-[data-ui-surface="sheet"] .hdr .meta #match-meta{color:var(--color-text-primary)}
+[data-ui-surface="sheet"] .hdr .meta > :first-child{color:var(--color-text-primary)}
 [data-ui-surface="sheet"] .hdr .acts{
 grid-area:acts;
 min-width:0;
@@ -182,11 +182,11 @@ padding-right:4px;
 [data-ui-surface="sheet"] .ga .gl .g .gs,
 [data-ui-surface="sheet"] .ga .gl .g .gf{grid-column:2}
 
-/* ---------- This game: the live benchmark rows and the replay two-list moved block ---------- */
-/* This game comes first in the body; its rule under it parts it from the goals */
+/* ---------- This match: the live benchmark rows and the replay two-list moved block ---------- */
+/* This match comes first in the body; its rule under it parts it from the goals */
 [data-ui-surface="sheet"] .stats{display:flex;flex-direction:column;padding:16px 24px;border-bottom:1px solid var(--color-border)}
 [data-ui-surface="sheet"] .stats:empty{display:none}
-/* goals not known (a late join): no goals part under This game, so no rule parts it from empty space */
+/* goals not known (a late join): no goals part under This match, so no rule parts it from empty space */
 [data-ui-surface="sheet"] .stats:has(+ .ga[hidden]){border-bottom:0}
 [data-ui-surface="sheet"] .lg{display:inline-flex;align-items:center;gap:8px;min-width:0;font:500 var(--fs-body)/var(--lh-body) var(--font-family-body);color:var(--mu);text-align:right}
 [data-ui-surface="sheet"] .tk{display:inline-block;flex:none;width:2px;height:12px;background:var(--color-text-primary)}
@@ -227,7 +227,7 @@ border-top:1px solid var(--color-border);
    on one line */
 [data-ui-surface="sheet"] .rows.live .gap{font-weight:600;font-variant-numeric:tabular-nums;white-space:normal;overflow-wrap:anywhere}
 
-/* ---------- This game and your usual (two lists, 36 px rows, 14/20 overlay floor kept) ---------- */
+/* ---------- This match and your usual (two lists, 36 px rows, 14/20 overlay floor kept) ---------- */
 [data-ui-surface="sheet"] .rows.moved{margin-top:0;display:block}
 [data-ui-surface="sheet"] .sm-h{
 margin:0;
@@ -240,13 +240,16 @@ color:var(--color-text-primary);
 [data-ui-surface="sheet"] .sm-t.away{color:var(--dg)}
 [data-ui-surface="sheet"] .sm-row{
 display:grid;
-grid-template-columns:minmax(0,1fr) 60px 84px 116px 78px;
+grid-template-columns:minmax(0,1fr) 72px 92px 128px 92px;
 column-gap:8px;
 align-items:center;
 height:36px;
 box-sizing:border-box;
 border-top:1px solid var(--color-border);
 font:400 var(--fs-row)/var(--lh-row) var(--font-family-body);
+}
+[data-ui-surface="sheet"] .rows.moved:not([data-target="ssl"]) .sm-row{
+grid-template-columns:minmax(0,1fr) 158px 68px 192px 64px;
 }
 [data-ui-surface="sheet"] .sm-name{
 min-width:0;
@@ -257,7 +260,7 @@ color:var(--color-text-primary);
 }
 [data-ui-surface="sheet"] .sm-side{
 font:600 var(--fs-row)/var(--lh-row) var(--font-family-body);
-color:var(--rank-ssl);
+color:var(--target-colour,var(--rank-ssl));
 white-space:nowrap;
 }
 [data-ui-surface="sheet"] .sm-val{
@@ -294,8 +297,8 @@ margin:12px 0 0;
 font:400 var(--fs-row)/var(--lh-row) var(--font-family-body);
 color:var(--mu);
 }
-@media (max-width:600px){
-[data-ui-surface="sheet"] .sm-row{grid-template-columns:minmax(0,1fr) 52px 68px 96px 64px}
+@media (max-width:480px){
+[data-ui-surface="sheet"] .sm-row{grid-template-columns:minmax(0,1fr) 72px 60px 112px 60px}
 }
 
 /* ---------- footer: the session line, and the focus hint ---------- */
@@ -312,14 +315,14 @@ font:500 var(--fs-body)/var(--lh-body) var(--font-family-body);
 color:var(--mu);
 white-space:nowrap;
 }
-[data-ui-surface="sheet"] .foot #session{display:inline-flex;align-items:baseline;gap:.7em;flex:none}
-[data-ui-surface="sheet"] .foot #session .parts{flex-wrap:nowrap}
+[data-ui-surface="sheet"] .foot > span:not(.r){display:inline-flex;align-items:baseline;gap:.7em;flex:none}
+[data-ui-surface="sheet"] .foot > span:not(.r) .parts{flex-wrap:nowrap}
 [data-ui-surface="sheet"] .foot b{color:var(--color-text-primary);font-weight:600}
 [data-ui-surface="sheet"] .foot .r{margin-left:auto;min-width:0;overflow:hidden;text-overflow:ellipsis}
 
-/* ---------- the stat highlight tiles of This game (highlight.css), in the sheet's body and highlight sizes ------- */
-[data-ui-surface="sheet"] #sheet-highlights{margin-top:12px}
-[data-ui-surface="sheet"] #sheet-highlights + .rows{margin-top:12px}
+/* ---------- the stat highlight tiles of This match (highlight.css), in the sheet's body and highlight sizes ------- */
+[data-ui-surface="sheet"] .stats > :is(.hl-tiles,.hl-empty){margin-top:12px}
+[data-ui-surface="sheet"] .stats > :is(.hl-tiles,.hl-empty) + .rows{margin-top:12px}
 [data-ui-surface="sheet"] .hl-tiles > .hl-tile{padding:12px 14px;background:var(--step);border-color:var(--color-border)}
 [data-ui-surface="sheet"] .hl-tile-label{font:600 var(--fs-body)/var(--lh-body) var(--font-family-body)}
 [data-ui-surface="sheet"] .hl-tile-value{font:700 var(--fs-highlight)/var(--lh-highlight) var(--font-family-body);font-variant-numeric:tabular-nums}

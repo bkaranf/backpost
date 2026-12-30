@@ -23,8 +23,8 @@ font-variant-numeric:tabular-nums;
 [data-ui-surface="shell"] [hidden]{display:none !important}
 [data-ui-surface="shell"] .sr{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0}
 
-/* ---- the band (48 px): mark, tabs, status chip, gear, window controls. It drags the window (WebView2 non-client
-   regions, app.py _enable_drag_regions); every control in it does not. */
+/* ---- the band (48 px from 980 px; 48 px + 36 px under 980 px): mark, tabs, status chip, gear, window controls. It
+   drags the window (WebView2 non-client regions, title_bar.py _enable_drag_regions); every control in it does not. */
 [data-ui-surface="shell"] .tbar{
 flex:none;
 display:flex;
@@ -50,7 +50,7 @@ white-space:nowrap;
 [data-ui-surface="shell"] .tbar .wm .mk{fill:currentColor}
 
 /* the five page tabs: words, secondary text; the selected one is primary text with a 2 px underline */
-[data-ui-surface="shell"] .tbar .seg{position:relative;display:flex;align-items:stretch;gap:2px;min-width:0;-webkit-app-region:no-drag;app-region:no-drag}
+[data-ui-surface="shell"] .tbar .seg{position:relative;display:flex;align-items:stretch;gap:2px;flex-shrink:0;min-width:0;-webkit-app-region:no-drag;app-region:no-drag}
 [data-ui-surface="shell"] .tbar .seg button{
 position:relative;
 display:inline-flex;
@@ -104,9 +104,9 @@ transition:transform var(--dur-line) var(--ease-out),opacity var(--dur-fast) var
 }
 [data-ui-surface="shell"] .tbar .seg .ind[data-on="false"]{opacity:0}
 [data-ui-surface="shell"] .tbar .seg button:focus-visible{outline:2px solid var(--color-accent);outline-offset:-6px;border-radius:var(--radius-element)}
-/* the Setup tab's dot: quiet amber while setup waits on the player, red for a real fault */
+/* the Setup tab's dot: round amber while setup waits on the player, square red for a real fault (not colour alone) */
 [data-ui-surface="shell"] .tab-dot{width:8px;height:8px;flex:none;border-radius:var(--radius-full);background:var(--color-icon-yellow)}
-[data-ui-surface="shell"] .tab-dot[data-tone="fault"]{background:var(--color-error)}
+[data-ui-surface="shell"] .tab-dot[data-tone="fault"]{background:var(--color-error);border-radius:1px}
 
 /* the status chip: a dot (green while On: a status mark may be green, a stat may not), the state,
    the small line from 1180 px. It is the On/Off button
@@ -130,6 +130,10 @@ overflow:hidden;
 -webkit-app-region:no-drag;
 app-region:no-drag;
 }
+/* "Setup needed" opens Setup, so it is no toggle and has no aria-pressed: it keeps the fill of the running app */
+[data-ui-surface="shell"] .tbar .st[data-lit="true"]{background-color:var(--backpost-selected);box-shadow:inset 0 0 0 1px var(--color-border-emphasized)}
+@media (hover: hover){[data-ui-surface="shell"] .tbar .st[data-lit="true"]:hover{background-color:var(--backpost-pressed)}}
+[data-ui-surface="shell"] .tbar .st[data-lit="true"]:active{background-color:var(--backpost-pressed)}
 /* The busy chip (Starting, Stopping) stays readable: secondary ink in place of the states.css disabled opacity */
 [data-ui-surface="shell"] .tbar .st[aria-disabled="true"]{opacity:1;color:var(--color-text-secondary)}
 [data-ui-surface="shell"] .tbar .st[hidden]{display:none !important}
@@ -153,6 +157,28 @@ transition:background-color var(--dur-fast) var(--ease-out),border-color var(--d
 [data-ui-surface="shell"] .tbar .st-text{min-width:0;overflow:hidden;text-overflow:ellipsis}
 [data-ui-surface="shell"] .tbar .st small{min-width:0;overflow:hidden;text-overflow:ellipsis;font-size:var(--fs-caption);color:var(--color-text-secondary)}
 
+/* Restart beside "On, overlay stopped": the message bars' button at the chip's height */
+[data-ui-surface="shell"] .tbar .st-restart{
+flex:none;
+align-self:center;
+height:28px;
+margin:0 0 0 8px;
+padding:0 12px;
+border:1px solid var(--color-border-emphasized);
+border-radius:var(--radius-inner);
+background:transparent;
+color:var(--color-text-primary);
+font:600 13px/1 var(--font-family-body);
+white-space:nowrap;
+cursor:pointer;
+-webkit-app-region:no-drag;
+app-region:no-drag;
+transition:background-color var(--dur-fast) var(--ease-out),scale var(--dur-press) var(--ease-out);
+}
+@media (hover: hover){[data-ui-surface="shell"] .tbar .st-restart:hover{background:var(--backpost-hover)}}
+[data-ui-surface="shell"] .tbar .st-restart:active{background:var(--backpost-pressed);scale:var(--backpost-press-scale);transition-duration:var(--dur-press)}
+[data-ui-surface="shell"] .tbar .st-restart:focus-visible{outline:2px solid var(--color-accent);outline-offset:2px}
+
 /* the gear: a 32 px quiet icon button; Settings open = the selected fill (its hover the pressed fill) and primary ink */
 [data-ui-surface="shell"] .tbar .ib{
 display:inline-grid;
@@ -173,13 +199,13 @@ app-region:no-drag;
 transition:background-color var(--dur-fast) var(--ease-out),color var(--dur-fast) var(--ease-out),scale var(--dur-press) var(--ease-out);
 }
 @media (hover: hover){[data-ui-surface="shell"] .tbar .ib:hover{background:var(--backpost-hover);color:var(--color-text-primary)}}
-[data-ui-surface="shell"] .tbar .ib[aria-expanded="true"]{background:var(--backpost-selected);color:var(--color-text-primary)}
-@media (hover: hover){[data-ui-surface="shell"] .tbar .ib[aria-expanded="true"]:hover{background:var(--backpost-pressed)}}
+[data-ui-surface="shell"] .tbar .ib[aria-current="page"]{background:var(--backpost-selected);color:var(--color-text-primary)}
+@media (hover: hover){[data-ui-surface="shell"] .tbar .ib[aria-current="page"]:hover{background:var(--backpost-pressed)}}
 [data-ui-surface="shell"] .tbar .ib:active{background:var(--backpost-pressed);scale:var(--backpost-press-scale);transition-duration:var(--dur-press)}
 [data-ui-surface="shell"] .tbar .ib:focus-visible{outline:2px solid var(--color-accent);outline-offset:2px}
 [data-ui-surface="shell"] .ico{display:block;flex:none;width:16px;height:16px;fill:currentColor}
 
-/* the window controls: three 44 px cells, flush right, the full band high (app.py TITLE_CONTROL_PX) */
+/* the window controls: three 44 px cells, flush right, the full band high (title_bar.py TITLE_CONTROL_PX) */
 [data-ui-surface="shell"] .tbar .ctl{display:flex;flex:none;height:100%;-webkit-app-region:no-drag;app-region:no-drag}
 [data-ui-surface="shell"] .tbar .ctl button{
 display:grid;
@@ -197,13 +223,49 @@ transition:background-color var(--dur-fast) var(--ease-out),color var(--dur-fast
 }
 @media (hover: hover){
 [data-ui-surface="shell"] .tbar .ctl button:hover{background:var(--backpost-hover);color:var(--color-text-primary)}
-[data-ui-surface="shell"] .tbar .ctl #win-close:hover:not(:active){background:var(--color-error);color:var(--color-text-primary)}
+[data-ui-surface="shell"] .tbar .ctl #win-close:hover:not(:active){background:var(--color-error);color:var(--color-on-error)}
 }
 [data-ui-surface="shell"] .tbar .ctl button:active{background:var(--backpost-pressed);transition-duration:var(--dur-press)}
 [data-ui-surface="shell"] .tbar .ctl button:focus-visible{outline:2px solid var(--color-accent);outline-offset:-4px}
 [data-ui-surface="shell"] .tbar .ctl svg{width:12px;height:12px;fill:none;stroke:currentColor;stroke-width:1px}
 [data-ui-surface="shell"] .tbar #win-max .g-res,[data-ui-surface="shell"] .tbar #win-max[aria-label="Restore"] .g-max{display:none}
 [data-ui-surface="shell"] .tbar #win-max[aria-label="Restore"] .g-res{display:inline}
+
+/* Under 980 px: two-line navigation (48 px top row for logo, status, Restart, Settings and window buttons; 36 px
+   second row for the tabs). Fixed width limit keeps buttons still when status changes. Under 500 px the Backpost word
+   hides while the logo stays; under 420 px the tabs tighten so all six plus dots fit inside 360 px. */
+@media (max-width:979px){
+[data-ui-surface="shell"] .tbar{
+display:grid;
+grid-template-rows:48px 36px;
+grid-template-columns:auto minmax(0,1fr) auto auto auto;
+height:auto;
+padding-left:0;
+}
+[data-ui-surface="shell"] .tbar .wm{grid-row:1;grid-column:1;margin:0 12px 0 16px}
+[data-ui-surface="shell"] .tbar .st{grid-row:1;grid-column:2;justify-self:end;max-width:100%;margin:0}
+[data-ui-surface="shell"] .tbar .st-restart{grid-row:1;grid-column:3}
+[data-ui-surface="shell"] .tbar .ib{grid-row:1;grid-column:4}
+[data-ui-surface="shell"] .tbar .ctl{grid-row:1;grid-column:5}
+[data-ui-surface="shell"] .tbar .seg{grid-row:2;grid-column:1 / -1;justify-self:start;padding:0 10px}
+[data-ui-surface="shell"] .tbar .seg button{padding:0 10px}
+[data-ui-surface="shell"] .tbar .seg button::before{inset:4px 2px}
+[data-ui-surface="shell"] .tbar .seg button:focus-visible{outline-offset:-4px}
+}
+@media (max-width:499px){
+[data-ui-surface="shell"] .tbar .wm{gap:0;margin:0 8px 0 16px;font-size:0}
+[data-ui-surface="shell"] .tbar .st{padding:0 8px;gap:6px}
+[data-ui-surface="shell"] .tbar .st-restart{margin-left:6px;padding:0 10px}
+[data-ui-surface="shell"] .tbar .ib{margin-left:6px}
+[data-ui-surface="shell"] .tbar .seg{justify-self:stretch;padding:0 12px;gap:0;justify-content:space-between}
+[data-ui-surface="shell"] .tbar .seg button{padding:0 4px;gap:4px}
+[data-ui-surface="shell"] .tbar .seg button::before{inset:4px 0}
+[data-ui-surface="shell"] .tbar .seg button:focus-visible{outline-offset:-2px}
+}
+@media (max-width:419px){
+[data-ui-surface="shell"] .tbar .seg{padding:0 4px}
+[data-ui-surface="shell"] .tbar .seg button{padding:0 3px;gap:3px}
+}
 
 /* ---- Lucide icons: strokes keep their width at every size; 1.5 at 14 px and under */
 [data-ui-surface="shell"] .ic{display:block;flex:none}
@@ -230,8 +292,6 @@ transition:opacity var(--dur-page) var(--ease-out),transform var(--dur-page) var
 }
 @starting-style{[data-ui-surface="shell"] .mbar{opacity:0;transform:translateY(-4px)}}
 [data-ui-surface="shell"] .mbar.error{--tone:var(--color-error)}
-[data-ui-surface="shell"] .mbar.warn{--tone:var(--color-warning)}
-[data-ui-surface="shell"] .mbar.ok{--tone:var(--color-success)}
 [data-ui-surface="shell"] .mbar.info{--tone:var(--color-text-secondary)}
 [data-ui-surface="shell"] .mbar .ic{color:var(--tone)}
 [data-ui-surface="shell"] .mbar .txt{flex:1;min-width:0;overflow-wrap:anywhere}
@@ -269,44 +329,51 @@ align-content:start;
 padding:24px max(32px, calc((100% - 1176px) / 2));
 overflow-y:auto;
 }
+/* Disable Chromium scroll anchoring on the Settings scroller so transient layout reads during settleCards or
+   narrow SaveMark measurement never shift scrollTop. */
+[data-ui-surface="shell"] #page-settings{overflow-anchor:none}
 [data-ui-surface="shell"] :is(#page-session,#page-progress,#page-journal,#page-setup,#page-settings)
   > [data-ui-surface]{min-width:0}
-/* Home: the last game left, the rail (360 px: Setup line, last session, Recent matches as one list)
-   right, so Home at 1280 x 800 does not scroll; one column under 1180 px (where the status chip also drops its small
+/* Home: the last game left, the rail (360 px: status card, Recent matches as one list) right, Last session under
+   both, so Home at 1280 x 800 does not scroll; one column under 1180 px (where the status chip also drops its small
    line) */
-[data-ui-surface="shell"] #page-home{grid-template-columns:minmax(0,1fr) 360px;column-gap:32px}
-[data-ui-surface="shell"] #page-home > .mbars{grid-column:1 / -1}
+[data-ui-surface="shell"] #page-home{grid-template-columns:minmax(0,1fr) 360px;gap:12px 32px}
+[data-ui-surface="shell"] #page-home > :is(.mbars,[data-ui-surface="home-session"]){grid-column:1 / -1}
 /* Each Home column is a flex column with one gap (12 px); the last card of a column fills to the shared
    bottom. A card only grows (flex 1 0 auto; no min-height:0, no overflow), so no row is ever cut. Under 1180 px the
    page is one column of content height and nothing stretches. */
 [data-ui-surface="shell"] #latest-card{display:flex;flex-direction:column;gap:12px;min-width:0}
 [data-ui-surface="shell"] .home-rail{display:flex;flex-direction:column;gap:12px;min-width:0}
-/* the host that grows: the last child of the Latest match column; in the rail the last host that holds a card (.hm).
-   A host with no card stays hidden by its own rule (home.css, and the home-recent rule below). No id in a :is() list:
+/* the host that grows: the last child of the Latest match column; in the rail the last host that holds a card (.hm),
+   or the message of a Recent matches card that broke (role="alert"): the status card above it then keeps its height.
+   A host with neither stays hidden by its own rule (home.css, and the home-recent rule below). No id in these lists:
    it would lift the rule over the hide rules */
 [data-ui-surface="shell"] #latest-card > :last-child,
-[data-ui-surface="shell"] .home-rail > :nth-last-child(1 of :has(.hm)){flex:1 0 auto}
+[data-ui-surface="shell"] .home-rail > :nth-last-child(1 of :has(.hm),[data-ui-surface="home-recent"]:has([role="alert"])){flex:1 0 auto}
 /* it passes its height on: host, theme wrapper, card */
 [data-ui-surface="shell"] #latest-card > [data-ui-surface]:last-child,
 [data-ui-surface="shell"] #latest-card > [data-ui-surface]:last-child > div,
-[data-ui-surface="shell"] .home-rail > :nth-last-child(1 of :has(.hm)),
-[data-ui-surface="shell"] .home-rail > :nth-last-child(1 of :has(.hm)) > div{display:flex;flex-direction:column}
+[data-ui-surface="shell"] .home-rail > :nth-last-child(1 of :has(.hm),[data-ui-surface="home-recent"]:has([role="alert"])),
+[data-ui-surface="shell"] .home-rail > :nth-last-child(1 of :has(.hm),[data-ui-surface="home-recent"]:has([role="alert"])) > div{display:flex;flex-direction:column}
 [data-ui-surface="shell"] #latest-card > [data-ui-surface]:last-child > div,
 [data-ui-surface="shell"] #latest-card > [data-ui-surface]:last-child > div > *,
-[data-ui-surface="shell"] .home-rail > :nth-last-child(1 of :has(.hm)) > div,
-[data-ui-surface="shell"] .home-rail > :nth-last-child(1 of :has(.hm)) > div > *{flex:1 0 auto}
+[data-ui-surface="shell"] .home-rail > :nth-last-child(1 of :has(.hm),[data-ui-surface="home-recent"]:has([role="alert"])) > div,
+[data-ui-surface="shell"] .home-rail > :nth-last-child(1 of :has(.hm),[data-ui-surface="home-recent"]:has([role="alert"])) > div > *{flex:1 0 auto}
 [data-ui-surface="shell"] .home-rail > [data-ui-surface]{min-width:0}
-/* The rail's cards inset 12 px (border and padding, Astryx step 3; the Card's own inset is step 4), so Setup,
-   Recent matches and Last session fit 1280 x 800 */
-[data-ui-surface="shell"] .home-rail :is(#status-card,#home-recent,#home-session){padding:calc(var(--spacing-3) - 1px)}
-[data-ui-surface="shell"] [data-ui-surface="home-recent"]:not(:has(#home-recent)){display:none}
+/* Recent matches and Last session take the Latest match card's 20 px inset (border and padding), so the text of the
+   three cards lines up. The status card keeps 12 px above and below: a fault with its button and Recent matches then
+   still fit beside Latest match */
+[data-ui-surface="shell"] #page-home :is(#home-recent,#home-session){padding:calc(var(--spacing-5) - 1px)}
+[data-ui-surface="shell"] .home-rail #status-card{padding:calc(var(--spacing-3) - 1px) calc(var(--spacing-5) - 1px)}
+[data-ui-surface="shell"] [data-ui-surface="home-recent"]:not(:has(#home-recent,[role="alert"])){display:none}
 @media (max-width:1179px){
 [data-ui-surface="shell"] .tbar .st small{display:none}
 [data-ui-surface="shell"] #page-home{grid-template-columns:minmax(0,1fr)}
 [data-ui-surface="shell"] .home-rail{margin-top:8px;padding-top:24px;border-top:1px solid var(--color-border)}
 }
-/* An empty Home (no match, all well) has no rail card: the rail leaves, so no lone divider shows under the card */
-[data-ui-surface="shell"] .home-rail:not(:has(#status-card,#home-session,#home-recent)){display:none}
+/* A rail with nothing to show leaves, so no lone divider shows under the match card on an empty Home (no match, all
+   well). The message of a card that broke (role="alert") keeps it */
+[data-ui-surface="shell"] .home-rail:not(:has(#status-card,#home-recent,[role="alert"])){display:none}
 /* Matches: the table when no match is open; the rail (own scroll) beside the match when one is; the match takes the
    full width under 1200 px */
 [data-ui-surface="shell"] #page-matches{display:flex;flex-direction:column;min-height:0}

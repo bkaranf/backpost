@@ -1,6 +1,5 @@
 """Tests of the stat_values table."""
 import sqlite3
-from pathlib import Path
 import pytest
 from backpost import db, pipeline, stats_store
 from backpost import db, replay_stats, stat_list, stats_store
@@ -9,7 +8,6 @@ from backpost import db, replay_stats, stat_list, stats_store
 # --- stat table ---
 # The long stat table (db step 3, stat_values), the store API (backpost/stats_store.py),
 # plus the first writer in pipeline.process_game.
-FIXTURE = Path(__file__).parent / "fixtures" / "owner_schema_v0.sql"
 GUID = "10203040-5060-7080-90A0-B0C0D0E0F001"
 KEY = GUID.replace("-", "")
 OWNER = "Epic:ace" + "0" * 29  # a made-up id (no real Epic ID outside conftest OWNER_ID and the fixtures)
@@ -47,24 +45,6 @@ def test_fresh_database_has_the_table_at_version_3(con):
     plan = " ".join(str(r) for r in con.execute(
         "EXPLAIN QUERY PLAN SELECT * FROM stat_values WHERE match_key = ?", (KEY,)))
     assert "PRIMARY KEY" in plan or "pk" in plan.lower(), plan
-
-
-def _v2_owner(path):
-    """A version-2 database (main before the stat table) with the v0 schema, steps 1 and 2, and a games row."""
-    raw = sqlite3.connect(path)
-    raw.executescript(FIXTURE.read_text(encoding="utf-8"))
-    raw.execute("INSERT INTO games (id, path, player_id, played_at, playlist_id, team_size, goals, bcpm, match_guid, "
-                "game_key) VALUES (1, 'a.replay', ?, '2026-08-14 09-14-35', 13, 3, 3, 385.5, ?, ?)",
-                (OWNER, KEY, f"guid:{KEY}|{OWNER}"))
-    raw.commit()
-    for step in db.MIGRATIONS[:2]:
-        raw.execute("BEGIN IMMEDIATE")
-        step.apply(raw, db.MigrationContext(""))
-        raw.execute(f"PRAGMA user_version = {step.version}")
-        raw.commit()
-    assert db.schema_version(raw) == 2
-    raw.close()
-    return path
 
 
 def test_step_three_is_safe_on_a_table_that_exists(con):
@@ -116,8 +96,6 @@ def test_two_sources_for_one_key_coexist(con):
     assert {(r["source"], r["value"]) for r in stats_store.match_stats(con, KEY) if r["player"] == OWNER} == {
         ("replay", 400.0), ("live", 410.0)}
     assert len(stats_store.match_stats(con, KEY, source="live")) == 1
-    assert stats_store.delete_source(con, KEY, "live") == 1
-    assert {r["source"] for r in stats_store.match_stats(con, KEY)} == {"replay"}
 
 
 @pytest.mark.parametrize("bad", [
@@ -196,7 +174,6 @@ def test_hostile_key_and_name_are_stored_as_data(con):
     assert (row["match_key"], row["player"], row["stat_key"], row["player_name"], row["source_version"]) == (
         hostile, hostile, hostile, name, hostile)
     assert row["played_at"] is None  # not a stamp: no time
-    assert stats_store.delete_source(con, hostile, hostile) == 1
 
 
 def test_match_key_forms(con):
@@ -274,6 +251,21 @@ def test_rows_stored_before_the_fix_read_sane():
     # a sane game keeps its numbers
     fine = stat_list.site_values(_stored("subtr", {"core.goals": 1.0, "core.shots": 4.0}))[A]
     assert (fine["core.shots"], fine["core.shooting_percentage"]) == (4.0, 25.0)
+
+
+
+def test_the_first_finite_value_of_a_repeated_stat_stays(monkeypatch):
+    # page reads stay fast and keep the value rules: the first number of a source stays; text, a bool, NaN and an
+    # infinity are no value; a whole number reads as a float
+    rows = [{"player": A, "stat_key": k, "value": v, "source": "replay"} for k, v in (
+        ("goals", float("nan")), ("goals", 2.0), ("goals", 5.0), ("saves", float("inf")), ("saves", float("-inf")),
+        ("saves", 3), ("saves", 4.0), ("assists", True), ("assists", "1"), ("assists", None))]
+    checked, num = [], stat_list._num
+    monkeypatch.setattr(stat_list, "_num", lambda v: checked.append(v) or num(v))
+    got = stat_list.site_values(rows)
+    assert got == {A: {"core.goals": 2.0, "core.saves": 3.0}}
+    assert type(got[A]["core.saves"]) is float
+    assert [repr(v) for v in checked] == ["nan", "inf", "-inf", "3", "True", "'1'", "None"], "a normal float: no check"
 
 
 def test_owner_values_of_a_stored_game_cap_the_shooting_percentage(tmp_path):

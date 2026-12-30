@@ -1,6 +1,6 @@
 """The numbers of the Session page's usual table ("This session and your usual", stat_views.session_usual): the number
 and its text agree, ties away from zero, and both columns are means, shown by
-the decimal rule of "Stats per game": report_fmt.shown_number with the mean rule and report_fmt.with_unit."""
+the decimal rule of "Stats per match": report_fmt.shown_number with the mean rule and report_fmt.with_unit."""
 import pytest
 from backpost import db, report_fmt, stat_views
 from helpers_stat_views import at, game

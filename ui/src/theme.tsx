@@ -9,11 +9,9 @@ import type {ReactElement, ReactNode} from 'react';
 import {Theme} from '@astryxdesign/core/theme';
 import {neutralTheme} from '@astryxdesign/theme-neutral/built';
 import {ThemeNestingContext} from '../node_modules/@astryxdesign/core/dist/theme/Theme.js';
+import {THEME_MODE} from './plainTheme';
 
-export const THEME_NAME = neutralTheme.name;
-export const THEME_MODE = 'dark';
-
-export function SurfaceTheme({children}: {children: ReactNode}): ReactElement {
+export function SurfaceTheme({children}: {children?: ReactNode}): ReactElement {
   return (
     <ThemeNestingContext value={true}>
       <Theme theme={neutralTheme} mode={THEME_MODE}>

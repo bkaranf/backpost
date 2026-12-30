@@ -4,6 +4,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 
 from backpost import app, db, focus, lobby, matches
+from backpost.timeutil import span_text
 
 
 def _iso(dt: datetime) -> str:
@@ -69,6 +70,7 @@ def test_two_closed_runs_4_minutes_apart_are_two_sessions_on_every_surface(tmp_p
         assert listed["ok"] is True and len(listed["sessions"]) == 2
         s_new, s_old = listed["sessions"]
         assert s_new["session"] is True and s_old["session"] is True and s_new["label"] != s_old["label"]
+        assert [s_new["run_id"], s_old["run_id"]] == [r2, r1]  # the ids Session opened above
         assert (s_old["count"], s_old["wins"], s_old["losses"], s_old["abandoned"], s_old["lost"]) == (2, 1, 1, 0, 0)
         assert (s_new["count"], s_new["wins"], s_new["losses"], s_new["abandoned"], s_new["lost"]) == (2, 2, 0, 0, 1)
         assert [r["n"] for r in s_old["rows"]] == [2, 1]
@@ -132,6 +134,33 @@ def test_closed_then_open_run_five_minutes_apart_are_two_sessions(tmp_path):
         assert lobby._session_start(con) == r2_start.timestamp()
         assert [g["id"] for g in focus.run_rows(con, g1)] == [g1, g2]
         assert [g["id"] for g in focus.run_rows(con, g3)] == [g3]
+    finally:
+        con.close()
+
+
+def test_each_playlist_size_of_a_session_has_the_span_of_its_own_matches(tmp_path):
+    """A picked playlist hides the other sizes, and the heading's time then runs from the start of that size's first
+    match to the end of its last one (bug: it began at the first match's end). A session of one size sends none."""
+    con = db.connect(tmp_path / "sizes.db")
+    try:
+        base = datetime(2026, 12, 7, 20, 0, tzinfo=timezone.utc)
+
+        def span(first, last):
+            return span_text(*((base + timedelta(minutes=m)).astimezone() for m in (first, last)))
+
+        _insert_run(con, base, base + timedelta(minutes=60))
+        for idx, end, playlist in ((1, 8, 13), (2, 18, 11), (3, 28, 11), (4, 38, 13), (5, 48, 10)):
+            _insert_game(con, idx, base + timedelta(minutes=end), playlist_id=playlist)
+        # Left before its end: no result, in no start, but the last 2v2 match of the session
+        _insert_live(con, "CC" * 16, base + timedelta(minutes=55), playlist_id=11, won=None, outcome="abandoned",
+                     mode="2v2", end_reason="game_exited")
+        _insert_run(con, base + timedelta(days=1), base + timedelta(days=1, minutes=30))
+        _insert_game(con, 6, base + timedelta(days=1, minutes=8), playlist_id=11)
+        con.commit()
+        single, mixed = matches.match_list(con, tmp_path)["sessions"]
+        assert mixed["span"] == span(3, 55), mixed
+        assert mixed["spans"] == {"3v3": span(3, 38), "2v2": span(13, 55), "1v1": span(43, 48)}, mixed
+        assert "spans" not in single, single
     finally:
         con.close()
 
@@ -227,7 +256,7 @@ def test_header_counts_abandoned_lost_not_counted_and_loose_groups(tmp_path):
         assert (sess1["wins"], sess1["losses"], sess1["abandoned"], sess1["lost"]) == (3, 2, 1, 0)
         assert sess1["wins"] + sess1["losses"] + sess1["abandoned"] == sess1["count"]
 
-        assert loose["session"] is False
+        assert loose["session"] is False and "run_id" not in loose
         assert loose["count"] == len(loose["rows"]) == 1
 
         # Matches count equals Session list's matches for both sessions
@@ -386,8 +415,8 @@ def test_two_sessions_on_one_day_split_afternoon_and_evening_at_17(tmp_path):
         # played_at is its end, 300 s later, stored as UTC
         early = datetime(2026, 12, 9, 16, 59).astimezone() + timedelta(seconds=300)
         late = datetime(2026, 12, 9, 17, 0).astimezone() + timedelta(seconds=300)
-        _insert_run(con, early - timedelta(minutes=20), early + timedelta(seconds=30), "ready")
-        _insert_run(con, late - timedelta(seconds=15), late + timedelta(minutes=20), "ready")
+        r_early = _insert_run(con, early - timedelta(minutes=20), early + timedelta(seconds=30), "ready")
+        r_late = _insert_run(con, late - timedelta(seconds=15), late + timedelta(minutes=20), "ready")
         _insert_game(con, 1, early.astimezone(timezone.utc), won=1, duration_s=300.0)
         _insert_game(con, 2, late.astimezone(timezone.utc), won=1, duration_s=300.0)
         con.commit()
@@ -396,5 +425,6 @@ def test_two_sessions_on_one_day_split_afternoon_and_evening_at_17(tmp_path):
         assert s_early["label"].endswith(", afternoon") and s_late["label"].endswith(", evening"), (
             s_early["label"], s_late["label"])
         assert s_early["label"][:-len(", afternoon")] == s_late["label"][:-len(", evening")]  # the same day
+        assert (s_early["run_id"], s_late["run_id"]) == (r_early, r_late)
     finally:
         con.close()

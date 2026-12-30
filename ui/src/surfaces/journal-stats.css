@@ -1,27 +1,32 @@
-/* The journal stats table (JournalStats.tsx). Scoped to both the Journal page and Progress
-   using its own classes so it does not rely on Progress CSS. */
+/* The journal stats table (JournalStats.tsx). Scoped to the Journal page
+   using its own classes. */
 
-:is([data-ui-surface="journal"],[data-ui-surface="progress"]) .js-card{
+[data-ui-surface="journal"] .js-card{
 display:flex;
 flex-direction:column;
 gap:0;
 min-width:0;
 }
-:is([data-ui-surface="journal"],[data-ui-surface="progress"]) .js-head{
+[data-ui-surface="journal"] .js-head{
 display:flex;
 flex-wrap:wrap;
 align-items:center;
 justify-content:space-between;
 gap:var(--spacing-2) var(--spacing-4);
 }
-:is([data-ui-surface="journal"],[data-ui-surface="progress"]) .js-title-group{
+[data-ui-surface="journal"] .js-title-group{
 display:flex;
 flex-wrap:wrap;
 align-items:center;
 gap:var(--spacing-2);
 min-width:0;
 }
-:is([data-ui-surface="journal"],[data-ui-surface="progress"]) .js-h{
+[data-ui-surface="journal"] .js-picks{
+display:flex;
+flex-wrap:wrap;
+gap:var(--spacing-2) var(--spacing-3);
+}
+[data-ui-surface="journal"] .js-h{
 margin:0;
 font-size:var(--fs-title);
 line-height:var(--lh-title);
@@ -29,15 +34,26 @@ font-weight:var(--font-weight-semibold);
 letter-spacing:-0.01em;
 color:var(--color-text-primary);
 }
-:is([data-ui-surface="journal"],[data-ui-surface="progress"]) .js-line{
+[data-ui-surface="journal"] .js-line{
 margin:4px 0 18px;
 font-size:var(--fs-row);
 line-height:var(--lh-row);
 color:var(--color-text-secondary);
 }
+[data-ui-surface="journal"] .js-line strong{
+font-weight:var(--font-weight-semibold);
+color:var(--color-text-primary);
+}
+[data-ui-surface="journal"] .js-trend-key{
+margin:0 0 14px;
+font-size:var(--fs-caption);
+line-height:var(--lh-caption);
+}
+[data-ui-surface="journal"] .js-key-pos{color:var(--pr);font-weight:var(--font-weight-semibold)}
+[data-ui-surface="journal"] .js-key-neg{color:var(--dg);font-weight:var(--font-weight-semibold)}
 
-/* ---- segmented control (Mood, Sleep, Substances): 13/18 600, padding 4px 10px */
-:is([data-ui-surface="journal"],[data-ui-surface="progress"]) .js-seg{
+/* ---- segmented control (the period; Mood, Sleep, Substances): 13/18 600, padding 4px 10px */
+[data-ui-surface="journal"] .js-seg{
 display:inline-flex;
 gap:2px;
 padding:3px;
@@ -45,7 +61,7 @@ border:1px solid var(--color-border);
 border-radius:var(--radius-element);
 background:var(--color-background-surface);
 }
-:is([data-ui-surface="journal"],[data-ui-surface="progress"]) .js-seg [role="tab"]{
+[data-ui-surface="journal"] .js-seg [role="tab"]{
 display:inline-flex;
 align-items:center;
 padding:4px 10px;
@@ -56,21 +72,26 @@ color:var(--color-text-secondary);
 white-space:nowrap;
 border-radius:var(--radius-inner);
 }
-:is([data-ui-surface="journal"],[data-ui-surface="progress"]) .js-seg [role="tab"][aria-selected="true"]{
+[data-ui-surface="journal"] .js-seg [role="tab"][aria-selected="true"]{
 color:var(--color-text-primary);
 box-shadow:inset 0 0 0 1px var(--color-border-emphasized);
 }
 
-/* ---- the 10-column table: group, Sessions, Games, Win rate, +/- MMR/game, 2v2, 3v3, 1v1, MMR gain, Trend */
-:is([data-ui-surface="journal"],[data-ui-surface="progress"]) .js-table{
-display:flex;
-flex-direction:column;
+/* ---- the 10-column table: group, Sessions, Matches, Win rate, MMR per match, MMR change (1v1, 2v2, 3v3, All), Trend.
+   One grid holds every row: rows with grids of their own split the free width differently when a cell spans
+   columns, and the counts then stand off their headings. The first and last tracks hold the 12 px row padding.
+   The least widths fill 884 px and a 1000 px window gives the table 896 px, so one rule holds every width and no
+   fixed track can push Trend out of the card */
+[data-ui-surface="journal"] .js-table{
+display:grid;
+grid-template-columns:minmax(112px,1fr) repeat(3,minmax(64px,88px)) 120px repeat(4,minmax(64px,88px)) minmax(132px,176px);
+column-gap:var(--spacing-2);
 min-width:0;
 }
-:is([data-ui-surface="journal"],[data-ui-surface="progress"]) .js-r{
+[data-ui-surface="journal"] .js-r{
 display:grid;
-grid-template-columns:minmax(140px,1fr) repeat(3,88px) 120px repeat(4,88px) 176px;
-column-gap:var(--spacing-2);
+grid-column:1 / -1;
+grid-template-columns:subgrid;
 align-items:center;
 min-height:48px;
 padding:0 12px;
@@ -79,7 +100,25 @@ font-size:var(--fs-row);
 line-height:var(--lh-row);
 color:var(--color-text-primary);
 }
-:is([data-ui-surface="journal"],[data-ui-surface="progress"]) .js-th{
+[data-ui-surface="journal"] .js-th-group{
+display:grid;
+grid-column:1 / -1;
+grid-template-columns:subgrid;
+min-height:0;
+padding:0 12px 2px;
+border-bottom:none;
+font-size:var(--fs-caption);
+line-height:var(--lh-caption);
+font-weight:var(--font-weight-medium);
+color:var(--color-text-secondary);
+}
+[data-ui-surface="journal"] .js-th-mmr-group{
+grid-column:6 / 10;
+text-align:right;
+padding-bottom:2px;
+border-bottom:1px solid var(--color-border);
+}
+[data-ui-surface="journal"] .js-th{
 min-height:0;
 padding:0 12px 8px;
 align-items:end;
@@ -89,46 +128,52 @@ line-height:var(--lh-caption);
 font-weight:var(--font-weight-medium);
 color:var(--color-text-secondary);
 }
-:is([data-ui-surface="journal"],[data-ui-surface="progress"]) .js-th .js-n{white-space:normal}
-/* "+/- MMR per game" stands on one line, as the picture: its track is 120 px, the others 88 px */
-:is([data-ui-surface="journal"],[data-ui-surface="progress"]) .js-th .js-th-ppg{white-space:nowrap}
-:is([data-ui-surface="journal"],[data-ui-surface="progress"]) .js-name-cell{min-width:0}
-:is([data-ui-surface="journal"],[data-ui-surface="progress"]) .js-name{
+[data-ui-surface="journal"] .js-th .js-n{white-space:normal}
+/* "MMR per match" stands on one line, as the picture: its track is 120 px, the others 64 to 88 px */
+[data-ui-surface="journal"] .js-th .js-th-ppg{white-space:nowrap}
+[data-ui-surface="journal"] .js-name-cell{min-width:0;padding:var(--spacing-2) 0}
+[data-ui-surface="journal"] .js-name{
 display:block;
 font-size:var(--fs-row);
 line-height:var(--lh-row);
 font-weight:var(--font-weight-medium);
 color:var(--color-text-primary);
-white-space:nowrap;
-overflow:hidden;
-text-overflow:ellipsis;
+overflow-wrap:anywhere;
 }
-:is([data-ui-surface="journal"],[data-ui-surface="progress"]) .js-n{
+[data-ui-surface="journal"] .js-n{
 min-width:0;
 text-align:right;
 font-variant-numeric:tabular-nums;
 white-space:nowrap;
 }
-:is([data-ui-surface="journal"],[data-ui-surface="progress"]) .js-win{
+[data-ui-surface="journal"] .js-win{
 font-weight:var(--font-weight-semibold);
 color:var(--color-text-primary);
 }
-:is([data-ui-surface="journal"],[data-ui-surface="progress"]) .js-nogames{
+[data-ui-surface="journal"] .js-r[data-key="all"]{background:var(--color-background-surface)}
+[data-ui-surface="journal"] .js-r[data-key="all"] .js-name{font-weight:var(--font-weight-semibold)}
+[data-ui-surface="journal"] .js-r[data-tier="few"] .js-win{
+font-weight:var(--font-weight-medium);
 color:var(--color-text-secondary);
 }
-:is([data-ui-surface="journal"],[data-ui-surface="progress"]) .js-too-few{
-grid-column:2 / -1;
-text-align:right;
+[data-ui-surface="journal"] .js-nogames{
+color:var(--color-text-secondary);
+white-space:normal;
+line-height:1.25;
+}
+[data-ui-surface="journal"] .js-too-few{
+grid-column:4 / -1;
+padding-left:6px;
 color:var(--color-text-secondary);
 font-variant-numeric:tabular-nums;
 }
-:is([data-ui-surface="journal"],[data-ui-surface="progress"]) .js-th-trend{text-align:left}
-:is([data-ui-surface="journal"],[data-ui-surface="progress"]) .js-trend{
+[data-ui-surface="journal"] .js-th-trend{text-align:left}
+[data-ui-surface="journal"] .js-trend{
 display:flex;
 align-items:center;
 min-width:0;
 }
-:is([data-ui-surface="journal"],[data-ui-surface="progress"]) .js-svg{
+[data-ui-surface="journal"] .js-svg{
 display:block;
 width:100%;
 max-width:176px;
@@ -137,44 +182,36 @@ overflow:visible;
 }
 
 /* ---- empty, loading, fault */
-:is([data-ui-surface="journal"],[data-ui-surface="progress"]) .js-none{
+[data-ui-surface="journal"] .js-none{
 display:flex;
 flex-direction:column;
 gap:var(--spacing-1);
 margin-top:var(--spacing-3);
 }
-:is([data-ui-surface="journal"],[data-ui-surface="progress"]) .js-none-h{
+[data-ui-surface="journal"] .js-none-h{
 margin:0;
 font-size:var(--fs-body);
 line-height:var(--lh-body);
 font-weight:var(--font-weight-semibold);
 color:var(--color-text-primary);
 }
-:is([data-ui-surface="journal"],[data-ui-surface="progress"]) .js-none-note{
+[data-ui-surface="journal"] .js-none-note{
 margin:0;
 font-size:var(--fs-row);
 line-height:var(--lh-row);
 color:var(--color-text-secondary);
 }
-:is([data-ui-surface="journal"],[data-ui-surface="progress"]) .js-sk{
+[data-ui-surface="journal"] .js-sk{
 display:flex;
 flex-direction:column;
 gap:var(--spacing-2);
 margin-top:var(--spacing-3);
 }
-:is([data-ui-surface="journal"],[data-ui-surface="progress"]) .js-sk-row{height:46px}
-:is([data-ui-surface="journal"],[data-ui-surface="progress"]) .js-err{
+[data-ui-surface="journal"] .js-sk-row{height:46px}
+[data-ui-surface="journal"] .js-err{
 display:flex;
 flex-direction:column;
 align-items:flex-start;
 gap:var(--spacing-2);
 margin-top:var(--spacing-3);
-}
-
-/* under 1100 px: Trend shrinks to 120 px and numeric tracks flex so the table never scrolls sideways at 1000 px */
-@media (max-width:1099px){
-:is([data-ui-surface="journal"],[data-ui-surface="progress"]) .js-r{
-grid-template-columns:minmax(100px,1fr) repeat(3,minmax(0,1fr)) 120px repeat(4,minmax(0,1fr)) 120px;
-}
-:is([data-ui-surface="journal"],[data-ui-surface="progress"]) .js-svg{max-width:120px}
 }

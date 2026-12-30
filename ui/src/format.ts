@@ -195,6 +195,16 @@ export function dateTime(d: Date | number | string | null | undefined, now: Date
   return t ? `${dateShort(t, now, form)}${form.month_first ? ', ' : ' '}${clock(t, form)}` : DASH;
 }
 
+/** The date with no weekday: "25 Nov" or "Nov 25"; the year when it is not this year; the dash for no date. */
+export function dayMonth(d: Date | number | string | null | undefined, now: Date = new Date(), form: TimeForm = FORM): string {
+  const t = toDate(d);
+  if (!t) return DASH;
+  const mon = MONTHS[t.getMonth()];
+  const date = form.month_first ? `${mon} ${t.getDate()}` : `${t.getDate()} ${mon}`;
+  if (t.getFullYear() === now.getFullYear()) return date;
+  return `${date}${form.month_first ? ', ' : ' '}${t.getFullYear()}`;
+}
+
 /** Home's Recent row of an earlier day. The 24-hour, day-first form is today's,
  * dateTime ("Wed 30 Sep 23:59", "Tue 30 Sep 2025 22:10"). Any other Windows form drops the weekday so the row stays one
  * line: this year the day and the time ("Nov 28, 11:32 PM"), another year the date only ("Nov 28, 2025"). The dash for
@@ -203,8 +213,7 @@ export function dayClockShort(d: Date | number | string | null | undefined, now:
   if (!form.hour12 && !form.month_first) return dateTime(d, now, form);
   const t = toDate(d);
   if (!t) return DASH;
-  const mon = MONTHS[t.getMonth()];
-  const date = form.month_first ? `${mon} ${t.getDate()}` : `${t.getDate()} ${mon}`;
-  if (t.getFullYear() !== now.getFullYear()) return form.month_first ? `${date}, ${t.getFullYear()}` : `${date} ${t.getFullYear()}`;
+  const date = dayMonth(t, now, form);
+  if (t.getFullYear() !== now.getFullYear()) return date;
   return `${date}${form.month_first ? ', ' : ' '}${clock(t, form)}`;
 }

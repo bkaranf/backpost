@@ -184,7 +184,7 @@ def test_each_pick_is_saved_at_once_and_the_state_words_follow(con):
 
 def test_none_is_exclusive_and_differs_from_not_recorded(con):
     day = "2026-11-27"
-    caffeine, weed = (n["id"] for n in journal.names(con) if n["name"] in ("Caffeine", "Weed"))
+    caffeine, weed = (n["id"] for n in journal.names(con) if n["name"] in ("Caffeine", "Medication"))
     assert journal.save(con, day, "substances", [weed, caffeine])["substances"] == [caffeine, weed]  # list order
     assert journal.save(con, day, "substances", ["none"])["substances"] == ["none"], "None clears the others"
     with pytest.raises(journal.JournalError) as err:
@@ -192,14 +192,14 @@ def test_none_is_exclusive_and_differs_from_not_recorded(con):
     assert err.value.code == "bad_value"
     assert journal.save(con, day, "substances", [caffeine])["substances"] == [caffeine], "a pick clears None"
     e = journal.save(con, day, "substances", [])  # the last chip pressed again: not recorded, not "None"
-    assert e["substances"] is None and e["state"] == "empty" and journal.is_empty(con, day)
+    assert e["substances"] is None and e["state"] == "empty" and journal.entry(con, day)["state"] == "empty"
 
 
 def test_a_second_press_removes_the_pick_and_an_empty_entry_is_no_entry(con):
     day = "2026-11-27"
     journal.save(con, day, "mood", 2)
     journal.save(con, day, "sleep", 6)
-    assert journal.save(con, day, "mood", None)["mood"] is None and not journal.is_empty(con, day)
+    assert journal.save(con, day, "mood", None)["mood"] is None and journal.entry(con, day)["state"] != "empty"
     assert journal.save(con, day, "sleep", None)["state"] == "empty"
     assert con.execute("SELECT COUNT(*) FROM journal_days").fetchone()[0] == 0
 
@@ -210,7 +210,7 @@ def test_a_second_press_removes_the_pick_and_an_empty_entry_is_no_entry(con):
 def test_a_bad_value_is_refused_and_nothing_is_stored(con, field, value):
     with pytest.raises(journal.JournalError):
         journal.save(con, "2026-11-27", field, value)
-    assert journal.is_empty(con, "2026-11-27")
+    assert journal.entry(con, "2026-11-27")["state"] == "empty"
 
 
 def test_sleep_runs_from_0_to_16_in_half_hours(con):
@@ -234,29 +234,29 @@ def test_names_add_rename_remove_and_their_limits(con):
     with pytest.raises(journal.JournalError) as err:
         journal.add_name(con, "one more")
     assert err.value.code == "names_full" and err.value.text == journal.NAMES_FULL
-    weed = next(n["id"] for n in journal.names(con) if n["name"] == "Weed")
+    weed = next(n["id"] for n in journal.names(con) if n["name"] == "Medication")
     with pytest.raises(journal.JournalError) as err:
         journal.rename_name(con, weed, "Caffeine")
     assert err.value.text == journal.NAME_TAKEN
-    assert journal.rename_name(con, weed, "weed")["id"] == weed, "a new case of the same name is no double"
+    assert journal.rename_name(con, weed, "medication")["id"] == weed, "a new case of the same name is no double"
 
 
 def test_a_renamed_name_keeps_its_days_and_a_removed_one_leaves_the_list_only(con):
-    weed = next(n["id"] for n in journal.names(con) if n["name"] == "Weed")
+    weed = next(n["id"] for n in journal.names(con) if n["name"] == "Medication")
     journal.save(con, "2026-11-20", "substances", [weed])
-    journal.rename_name(con, weed, "Cannabis")
+    journal.rename_name(con, weed, "Supplement")
     assert journal.entry(con, "2026-11-20")["substances"] == [weed]
     journal.remove_name(con, weed)
     assert weed not in [n["id"] for n in journal.names(con)]
-    assert {"id": weed, "name": "Cannabis", "removed": True} in journal.names(con, removed=True)
+    assert {"id": weed, "name": "Supplement", "removed": True} in journal.names(con, removed=True)
     assert journal.entry(con, "2026-11-20")["substances"] == [weed], "its recorded day stays"
-    journal.add_name(con, "Weed")  # the old name is free again
+    journal.add_name(con, "Medication")  # the old name is free again
 
 
 def test_a_save_that_names_a_name_removed_since_the_form_opened_is_stored(con):
     """No refusal and no lost entry. The removed name stays on the entry (hidden from the
     picker) and counts in the stats as its own group under its last name (test_journal_stats)."""
-    caffeine, weed = (n["id"] for n in journal.names(con) if n["name"] in ("Caffeine", "Weed"))
+    caffeine, weed = (n["id"] for n in journal.names(con) if n["name"] in ("Caffeine", "Medication"))
     journal.remove_name(con, weed)  # removed on Setup while the form was open
     e = journal.save(con, "2026-11-27", "substances", [caffeine, weed])
     assert e["substances"] == [caffeine, weed] and e["state"] == "partial"
@@ -270,7 +270,7 @@ def test_a_save_of_the_shown_chips_keeps_a_removed_name_on_the_entry(con):
     """The picker cannot show a removed name, so a save of the shown chips keeps it;
     only "None" (the user's own act) clears it."""
     caffeine, weed, other = (next(n["id"] for n in journal.names(con) if n["name"] == x)
-                             for x in ("Caffeine", "Weed", "Other"))
+                             for x in ("Caffeine", "Medication", "Other"))
     day = "2026-11-27"
     journal.save(con, day, "substances", [caffeine, weed])
     journal.remove_name(con, weed)
@@ -586,8 +586,8 @@ def test_a_database_fault_gives_no_prompt_and_never_raises(tmp_path):
 def test_counted_match_is_the_replay_notices_rule():
     base = dict(match_guid="A", owner_team=0, abandoned=False, ended_early=False, player_count=4, playlist_id=11)
     assert watcher.counted_match(SimpleNamespace(**base))
-    for change in ({"match_guid": ""}, {"owner_team": None}, {"abandoned": True}, {"player_count": 1},
-                   {"playlist_id": 6}, {"playlist_id": 9}):
+    for change in ({"match_guid": ""}, {"owner_team": None}, {"abandoned": True}, {"no_contest": True},
+                   {"player_count": 1}, {"playlist_id": 6}, {"playlist_id": 9}):
         assert not watcher.counted_match(SimpleNamespace(**{**base, **change})), change
     assert watcher.counted_match(SimpleNamespace(**{**base, "abandoned": True, "ended_early": True}))
 
@@ -837,7 +837,7 @@ def test_a_cleared_session_entry_stays_empty_and_the_old_day_row_stays(con):
     journal.save(con, key, "sleep", None)
     e = journal.save(con, key, "substances", [])
     assert e["recorded"] == 0 and e["state"] == "empty" and e["mood"] is None and e["sleep"] is None
-    assert journal.entry(con, key)["recorded"] == 0 and journal.is_empty(con, key)
+    assert journal.entry(con, key)["recorded"] == 0 and journal.entry(con, key)["state"] == "empty"
     assert con.execute("SELECT mood, sleep_half, substances FROM journal_days WHERE day = '2026-11-20'").fetchone() \
         == (4, 15, 0), "the old day row was changed"
     assert journal.entry(con, "2026-11-20")["complete"]
@@ -850,7 +850,7 @@ def test_a_cleared_session_entry_without_an_old_day_row_leaves_no_row(con):
     key = _run(con, start, start + timedelta(hours=2))
     journal.save(con, key, "mood", 3)
     journal.save(con, key, "mood", None)
-    assert journal.is_empty(con, key)
+    assert journal.entry(con, key)["state"] == "empty"
     assert con.execute("SELECT COUNT(*) FROM journal_days").fetchone()[0] == 0
 
 
@@ -858,7 +858,7 @@ def test_an_old_day_entry_with_names_stays_out_of_the_session_row(con):
     """A session never inherits an old day entry, so a save on the session holds only its own picks; the
     old day row and its names stay unchanged."""
     by_name = {n["name"]: n["id"] for n in journal.names(con)}
-    caffeine, weed = by_name["Caffeine"], by_name["Weed"]
+    caffeine, weed = by_name["Caffeine"], by_name["Medication"]
     start = datetime(2026, 11, 20, 18, 0).astimezone()
     key = _run(con, start)
     _legacy_day(con, "2026-11-20", mood=4, half=15, subs=[caffeine, weed])

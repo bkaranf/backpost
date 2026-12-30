@@ -7,7 +7,7 @@ import queue
 from pathlib import Path
 from types import SimpleNamespace
 import pytest
-from backpost import app, live, opener, overlay
+from backpost import app_signal, live, opener, overlay
 
 
 # --- chord round trip ---
@@ -36,8 +36,8 @@ class World:
         for mod in (overlay, opener):
             monkeypatch.setattr(mod, "rl_foreground", lambda: self.rl_running and self.front == "rl")
         monkeypatch.setattr(overlay, "bring_to_front", self._bring)
-        monkeypatch.setattr(app, "signal_open", lambda path, *a, **k: self.sent.append(str(path)) or True)
-        monkeypatch.setattr(app, "last_signal_reason", "delivered", raising=False)
+        monkeypatch.setattr(app_signal, "signal_open", lambda path, *a, **k: self.sent.append(str(path)) or True)
+        monkeypatch.setattr(app_signal, "last_signal_reason", "delivered", raising=False)
 
     def _bring(self, hwnd, u32=None):
         self.brought.append(hwnd)
@@ -87,26 +87,156 @@ def test_chord_with_app_in_front_goes_back_to_rl_and_resumes(monkeypatch, tmp_pa
     assert lines(capsys) == [overlay.BACK_TO_RL_LINE]
     assert resumes(ops) == [{"op": "rl", "paused": True, "resume": True}], ops
     assert panel.pending_report is None
+    assert panel.controller.state == "pill"
+    assert not [op for op in ops if op.get("op") == "sheet" and op.get("open")], ops
 
 
-def test_chord_with_rl_in_front_opens_the_report(monkeypatch, tmp_path, capsys):
+GUID = "ABCDEF0123456789ABCDEF0123456789"
+
+
+def _live_match(monkeypatch, tmp_path, support):
+    """A real live client feeds the overlay a match up to its last second of play; match 7 is the one played before.
+    Returns the desktop, the overlay, the client and the (event, time) that ends the match."""
+    monkeypatch.chdir(tmp_path)  # the live report is written under the working folder
     world = World(monkeypatch, front="rl")
-    panel, _ops = make_panel(monkeypatch, tmp_path, game_id=12)
-    capsys.readouterr()
-    panel._hotkey_pressed(2)  # Ctrl+Shift+R (hotkey id 2)
+    panel, _ops = make_panel(monkeypatch, tmp_path, game_id=7)
+    panel.controller.rl_running = lambda: True
+    panel.lobby.runner = lambda fn: None
+    monkeypatch.setattr(overlay, "newest_played_game", lambda reports_dir: 7)
+    client = live.LiveClient([support.SCRIPTED_OWNER_ID], tmp_path / "backpost.db", overlay=panel)
+    client._set_connected(True)
+    panel.phase_fn = client.overlay_phase
+    *play, (ended_at, ended) = support.scripted_stream(GUID)
+    for now_s, event in play:
+        client._handle(event, now_s)
+    return world, panel, client, (ended, ended_at)
+
+
+@pytest.mark.parametrize("pressed", ["in live play", "while the end is stored"])
+def test_a_report_chord_in_a_match_opens_that_match_when_it_ends(monkeypatch, tmp_path, support, pressed):
+    """The end can take any time to store (a locked database): until its message comes, the chord waits and never opens
+    the match before."""
+    world, panel, client, end = _live_match(monkeypatch, tmp_path, support)
+    now, sent_while_stored = [100.0], []
+    monkeypatch.setattr(overlay, "_now", lambda: now[0])
+    if pressed == "in live play":
+        panel._hotkey_pressed(2)
+        panel._tick_debrief()
+
+    def store(_state):
+        if pressed != "in live play":
+            panel._hotkey_pressed(2)
+        for _ in range(2):
+            panel._tick_debrief()
+            now[0] += 60.0
+        sent_while_stored.append(list(world.sent))
+    client.on_match_end = store
+    client._handle(*end)
+    assert sent_while_stored == [[]]
     panel._tick_debrief()
-    assert world.brought == [] and world.sent == ["12"], (world.brought, world.sent)
-    assert lines(capsys) == [overlay.CHORD_OPEN_LINE.format(desc="rocketleague.exe SomeClass"),
-                             overlay.REPORT_SENT_LINE]
+    assert world.sent == [f"live-{GUID}"]
+
+
+def test_a_match_that_ends_inside_an_overlay_tick_keeps_its_report(monkeypatch, tmp_path, support):
+    """The tick reads the phase, the match ends, then the tick reads its queue: the end message counts, not the
+    older phase."""
+    world, panel, client, end = _live_match(monkeypatch, tmp_path, support)
+    panel._hotkey_pressed(2)
+    ends = [end]
+
+    def phase():
+        read = client.overlay_phase()
+        if ends:
+            client._handle(*ends.pop())
+        return read
+    panel.phase_fn = phase
+    panel._tick_debrief()
+    panel._tick_debrief()
+    assert world.sent == [f"live-{GUID}"]
+    assert panel.controller.payload["match_guid"] == GUID
+
+
+@pytest.mark.parametrize("off", [False, True], ids=["overlay-on", "overlay-off"])
+def test_a_controller_press_still_queued_at_the_kickoff_opens_nothing(monkeypatch, tmp_path, off):
+    """The open-in-app button is the game's in a match, so its press is not kept for the end; a chord is, also when a
+    controller press comes after it."""
+    world = World(monkeypatch, front="rl")
+    panel, _ops = make_panel(monkeypatch, tmp_path)
+    monkeypatch.setattr(overlay, "newest_played_game", lambda reports_dir: 7)
+    if off:
+        panel.controller = None
+    phase = ["menu"]
+    panel.phase_fn = lambda: phase[0]
+
+    def tick(now_phase):
+        phase[0] = now_phase
+        panel._tick(0.0)
+    panel._report_pad_pressed()
+    tick("countdown")
+    tick("ended")
+    assert world.sent == []
+    panel._hotkey_pressed(2)
+    tick("live")
+    panel._report_pad_pressed()
+    tick("live")
+    tick("ended")
+    assert world.sent == ["7"]
+
+
+@pytest.mark.parametrize("off", [False, True], ids=["overlay-on", "overlay-off"])
+@pytest.mark.parametrize("pad", [True, False], ids=["controller", "shortcut"])
+def test_a_kickoff_while_the_newest_match_is_read_opens_nothing_in_play(monkeypatch, tmp_path, off, pad):
+    """The read can wait seconds on a locked database. The shortcut waits for the match that began; the controller
+    press is the game's by then."""
+    world = World(monkeypatch, front="rl")
+    panel, _ops = make_panel(monkeypatch, tmp_path)
+    panel.controller.payload = None
+    if off:
+        panel.controller = None
+    phase, newest = ["menu"], [7]
+    panel.phase_fn = lambda: phase[0]
+
+    def read(reports_dir):
+        if phase[0] == "menu":
+            phase[0] = "countdown"
+        return newest[0]
+    monkeypatch.setattr(overlay, "newest_played_game", read)
+    panel._hotkey_pressed(2, pad=pad)
+    panel._tick(0.0)
+    assert world.sent == []
+    phase[0], newest[0] = "ended", 8
+    panel._tick(0.0)
+    assert world.sent == ([] if pad else ["8"])
+
+
+@pytest.mark.parametrize("then, opens", [("menu", True), ("countdown", False)])
+def test_a_kickoff_inside_an_overlay_tick_keeps_the_sheet_closed(monkeypatch, tmp_path, then, opens):
+    """The sheet takes the focus, so a press just before the kickoff must not open it over the countdown."""
+    World(monkeypatch, front="rl")
+    panel, ops = make_panel(monkeypatch, tmp_path)
+    panel.controller.state, panel.controller._resume_owed = "ready", False
+    phase, snap = ["menu"], panel.freeplay_fn()
+    panel.phase_fn = lambda: phase[0]
+
+    def freeplay():
+        phase[0] = then
+        return snap
+    panel.freeplay_fn = freeplay
+    panel._hotkey_pressed(1)
+    panel._tick_debrief()
+    assert [op["open"] for op in ops if op["op"] == "sheet"] == [True] * opens, ops
 
 
 def test_round_trip_open_then_back(monkeypatch, tmp_path, capsys):
     world = World(monkeypatch, front="rl")
     panel, ops = make_panel(monkeypatch, tmp_path, game_id=3)
     panel.controller._resume_owed = False
+    capsys.readouterr()
     panel._hotkey_pressed(2)  # Ctrl+Shift+R (hotkey id 2)
     panel._tick_debrief()
-    assert world.sent == ["3"]
+    assert world.brought == [] and world.sent == ["3"] and panel.controller.state == "pill"
+    assert not [op for op in ops if op.get("op") == "sheet" and op.get("open")], ops
+    assert lines(capsys) == [overlay.CHORD_OPEN_LINE.format(desc="Rocket League"), overlay.REPORT_SENT_LINE]
     world.front = "app"  # the app raised itself on the open request
     panel.controller._resume_owed = True  # the sheet's close owed the resume, deferred while the app is in front
     panel._tick_debrief()
@@ -148,25 +278,6 @@ def test_report_chord_round_trip_closes_the_open_sheet(monkeypatch, tmp_path, ca
     assert lines(capsys) == [overlay.BACK_TO_RL_LINE]
 
 
-def test_back_to_rl_message_never_opens_the_sheet(monkeypatch, tmp_path):
-    world = World(monkeypatch, front="app")
-    panel, ops = make_panel(monkeypatch, tmp_path)  # the pill state, a payload: an open would be possible
-    panel._hotkey_pressed(2)
-    panel._tick_debrief()
-    assert world.front == "rl" and panel.controller.state == "pill"
-    assert not [op for op in ops if op.get("op") == "sheet" and op.get("open")], ops
-
-
-def test_report_chord_never_opens_the_sheet(monkeypatch, tmp_path, capsys):
-    world = World(monkeypatch, front="rl")
-    panel, ops = make_panel(monkeypatch, tmp_path, game_id=8)
-    panel.controller._resume_owed = False
-    panel._hotkey_pressed(2)
-    panel._tick_debrief()
-    assert world.sent == ["8"] and panel.controller.state == "pill"
-    assert not [op for op in ops if op.get("op") == "sheet" and op.get("open")], ops
-
-
 def test_chord_with_rl_closed_opens_the_report(monkeypatch, tmp_path, capsys):
     world = World(monkeypatch, front="app", rl_running=False)
     panel, _ops = make_panel(monkeypatch, tmp_path, game_id=5)
@@ -174,7 +285,7 @@ def test_chord_with_rl_closed_opens_the_report(monkeypatch, tmp_path, capsys):
     panel._hotkey_pressed(2)  # Ctrl+Shift+R (hotkey id 2)
     panel._tick_debrief()
     assert world.brought == [] and world.sent == ["5"], (world.brought, world.sent)
-    assert lines(capsys) == [overlay.CHORD_OPEN_LINE.format(desc="backpost.exe SomeClass"), overlay.REPORT_SENT_LINE]
+    assert lines(capsys) == [overlay.CHORD_OPEN_LINE.format(desc="Backpost"), overlay.REPORT_SENT_LINE]
 
 
 def test_chord_with_another_app_in_front_opens_the_report(monkeypatch, tmp_path, capsys):
@@ -616,7 +727,7 @@ def test_no_binding_meets_the_sheets_esc_and_the_hint_reads_the_held_chord():
 
 
 def test_apply_is_the_one_shortcut_call():
-    """The Apply saves every shortcut change at once; the old one-key calls and the Windows check before a save are
+    """apply_bindings saves every shortcut change; the old one-key calls and the Windows check before a save are
     gone (the engine's register pass decides "working" or "taken")."""
     import importlib.util
 
@@ -645,7 +756,7 @@ def test_mouse_bindings_normalize_and_parse():
         assert hotkeys.is_mouse(bad) is False
         with pytest.raises(ValueError):
             overlay.parse_hotkey(bad)
-    # Two key slots on one mouse button are refused by the Apply:
+    # Two key slots on one mouse button are refused by apply_bindings:
     # test_shortcuts_apply.py, test_a_mouse_button_on_two_key_slots_is_refused_and_changes_nothing
 
 

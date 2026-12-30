@@ -18,8 +18,8 @@ def test_the_build_makes_base_first():
 
 
 def test_each_page_loads_base_css_right_before_its_bundle_stylesheet():
-    # ui/smoke/mount.html is the gate's `ui mount` page (tools/ui_mount.mjs): without base.css its probe surface has
-    # no Figtree, no theme token and no scoped reset, and the step fails
+    # ui/smoke/mount.html is the page of tools/ui_mount.mjs, which tests/test_page_check_tools_slow_private.py runs:
+    # without base.css its probe surface has no Figtree, no theme token and no scoped reset, and that test fails
     for page, ui, bundle in (("backpost/static/app/app.html", "../ui/", "app.css"),
                              ("backpost/static/debrief/debrief.html", "../ui/", "overlay.css"),
                              ("ui/smoke/mount.html", "../../backpost/static/ui/", "app.css")):

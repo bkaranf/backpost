@@ -4,8 +4,9 @@
 // polls, never calls the bridge and never writes outside its host. Every string from data is React text.
 // The ids are the old page's where a page check reads them (#m-result, #m-tabs [data-tab], #tab-overview, ...).
 // This file: the head (where the game sits in its session, Newer and Older, the result and score, the compact
-// scoreboard beside them), the tabs, the loading and failed states, and the Overview: "This match" (the stat highlight
-// tiles, then one table of the site stats against one reference, your rank band, and your usual) and the match flow
+// scoreboard beside them, your rank at kickoff under them), the tabs, the loading and failed states, and the Overview:
+// "This match" (the stat highlight tiles, then one table of the site stats against one reference, your rank band, and
+// your usual) and the match flow
 // (with the zero-boost spans; the Boost tab left). Stats only: no line of advice. Three tabs: Overview, Positioning and
 // speed (MatchViewStats.tsx), All stats (MatchViewAll.tsx). The stored detail's pending and unavailable states are
 // MatchViewDetail.tsx. A live-only match draws MatchViewLive.tsx in the same pane.
@@ -38,35 +39,41 @@ import {Icon} from './icons';
 import {LastTrend, trendOf} from './LastTrend';
 import {notHighlighted} from './StatSummary';
 import {Diff} from '../parts/Diff';
-import {CompareRow} from '../parts/CompareRow';
-import {highlightSide, sideName, type DiffSide} from './change';
-import type {MatchRank, ReplayDownloadState} from '../bridge';
+import {CompareRow, compareNote} from '../parts/CompareRow';
+import {inSentence, LOBBIES, theMedian} from '../parts/lobbies';
+import {highlightSide, sideName, signedNumber, type DiffSide} from './change';
+import type {MatchKickoff, MatchRank, ReplayDownloadState} from '../bridge';
 import './match-view.css';
 
-export type MatchViewProps = MatchViewBaseProps & {replayDownload?: ReplayDownloadState | null};
+export type MatchViewProps = MatchViewBaseProps & {
+  replayDownload?: ReplayDownloadState | null;
+  /** Back button label: "All matches" normally, "Back to Progress" when opened from a Progress chart point. */
+  backLabel?: string;
+};
 
 const TABS: [MatchTab, string][] = [
   ['overview', 'Overview'],
   ['positioning', 'Positioning and speed'],
   ['stats', 'All stats'],
 ];
-const LOAD_FAILED = "Couldn't open this match.";
+const LOAD_FAILED = "This match didn't load.";
 const LIVE_TEXT = {no_goals: '', tag_for: 'For', tag_against: 'Against'};
 const SIDE_NAME = {blue: 'Blue', orange: 'Orange'} as const;
+const KICKOFF_RANK = 'your rank at kickoff';
 const NO_POINTS: [number, number | null][] = [];
 const NO_GOALS: MvFlowGoal[] = [];
 const NO_SPANS: [number, number][] = [];
 
 // ---- the head
 
-/** Where the game sits in its session: "Sunday", "Game 3 of 6", "2W 1L so far", "Lost 2 in a row". */
+/** Where the match sits in its session: "Sunday", "Match 3 of 6", "2W 1L so far", "Lost 2 in a row". */
 function contextOf(d: MvDetail): string[] {
   const h = d.hero;
   const session = dots(h.session)
     .filter(part => /^(\d+W \d+L|\d+ losses in a row|Lost \d+ in a row)$/.test(part))
     .map(part => part.replace(/^(\d+) losses in a row$/, 'Lost $1 in a row'))
     .map(part => (/^\d+W \d+L$/.test(part) ? `${part} so far` : part));
-  const game = h.session_game && h.session_games ? `Game ${numText(num(h.session_game), 0)} of ${numText(num(h.session_games), 0)}` : '';
+  const game = h.session_game && h.session_games ? `Match ${numText(num(h.session_game), 0)} of ${numText(num(h.session_games), 0)}` : '';
   return [str(h.session_label), game, ...session].filter(Boolean);
 }
 
@@ -113,11 +120,11 @@ function Board({d}: {d: MvDetail}): ReactElement | null {
                       {player.mvp ? <span className="mv-tag">MVP</span> : null}
                     </span>
                   </th>
-                  <td>{numText(num(player.score), 0)}</td>
-                  <td>{numText(num(player.goals), 0)}</td>
-                  {solo ? null : <td>{numText(num(player.assists), 0)}</td>}
-                  <td>{numText(num(player.saves), 0)}</td>
-                  <td>{numText(num(player.shots), 0)}</td>
+                  <td>{numText(player.score, 0)}</td>
+                  <td>{numText(player.goals, 0)}</td>
+                  {solo ? null : <td>{numText(player.assists, 0)}</td>}
+                  <td>{numText(player.saves, 0)}</td>
+                  <td>{numText(player.shots, 0)}</td>
                 </tr>
               ))}
             </tbody>
@@ -125,6 +132,22 @@ function Board({d}: {d: MvDetail}): ReactElement | null {
         );
       })}
     </div>
+  );
+}
+
+/** The line under the scoreboard: your rank as the match started, the MMR before and after it and the change (the form
+ * of Session's rank chips). No line without a valid record of the match. */
+function Kickoff({at}: {at: MatchKickoff | null | undefined}): ReactElement | null {
+  if (!at) {
+    return null;
+  }
+  const tone = at.change > 0 ? 'mv-w' : at.change < 0 ? 'mv-l' : 'mv-quiet';
+  return (
+    <p id="m-kickoff" className="mv-kickoff" style={bandStyle(at.band)}>
+      <span>At kickoff</span> <span className="mv-kickoff-rank">{str(at.label)}</span>{' '}
+      <span>{`${numText(at.before, 0)} to ${numText(at.after, 0)} MMR`}</span>{' '}
+      <span className={`mv-kickoff-change ${tone}`}>{signedNumber(at.change)}</span>
+    </p>
   );
 }
 
@@ -142,6 +165,7 @@ function Head({d}: {d: MvDetail}): ReactElement {
       <div className="mv-head-main">
         <h1 id="m-result" className="mv-result" tabIndex={-1}>
           <span className={tone}>{result}</span>
+          {' '}
           <span className="mv-score">{score}</span>
         </h1>
         {day ? (
@@ -151,6 +175,7 @@ function Head({d}: {d: MvDetail}): ReactElement {
         ) : null}
       </div>
       <Board d={d} />
+      <Kickoff at={d.kickoff} />
     </Card>
   );
 }
@@ -158,8 +183,8 @@ function Head({d}: {d: MvDetail}): ReactElement {
 // ---- Overview
 
 /** The one short line under the title: what the card compares with, "Against your usual (your last 20
- * 2v2 games) and the Grand Champion median."; omits "your usual" with 0 earlier games, names the real count for
- * 1 to 19 earlier games, and keeps the full window at 20 or more. */
+ * 2v2 matches) and the Grand Champion median."; omits "your usual" while no row has usual_text, names the real
+ * count while fewer than table.window earlier matches exist, and keeps the full window once it is reached. */
 export function tableHint(t: MvTable | null | undefined): string {
   if (!t) {
     return '';
@@ -167,34 +192,35 @@ export function tableHint(t: MvTable | null | undefined): string {
   const band = str(t.band_label);
   const window = num(t.window);
   const scope = str(t.scope);
-  const rowsWithN = (t.rows ?? []).filter(r => typeof r.usual_n === 'number' && Number.isFinite(r.usual_n));
-  const earlier = rowsWithN.length > 0
-    ? Math.max(...rowsWithN.map(r => Math.max(0, Math.floor(Number(r.usual_n)))))
-    : null;
+  const usualRows = (t.rows ?? []).filter(r => Boolean(str(r.usual_text)));
   let usual = '';
-  if (earlier !== null) {
-    if (earlier >= 20) {
-      const count = window > 0 ? window : earlier;
-      usual = `your usual (your last ${[numText(count, 0), scope].filter(Boolean).join(' ')} games)`;
-    } else if (earlier >= 1) {
-      const noun = earlier === 1 ? 'game' : 'games';
-      usual = `your usual (your last ${[numText(earlier, 0), scope].filter(Boolean).join(' ')} ${noun})`;
+  if (usualRows.length > 0) {
+    const ns = usualRows
+      .map(r => r.usual_n)
+      .filter((n): n is number => typeof n === 'number' && Number.isFinite(n) && n > 0);
+    const earlier = ns.length > 0 ? Math.max(...ns.map(n => Math.floor(n))) : 0;
+    const count = earlier > 0 && (!window || earlier < window) ? earlier : window || earlier;
+    if (count > 0) {
+      usual = `your usual (your last ${[numText(count, 0), scope].filter(Boolean).join(' ')} matches)`;
     }
-  } else if (window > 0) {
-    usual = `your usual (your last ${[numText(window, 0), scope].filter(Boolean).join(' ')} games)`;
   }
-  const parts = [usual, band ? `the ${band} median` : ''].filter(Boolean);
+  const parts = [usual, band ? theMedian(band) : ''].filter(Boolean);
   return parts.length ? `Against ${parts.join(' and ')}.` : '';
 }
 
-/** The words of the rank median's symbol: whose median it is (a rank other than yours picked on the row reads
- * "Platinum median: the median Platinum 3v3 player."). */
-function medianWords(t: MvTable | null | undefined, band: string, rank?: MatchRank | null): string {
+/** The words of the rank median's symbol: single ranked matches, and "your rank" only when your rank is known: at
+ * kickoff, or from a rank reading. */
+function medianWords(t: MvTable | null | undefined, band: string, rank?: MatchRank | null, kickoff?: MatchKickoff | null): string {
   const own = str(t?.own_label);
   const mode = str(t?.mode);
-  const who = rank && rank.used !== rank.own
-    ? `the median ${[band, mode, 'player'].filter(Boolean).join(' ')}`
-    : `the median ${[mode, 'player'].filter(Boolean).join(' ')} of your rank${own && own !== band ? ` (${own})` : ''}`;
+  if (rank?.used === LOBBIES) {
+    const match = [mode, 'ranked match'].filter(Boolean).join(' ');
+    return `the median ${match} of the other players in your lobbies. The pink tick on a bar.`;
+  }
+  const isOwn = Boolean(rank?.own) && rank?.used === rank?.own;
+  const who = isOwn
+    ? `the median ${[mode, 'ranked match'].filter(Boolean).join(' ')} of ${kickoff ? KICKOFF_RANK : 'your rank'}${own && own !== band ? ` (${own})` : ''}`
+    : `the median ${[band, mode, 'ranked match'].filter(Boolean).join(' ')}`;
   return `${who}. The tick in the rank’s colour on a bar.`;
 }
 
@@ -205,7 +231,7 @@ function Usual({row}: {row: MvTableRow}): ReactElement {
     return <>{shown(text || null)}</>;
   }
   const n = num(row.usual_n);
-  return <LastTrend trend={trend} label={text} aria={`Your usual ${text}${n ? `, ${numText(n, 0)} games` : ''}`} width={56} height={20} className="mv-last" />;
+  return <LastTrend trend={trend} label={text} aria={`Your usual ${text}${n ? `, ${numText(n, 0)} matches` : ''}`} width={56} height={20} className="mv-last" />;
 }
 
 /** The rows the Overview's table draws: the table's rows less a stat a highlight tile shows. */
@@ -223,28 +249,38 @@ function StatTable({t, rows}: {t: MvTable | null; rows: MvTableRow[]}): ReactEle
     return null;
   }
   const band = str(t.band_label);
+  const hasUsual = rows.some(row => Boolean(str(row.usual_text)));
+  const label = band
+    ? hasUsual
+      ? `Your stats against ${inSentence(band)} and your usual`
+      : `Your stats against ${inSentence(band)}`
+    : hasUsual
+      ? 'Your stats and your usual'
+      : 'Your stats';
   return (
-    <div className="mv-table mv-tg" id="m-stat-table" role="table" style={bandStyle(t.band)} aria-label={band ? `Your stats against ${band} and your usual` : 'Your stats and your usual'}>
+    <div className={hasUsual ? 'mv-table mv-tg' : 'mv-table mv-tg mv-no-usual'} id="m-stat-table" role="table" style={bandStyle(t.band)} aria-label={label}>
       <div className="mv-row mv-row-h" role="row">
         <span role="columnheader">Stat</span>
         <span role="columnheader" className="mv-c">
           This match
         </span>
-        <span role="columnheader" aria-label={band ? `This match as a bar, with the ${band} median` : 'This match as a bar'} />
+        <span role="columnheader" aria-label={band ? `This match as a bar, with ${theMedian(band)}` : 'This match as a bar'} />
         <span role="columnheader" className={band ? 'mv-row-band' : undefined}>
-          {band && t.band ? <Emblem band={str(t.band)} /> : null}
+          {band && t.band && t.band !== LOBBIES ? <Emblem band={str(t.band)} /> : null}
           {band || 'Rank'}
         </span>
-        <span role="columnheader" className="mv-r">
-          Your usual
-        </span>
+        {hasUsual ? (
+          <span role="columnheader" className="mv-r">
+            Your usual
+          </span>
+        ) : null}
       </div>
       {rows.map(row => {
         const short = str(row.short);
         const full = str(row.label);
         return (
           <div className="mv-row" role="row" data-key={row.key} key={row.key}>
-            <span className="mv-row-l" role="cell">
+            <span className="mv-row-l" role="rowheader" aria-label={short && short !== full ? full : undefined}>
               <span title={short && short !== full ? full : undefined}>{short || full}</span>
             </span>
             <span className="mv-row-v" role="cell">
@@ -263,14 +299,16 @@ function StatTable({t, rows}: {t: MvTable | null; rows: MvTableRow[]}): ReactEle
                   className="mv-row-diff"
                   text={row.band_diff_text}
                   side={sideName((row as MvTableRow & {side?: unknown}).side)}
-                  against={band ? `the ${band} median` : undefined}
+                  against={band ? theMedian(band) : undefined}
                 />
               ) : null}
             </span>
-            <span className="mv-row-usual" role="cell">
-              <Usual row={row} />
-              {str(row.usual_text) ? <Diff text={row.usual_diff_text} side="usual" against="your usual" /> : null}
-            </span>
+            {hasUsual ? (
+              <span className="mv-row-usual" role="cell">
+                <Usual row={row} />
+                {str(row.usual_text) ? <Diff text={row.usual_diff_text} side="usual" against="your usual" /> : null}
+              </span>
+            ) : null}
           </div>
         );
       })}
@@ -278,11 +316,11 @@ function StatTable({t, rows}: {t: MvTable | null; rows: MvTableRow[]}): ReactEle
   );
 }
 
-/** The difference colours, in the key's order, with their words (drawn as ± signs). */
-const SIDES: [DiffSide, KeyTone, string, string][] = [
-  ['better', 'better', 'Green difference:', 'outside the rank’s middle half, toward the higher ranks.'],
-  ['worse', 'worse', 'Red difference:', 'outside the rank’s middle half, away from the higher ranks.'],
-  ['neutral', 'muted', 'Grey difference:', 'inside the rank’s middle half.'],
+/** The difference colours, in the key's order, with their words (drawn as ± signs); `whose` has the middle half. */
+const sidesOf = (whose: string): [DiffSide, KeyTone, string, string][] => [
+  ['better', 'better', 'Green difference:', `outside ${whose} middle half, toward the higher ranks.`],
+  ['worse', 'worse', 'Red difference:', `outside ${whose} middle half, away from the higher ranks.`],
+  ['neutral', 'muted', 'Grey difference:', `inside ${whose} middle half.`],
   ['none', 'plain', 'White difference:', 'the stat has no rank trend.'],
 ];
 
@@ -311,17 +349,17 @@ function ThisMatch({d}: {d: MvDetail}): ReactElement | null {
     ...(tableDrawn ? rows.filter(row => str(row.band_text) && 'side' in row && str(row.band_diff_text)).map(row => sideName((row as MvTableRow & {side?: unknown}).side)) : []),
   ]);
   const window = num(t?.window);
-  const usualWords = window > 0 ? `your average in your last ${[numText(window, 0), str(t?.scope)].filter(Boolean).join(' ')} games before this match` : 'your average in your last games before this match';
+  const usualWords = window > 0 ? `your average in your last ${[numText(window, 0), str(t?.scope)].filter(Boolean).join(' ')} matches before this match` : 'your average in your last matches before this match';
   const items: KeyItem[] = [
     {mark: 'meter', tone: 'muted', name: 'bar', text: <><strong>This match:</strong> the bar on a tile or a table row.</>},
     ...(ownTick ? [{mark: 'tick' as const, name: 'own', text: <><strong>Your usual:</strong> {usualWords}. The white tick on a tile’s bar.</>}] : []),
-    ...(band ? [{mark: 'rank' as const, name: 'band', text: <><strong><span className="vk-rank">{band}</span> median:</strong> {medianWords(t, band, d.rank)}</>}] : []),
+    ...(band ? [{mark: 'rank' as const, name: 'band', text: <><strong><span className="vk-rank">{band}</span> median:</strong> {medianWords(t, band, d.rank, d.kickoff)}</>}] : []),
     ...(trends ? [
-      {mark: 'trend' as const, breakBefore: true, name: 'last', text: <><strong>{window > 0 ? `Your last ${numText(window, 0)} games:` : 'Your last games:'}</strong> the line beside Your usual, one point per game before this match.</>},
-      {mark: 'dashed-line' as const, tone: 'muted' as const, name: 'avg', text: <><strong>Your usual</strong> on the line: the dashed line, the average of those games.</>},
+      {mark: 'trend' as const, breakBefore: true, name: 'last', text: <><strong>{window > 0 ? `Your last ${numText(window, 0)} matches:` : 'Your last matches:'}</strong> the line beside Your usual, one point per match before this match.</>},
+      {mark: 'dashed-line' as const, tone: 'muted' as const, name: 'avg', text: <><strong>Your usual</strong> on the line: the dashed line, the average of those matches.</>},
       {mark: 'dot' as const, name: 'this', text: <><strong>This match</strong> on the line: the dot at its end.</>},
     ] : []),
-    ...SIDES.filter(([side]) => band && sides.has(side)).map(([side, tone, lead, words], i) => ({
+    ...sidesOf(slug === LOBBIES ? 'your lobbies’' : 'the rank’s').filter(([side]) => band && sides.has(side)).map(([side, tone, lead, words], i) => ({
       mark: 'sign' as const, tone, breakBefore: i === 0, name: side, text: <><strong>{lead}</strong> {words}</>,
     })),
   ];
@@ -363,7 +401,7 @@ function Flow({d, none, who, onWho}: {d: MvDetail; none: string; who: FlowWho; o
   const zeroItem = player ? (spans.length > 0 ? 'Zero boost' : null) : team ? null : spans.length > 0 || flow.zero ? (flow.zero ? `Zero boost ${str(flow.zero)}` : 'Zero boost') : null;
   const hint = (
     <>
-      <span className="mv-flow-whose">{whose}</span> all game, 0 to 100. Pins are goals.{team ? '' : ' Shaded: at zero boost.'}
+      <span className="mv-flow-whose">{whose}</span> all match, 0 to 100. Pins are goals.{team ? '' : ' Shaded: at zero boost.'}
     </>
   );
   const pill = (value: FlowWho, word: string, side: string, title?: string): ReactElement => (
@@ -415,7 +453,7 @@ function Flow({d, none, who, onWho}: {d: MvDetail; none: string; who: FlowWho; o
           <BoostChart
             id="ov-flow"
             className="mv-flow-chart"
-            label={`${whose} over the match clock; ${numText(goals.length, 0)} goals marked${spans.length > 0 ? `; ${numText(spans.length, 0)} spans at zero boost shaded` : ''}`}
+            label={`${whose} over the match clock; ${numText(goals.length, 0)} ${goals.length === 1 ? 'goal' : 'goals'} marked${spans.length > 0 ? `; ${numText(spans.length, 0)} ${spans.length === 1 ? 'span' : 'spans'} at zero boost shaded` : ''}`}
             series={line}
             length={length}
             goals={goals}
@@ -457,28 +495,11 @@ function Flow({d, none, who, onWho}: {d: MvDetail; none: string; who: FlowWho; o
   );
 }
 
-function DetectorsSection({d}: {d: MvDetail}): ReactElement | null {
-  const det = (d as MvDetail & {detectors?: {kickoffs?: unknown[]; turnovers?: unknown[]}}).detectors;
-  if (!det || (!(det.kickoffs && det.kickoffs.length) && !(det.turnovers && det.turnovers.length))) {
-    return null;
-  }
-  const kicks = det.kickoffs?.length ?? 0;
-  const turns = det.turnovers?.length ?? 0;
-  return (
-    <Section title="Kickoffs and turnovers" id="m-detectors">
-      <p className="mv-hint">
-        {numText(kicks, 0)} {kicks === 1 ? 'kickoff' : 'kickoffs'} · {numText(turns, 0)} {turns === 1 ? 'turnover' : 'turnovers'}
-      </p>
-    </Section>
-  );
-}
-
 function Overview({d, props, who, onWho}: {d: MvDetail; props: MatchViewProps; who: FlowWho; onWho(who: FlowWho): void}): ReactElement {
   return (
     <>
       <ThisMatch d={d} />
       <Flow d={d} none={props.text.no_replay} who={who} onWho={onWho} />
-      <DetectorsSection d={d} />
     </>
   );
 }
@@ -502,21 +523,51 @@ function PositioningAndSpeed({d, none, gameId}: {d: MvDetail; none: string; game
 }
 
 // ---- The "Compare with" row. One pick for the whole match view (Overview, Positioning and speed, All
-// stats); drawn only when the answer holds a rank block with ranks to pick (no row on a 1v1 or casual match). Its keys
+// stats); drawn only when the answer holds a rank block with ranks to pick (no row on a casual match). Its keys
 // (Left, Right, Home, End) are the part's, prevented, so the match view's Left and Right do not open another match.
 
-function CompareWith({rank, pick, onRank}: {rank: MatchRank | null | undefined; pick: string | null | undefined; onRank?(band: string): void}): ReactElement | null {
+function CompareWith({rank, kickoff, pick, onRank}: {
+  rank: MatchRank | null | undefined;
+  kickoff: MatchKickoff | null | undefined;
+  pick: string | null | undefined;
+  onRank?(band: string): void;
+}): ReactElement | null {
   const picker = rank?.picker ?? [];
   if (!rank || picker.length === 0) {
     return null;
   }
-  const rows = picker.map(p => ({key: str(p.band), label: str(p.label), replays: null, numbers: true}));
+  const mode = str(rank.playlist_label);
+  const rows = picker.map(p => ({
+    key: str(p.band),
+    label: str(p.label),
+    replays: p.replays ?? null,
+    dates: p.dates ?? null,
+    numbers: true,
+    steps: p.steps?.map(s => ({
+      key: str(s.band),
+      step: str(s.step),
+      label: str(s.label),
+      replays: s.replays ?? null,
+      dates: s.dates ?? null,
+      numbers: true,
+    })),
+  }));
+  const lobbies = rank.lobbies ?? null;
+  // a pick of your lobbies holds from match to match; in a mode with too few matches the answer's own rank shows
+  const picked = pick && !(pick === LOBBIES && !lobbies?.numbers) ? pick : str(rank.used);
+  const own = str(rank.own) || null;
+  const note = compareNote(rows, picked, mode, kickoff && picked === own ? KICKOFF_RANK : '', lobbies);
   return (
     <div className="mv-cmp" id="m-cmp">
       <span className="pg-cmp-l" id="m-cmp-l">
         Compare with
       </span>
-      <CompareRow rows={rows} playlist={str(rank.playlist_label)} picked={pick ?? str(rank.used)} own={str(rank.own) || null} idPrefix="m" onPick={band => onRank?.(band)} />
+      <CompareRow rows={rows} playlist={mode} picked={picked} own={own} idPrefix="m" ownWords={kickoff ? KICKOFF_RANK : undefined} lobbies={lobbies} onPick={band => onRank?.(band)} />
+      {note ? (
+        <p className="pg-cmp-note" id="m-replays">
+          {note}
+        </p>
+      ) : null}
     </div>
   );
 }
@@ -615,8 +666,10 @@ export function MatchView(props: MatchViewProps): ReactElement {
   const key = live ? `live-${str(live.row.match_guid)}` : props.id != null ? `g${props.id}` : '';
   const before = focusInPage(document);  // read as the pane renders: before this draw removes a focused control
   useEffect(() => {
-    // a focus the table took back (Matches.tsx clears PANE_OWED) is owed here no more
-    const was = PANE_OWED.on ? focus.current : {...focus.current, pending: false};
+    // PANE_OWED is also set and cleared outside the pane: another page opened the match (Shell.tsx), or the table took
+    // the focus back (Matches.tsx)
+    const was = {...focus.current, pending: PANE_OWED.on, nav: PANE_OWED.opened ? '' : focus.current.nav};
+    PANE_OWED.opened = false;
     focus.current = keepPaneFocus(document, was, key, before);
     PANE_OWED.on = focus.current.pending;
   });
@@ -624,12 +677,32 @@ export function MatchView(props: MatchViewProps): ReactElement {
     <div className="mv-page" aria-busy={waiting ? true : undefined} onFocus={event => { focus.current = {...focus.current, nav: navOf(event.target.id)}; }}>
       <div className="mv-top ptop">
         <span className="mv-back">
-          <Button id="m-back" variant="secondary" label="All matches" onClick={props.onTable} />
+          <Button
+            id="m-back"
+            variant="secondary"
+            label={props.backLabel || 'All matches'}
+            endContent={<kbd className="mv-keycap" aria-hidden="true">Esc</kbd>}
+            onClick={props.onTable}
+          />
         </span>
         <Parts id="m-context" className="mv-context" list={context} />
         <span className="mv-nav">
-          <Button id="m-newer" variant="secondary" label="Newer" isDisabled={up.off} onClick={up.go} />
-          <Button id="m-older" variant="secondary" label="Older" isDisabled={down.off} onClick={down.go} />
+          <Button
+            id="m-newer"
+            variant="secondary"
+            label="Newer"
+            endContent={<kbd className="mv-keycap" aria-hidden="true">{'\u2190'}</kbd>}
+            isDisabled={up.off}
+            onClick={up.go}
+          />
+          <Button
+            id="m-older"
+            variant="secondary"
+            label="Older"
+            endContent={<kbd className="mv-keycap" aria-hidden="true">{'\u2192'}</kbd>}
+            isDisabled={down.off}
+            onClick={down.go}
+          />
         </span>
       </div>
       {live ? <LiveMatch m={live.row} text={{...LIVE_TEXT, ...(props.liveText ?? {})}} replayDownload={props.replayDownload} /> : null}
@@ -659,7 +732,13 @@ export function MatchView(props: MatchViewProps): ReactElement {
         <div id="m-match" className="mv-match">
           <Head d={d} />
           {detailOf(d) === 'pending' && partsDrawn(d) ? null : <DetailLine d={d} />}
-          <CompareWith rank={d.rank} pick={props.rankPick} onRank={props.onRank} />
+          <CompareWith rank={d.rank} kickoff={d.kickoff} pick={props.rankPick} onRank={props.onRank} />
+          {str(d.table?.band_label) ? (
+            <p id="m-colour-key" className="mv-colour-key">
+              <span className="mv-key-pos">Green</span> or <span className="mv-key-neg">red</span>
+              {`: outside the middle half of ${d.table?.band === LOBBIES ? 'the players in your lobbies' : `${str(d.table?.band_label)} matches`}. Grey: inside it. White: no better side.`}
+            </p>
+          ) : null}
           <Tabs tab={tab} onTab={props.onTab} />
           <TabPane tab={tab}>
             {tab === 'overview' ? <Overview d={d} props={props} who={who} onWho={onWho} /> : tab === 'positioning' ? <PositioningAndSpeed d={d} none={props.text.no_replay} gameId={props.id} /> : <AllStats key={String(d.game_id ?? '')} state={props.stats} onRetry={props.onStatsRetry} />}

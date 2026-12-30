@@ -16,8 +16,7 @@ from backpost import debriefwin, live, opener, overlay
 # The host re-arms the page's paint flag after each
 # placement of a surface that is not yet visible, and waits for `window.__painted` before alpha 255.
 #
-# In memory only: a fake user32, a fake page and a fake clock (the host pattern of tests/test_live_card.py
-# FocusU32 / FocusPage). No window, no sleep, no browser.
+# In memory only: a fake user32, a fake page and a fake clock. No window, no sleep, no browser.
 #
 # The seam these tests fix:
 # - re-arm: one `evaluate_js` whose script calls `window.__repaint(` and does not name `__painted`; the page answers
@@ -292,7 +291,7 @@ def test_settle_is_outside_the_three_second_limit(monkeypatch):
 # the matches, so the first pill of a session is a show, not a host start. A failed warm start leaves the cold start
 # at the pill as it was, with one line. The host still stops with Rocket League's close and with the engine.
 #
-# Overlay side: a fake Popen / job / resume (the tests/test_watcher_config_and_startup.py pattern), no process.
+# Overlay side: a fake Popen / job / resume, no process.
 # Host side: a fake user32 and fake windows; no window, no browser.
 GUID_A = "B43A0000000000000000000000000000"
 GUID_B = "B43B0000000000000000000000000000"
@@ -318,7 +317,7 @@ class World:
     def __init__(self, monkeypatch, tmp_path):
         monkeypatch.chdir(tmp_path)  # the live report is written under ./reports
         self.processes, self.events = [], []
-        self.job_ok, self.resume_ok = [True], [True]
+        self.job_ok, self.spawn_ok = [True], [True]
         self.rl, self.phase = [True], ["menu"]
         world = self
 
@@ -337,6 +336,8 @@ class World:
 
         class Process:
             def __init__(self, *args, **kwargs):
+                if not world.spawn_ok[0]:
+                    raise OSError("spawn failed")
                 self.pid = 9000 + len(world.processes)
                 self._handle = self.pid
                 self.stdin = Stdin()
@@ -367,8 +368,6 @@ class World:
 
         monkeypatch.setattr(overlay.subprocess, "Popen", Process)
         monkeypatch.setattr(overlay, "_job_for", job_for)
-        monkeypatch.setattr(overlay, "_ntdll", SimpleNamespace(
-            NtResumeProcess=lambda handle: 0 if self.resume_ok[0] else 1), raising=False)
         monkeypatch.setattr(overlay.winjob, "terminate", terminate)
         monkeypatch.setattr(overlay.winjob, "close", lambda job: self.events.append(("close", job)))
         monkeypatch.setattr(overlay, "rl_monitor_rect", lambda: (0, 0, 1920, 1080))
@@ -496,9 +495,9 @@ def test_warm_host_exit_falls_back_to_the_cold_start(world, capsys, code):
     assert len(world.processes) == 3 and world.processes[2].returncode is None, "the next RL run warms again"
 
 
-@pytest.mark.parametrize("flag, reason", [("job_ok", "no job object"), ("resume_ok", "host start failed")])
+@pytest.mark.parametrize("flag, reason", [("job_ok", "no job object"), ("spawn_ok", "host start failed")])
 def test_warm_start_failure_keeps_the_overlay_on(world, capsys, flag, reason):
-    """A warm start that cannot get its job or resume: one warm-failed line instead of the cold-start fallback; the
+    """A warm start that cannot spawn or get its job: one warm-failed line instead of the cold-start fallback; the
     match end's cold start still works."""
     getattr(world, flag)[0] = False
     world.tick(3)

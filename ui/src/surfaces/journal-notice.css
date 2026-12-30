@@ -1,7 +1,8 @@
 /* The journal notice in the overlay host's lobby window (JournalNotice.tsx), drawn as a second pill:
    the pill's box (pill.css: 12 px padding, 1 px border, the container radius, the surface fill at the overlay's backing
    opacity, flat) and the pill's three rows (24 + 4 + 20 + 2 + 20). The warn mark stands in a 16 px column of its own,
-   so the three lines start on one left edge. Figtree; 14 px floor for the overlay. Tokens only. */
+   so the three lines start on one left edge. Figtree; 14 px floor for the overlay. Tokens only. The red notice
+   (RedNotice.tsx, .jn-red) is the same box in the dark red of the --notice-red tokens. */
 :where([data-ui-surface]) .jn{
 display:grid;
 grid-template-columns:16px minmax(0,1fr);
@@ -42,3 +43,9 @@ line-height:var(--lh-row);
 font-weight:var(--font-weight-medium);
 color:var(--color-text-secondary);
 }
+:where([data-ui-surface]) .jn.jn-red{
+border-color:var(--notice-red-edge);
+background:rgb(from var(--notice-red) r g b / var(--ov-o,.96));
+}
+:where([data-ui-surface]) .jn-red .jn-ico{color:var(--notice-red-mark)}
+:where([data-ui-surface]) .jn-red > .jn-hint{color:var(--notice-red-hint)}

@@ -1,9 +1,17 @@
-"""Owner rulings that many tests check: one list each (AGENTS.md, "Pin a rule once")."""
+"""Keep one list per rule so the tests enforce the same wording."""
 import re
+
+# The report sheet names the reference of the engine's side word: that word -> what a row of the sheet reads. The SSL
+# columns of Session and Progress keep the engine's word.
+SHEET_SSL_WORDS = {"Higher": "Above SSL", "Lower": "Below SSL"}
 
 # "No chevron expanders": the characters a drawn page must not hold. A test adds its own extras to the class.
 CHEVRON_CHARS = "›»▶▸▾▼⌄❯"
 CHEVRONS = f"[{CHEVRON_CHARS}]"  # a regex class of them
+
+# The decimal rule of ui/src/format.ts: a mean under 10 keeps one decimal and drops ".0" ("2.4%", "2%"), any other
+# percent is whole. A regex of the percents that the app never writes ("12.5%", "2.45%", "2.0%").
+UNWRITTEN_PERCENT = r"\d{2,}\.\d+%|\d\.(?:0|\d{2,})%"
 
 # "Stats only: no coach, no advice words": the judgement words a drawn page must not hold (whole words, lower case).
 JUDGEMENT_WORDS = ("great", "bad", "poor", "improve", "should", "needs work", "try to", "focus on", "well done")

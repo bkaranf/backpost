@@ -26,6 +26,7 @@ from pathlib import Path
 
 import pytest
 
+from helpers_replica_switch import NO_FAKE_PSYNET, set_switch
 from helpers_watcher_replay_fetch import _offline_fetcher
 from backpost import db, debrief_ui, livestream, matches, replay_fetch
 
@@ -80,9 +81,17 @@ class _Resp:
 
     def __init__(self, url, body=b"REPLAY"):
         self.url, self._body = url, body
+        self._pos = 0
 
-    def read(self, *a):
-        return self._body
+    def read(self, n=-1):
+        if self._pos >= len(self._body):
+            return b""
+        end = len(self._body) if n is None or n < 0 else self._pos + n
+        chunk = self._body[self._pos:end]
+        self._pos = end
+        return chunk
+
+    read1 = read
 
     def info(self):
         return email.message.Message()
@@ -127,12 +136,21 @@ def opened(monkeypatch):
     return seen
 
 
+def _get_bytes(url: str) -> bytes:
+    """Drive the real replay_fetch._get(url, dest) into a real temporary file and return its bytes."""
+    import tempfile
+    with tempfile.TemporaryFile() as fh:
+        replay_fetch._get(url, fh)
+        fh.seek(0)
+        return fh.read()
+
+
 @pytest.mark.parametrize("url, scheme", [
     ("file:///C:/Windows/win.ini", "file"), ("ftp://x/y", "ftp"), ("http://example.com/r", "http"),
     ("http://127.0.0.1:49190/r", "http"), ("http://localhost:49190/r", "http")])
 def test_get_refuses_before_anything_is_opened(opened, url, scheme):
     with pytest.raises(OSError) as err:
-        replay_fetch._get(url)
+        _get_bytes(url)
     assert opened == [], ("the URL was opened before the scheme check", opened)
     assert str(err.value) == f"download refused: {scheme} URL", str(err.value)
 
@@ -140,27 +158,35 @@ def test_get_refuses_before_anything_is_opened(opened, url, scheme):
 @pytest.mark.parametrize("url", ["//x/y", "x/y", "", "https:///r", "https://"])
 def test_get_refuses_a_url_with_no_scheme_or_no_host(opened, url):
     with pytest.raises(OSError, match="^download refused"):
-        replay_fetch._get(url)
+        _get_bytes(url)
     assert opened == [], opened
 
 
 def test_get_opens_https(opened):
-    assert replay_fetch._get("https://example.com/r") == b"REPLAY"
+    assert _get_bytes("https://example.com/r") == b"REPLAY"
     assert opened == ["https://example.com/r"], opened
 
 
 @pytest.mark.parametrize("url", ["http://127.0.0.1:49190/r", "http://localhost:49190/r", "http://[::1]:49190/r"])
 def test_get_opens_loopback_http_under_the_fake_psynet(opened, monkeypatch, tmp_path, url):
-    monkeypatch.setenv("BACKPOST_FAKE_PSYNET", str(tmp_path / "history.json"))
-    assert replay_fetch._get(url) == b"REPLAY"
+    set_switch(monkeypatch, tmp_path / "history.json")
+    assert _get_bytes(url) == b"REPLAY"
     assert opened == [url], opened
 
 
 @pytest.mark.parametrize("url", ["http://example.com/r", "http://127.0.0.1.example.com/r", "file:///C:/x"])
 def test_get_refuses_other_urls_under_the_fake_psynet(opened, monkeypatch, tmp_path, url):
-    monkeypatch.setenv("BACKPOST_FAKE_PSYNET", str(tmp_path / "history.json"))
+    set_switch(monkeypatch, tmp_path / "history.json")
     with pytest.raises(OSError, match="^download refused"):
-        replay_fetch._get(url)
+        _get_bytes(url)
+    assert opened == [], opened
+
+
+@pytest.mark.parametrize("switch, replica", NO_FAKE_PSYNET)
+def test_get_refuses_loopback_http_in_normal_play(opened, monkeypatch, tmp_path, switch, replica):
+    set_switch(monkeypatch, tmp_path / "history.json", switch, replica)
+    with pytest.raises(OSError, match="^download refused: http URL$"):
+        _get_bytes("http://127.0.0.1:49190/r")
     assert opened == [], opened
 
 
@@ -204,7 +230,7 @@ def test_redirect_rig_follows_an_https_redirect(hops):
     plan, seen = hops
     plan["https://example.com/r"] = "https://cdn.example.com/x"
     plan["https://cdn.example.com/x"] = b"MOVED"
-    assert replay_fetch._get("https://example.com/r") == b"MOVED"
+    assert _get_bytes("https://example.com/r") == b"MOVED"
     assert seen == ["https://example.com/r", "https://cdn.example.com/x"], seen
 
 
@@ -213,16 +239,26 @@ def test_redirect_to_a_refused_url_is_not_followed(hops, target):
     plan, seen = hops
     plan["https://example.com/r"] = target
     with pytest.raises(OSError, match="download refused"):
-        replay_fetch._get("https://example.com/r")
+        _get_bytes("https://example.com/r")
+    assert seen == ["https://example.com/r"], ("the redirect target was opened", seen)
+
+
+@pytest.mark.parametrize("switch, replica", NO_FAKE_PSYNET)
+def test_redirect_to_loopback_http_is_refused_in_normal_play(hops, monkeypatch, tmp_path, switch, replica):
+    plan, seen = hops
+    set_switch(monkeypatch, tmp_path / "history.json", switch, replica)
+    plan["https://example.com/r"] = "http://127.0.0.1:49190/x"
+    with pytest.raises(OSError, match="^download refused: http URL$"):
+        _get_bytes("https://example.com/r")
     assert seen == ["https://example.com/r"], ("the redirect target was opened", seen)
 
 
 def test_redirect_to_loopback_http_is_followed_under_the_fake_psynet(hops, monkeypatch, tmp_path):
     plan, seen = hops
-    monkeypatch.setenv("BACKPOST_FAKE_PSYNET", str(tmp_path / "history.json"))
+    set_switch(monkeypatch, tmp_path / "history.json")
     plan["http://127.0.0.1:49190/r"] = "http://127.0.0.1:49190/x"
     plan["http://127.0.0.1:49190/x"] = b"MOVED"
-    assert replay_fetch._get("http://127.0.0.1:49190/r") == b"MOVED"
+    assert _get_bytes("http://127.0.0.1:49190/r") == b"MOVED"
     assert seen == ["http://127.0.0.1:49190/r", "http://127.0.0.1:49190/x"], seen
 
 
@@ -232,15 +268,16 @@ def _files(root):
 
 
 def _fetch_rig(tmp_path, monkeypatch, history):
+    from helpers_watcher_replay_fetch import fake_download
     f, calls, lines, con = _offline_fetcher(tmp_path, monkeypatch)
     f.rl_running = lambda: False
     got = []
 
-    def fake_get(url, *a, **k):
+    def fake_get(url):
         got.append(url)
         return b"REPLAY:" + url.encode()
     monkeypatch.setattr(replay_fetch.psynet, "match_history", lambda *a, **k: history)
-    monkeypatch.setattr(replay_fetch, "_get", fake_get)
+    monkeypatch.setattr(replay_fetch, "_get", fake_download(fake_get))
     return f, lines, con, got
 
 

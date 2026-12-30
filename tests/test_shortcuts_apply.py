@@ -1,5 +1,5 @@
-"""Shortcuts: a key or a controller button cleared to "Not set", a per-row default, one Apply
-(Api.apply_bindings) and the five slot states. Engine only: the page has its own tests."""
+"""Shortcuts: a key or a controller button cleared to "Not set", a per-row default, one save
+call (Api.apply_bindings) and the five slot states. Engine only: the page has its own tests."""
 from __future__ import annotations
 
 import queue
@@ -171,7 +171,7 @@ def test_the_engine_never_registers_a_not_set_key_and_no_hint_names_it(tmp_path,
     assert api.settings()["slots"]["report"]["state"] == "working"
 
 
-# ---------------------------------------------------------------- one Apply
+# ---------------------------------------------------------------- one save call
 def test_two_keys_swap_in_one_apply(tmp_path, monkeypatch):
     api, cfg = _api(tmp_path, "player_ids: [x]\n")
     user32 = User32()
@@ -181,7 +181,7 @@ def test_two_keys_swap_in_one_apply(tmp_path, monkeypatch):
     user32.calls.clear()
     reply = api.apply_bindings({"toggle": "ctrl+shift+r", "report": "Ctrl+Shift+F8"})
     _shape(reply)
-    assert reply["ok"] is True and user32.calls == [], "the Apply drives no register pass: the engine's pass does"
+    assert reply["ok"] is True and user32.calls == [], "the save drives no register pass: the engine's pass does"
     assert reply["slots"]["toggle"]["value"] == "ctrl+shift+r" and reply["slots"]["report"]["value"] == "ctrl+shift+f8"
     assert reply["slots"]["toggle"]["state"] == reply["slots"]["report"]["state"] == "saved"
     assert reply["slots"]["toggle"]["reason"] == hotkeys.SAVED_WAITING
@@ -256,6 +256,7 @@ def test_two_controller_slots_may_share_a_button(tmp_path):
 def test_a_broken_config_refuses_every_slot_and_stays(tmp_path):
     api, cfg = _api(tmp_path, "player_ids: [\n")
     reply = api.apply_bindings({"toggle": "ctrl+alt+k"})
+    assert reply.pop("data_change") == 0, "a refusal names the data folder it is about"
     _shape(reply)
     assert reply["ok"] is False
     assert all(r == {"state": "refused", "reason": app.SETTINGS_TEXT_MISTAKE, "value": None, "label": "Not set"}

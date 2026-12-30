@@ -85,7 +85,7 @@ def test_calendar_exact_rows_and_now_bounds(tmp_path):
         con.close()
 
 
-def test_counter_fall_after_calendar_creates_season_26(tmp_path):
+def test_counter_fall_after_calendar_creates_season_26(tmp_path, monkeypatch):
     con = db.connect(tmp_path / "fall.db")
     try:
         before_ts = _utc(2027, 3, 1, 18, 0)
@@ -98,6 +98,9 @@ def test_counter_fall_after_calendar_creates_season_26(tmp_path):
         assert season_reset.current_season(con, ACCT, now=_utc(2027, 3, 15, 0, 0)) == starts[-1]
         # Before fall_ts, season 26 is not yet active
         assert season_reset.current_season(con, ACCT, now=_utc(2027, 3, 10, 17, 59))["season"] == 25
+        # Disabling the counter veto does not affect rule 2 counter-fall detection
+        monkeypatch.setattr(season_reset, "COUNTER_VETO_ENABLED", False)
+        assert season_reset.current_season(con, ACCT, now=_utc(2027, 3, 15, 0, 0)) == starts[-1]
     finally:
         con.close()
 
@@ -184,18 +187,6 @@ def test_counter_veto_blocks_shift_when_enabled_and_allows_when_disabled(tmp_pat
         monkeypatch.setattr(season_reset, "COUNTER_VETO_ENABLED", False)
         cur = season_reset.current_season(con, ACCT, now=now)
         assert cur == {"season": 26, "start": t2, "source": "shift"}
-    finally:
-        con.close()
-
-
-def test_counter_veto_does_not_affect_rule_2_when_disabled(tmp_path, monkeypatch):
-    con = db.connect(tmp_path / "veto_off_rule2.db")
-    try:
-        fall_ts = _utc(2027, 2, 1, 12, 0)
-        _add_fall(con, ACCT, 11, _utc(2027, 1, 20, 12, 0), fall_ts)
-        monkeypatch.setattr(season_reset, "COUNTER_VETO_ENABLED", False)
-        cur = season_reset.current_season(con, ACCT, now=_utc(2027, 2, 10, 0, 0))
-        assert cur == {"season": 26, "start": fall_ts, "source": "counter"}
     finally:
         con.close()
 
@@ -489,6 +480,29 @@ def test_account_forms_meet_in_any_letter_case(tmp_path):
         con.close()
 
 
+def test_each_stored_letter_case_of_a_counter_keeps_its_own_span(tmp_path):
+    """Reported fault: two forms stored before the readers met them. The older row's unchanged span covers both rank
+    readings and still vetoes the shift; the newer row alone does not cover them. A later read of the same count under
+    the older form keeps that span."""
+    t1 = season_reset.SEASON_CALENDAR[-1][1] + timedelta(days=65)
+    t2 = t1 + timedelta(days=5)
+    con = db.connect(tmp_path / "two_forms.db")
+    try:
+        _add_mmr(con, 11, 1200, t1, account_id="Epic:abc123")
+        _add_mmr(con, 11, 1240, t2, account_id="Epic:abc123")
+        for form, first, last in (("Epic:ABC123", t1 - timedelta(days=1), t2 + timedelta(days=1)),
+                                  ("Epic:abc123", t2 + timedelta(days=2), t2 + timedelta(days=3))):
+            con.execute("INSERT INTO meta (key, value) VALUES (?, ?)", (db.GAMES_COUNTER_KEY.format(form, 11),
+                        json.dumps({"value": 10, "ts": _iso(last), "first_ts": _iso(first)})))
+        con.commit()
+        assert season_reset.current_season(con, "Epic:abc123", now=t2 + timedelta(days=4))["season"] == 25
+        db.record_games_counter(con, "Epic:ABC123", 11, 10, _iso(t2 + timedelta(days=4)))
+        con.commit()
+        assert season_reset.current_season(con, "Epic:abc123", now=t2 + timedelta(days=5))["season"] == 25
+    finally:
+        con.close()
+
+
 def test_two_playlists_count_only_when_their_gaps_overlap(tmp_path):
     last_cal = season_reset.SEASON_CALENDAR[-1][1]
     a1, a2 = last_cal + timedelta(days=70), last_cal + timedelta(days=75)
@@ -700,3 +714,35 @@ def test_legacy_counter_row_without_first_ts_reads_as_before_and_upgrades_on_rep
         assert season_reset.current_season(con3, ACCT, now=now)["season"] == 25
     finally:
         con3.close()
+
+
+def test_season_calendar_module_matches_season_reset_and_checks_boundaries():
+    """Shared stdlib-only season_calendar provides SEASON_CALENDAR and boundary lookups."""
+    from backpost import season_calendar
+
+    assert season_reset.SEASON_CALENDAR is season_calendar.SEASON_CALENDAR
+    s25 = dict(season_calendar.SEASON_CALENDAR)[25]
+    s20 = dict(season_calendar.SEASON_CALENDAR)[20]
+    assert season_calendar.season_for_time(s20 - timedelta(seconds=1)) is None
+    assert season_calendar.season_start_for_time(s20 - timedelta(seconds=1)) is None
+    assert season_calendar.season_for_time(s25 - timedelta(seconds=1)) == 24
+    assert season_calendar.season_for_time(s25) == 25
+    assert season_calendar.season_start_for_time(s25 + timedelta(days=2)) == s25
+    assert season_calendar.same_calendar_season(s25 - timedelta(seconds=1), s25) is False
+    assert season_calendar.same_calendar_season(s25, s25 + timedelta(days=10)) is True
+    assert season_calendar.same_calendar_season(s20 - timedelta(days=1), s20 - timedelta(days=2)) is False
+
+
+def test_season_starts_skips_db_scans_within_shift_min_days_of_calendar(tmp_path):
+    """Within SHIFT_MIN_DAYS of the last calendar season start, season_starts skips database scans."""
+    con = db.connect(tmp_path / "skip.db")
+    try:
+        last_cal_start = season_reset.SEASON_CALENDAR[-1][1]
+        sqls: list[str] = []
+        con.set_trace_callback(sqls.append)
+        inside = season_reset.season_starts(con, ACCT, now=last_cal_start + timedelta(days=season_reset.SHIFT_MIN_DAYS - 1))
+        con.set_trace_callback(None)
+        assert [s["season"] for s in inside] == [n for n, _ in season_reset.SEASON_CALENDAR]
+        assert sqls == [], sqls
+    finally:
+        con.close()

@@ -240,7 +240,7 @@ def test_app_signal_guard_is_fresh(scan, monkeypatch):
 
     sent = []
     monkeypatch.setattr("backpost.epic.signed_in", lambda: True)
-    monkeypatch.setattr("backpost.app.signal_session", lambda sid, **k: sent.append(sid) or False, raising=False)
+    monkeypatch.setattr("backpost.app_signal.signal_session", lambda sid, **k: sent.append(sid) or False, raising=False)
     monkeypatch.setattr(watcher, "_send_failed", {})
     before = scan.snapshots
     watcher._signal_app(Con(), 7, "ready")
@@ -478,7 +478,6 @@ def test_a_match_not_published_keeps_the_next_timed_fetch(tmp_path, monkeypatch)
     f._close_tries = replay_fetch.CLOSE_TRIES - 1
     f._connection = lambda: (None, False)
     f._missing = lambda con: {1: {"ABC"}}
-    f._history_gap = lambda con, missing: 0
     f._finish_close = lambda: setattr(f, "_closing", [])
     f._after_close_try(w.now)
     assert f._timer_skip() is False, "a match not published yet keeps the next timed fetch"

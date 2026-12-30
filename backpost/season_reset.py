@@ -16,15 +16,7 @@ import sqlite3
 
 from backpost import db, timeutil
 from backpost.logutil import warn
-
-SEASON_CALENDAR: tuple[tuple[int, datetime], ...] = (
-    (20, datetime(2025, 9, 17, 16, 0, 0, tzinfo=timezone.utc)),
-    (21, datetime(2025, 12, 10, 17, 0, 0, tzinfo=timezone.utc)),
-    (22, datetime(2026, 3, 11, 16, 0, 0, tzinfo=timezone.utc)),
-    (23, datetime(2026, 6, 10, 16, 0, 0, tzinfo=timezone.utc)),
-    (24, datetime(2026, 9, 23, 16, 0, 0, tzinfo=timezone.utc)),
-    (25, datetime(2026, 12, 14, 17, 0, 0, tzinfo=timezone.utc)),
-)
+from backpost.season_calendar import SEASON_CALENDAR
 
 COUNTER_VETO_ENABLED = True
 SHIFT_MIN_DAYS = 60
@@ -124,7 +116,7 @@ def _counter_window(
     all_falls: list[dict],
 ) -> tuple[datetime, datetime, list[datetime]] | None:
     try:
-        counter = db.games_counter(con, stored_form, playlist)
+        counter = db.games_counter(con, stored_form, playlist, one_form=True)
     except sqlite3.Error as exc:
         warn("season_reset", exc, "games counter read", once="season-reset-counter-read")
         return None
@@ -348,7 +340,9 @@ def season_starts(
         if start <= now_utc
     ]
     last_cal_start = SEASON_CALENDAR[-1][1]
-    if now_utc <= last_cal_start or con is None:
+    min_gap = timedelta(days=SHIFT_MIN_DAYS)
+    # No counter or shift season can start within SHIFT_MIN_DAYS of the last calendar start, so skip table scans.
+    if now_utc < last_cal_start + min_gap or con is None:
         return starts
 
     acct = _norm_account(account_id)
@@ -358,11 +352,10 @@ def season_starts(
     counter_starts: list[datetime] = []
     latest_counter = last_cal_start
     for fall in post_falls:
-        if fall["before_fall_ts"] >= latest_counter:
+        if fall["before_fall_ts"] >= latest_counter and fall["fall_ts"] - latest_counter >= min_gap:
             latest_counter = fall["fall_ts"]
             counter_starts.append(latest_counter)
 
-    min_gap = timedelta(days=SHIFT_MIN_DAYS)
     shift_times = [
         t2
         for t2 in _shift_candidates(con, acct, now_utc, last_cal_start, all_falls)
@@ -379,7 +372,7 @@ def season_starts(
     latest_season = starts[-1]["season"]
     for when, _prio, kind, fall in events:
         if kind == "counter":
-            if fall is not None and fall["before_fall_ts"] >= latest_start:
+            if fall is not None and fall["before_fall_ts"] >= latest_start and when - latest_start >= min_gap:
                 latest_season += 1
                 latest_start = when
                 starts.append({"season": latest_season, "start": when, "source": "counter"})

@@ -3,7 +3,9 @@ from __future__ import annotations
 import sqlite3
 from datetime import datetime, timezone
 import json
+import queue
 import time
+from types import SimpleNamespace
 from datetime import datetime
 from datetime import datetime, timedelta, timezone
 import pytest
@@ -156,11 +158,235 @@ def test_repair_matches_a_dashed_lowercase_row(tmp_path, support):
     assert set(_rows(path)) == {dashed}
 
 
+# --- the correction of saved no-contest matches ---
+# An older version saved a match that the game cancelled as a win or a loss. The engine start corrects those rows once.
+def _event(guid, name, **data):
+    return {"Event": name, "Data": {"MatchGuid": guid, **data}}
+
+
+def _saved(support, path, guid, outcome, *ends):
+    """A match stored with these end events, and its row as an older version saved it: `outcome`, 0-1."""
+    client = _client(support, path)
+    _play(client, [(t, ev) for t, ev in support.scripted_stream(guid) if ev["Event"] != "MatchEnded"])
+    _play(client, [(30.0 + i, _event(guid, name, **data)) for i, (name, data) in enumerate(ends)])
+    client._handle(None, 100.0)  # An event after the first end waits in the queue for a later tick
+    stored = [name for name, in _sql(path, "SELECT event FROM live_events WHERE match_guid = ? ORDER BY rowid", (guid,))]
+    assert [name for name in stored if name in live.END_EVENTS] == [name for name, _ in ends]
+    _sql(path, "UPDATE matches SET outcome = ?, won = ? WHERE match_guid = ?",
+         (outcome, {"win": 1, "loss": 0}.get(outcome), guid))
+
+
+def _everything(path):
+    """Every row of every table, but the mark of the correction."""
+    tables = [name for name, in _sql(path, "SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")]
+    return {name: [row for row in _sql(path, f"SELECT * FROM {name}") if row[0] != live.NO_CONTEST_CORRECTED_KEY]
+            for name in tables}
+
+
+CANCELLED = ("MatchEnded", {"WinnerTeamNum": live.NO_CONTEST})
+WON_BY_1 = ("MatchEnded", {"WinnerTeamNum": 1})
+
+
+@pytest.mark.parametrize("ends", [
+    [CANCELLED], [CANCELLED, ("PodiumStart", {}), ("MatchDestroyed", {})], [("PodiumStart", {}), CANCELLED],
+    [("MatchDestroyed", {}), CANCELLED], [CANCELLED, WON_BY_1]],
+    ids=["alone", "first", "after-the-podium", "after-the-teardown", "before-a-later-winner"])
+@pytest.mark.parametrize("outcome", ["win", "loss"])
+def test_a_saved_result_of_a_cancelled_match_is_corrected_once(tmp_path, support, capsys, outcome, ends):
+    path = tmp_path / "r.db"
+    _saved(support, path, GUID_A, outcome, *ends)
+    before = _everything(path)
+    (old,) = before["matches"]
+    capsys.readouterr()
+    assert _client(support, path).correct_no_contest() == 1
+    assert _rows(path)[GUID_A][1:] == (0, 1, None, "abandoned", None)
+    assert f"live: no-contest correction {GUID_A[:8]}: {outcome} 0-1 is abandoned, ended" in capsys.readouterr().out
+    after = _everything(path)
+    (new,) = after["matches"]
+    assert [a for a, b in zip(old, new) if a != b] == [{"win": 1, "loss": 0}[outcome], outcome], "only the result"
+    assert {**after, "matches": []} == {**before, "matches": []}
+    assert _client(support, path).correct_no_contest() == 0 and _everything(path) == after
+
+
+@pytest.mark.parametrize("ends", [
+    [WON_BY_1], [WON_BY_1, CANCELLED], [("MatchEnded", {})], [("MatchEnded", {"WinnerTeamNum": "-1"})],
+    [("MatchEnded", {"WinnerTeamNum": 255})], [("PodiumStart", {})], [("MatchDestroyed", {})]],
+    ids=["winner", "winner-before-a-later-cancel", "no-winner", "text", "unknown", "podium-only", "teardown-only"])
+@pytest.mark.parametrize("outcome", ["win", "loss"])
+def test_every_other_saved_result_stays(tmp_path, support, outcome, ends):
+    path = tmp_path / "r.db"
+    _saved(support, path, GUID_A, outcome, *ends)
+    _saved(support, path, GUID_B, "loss", CANCELLED)
+    before = _rows(path)
+    assert _client(support, path).correct_no_contest() == 1  # B only
+    after = _rows(path)
+    assert after[GUID_A] == before[GUID_A] and after[GUID_B][4] == "abandoned"
+
+
+def test_the_correction_leaves_a_lost_match_and_names_an_unreadable_event(tmp_path, support, capsys):
+    path = tmp_path / "r.db"
+    _saved(support, path, GUID_A, "abandoned", CANCELLED)
+    _sql(path, "UPDATE matches SET end_reason = 'engine_restart', end_json = '{}'")
+    _saved(support, path, GUID_B, "loss", CANCELLED)
+    _sql(path, "UPDATE live_events SET data = '{' WHERE match_guid = ? AND event = 'MatchEnded'", (GUID_B,))
+    before = _everything(path)
+    capsys.readouterr()
+    assert _client(support, path).correct_no_contest() == 0
+    assert _everything(path) == before
+    assert f"live: no-contest correction {GUID_B[:8]}: unreadable end event JSONDecodeError" in capsys.readouterr().out
+
+
+def test_the_correction_reads_older_stamps_and_a_dashed_lowercase_row(tmp_path, support):
+    path = tmp_path / "r.db"
+    _saved(support, path, GUID_A, "loss", WON_BY_1, CANCELLED)
+    _saved(support, path, GUID_B, "loss", CANCELLED)
+    dashed = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
+    _sql(path, "UPDATE matches SET match_guid = ? WHERE match_guid = ?", (dashed, GUID_B))
+    _sql(path, "UPDATE live_events SET received_at = '2026-10-05T10:00:00', source = NULL WHERE event = 'MatchEnded'")
+    assert _client(support, path).correct_no_contest() == 1
+    assert _rows(path)[dashed][4] == "abandoned" and _rows(path)[GUID_A][4] == "loss"
+
+
+def test_a_corrected_match_with_a_replay_counts_nowhere(tmp_path, support):
+    path = tmp_path / "r.db"
+    _saved(support, path, GUID_A, "loss", CANCELLED)
+    _sql(path, "INSERT INTO games (path, played_at, playlist_id, own_score, opp_score, won, match_guid) "
+               "VALUES ('x.replay', '2026-10-05', 13, 0, 1, 0, ?)", (GUID_A,))
+    _sql(path, "UPDATE matches SET game_id = (SELECT id FROM games)")
+    assert _client(support, path).correct_no_contest() == 1
+    con = db.connect_readonly(path)
+    try:
+        listed = matches.match_list(con, tmp_path / "reports")["sessions"]
+    finally:
+        con.close()
+    assert [(s["wins"], s["losses"], s["abandoned"]) for s in listed] == [(0, 0, 1)]
+
+
+def test_an_older_backup_is_corrected_after_its_restore(tmp_path, support):
+    path, backup = tmp_path / "r.db", tmp_path / "backup.db"
+    _saved(support, path, GUID_A, "loss", CANCELLED)
+    with sqlite3.connect(path) as src, sqlite3.connect(backup) as dst:
+        src.backup(dst)
+    src.close(), dst.close()
+    assert _client(support, path).correct_no_contest() == 1
+    # The database holds the mark: a result saved later is not looked at again
+    _sql(path, "UPDATE matches SET outcome = 'loss', won = 0")
+    assert _client(support, path).correct_no_contest() == 0
+    assert _client(support, backup).correct_no_contest() == 1
+    assert _rows(backup)[GUID_A][3:] == (None, "abandoned", None)
+
+
+def _run_around(path, guids):
+    """A closed run that holds the ends of these matches, judged 'ready'. Returns its id."""
+    ends = [datetime.fromisoformat(_rows(path)[guid][0]) for guid in guids]
+    _sql(path, "INSERT INTO rl_sessions (started_at, ended_at, state) VALUES (?, ?, 'ready')",
+         tuple(when.isoformat() for when in (min(ends) - timedelta(minutes=10), max(ends) + timedelta(seconds=30))))
+    return _sql(path, "SELECT MAX(id) FROM rl_sessions")[0][0]
+
+
+@pytest.mark.parametrize("other, state", [(None, "empty"), (GUID_B, "ready")], ids=["alone", "beside-a-loss"])
+def test_a_run_is_listed_only_with_a_match_after_the_correction(tmp_path, support, other, state):
+    path = tmp_path / "r.db"
+    _saved(support, path, GUID_A, "loss", CANCELLED)
+    if other:
+        _saved(support, path, other, "loss", WON_BY_1)
+    sid = _run_around(path, [guid for guid in (GUID_A, other) if guid])
+    assert _client(support, path).correct_no_contest() == 1
+    assert _sql(path, "SELECT id, state FROM rl_sessions") == [(sid, state)]
+
+
+def test_a_fault_in_the_correction_changes_nothing_and_the_next_start_tries_again(tmp_path, support, monkeypatch):
+    path = tmp_path / "r.db"
+    _saved(support, path, GUID_A, "loss", CANCELLED)
+    before = _everything(path)
+    client = _client(support, path)
+    with monkeypatch.context() as broken:
+        broken.setattr(live, "_close_runs_left_empty", lambda con, ended: 1 / 0)
+        with pytest.raises(ZeroDivisionError):
+            client.correct_no_contest()
+    assert not client._db().in_transaction and _everything(path) == before
+    assert client.correct_no_contest() == 1
+
+
+def _other_writer(monkeypatch, path, lets_go_after):
+    """Another connection holds the write lock until the start has waited `lets_go_after` times (None: for good).
+    Returns it and the waits; no wait takes real time."""
+    writer = sqlite3.connect(path)
+    writer.execute("BEGIN IMMEDIATE")
+    waits = []
+
+    def wait(seconds):
+        waits.append(seconds)
+        if len(waits) == lets_go_after:
+            writer.rollback()
+
+    monkeypatch.setattr(live.time, "sleep", wait)
+    return writer, waits
+
+
+@pytest.mark.parametrize("lets_go_after", [1, 3])
+def test_a_busy_database_at_a_start_does_not_stop_the_correction(tmp_path, support, monkeypatch, lets_go_after):
+    """The approved words: "Backpost tries a few more times at the same start"."""
+    path = tmp_path / "r.db"
+    _saved(support, path, GUID_A, "loss", CANCELLED)
+    writer, waits = _other_writer(monkeypatch, path, lets_go_after)
+    try:
+        assert _client(support, path).correct_no_contest() == 1
+    finally:
+        writer.close()
+    assert waits == [live.WRITE_BACKOFF_S] * lets_go_after
+    assert _rows(path)[GUID_A][3:] == (None, "abandoned", None)
+
+
+def test_a_database_that_stays_busy_leaves_the_correction_to_the_next_start(tmp_path, support, monkeypatch):
+    path = tmp_path / "r.db"
+    _saved(support, path, GUID_A, "loss", CANCELLED)
+    before = _everything(path)
+    writer, waits = _other_writer(monkeypatch, path, None)
+    try:
+        with pytest.raises(sqlite3.OperationalError, match="database is locked"):
+            _client(support, path).correct_no_contest()
+    finally:
+        writer.close()
+    assert waits == [live.WRITE_BACKOFF_S] * live.WRITE_RETRIES
+    assert _everything(path) == before
+    assert _client(support, path).correct_no_contest() == 1
+
+
+@pytest.mark.parametrize("lets_go_after", [1, 3])
+def test_a_busy_database_at_a_start_does_not_stop_the_repair(tmp_path, support, monkeypatch, lets_go_after):
+    """The approved words: "the same start tries the repair a few more times"."""
+    path = tmp_path / "r.db"
+    _pre_ledger(support, path, GUID_A, support.scripted_stream(GUID_A))
+    writer, waits = _other_writer(monkeypatch, path, lets_go_after)
+    try:
+        assert _client(support, path).repair_ledger() == 1
+    finally:
+        writer.close()
+    assert waits == [live.WRITE_BACKOFF_S] * lets_go_after
+    assert _rows(path)[GUID_A][1:] == (0, 1, 0, "loss", None)
+
+
+def test_a_database_that_stays_busy_leaves_the_repair_to_the_next_start(tmp_path, support, monkeypatch):
+    path = tmp_path / "r.db"
+    _pre_ledger(support, path, GUID_A, support.scripted_stream(GUID_A))
+    before = _everything(path)
+    writer, waits = _other_writer(monkeypatch, path, None)
+    try:
+        with pytest.raises(sqlite3.OperationalError, match="database is locked"):
+            _client(support, path).repair_ledger()
+    finally:
+        writer.close()
+    assert waits == [live.WRITE_BACKOFF_S] * live.WRITE_RETRIES
+    assert _everything(path) == before
+    assert _client(support, path).repair_ledger() == 1
+
+
 class _Stop(BaseException):
     pass
 
 
-def test_engine_start_runs_the_repair_first_and_names_its_error(tmp_path, support, monkeypatch, capsys):
+def test_engine_start_runs_the_repairs_first_and_names_their_errors(tmp_path, support, monkeypatch, capsys):
     client = _client(support, tmp_path / "r.db")
     calls = []
 
@@ -171,16 +397,22 @@ def test_engine_start_runs_the_repair_first_and_names_its_error(tmp_path, suppor
     def stop():
         raise _Stop()
 
+    def torn():
+        calls.append("correction")
+        raise sqlite3.OperationalError("disk I/O error")
+
     monkeypatch.setattr(client, "repair_ledger", boom)
+    monkeypatch.setattr(client, "correct_no_contest", torn)
     monkeypatch.setattr(client, "recover_orphan", lambda: calls.append("orphan"))
     monkeypatch.setattr(client, "_session", stop)
     try:
         client._run()
     except _Stop:
         pass
-    assert calls == ["repair", "orphan"]
+    assert calls == ["repair", "correction", "orphan"]
     out = capsys.readouterr()
     assert "live: ledger repair error OperationalError: database is locked" in out.out + out.err
+    assert "live: no-contest correction error OperationalError: disk I/O error" in out.out + out.err
 
 
 # --- warm after lost ---
@@ -216,10 +448,47 @@ def _lost_client(support, tmp_path):
     return client, events
 
 
-def test_next_run_after_a_lost_match_reads_as_the_menus(tmp_path, support):
-    client, _ = _lost_client(support, tmp_path)
+def test_next_run_after_a_match_that_ended_reads_as_the_menus(tmp_path, support):
+    """Rocket League closed on the post-match screen; a link that only dropped keeps that screen's phase."""
+    up = [True]
+    client = live.LiveClient([support.SCRIPTED_OWNER_ID], tmp_path / "r.db")
+    client.rl_running = lambda: up[0]
+    client._set_connected(True)
+    for now_s, ev in support.scripted_stream(GUID_A):
+        client._handle(ev, now_s)
+        if ev["Event"] == "MatchEnded":
+            break
+    client._set_connected(False)
+    client.link_down()
+    client._set_connected(True)
+    assert client.overlay_phase() == "ended"
+    client._set_connected(False)
+    up[0] = False
+    client.link_down()
+    up[0] = True
+    client._set_connected(True)
     assert client.overlay_phase() == "menu"
-    assert client.overlay_phase() not in overlay.REPORT_HIDDEN_PHASES
+
+
+@pytest.mark.parametrize("destroyed", [True, False], ids=["forfeit", "owner-quit"])
+def test_the_owners_leave_reads_as_the_match_until_its_end_is_decided(tmp_path, support, destroyed):
+    """Rocket League's forfeit teardown sends the owner's PlayerLeft just before MatchDestroyed: the overlay sees no
+    end before the end message is on its queue. With no MatchDestroyed the leave itself is the end."""
+    ov = SimpleNamespace(q=queue.Queue())
+    client = live.LiveClient([support.SCRIPTED_OWNER_ID], tmp_path / "r.db", overlay=ov)
+    client.rl_running = lambda: True
+    client._set_connected(True)
+    _play(client, _cut_stream(support, GUID_A))
+    client._handle({"Event": "PlayerLeft", "Data": {
+        "MatchGuid": GUID_A, "PrimaryId": support.SCRIPTED_OWNER["PrimaryId"]}}, 24.0)
+    assert client.overlay_phase() == "live"
+    if destroyed:
+        client._handle({"Event": "MatchDestroyed", "Data": {"MatchGuid": GUID_A}}, 24.0)
+        assert client.overlay_phase() == "menu"
+    else:
+        client._handle(None, 24.5 + live.TEARDOWN_LEAVE_S)
+        assert client.overlay_phase() == "ended"
+    assert [msg[0] for msg in ov.q.queue if msg[0] == "ended"] == ["ended"] * destroyed
 
 
 def test_disconnected_after_a_lost_match_stays_unknown(tmp_path, support):
@@ -262,7 +531,7 @@ def test_a_lost_match_refused_by_a_guard_also_reads_as_the_menus(tmp_path, suppo
 
 
 def test_link_drop_with_rocket_league_up_keeps_the_match_phase(tmp_path, support):
-    """Only a lost match reads as the menus: a dropped link with Rocket League running waits for the match."""
+    """Only Rocket League's close reads as the menus: a dropped link with it running waits for the match."""
     client = live.LiveClient([support.SCRIPTED_OWNER_ID], tmp_path / "r.db")
     client.rl_running = lambda: True
     client._set_connected(True)
@@ -304,6 +573,8 @@ def _panel(phase_fn):
 
 def test_overlay_warms_the_host_in_the_run_after_a_lost_match(tmp_path, support):
     client, _ = _lost_client(support, tmp_path)
+    assert client.overlay_phase() == "menu"
+    assert client.overlay_phase() not in overlay.REPORT_HIDDEN_PHASES
     panel, starts = _panel(client.overlay_phase)
     panel._supervise_debrief(panel._phase())
     assert starts == [True]

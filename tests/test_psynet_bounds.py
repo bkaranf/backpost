@@ -11,6 +11,7 @@ import threading
 import pytest
 
 from backpost import psynet
+from helpers_replica_switch import NORMAL_PLAY, set_switch
 from helpers_ws_urls import PUBLIC_WSS_URLS, REFUSED_WS_URLS
 
 # Realistic PsyNet Auth/AuthPlayer/v2 answer shape (synthetic tokens and names).
@@ -103,6 +104,36 @@ def test_rpc_refuses_bad_url_before_connecting(monkeypatch):
         with pytest.raises(psynet.PsyNetError):
             psynet.Rpc(bad, "tok", "sid", psynet.GAME_VERSION)
     assert opened == []
+
+
+@pytest.mark.parametrize("switch, replica", NORMAL_PLAY)
+def test_match_history_never_reads_the_fake_file_in_normal_play(monkeypatch, tmp_path, switch, replica):
+    """The normal sign-in runs and PsyNet's own matches and skills come back, never the file's."""
+    _block_sockets(monkeypatch)
+    fake = tmp_path / "history.json"
+    fake.write_text(json.dumps({"entries": [{"guid": "FROMFILE"}], "skills": [{"playlist": 11, "mmr": 1}]}),
+                    encoding="utf-8")
+    set_switch(monkeypatch, fake, switch, replica)
+    monkeypatch.setattr(psynet, "version", lambda *a, **k: (psynet.GAME_VERSION, psynet.KNOWN_BUILDS[psynet.GAME_VERSION][0]))
+    sign_ins = []
+
+    class FakeRpc:
+        def __init__(self, *_a, **_k):
+            pass
+
+        def request(self, service, _data, timeout=0):
+            return REAL_MATCH_RESULT if service.startswith("Matches/") else REAL_SKILLS_RESULT
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(psynet, "auth_player", lambda *a, **k: sign_ins.append(1) or dict(REAL_AUTH_RESULT))
+    monkeypatch.setattr(psynet, "Rpc", FakeRpc)
+    skills = []
+    got = psynet.match_history("0123456789abcdef0123456789abcdef", "tok", "TestPlayer", skills=skills)
+    assert sign_ins == [1]
+    assert [m["guid"] for m in got] == ["A1B2C3D4FA4E00000102030405060708"], got
+    assert [s["mmr"] for s in skills] == [1200], skills  # Mu 55.0 * 20 + 100
 
 
 def test_match_history_checks_perconurlv2_fallback_and_cache(monkeypatch):
@@ -504,3 +535,10 @@ def test_rpc_request_bounds_real_websockets_connection(monkeypatch):
         finally:
             srv.shutdown()
             thread.join(timeout=5)
+
+
+def test_rocket_league_running_error_is_typed_psynet_error():
+    """Refusing PsyNet sign-in while Rocket League runs raises RocketLeagueRunningError (a PsyNetError subclass)."""
+    with pytest.raises(psynet.RocketLeagueRunningError) as exc_info:
+        psynet.match_history("0123456789abcdef0123456789abcdef", "tok", "TestPlayer", may_sign_in=lambda: False)
+    assert isinstance(exc_info.value, psynet.PsyNetError)

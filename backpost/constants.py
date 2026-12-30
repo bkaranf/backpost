@@ -13,3 +13,8 @@ DEFAULT_PLAYLISTS = frozenset({10, 11, 13})  # ranked duel, ranked doubles, rank
 MIN_TOTAL_SECONDS = 90.0                 # header TotalSecondsPlayed (else frame play seconds) lower bound
 AVERAGE_MIN_SECONDS = 180.0              # play seconds a read game needs to count in the averages
 ONLINE_MATCH_TYPE = "Online"
+
+PRIVATE_PLAYLIST = 6
+# No replay is fetched or expected for: private, offline season / exhibition (7, 8), training (9, 20, 21),
+# workshop (19), LAN (24)
+NO_REPLAY_PLAYLISTS = frozenset({PRIVATE_PLAYLIST, 7, 8, 9, 19, 20, 21, 24})

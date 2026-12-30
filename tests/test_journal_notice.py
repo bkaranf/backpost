@@ -165,3 +165,50 @@ def test_the_notice_words_judge_nothing():
                       journal.NOTICE_POPUP_LINE, journal.NOTICE_HINT]).lower()
     hits = judgement_words_in(words, (*COMPARISON_WORDS, "healthy"))
     assert not hits, hits
+
+
+def test_overlay_notice_waits_while_another_app_is_in_front_during_away_debounce(path, monkeypatch):
+    """While another app is in front during the 1.5 s away debounce window, the Journal notice does not
+    open over that app; it waits and opens as soon as Rocket League returns to the front."""
+    from backpost import opener, overlay
+
+    t = _tracker(path)
+    t.rl_check(True, "live")
+    t.match_ended(RANKED_END)
+    ov = overlay.Overlay()
+    ov._phase = lambda: "ended"
+    ov.journal = t
+    ov.controller = SimpleNamespace(
+        _visible=True, _sheet_visible=False, state="pill", _resume_owed=False, _resume_sent=False,
+        step=lambda *a, **kw: None, on_message=lambda *a, **kw: None,
+    )
+    ov._supervise_debrief = lambda phase: None
+    ov._check_rl_closed = lambda: None
+    ov._open_step = lambda phase: None
+    ov._debrief_writer_q = object()
+    ops = []
+    ov._send_debrief = lambda op: ops.append(op) or True
+    ov._journal_front = True
+
+    rl_in_front = {"on": False}
+    now = [100.0]
+    monkeypatch.setattr(overlay, "rl_foreground", lambda: rl_in_front["on"])
+    monkeypatch.setattr(overlay, "_now", lambda: now[0])
+    monkeypatch.setattr(opener, "foreground_desc", lambda: "" if rl_in_front["on"] else "code.exe Chrome_WidgetWin_1")
+
+    # Within the 1.5 s away debounce window: debounced front stays True, but Rocket League is not in front.
+    ov._tick_debrief()
+    assert ov._journal_front is True, "away debounce holds front True for 1.5 s"
+    assert ops == [] and t._shown is None and t.due == "popup", (ops, t._shown, t.due)
+
+    # Still within 1.5 s: still waiting, not disappeared.
+    now[0] = 101.0
+    ov._tick_debrief()
+    assert ops == [] and t._shown is None and t.due == "popup", (ops, t._shown, t.due)
+
+    # Player returns to Rocket League: the waiting notice opens at once.
+    rl_in_front["on"] = True
+    now[0] = 101.2
+    ov._tick_debrief()
+    assert t._shown == "popup" and len(ops) == 1 and ops[0]["open"] is True, (ops, t._shown)
+    assert ops[0]["data"]["journal"]["kind"] == "popup"

@@ -26,8 +26,8 @@ def con(tmp_path, monkeypatch):
 
 def _band(monkeypatch, **medians):
     """The own band's medians of the 3v3 playlist (benchmarks.own_reference): the sheet's references."""
-    ref = {"label": "Champion", "values": medians}
-    monkeypatch.setattr(benchmarks, "own_reference", lambda c, playlist: ref if playlist == 13 else None)
+    ref = {"band": "champion", "label": "Champion", "values": medians}
+    monkeypatch.setattr(benchmarks, "own_reference", lambda c, playlist, **_: ref if playlist == 13 else None)
 
 
 def _game(con, score, **values):
@@ -41,13 +41,13 @@ def _game(con, score, **values):
 
 
 def _sheet(con, gid, key="score"):
-    """The "This game" row of `key` (debrief.this_game_rows) and the Home tile of the same stat (game_model's
+    """The "This game" row of `key` (debrief._rows) and the Home tile of the same stat (game_model's
     stat_cards). The rows left the sheet payload; Home keeps its tiles."""
-    model = debrief.game_model(con, gid, frames=False)
+    model = debrief.game_model(con, gid, frames=False, include_stat_cards=True)
     cur = con.cursor()
     cur.row_factory = sqlite3.Row
     game = dict(cur.execute("SELECT * FROM games WHERE id = ?", (gid,)).fetchone())
-    row = next(r for r in debrief.this_game_rows(con, game, None) if r["key"] == key)
+    row = next(r for r in debrief._rows(con, game, None) if r["key"] == key)
     card = next(c for c in model["stat_cards"] if c["label"] == row["label"])
     return row, card, model
 
@@ -87,7 +87,7 @@ def test_a_400_game_against_450_keeps_the_600_axis(con, monkeypatch):
 
 
 def test_a_sheet_with_no_reference_takes_the_score_alone(con, monkeypatch):
-    monkeypatch.setattr(benchmarks, "own_reference", lambda c, playlist: None)
+    monkeypatch.setattr(benchmarks, "own_reference", lambda c, playlist, **_: None)
     monkeypatch.setattr(benchmarks, "load", lambda *a, **k: {})  # no packaged GC benchmark either
     gid = _game(con, 750.0)
     over, _, _ = _sheet(con, gid)
@@ -222,20 +222,26 @@ def _baseline(tmp_path, monkeypatch, stats):
     monkeypatch.setattr(stat_list, "BASELINE_FILE", path)
 
 
-def _bands(con, tmp_path, gid):
-    return {r["metric"]: r for r in matches.match_detail(con, gid, tmp_path / "reports")["benchmarks"]}
-
-
 def test_the_match_view_band_rows_hold_the_kept_stats_only(con, tmp_path, monkeypatch):
-    """the match view's band rows are the kept stats' games columns only; the score, shots and
-    goals rows (and their axes) leave. The supersonic row keeps one axis for its value and every band median."""
+    """match_detail omits retired benchmarks; rank.available holds kept stats only (no score, shots or goals)."""
     _baseline(tmp_path, monkeypatch, {"champion": {"core.score": 412.5, "core.shots": 3.0,
                                                    "movement.percent_supersonic_speed": 12.0},
                                       "grand-champion": {"core.score": 455.0, "core.shots": 4.0,
                                                          "movement.percent_supersonic_speed": 14.0}})
     gid = _game(con, 675.0, shots=7.0, goals=2.0, percent_supersonic_speed=10.0)
-    rows = _bands(con, tmp_path, gid)
-    assert set(rows) == {"percent_supersonic_speed"}, sorted(rows)
-    sonic = rows["percent_supersonic_speed"]
-    assert set(sonic["bands"]) == {"champion", "grand-champion"}
-    assert all(0 < c["tick"] <= 1 for c in sonic["bands"].values()) and 0 < sonic["bar"] <= 1, sonic
+    detail = matches.match_detail(con, gid, tmp_path / "reports")
+    assert "benchmarks" not in detail
+    by_band = {b["band"]: b["values"] for b in detail["rank"]["available"]}
+    assert set(by_band) == {"champion", "grand-champion"}
+    for vals in by_band.values():
+        assert "percent_supersonic_speed" in vals and not {"score", "shots", "goals"} & set(vals), vals
+
+
+def test_game_model_omits_stat_cards_unless_requested(con, monkeypatch):
+    """debrief.game_model skips Home stat_cards unless include_stat_cards=True."""
+    _band(monkeypatch, score=450.0)
+    gid = _game(con, 400.0)
+    default_model = debrief.game_model(con, gid, frames=False)
+    assert default_model["stat_cards"] == []
+    home_model = debrief.game_model(con, gid, frames=False, include_stat_cards=True)
+    assert any(c["label"] == "Score" for c in home_model["stat_cards"])

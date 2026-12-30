@@ -6,7 +6,7 @@
   page's "Your highest" block left; its place is progress.moving's two trend lists.
 
 Every value is a stat_list.SHOWN key (HIDDEN and the match row's play time left out) read the way every surface reads
-it (stat_list.owner_game_values: site_values, with the shots >= goals floor, stat_list.sane_shots). The games are the
+it (stat_list.history_values: site_values, with the shots >= goals floor, stat_list.sane_shots). The games are the
 trends' games (progress._stat_games): the owner's analysed ranked 2v2 and 3v3 games, abandoned games left out, a game
 without the owner's rows left out. Means, standard deviations, highest values and the band's p25, median and p75 of
 site-set stats only: no stat of our own making. Words come from debrief.TEXT (`words` of each answer). Facts only: no
@@ -14,25 +14,28 @@ judgement and no advice.
 
 The games and their values are read once per stored-match change (games, stat_values, abandoned matches and
 database file identity) and kept for the process: every call after the first is a filter over that list. Callers that
-miss that cache with the same stamp at the same time share one read (owner_games).
+miss that cache with the same stamp at the same time share one read (owner_games). The session tables worked out from
+that list stay with it (Answers), until a rank reading, a rank file or the signed-in account changes.
 """
 from __future__ import annotations
 
 import itertools
 import math
 import os
+import pickle
 import sqlite3
 import threading
+from collections import OrderedDict
 from datetime import datetime
 
-from backpost import db, report_fmt, stat_list
+from backpost import db, highlights, report_fmt, stat_list
 from backpost.logutil import warn
 
 # One window on the card, the match view and Session: the usual is
 # the same-playlist games before the session, the last USUAL_LAST of them (highlights.OWN_GAMES); no date window, so a
 # player who plays a couple of days a week keeps a full usual after days off (it was the 30 days before)
 USUAL_LAST = 20
-USUAL_MIN = 10       # fewer usual games than this: the card's empty state
+USUAL_MIN = highlights.OWN_MIN_GAMES  # fewer usual games than this: the card's empty state
 USUAL_ROWS = 10      # List A = first ten of stat_list.KEPT
 SESSION_KEYS = stat_list.KEPT[:USUAL_ROWS]
 SAME_SWING = 0.25    # "Same" = a change smaller than a quarter of the usual swing (sd)
@@ -85,42 +88,25 @@ def feat_keys() -> frozenset:
 
 # The stats the band block shows first (mock 3). The kept stats (stat_list.KEPT), which are all a view shows.
 BAND_LEAD = stat_list.KEPT
-# The band above is "at the band" when its median lies within this many usual standard deviations of
+# The picked rank is "at the band" when its median lies within this many usual standard deviations of
 # the usual mean (no direction then); the card's shared axis reaches at least +-2 (USUAL_AXIS_MIN, with a 0.25 margin).
 AT_BAND = 0.1
 USUAL_AXIS_MIN = 2.25
 # The words of "This session and your usual", laid over debrief.TEXT's (the card's own; debrief.TEXT
 # keeps its keys for the payloads that carry them). "{gap}" is a value in the stat's own unit.
 USUAL_TEXT = {
-    # The window is your last USUAL_LAST games of the playlist before the session ({n}: how many there are)
-    "usual_legend": "Usual: your mean per game in your last {n} {mode} games before this session. This session: "
+    # The window is your last USUAL_LAST matches of the playlist before the session ({n}: how many there are)
+    "usual_legend": "Usual: your average per match in your last {n} {mode} matches before this session. This session: "
                     "{games} {mode} {games_word} with replays, {won} won, {lost} lost.",
-    "usual_thin": "Your usual needs {need} {mode} games before this session. You have {n}.",
-    "usual_game": "game", "usual_games": "games",
+    "usual_thin": "Your usual needs {need} {mode} matches before this session. You have {n}.",
     "usual_tonight": "This session",
-    "usual_against": "Against {band}",
-    "usual_key_bar_b": "This session’s mean", "usual_key_bar": ", from your usual (0) to the bar’s end",
-    "usual_key_band_b": "{band} {mode}",
-    "usual_key_band": ", the band above your {own}: the median player in {n} public ranked {mode} replays",
-    "usual_key_band_dates": ", replays of {from} to {to}",
-    "usual_key_zero_b": "0", "usual_key_zero": " = your usual",
-    "usual_key_range_b": "Your usual range", "usual_key_range": ", −1 to +1: two thirds of your usual games fall in it",
-    "usual_key_unit_b": "1 on the scale", "usual_key_unit": " = one standard deviation of your usual games of that stat",
-    "usual_axis": "lower than your usual  ←  0  →  higher than your usual", "usual_axis_zero": "0 usual",
+    # These six keys are built dynamically by name at f"usual_{side}" and band_against
     "usual_toward": "toward", "usual_past": "past", "usual_away": "away", "usual_at": "at the band",
-    # The gap names no target: this session's mean under or over the band (named in the column
-    # head and the row's small line), in the stat's unit
     "usual_under": "{gap} under", "usual_over": "{gap} over",
-    "usual_no_band": "no number",
-    # The foot is one line with the direction words only
-    "usual_foot": "toward: between 0 and the band. past: beyond the band. away: the other side of 0. at the band: "
-                  "within 0.1 of your usual.",
-    "usual_foot_none": "No {band} number: {stats}.",
-    "usual_hover": "{stat}, each game of this session: {values}",
-    # A mixed session's card names the games of the other playlist it leaves out
-    "usual_left_one": "{n} {mode} game is not in this card.", "usual_left_many": "{n} {mode} games are not in this card.",
+    # A mixed session's card names the matches of the other playlist it leaves out
+    "usual_left_one": "{n} {mode} match is not in this card.", "usual_left_many": "{n} {mode} matches are not in this card.",
     # The session's matches of the card's playlist with no read replay (missing, or skipped: a forfeit's replay
-    # exists but is skipped as "Ended early"), which the card leaves out (app._session_usual)
+    # exists but is skipped as "Ended early"), which the card leaves out (session_data._session_usual)
     "usual_no_replay_one": "{n} match with no replay stats is not in this card.",
     "usual_no_replay_many": "{n} matches with no replay stats are not in this card.",
 }
@@ -129,8 +115,8 @@ PROGRESS_TEXT = {
     # The band card says "average", never "mean" or "analysed"
     "band": {"band_no_band": "No {mode} numbers for your rank yet.",
              "band_none": "No {mode} stats in this range yet. Stats come when a replay is read.",
-             "band_legend": "Shaded: the middle half of {band} {mode} players (25th to 75th percentile). Tick: their "
-                            "median. Dot: your average over {n} games."},
+             "band_legend": "Shaded: the middle half of 10-match averages of {band} {mode} players. "
+                            "Tick: their median. Dot: your average over {n} matches."},
 }
 WORD_KEYS = {
     "usual": ("usual_title", "usual_legend", "usual_thin", "usual_tonight", "usual_usual", "usual_change",
@@ -140,8 +126,8 @@ WORD_KEYS = {
              "band_no_band"),
 }
 
-_CACHE: dict = {}  # database path -> (stamp, games, (turn before, turn after) its stamp read)
-_LOADS: dict = {}  # database path -> [_Load]: the reads of owner_games in flight, one per stamp
+_CACHE: dict = {}  # cache key (database path stamp[0], or (stamp[0], owner)) -> (stamp, games, (turn before, turn after))
+_LOADS: dict = {}  # cache key -> [_Load]: the reads of _cached_games in flight, one per stamp
 _TURNS = itertools.count(1)
 _LOCK = threading.Lock()
 
@@ -204,28 +190,106 @@ class _Load:
         self.stamp, self.done, self.games = stamp, threading.Event(), None
 
 
-def owner_games(con: sqlite3.Connection) -> list[dict]:
-    """The owner's analysed ranked games with values, oldest first: {game_id, key, when (aware local), won,
-    playlist_id, mode ("2v2"), own, opp, values: {site key: value}}. Read once per database change.
+ANSWERS_MAX = 32  # a page asks one to three questions of a read, and one more for each other rank, sort or session
 
-    pywebview answers each page call on a thread of its own, so pages that open together (Home and Session at a game
-    close) miss the cache together. The first caller with a stamp reads, on its own connection; the callers with the
-    same stamp wait for its games and share no connection. When that read raises, its waiters are released and each
-    starts again from a new stamp. A late result of an older stamp never replaces a newer one in the cache (_keep)."""
+
+class Answers:
+    """The finished answers of the questions put to one cached read. They live beside it, so a stored, corrected or
+    deleted match drops them with it."""
+
+    def __init__(self):
+        self._kept: OrderedDict[str, tuple] = OrderedDict()  # question -> (state, the pickled answer), oldest use first
+        self._lock = threading.Lock()
+
+    def get(self, question: str, state, work, whole=lambda answer: answer is not None):
+        """The answer of `work()`, kept while `state()` (all that the answer reads beside the cached read) stays equal,
+        in the ANSWERS_MAX questions asked last. Every caller gets a copy of its own: the pages write into theirs. An
+        answer that is not `whole`, or whose state moved during the work, is not kept."""
+        before = self._read(state)
+        if before is None:
+            return work()
+        with self._lock:
+            held = self._kept.get(question)
+            if held is not None and held[0] == before:
+                self._kept.move_to_end(question)
+            else:
+                held = None
+        if held is not None:
+            return pickle.loads(held[1])
+        answer = work()
+        if whole(answer) and self._read(state) == before:
+            data = pickle.dumps(answer, pickle.HIGHEST_PROTOCOL)
+            with self._lock:
+                self._kept[question] = (before, data)
+                self._kept.move_to_end(question)
+                while len(self._kept) > ANSWERS_MAX:
+                    self._kept.popitem(last=False)
+        return answer
+
+    @staticmethod
+    def _read(state):
+        try:
+            return state()
+        except Exception as exc:  # costs the short cut alone: the work reads the same and answers for the failure
+            warn("stat_views", exc, "kept answer state", once="stat-views-answer-state")
+            return None
+
+
+class Games(list):
+    """The games of one cached read, with the answers worked out from them."""
+
+    def __init__(self, games):
+        super().__init__(games)
+        self.answers = Answers()
+
+
+def answered(read, question: str, state, work, **rule):
+    """Answers.get of a cached read's own answers; `work()` alone for a read that no cache holds (Games, or
+    highlights._Timeline)."""
+    answers = getattr(read, "answers", None)
+    return work() if answers is None else answers.get(question, state, work, **rule)
+
+
+def rank_state(con: sqlite3.Connection, playlist_id: int, account: str | None) -> tuple:
+    """What an answer that compares with the own rank reads of it: the account's last reading (with no account, the
+    signed-in one's) and the whole band the threshold file gives it."""
+    from backpost import rank_benchmarks
+    rank = rank_benchmarks.current_rank(con, playlist_id, account)
+    return rank, rank_benchmarks.known_band_from(playlist_id, rank)
+
+
+def session_owner_id(con: sqlite3.Connection, game_ids, *, player_ids=None) -> str | None:
+    """The account of a session's analysed games (most games in `game_ids`), else progress.owner_id(con)."""
+    from backpost import progress
+    ids = [int(i) for i in (game_ids or ()) if i is not None]
+    if ids:
+        marks = ",".join("?" * len(ids))
+        row = con.execute(
+            f"SELECT player_id FROM games WHERE id IN ({marks}) AND player_id IS NOT NULL "
+            "GROUP BY player_id ORDER BY COUNT(*) DESC, player_id LIMIT 1",
+            ids,
+        ).fetchone()
+        if row:
+            return row[0]
+    return progress.owner_id(con, player_ids=player_ids)
+
+
+def _cached_games(con: sqlite3.Connection, key_for_stamp, read_fn) -> list[dict]:
+    """Shared stamp/waiter/cache loader used by owner_games and account_games."""
     while True:
         with _LOCK:
             before = next(_TURNS)
         stamp = _stamp(con)
         if not stamp:
-            return _read_games(con)
+            return read_fn()
         with _LOCK:
             after = next(_TURNS)
-        path = stamp[0]
+        cache_key = key_for_stamp(stamp)
         with _LOCK:
-            hit = _CACHE.get(path)
+            hit = _CACHE.get(cache_key)
             if hit and hit[0] == stamp:
                 return hit[1]
-            loads = _LOADS.setdefault(path, [])
+            loads = _LOADS.setdefault(cache_key, [])
             load = next((x for x in loads if x.stamp == stamp), None)
             lead = load is None
             if lead:
@@ -237,22 +301,41 @@ def owner_games(con: sqlite3.Connection) -> list[dict]:
                 return load.games
             continue  # that read raised: the database may have moved on since this stamp
         try:
-            games = _read_games(con)
+            games = Games(read_fn())
             load.games = games
-            _keep(path, stamp, games, (before, after))
+            _keep(cache_key, stamp, games, (before, after))
             return games
         finally:
             # Always: a waiter that is never released hangs its page call
             with _LOCK:
-                loads = _LOADS.get(path, [])
+                loads = _LOADS.get(cache_key, [])
                 if load in loads:
                     loads.remove(load)
                 if not loads:
-                    _LOADS.pop(path, None)
+                    _LOADS.pop(cache_key, None)
             load.done.set()
 
 
-def _keep(path: str, stamp: tuple, games: list[dict], turns: tuple[int, int]) -> None:
+def owner_games(con: sqlite3.Connection) -> list[dict]:
+    """The owner's analysed ranked games with values, oldest first: {game_id, key, when (aware local), won,
+    playlist_id, mode ("2v2"), own, opp, values: {site key: value}}. Read once per database change.
+
+    pywebview answers each page call on a thread of its own, so pages that open together (Home and Session at a game
+    close) miss the cache together. The first caller with a stamp reads, on its own connection; the callers with the
+    same stamp wait for its games and share no connection. When that read raises, its waiters are released and each
+    starts again from a new stamp. A late result of an older stamp never replaces a newer one in the cache (_keep)."""
+    return _cached_games(con, lambda stamp: stamp[0], lambda: _read_games(con))
+
+
+def account_games(con: sqlite3.Connection, owner: str | None) -> list[dict]:
+    """owner_games for a specific account when it differs from the default progress.owner_id(con)."""
+    from backpost import progress
+    if owner is None or owner == progress.owner_id(con):
+        return owner_games(con)
+    return _cached_games(con, lambda stamp: (stamp[0], owner), lambda: _read_games_for(con, owner))
+
+
+def _keep(path, stamp: tuple, games: list[dict], turns: tuple[int, int]) -> None:
     """Cache `games` of `stamp`, read between `turns`. A stamp read that began after another ended sees the same
     database or a newer one; two stamp reads that overlap give no order. So the games replace the cached ones when
     their stamp read began after the cached one ended or holds the same stamp; are dropped when it ended before the
@@ -273,16 +356,25 @@ def _keep(path: str, stamp: tuple, games: list[dict], turns: tuple[int, int]) ->
 
 
 def _read_games(con) -> list[dict]:
+    from backpost import progress
+    return _read_games_for(con, progress.owner_id(con))
+
+
+def _read_games_for(con, owner: str | None) -> list[dict]:
     from backpost import matches, progress
-    owner = progress.owner_id(con)
     abandoned = matches.abandoned_ids(con)
     found = []
     for pid, mode in matches.MMR_PLAYLISTS.items():
         found += [{**g, "playlist_id": pid, "mode": mode}
                   for g in progress._stat_games(con, pid, owner, abandoned=abandoned)]
-    scores = {gid: (own, opp) for gid, own, opp in con.execute(
-        "SELECT id, own_score, opp_score FROM games WHERE player_id IS ?", (owner,))}
-    values = stat_list.owner_game_values(con, {g["key"]: owner for g in found})
+    if owner is None:
+        score_rows = con.execute("SELECT id, own_score, opp_score FROM games WHERE player_id IS NULL").fetchall()
+    else:
+        score_rows = con.execute(
+            "SELECT id, own_score, opp_score FROM games WHERE LOWER(player_id) = LOWER(?)", (owner,)
+        ).fetchall()
+    scores = {gid: (own, opp) for gid, own, opp in score_rows}
+    values = stat_list.history_values(con, {g["key"]: owner for g in found})
     out = []
     for g in found:
         got = values.get(g["key"])
@@ -318,19 +410,20 @@ def _precision(key: str, *values) -> int:
 
 
 def _row_precision(key: str, mean: float) -> int:
-    """The decimal digits a Progress peers row shows, read from the one formatter (report_fmt.shown_number with
-    mean=True, the twin of ui/src/format.ts num / Progress.tsx digitsOf)."""
+    """The decimal digits for the player's average and the middle half (lo_text, hi_text) of a Progress peers row,
+    read from report_fmt.shown_number with mean=True (the twin of ui/src/format.ts num / Progress.tsx digitsOf).
+    The rank median, target rank and gap use _mean_text and _mean_diff independently so Progress and Session agree."""
     pr = int(_w(key).get("precision") or 0)
     shown = report_fmt.shown_number(mean * _scale(key), pr, mean=True)
     return len(shown.split(".", 1)[1]) if "." in shown else pr
 
 
 def _show(key: str, value, precision: int):
-    """A stored value in display units at `precision` (an int at 0); None for None."""
+    """A stored value in display units at `precision` (ties away from zero, an int at 0); None for None."""
     if value is None:
         return None
-    v = round(value * _scale(key), precision)
-    v = int(v) if precision == 0 else v
+    q = report_fmt._away(value * _scale(key), precision)
+    v = int(q) if precision == 0 else float(q)
     return 0 if v == 0 else v
 
 
@@ -340,7 +433,7 @@ def _text(key: str, value, precision: int) -> str | None:
 
 
 def _mean_text(key: str, value) -> str | None:
-    """A mean over games as the usual table shows it, the same text as "Stats per game" shows for
+    """A mean over games as the usual table shows it, the same text as "Stats per match" shows for
     the stat (format.ts num with mean, withUnit): report_fmt.shown_number by the decimal rule (the registry precision;
     one decimal more only for a whole-number stat under 10: 0.7 goals, but 54 km/h and 20 shots) and
     report_fmt.with_unit (a no-break space before the unit). None for None."""
@@ -419,7 +512,7 @@ def new_highest(con: sqlite3.Connection, game_ids) -> list[dict]:
     ids = {int(g) for g in game_ids or [] if isinstance(g, int) and not isinstance(g, bool)}
     if not ids:
         return []
-    games = owner_games(con)
+    games = account_games(con, session_owner_id(con, game_ids))
     out = []
     for key in LEAD_KEYS:
         pools: dict[str, list[dict]] = {}
@@ -470,7 +563,7 @@ def band_against(key: str, t_mean: float, u_mean: float, sd: float, median, prec
     else:
         direction = "past"
     gap = None if direction == "at" else ("usual_under" if t_mean < median else "usual_over")
-    return {"band_value": round(median * _scale(key), 4), "band_text": _text(key, median, precision),
+    return {"band_value": round(median * _scale(key), 4), "band_text": _mean_text(key, median),
             "band_pos": round(b_pos, 3), "direction": direction, "direction_text": USUAL_TEXT[f"usual_{direction}"],
             "gap_text": USUAL_TEXT[gap].format(gap=_gap_size(key, left, precision)) if gap else None}
 
@@ -492,30 +585,39 @@ def usual_axis(rows: list[dict]) -> float:
     return max(USUAL_AXIS_MIN, math.ceil(far * 2) / 2 + 0.25)
 
 
-def _picked_band(con, mode: str, band: str | None = None) -> tuple[dict | None, dict]:
-    """({key, label, own_label, mode, n_replays, from, to} of the picked band, or the band above when band is
-    None) and that band's baseline cell. None (and {}) for 1v1 (no rank data), at the top band with no pick, for an
-    unknown band, or when the shipped baseline holds no stat of that band."""
-    from backpost import rank_benchmarks as rb
+def _picked_band(con, mode: str, band: str | None = None, *, player_id: str | None = None,
+                 player_ids=None) -> tuple[dict | None, dict]:
+    """({key, label, own_label, mode, n_replays, replays, from, to} of the picked rank, or the player's own rank
+    when band is None) and that rank's 10-game-mean baseline cell; the lobbies' cell holds their average alone,
+    under `median`, and their replay counts are None. None (and {}) for 1v1, when no rank reading exists and no band was
+    picked, for an unknown band, or when the shipped baseline holds no stat of that rank."""
+    from backpost import lobby_baseline, rank_benchmarks as rb
     pid = _playlist_of(mode)
     if pid is None or stat_list.is_solo(pid):
         return None, {}
-    target = band if isinstance(band, str) and band in rb.BAND_ORDER else rb.band_above(con, pid)
-    cell = stat_list.band_cell(pid, target) if target else {}
+    lobbies = (lobby_baseline.baseline(con, pid, player_id, player_ids=player_ids, averages=True)
+               if band == lobby_baseline.KEY else None)
+    if lobbies:
+        return ({"key": lobbies["band"], "label": lobbies["label"],
+                 "own_label": rb.known_own_label(con, pid, player_id=player_id), "mode": mode, "n_replays": None,
+                 "replays": None, "from": None, "to": None},
+                {k: {"median": v} for k, v in lobbies["values"].items()})
+    if isinstance(band, str) and rb.is_valid_band(band):
+        target = band
+    else:
+        target = rb.own_rank_key(con, pid, player_id=player_id)
+    if not target:
+        return None, {}
+    resolved = stat_list.resolve_band(pid, target, averages=True)
+    cell = stat_list.band_cell(pid, resolved, averages=True) if resolved else {}
     if not cell:
         return None, {}
-    data = stat_list.baseline_data() or {}
-    raw = ((data.get("playlists") or {}).get(str(pid)) or {}).get(target) or {}
-    dates = data.get("replay_dates") if isinstance(data.get("replay_dates"), dict) else {}
-    n = raw.get("n_replays") if isinstance(raw, dict) else None
-    return ({"key": target, "label": rb.LABELS.get(target, target), "own_label": rb.own_label(con, pid), "mode": mode,
-             "n_replays": n if isinstance(n, int) and not isinstance(n, bool) else None,
+    dates = stat_list.band_dates(pid, resolved) or {}
+    n = stat_list.band_replays(pid, resolved)
+    return ({"key": resolved, "label": rb.band_label(resolved),
+             "own_label": rb.known_own_label(con, pid, player_id=player_id), "mode": mode, "n_replays": n,
+             "replays": n if n is not None and n < stat_list.MARK_REPLAYS else None,
              "from": dates.get("from"), "to": dates.get("to")}, cell)
-
-
-def _band_above(con, mode: str) -> tuple[dict | None, dict]:
-    """The band above the own band of the playlist and its baseline cell."""
-    return _picked_band(con, mode, None)
 
 
 def _change_side(val: float, u_mean: float, sd: float, ssl_med, change) -> str | None:
@@ -544,45 +646,65 @@ def _ssl_word(val: float, ssl_med) -> str | None:
     return None
 
 
-def _majority_session(games: list[dict], game_ids):
-    """(mode, tonight, usual, left_out, ids) for a session's analysed games, or None when no game holds values."""
+def _past_ssl(val: float, u_mean: float, ssl_med) -> bool:
+    """The value lies on the other side of the SSL median than the usual: it went past SSL, not only toward it."""
+    return ssl_med is not None and (val - ssl_med) * (u_mean - ssl_med) < 0
+
+
+def _session_modes(games: list[dict], game_ids) -> list[tuple[str, list[dict], list[dict], set]]:
+    """Per-mode (mode, tonight, usual, ids) for a session's analysed games, most played mode first."""
     tonight_all = _session_games(games, game_ids)
     if not tonight_all:
-        return None
-    counts: dict = {}
-    for g in tonight_all:
-        counts[g["mode"]] = counts.get(g["mode"], 0) + 1
-    mode = max(counts, key=lambda m: (counts[m], -min(i for i, g in enumerate(tonight_all) if g["mode"] == m)))
-    tonight = [g for g in tonight_all if g["mode"] == mode]
-    start = tonight[0]["when"]
+        return []
+    by_mode: dict[str, list[dict]] = {}
+    first_idx: dict[str, int] = {}
+    for i, g in enumerate(tonight_all):
+        m = g["mode"]
+        by_mode.setdefault(m, []).append(g)
+        first_idx.setdefault(m, i)
     ids = {g["game_id"] for g in tonight_all}
-    before = [g for g in games if g["mode"] == mode and g["game_id"] not in ids and g["when"] < start]
-    usual = sorted(before, key=lambda g: g["when"])[-USUAL_LAST:]
-    left_out = [{"mode": m, "games": counts[m]} for m in sorted(counts) if m != mode]
-    return mode, tonight, usual, left_out, ids
+    ordered = sorted(by_mode, key=lambda m: (-len(by_mode[m]), first_idx[m]))
+    out = []
+    for mode in ordered:
+        tonight = by_mode[mode]
+        start = tonight[0]["when"]
+        before = [g for g in games if g["mode"] == mode and g["game_id"] not in ids and g["when"] < start]
+        usual = sorted(before, key=lambda g: g["when"])[-USUAL_LAST:]
+        out.append((mode, tonight, usual, ids))
+    return out
 
 
-def session_usual(con: sqlite3.Connection, game_ids, *, band: str | None = None,
-                  sort: str | None = None) -> dict | None:
-    """The Session table (list A = first ten of stat_list.KEPT): This session, Usual (20 games before, min 10,
-    same majority playlist), Change ("same" within 0.25 usual sd or when the shown change is 0, "toward"/"away" vs
-    SSL), the picked rank's number (default rank above), the SSL number and "Higher"/"Lower" (session vs SSL). Three
-    sort keys: "rank" (gap to picked rank, largest first), "toward" (largest move toward), "away" (largest move
-    away). 1v1 shows Usual and Change only (no rank columns, change without side) until 1v1 rank data exists."""
-    games = owner_games(con)
-    picked = _majority_session(games, game_ids)
-    if picked is None:
-        return None
-    mode, tonight, usual, left_out, ids = picked
+def compare_row(con: sqlite3.Connection, mode: str, owner: str | None, *, player_ids=None) -> dict:
+    """The Session page's Compare with row of one mode: {bands: the ranks (progress.compare_bands), own_band: the own
+    rank of the session's account `owner`, None with no reading of it, other_account: `owner` is not the account that
+    the other pages show (progress.owner_id of `player_ids`, the accounts ticked in Setup), lobbies: the row's one more
+    choice (lobby_baseline.choice) of that account, less `player_ids`}. No ranks and no lobbies in 1v1."""
+    from backpost import lobby_baseline, progress
+    pid = _playlist_of(mode)
+    if pid is None or stat_list.is_solo(pid):
+        return {"bands": [], "own_band": None, "other_account": False, "lobbies": None}
+    return {"bands": progress.compare_bands(pid), "own_band": progress.own_band(con, pid, player_ids=[owner]),
+            "other_account": not progress._same_account(owner, progress.owner_id(con, player_ids=player_ids)),
+            "lobbies": lobby_baseline.choice(con, pid, owner, player_ids=player_ids)}
+
+
+def _session_usual_one(con: sqlite3.Connection, mode: str, tonight: list[dict], usual: list[dict], *,
+                       owner: str | None = None, band: str | None = None, sort: str | None = None,
+                       target_rank: str | None = None, player_ids=None) -> dict:
+    from backpost import rank_benchmarks as rb
+    target = rb.target_rank_info(target_rank)
+    target_key, target_label = target["key"], target["label"]
+    mode_ids = sorted(g["game_id"] for g in tonight)
     base = {"ok": True, "mode": mode, "n": len(usual), "need": USUAL_MIN, "games": len(tonight),
             "won": sum(1 for g in tonight if g["won"] is True), "lost": sum(1 for g in tonight if g["won"] is False),
-            "left_out": left_out, "new": new_highest(con, sorted(ids)), "words": words("usual")}
+            "left_out": [], "new": new_highest(con, mode_ids), "words": words("usual"),
+            "target": target, **compare_row(con, mode, owner, player_ids=player_ids)}
     if len(usual) < USUAL_MIN:
         return {**base, "state": "thin", "rows": []}
     pid = _playlist_of(mode)
     solo = pid is not None and stat_list.is_solo(pid)
-    band_info, cell = (None, {}) if solo else _picked_band(con, mode, band)
-    ssl_cell = {} if solo or pid is None else stat_list.band_cell(pid, "ssl")
+    band_info, cell = (None, {}) if solo else _picked_band(con, mode, band, player_id=owner, player_ids=player_ids)
+    ssl_cell = {} if solo or pid is None else stat_list.band_cell(pid, target_key, averages=True)
     rows = []
     for key in SESSION_KEYS:
         if solo and key in stat_list.SOLO_HIDDEN:
@@ -626,7 +748,7 @@ def session_usual(con: sqlite3.Connection, game_ids, *, band: str | None = None,
                      "z": round(z, 2), "pos": round((t_mean - u_mean) / sd, 3),
                      "rank_gap": round(rank_gap, 4) if rank_gap is not None else None,
                      "ssl_value": round(ssl_med * scale, 4) if ssl_med is not None else None,
-                     "ssl_text": _text(key, ssl_med, p) if ssl_med is not None else None,
+                     "ssl_text": _mean_text(key, ssl_med) if ssl_med is not None else None,
                      "ssl_word": _ssl_word(t_mean, ssl_med),
                      "_toward": toward_score,
                      **against,
@@ -645,24 +767,63 @@ def session_usual(con: sqlite3.Connection, game_ids, *, band: str | None = None,
     if band_info:
         sorts.append({"key": "rank", "label": band_info["label"]})
     if ssl_cell:
-        sorts += [{"key": "toward", "label": "Toward SSL"}, {"key": "away", "label": "Away from SSL"}]
+        sorts += [{"key": "toward", "label": f"Toward {target_label}"},
+                  {"key": "away", "label": f"Away from {target_label}"}]
     return {**base, "state": "ready", "rows": rows, "band": band_info, "sort": active_sort, "sorts": sorts,
             "axis": usual_axis(rows)}
 
 
-def session_games(con: sqlite3.Connection, game_ids) -> dict | None:
-    """Per-game table of the session: per game (with its result) and per kept stat (all 13, 12 in 1v1), each
-    game's value and its side against the usual ("toward", "away", "same", or None; "same" also when the cell shows
-    the usual's number); plus session mean and usual."""
-    from backpost import highlights
-    games = owner_games(con)
-    picked = _majority_session(games, game_ids)
-    if picked is None:
+def session_usual(con: sqlite3.Connection, game_ids, *, band: str | dict | None = None,
+                  sort: str | None = None, target_rank: str | None = None, player_ids=None) -> dict | None:
+    """The Session table (list A = first ten of stat_list.KEPT): This session, Usual (20 games before, min 10,
+    same playlist), Change ("same" within 0.25 usual sd or when the shown change is 0, "toward"/"away" vs
+    target_rank, default SSL), the picked rank's number (default the own rank), the target rank number and
+    "Higher"/"Lower". In a mixed session, `modes` holds one block per mode against its own playlist rank.
+    `player_ids`: the accounts ticked in Setup (compare_row). The same question is answered from memory (Answers)."""
+    game_ids = list(game_ids or ())
+    owner = session_owner_id(con, game_ids)
+    games = account_games(con, owner)
+    ranked = sorted({g["playlist_id"] for g in _session_games(games, game_ids)
+                     if not stat_list.is_solo(g["playlist_id"])})  # 1v1 is compared with no rank
+
+    def state() -> tuple:
+        from backpost import lobby_baseline
+        return (owner, stat_list._baseline_stamp(),
+                [(rank_state(con, pid, owner), lobby_baseline.read(con, pid, owner, player_ids=player_ids))
+                 for pid in ranked])
+
+    return answered(games, repr(("usual", game_ids, band, sort, target_rank, player_ids)), state,
+                    lambda: _session_usual(con, games, game_ids, owner=owner, band=band, sort=sort,
+                                           target_rank=target_rank, player_ids=player_ids))
+
+
+def _session_usual(con: sqlite3.Connection, games: list[dict], game_ids: list, *, owner: str | None,
+                   band: str | dict | None, sort: str | None, target_rank: str | None, player_ids) -> dict | None:
+    modes = _session_modes(games, game_ids)
+    if not modes:
         return None
-    mode, tonight, usual, _left_out, _ids = picked
+    if len(modes) == 1:
+        mode, tonight, usual, _ids = modes[0]
+        picked_band = band.get(mode) if isinstance(band, dict) else band
+        return _session_usual_one(con, mode, tonight, usual, owner=owner, band=picked_band, sort=sort,
+                                  target_rank=target_rank, player_ids=player_ids)
+    blocks = []
+    for idx, (mode, tonight, usual, _ids) in enumerate(modes):
+        picked_band = band.get(mode) if isinstance(band, dict) else (band if idx == 0 else None)
+        blocks.append(_session_usual_one(con, mode, tonight, usual, owner=owner, band=picked_band, sort=sort,
+                                         target_rank=target_rank, player_ids=player_ids))
+    left_out = [{"mode": m, "games": len(t)} for m, t, _, _ in sorted(modes[1:], key=lambda x: x[0])]
+    primary = {**blocks[0], "left_out": left_out, "modes": blocks}
+    return primary
+
+
+def _session_games_one(mode: str, tonight: list[dict], usual: list[dict], *, target_rank: str | None = None) -> dict:
+    from backpost import highlights, rank_benchmarks as rb
+    target = rb.target_rank_info(target_rank)
+    target_key = target["key"]
     pid = _playlist_of(mode)
     solo = pid is not None and stat_list.is_solo(pid)
-    ssl_cell = {} if solo or pid is None else stat_list.band_cell(pid, "ssl")
+    ssl_cell = {} if solo or pid is None else stat_list.band_cell(pid, target_key)
     headers = [{"game_id": g["game_id"], "won": g["won"], "own": g["own"], "opp": g["opp"],
                 "result": "Win" if g["won"] is True else "Loss" if g["won"] is False else None} for g in tonight]
     rows = []
@@ -692,7 +853,30 @@ def session_games(con: sqlite3.Connection, game_ids) -> dict | None:
                      "mean": _mean_show(key, t_mean), "mean_text": _mean_text(key, t_mean),
                      "usual": _mean_show(key, u_mean), "usual_text": _mean_text(key, u_mean),
                      "cells": cells})
-    return {"ok": True, "mode": mode, "n": len(usual), "need": USUAL_MIN, "games": headers, "rows": rows}
+    return {"ok": True, "mode": mode, "n": len(usual), "need": USUAL_MIN, "games": headers, "rows": rows,
+            "target": target}
+
+
+def session_games(con: sqlite3.Connection, game_ids, *, target_rank: str | None = None) -> dict | None:
+    """Per-game table of the session: per game (with its result) and per kept stat (all 13, 12 in 1v1), each
+    game's value and its side against the usual ("toward", "away", "same", or None vs target_rank); plus session
+    mean and usual. In a mixed session, `modes` holds one block per mode against its own playlist usual. The same
+    question is answered from memory (Answers)."""
+    game_ids = list(game_ids or ())
+    games = account_games(con, session_owner_id(con, game_ids))
+    return answered(games, repr(("games", game_ids, target_rank)), stat_list._baseline_stamp,
+                    lambda: _session_tables(games, game_ids, target_rank))
+
+
+def _session_tables(games: list[dict], game_ids: list, target_rank: str | None) -> dict | None:
+    modes = _session_modes(games, game_ids)
+    if not modes:
+        return None
+    if len(modes) == 1:
+        mode, tonight, usual, _ids = modes[0]
+        return _session_games_one(mode, tonight, usual, target_rank=target_rank)
+    blocks = [_session_games_one(mode, tonight, usual, target_rank=target_rank) for mode, tonight, usual, _ in modes]
+    return {**blocks[0], "modes": blocks}
 
 
 # ---------------------------------------------------------------- You and <band>
@@ -714,7 +898,7 @@ def band_end_texts(key: str, mean: float, lo: float, hi: float, place: str, p: i
 
 
 def band_position(con: sqlite3.Connection, playlist: str, range_: str, now: datetime | None = None,
-                  band: str | None = None) -> dict:
+                  band: str | None = None, target_rank: str | None = None, *, player_ids=None) -> dict:
     """Every shown stat's mean over the range's games against the own band's middle half (proposal 3): {ok, state
     ("ready", "none": no analysed game of the playlist in the range, "no_band": the baseline holds no cell for the
     band), band (its name), replays (the cell's replay count under stat_list.MARK_REPLAYS, else None), mode,
@@ -727,52 +911,67 @@ def band_position(con: sqlite3.Connection, playlist: str, range_: str, now: date
     owner's current band of the playlist
     (stat_list.band_baseline, as the Match view's "You against <band>" block reads it). A stat the baseline gives no
     p25 or p75 is left out. The range is progress's (last20, 30d, 90d, all). `band` the Progress page's picked
-    band (progress.picked_band, progress.band_base) in place of the own band."""
-    from backpost import highlights, matches, progress
+    band (progress.picked_band, progress.band_base) in place of the own band. The lobbies have no middle half:
+    their stats carry their average as `median`, None for lo, hi, their texts, place and side, and above, middle and
+    below stay 0."""
+    from backpost import highlights, lobby_baseline, matches, progress, rank_benchmarks as rb
     by_name = {name: pid for pid, name in matches.MMR_PLAYLISTS.items()}
     mode = playlist if playlist in by_name else "2v2"
     range_ = range_ if range_ in progress.RANGES else progress.DEFAULT_RANGE
-    base = progress.band_base(con, by_name[mode], progress.picked_band(con, by_name[mode], band))
+    now = (now or datetime.now()).astimezone()
+    base = progress.band_base(
+        con, by_name[mode], progress.picked_band(con, by_name[mode], band, player_ids=player_ids, now=now),
+        player_ids=player_ids, now=now)
+    lobbies = bool(base) and base["band"] == lobby_baseline.KEY
     # `replays` the band cell's replay count when it is under stat_list.MARK_REPLAYS (the Progress page shows it
     # beside its band values), else None; a cell under rank_benchmarks.THIN_REPLAYS has no baseline: "no_band"
+    target = rb.target_rank_info(target_rank)
+    target_key = target["key"]
     out = {"ok": True, "mode": mode, "range": range_, "band": base["label"] if base else None,
-           "replays": base["replays"] if base else None, "games": 0,
-           "above": 0, "middle": 0, "below": 0, "total": 0, "lead": 0, "stats": [], "words": words("band")}
+           "band_key": base["band"] if base else None,
+           "replays": base["replays"] if base else None,
+           "dates": base.get("dates") if base else None, "games": 0,
+           "above": 0, "middle": 0, "below": 0, "total": 0, "lead": 0, "stats": [], "words": words("band"),
+           "target": target}
     if not base:
         return {**out, "state": "no_band"}
-    now = (now or datetime.now()).astimezone()
-    rows, _ = progress._window([g for g in owner_games(con) if g["mode"] == mode], range_, now)
+    who = progress.owner_id(con, player_ids=player_ids) if player_ids else None
+    loaded = account_games(con, who) if who is not None else owner_games(con)
+    rows, _ = progress._window([g for g in loaded if g["mode"] == mode], range_, now)
     if not rows:
         return {**out, "state": "none"}
     medians = base["values"]
     pid = by_name[mode]
-    ssl_cell = stat_list.band_cell(pid, "ssl") if not stat_list.is_solo(pid) else {}
+    ssl_cell = stat_list.band_cell(pid, target_key, averages=True) if not stat_list.is_solo(pid) else {}
     order = [k for k in BAND_LEAD if k in stat_list.SHOWN] + [k for k in shown_keys() if k not in BAND_LEAD]
     stats = []
     for key in order:
         lo, hi, med = base["lo"].get(key), base["hi"].get(key), medians.get(key)
         vals = [g["values"][key] for g in rows if key in g["values"]][-progress.ROLL:]
-        if lo is None or hi is None or med is None or not vals:
+        ranged = lo is not None and hi is not None
+        if med is None or not vals or not (ranged or lobbies):
             continue
         mean = _mean(vals)
-        place = "above" if mean > hi else "below" if mean < lo else "middle"
+        place = None if not ranged else "above" if mean > hi else "below" if mean < lo else "middle"
         p = _row_precision(key, mean)
         w_shown = {**_w(key), "precision": p}
         scale = _scale(key)
-        mean_text, lo_text, hi_text = band_end_texts(key, mean, lo, hi, place, p, p)
+        mean_text, lo_text, hi_text = (band_end_texts(key, mean, lo, hi, place, p, p) if ranged
+                                       else (_text(key, mean, p), None, None))
         better = stat_list.better_side(pid, key)
         side = stat_list.range_side(mean, lo, hi, better, w_shown)
-        gap_shown = highlights.shown_diff(w_shown, mean, med)
-        gap_text = "same" if gap_shown == 0 else _diff_text(key, gap_shown, p)
+        gap_shown = _mean_diff(key, _mean_show(key, mean), _mean_show(key, med))
+        gap_text = "same" if gap_shown == 0 else _diff_text(key, gap_shown, int(_w(key).get("precision") or 0))
         ssl_med = (ssl_cell.get(key) or {}).get("median")
         stats.append({"key": key, "label": _w(key)["label"], "short": stat_list.short_name(key),
-                      "unit": _w(key).get("unit") or "", "mean": round(mean * scale, 4), "lo": round(lo * scale, 4),
-                      "median": round(med * scale, 4), "hi": round(hi * scale, 4), "mean_text": mean_text,
-                      "lo_text": lo_text, "median_text": _text(key, med, p), "hi_text": hi_text, "place": place,
+                      "unit": _w(key).get("unit") or "", "mean": round(mean * scale, 4),
+                      "lo": round(lo * scale, 4) if ranged else None, "median": round(med * scale, 4),
+                      "hi": round(hi * scale, 4) if ranged else None, "mean_text": mean_text,
+                      "lo_text": lo_text, "median_text": _mean_text(key, med), "hi_text": hi_text, "place": place,
                       "better": better, "side": side,
                       "gap": round((mean - med) * scale, 4), "gap_text": gap_text,
                       "ssl": round(ssl_med * scale, 4) if ssl_med is not None else None,
-                      "ssl_text": _text(key, ssl_med, p) if ssl_med is not None else None,
+                      "ssl_text": _mean_text(key, ssl_med) if ssl_med is not None else None,
                       "ssl_word": _ssl_word(mean, ssl_med)})
     return {**out, "state": "ready", "games": len(rows), "stats": stats, "total": len(stats),
             "lead": sum(1 for s in stats if s["key"] in BAND_LEAD),

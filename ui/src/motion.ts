@@ -2,8 +2,6 @@
 // - enter(el, kind, onDone): plays the arrival of an element that is already in the DOM and shown. The content never
 //   waits: it is there in the same frame as the change; only its arrival moves. Opacity and transform only, with the
 //   Web Animations API. The handle's cancel() ends it at once (the element shows its final look), so nothing queues.
-// - enterAll(els, kind, onDone): the same for the items of a list that changed; the first six arrive --dur-stagger
-//   apart, the rest with the sixth.
 // - swap(host, update, onDone): a page change as a View Transition: the page area
 //   (#app > main) is a picture for the move; the old picture fades out in --dur-fast, the new one fades in with an
 //   8 px rise in --dur-page. The band stays live (only the page area is named) and the overlay lets every click through
@@ -38,8 +36,6 @@ const SPEC: Record<EnterKind, Spec> = {
   'side-left': {from: 'translateX(-12px)', dur: '--dur-base', fallback: 180},
   fade: {from: '', dur: '--dur-fast', fallback: 120},
 };
-/** The first STAGGER_MAX items of a list arrive one --dur-stagger apart; the rest arrive with the last of them. */
-export const STAGGER_MAX = 6;
 const DONE: Promise<void> = Promise.resolve();
 
 /** A handle for a move that did not play: onDone has fired, finished is resolved. */
@@ -109,20 +105,6 @@ function play(el: Element, kind: EnterKind, delay: number, onDone?: () => void):
 export function enter(el: Element | null | undefined, kind: EnterKind, onDone?: () => void): MotionHandle {
   if (!el || typeof (el as Element & {animate?: unknown}).animate !== 'function' || reducedMotion()) return none(onDone);
   return play(el, kind, 0, onDone);
-}
-
-/** The arrival of a list's items (a list that changed): one handle for all; onDone fires when the last one ends. */
-export function enterAll(els: ArrayLike<Element>, kind: EnterKind, onDone?: () => void): MotionHandle {
-  const items = Array.from(els).filter(el => typeof (el as Element & {animate?: unknown}).animate === 'function');
-  if (!items.length || reducedMotion()) return none(onDone);
-  const step = tokenMs(items[0]!, '--dur-stagger', 30);
-  const handles = items.map((el, i) => play(el, kind, Math.min(i, STAGGER_MAX - 1) * step));
-  const finished = Promise.all(handles.map(h => h.finished)).then(() => { onDone?.(); });
-  return {
-    get animation() { return handles.find(h => h.animation)?.animation ?? null; },
-    finished,
-    cancel() { for (const h of handles) h.cancel(); },
-  };
 }
 
 // ---- swap: the page change as a View Transition

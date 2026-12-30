@@ -8,21 +8,16 @@
  * by the side the engine sends (sideName, highlightSide). A page no longer works out a side. diffWords gives the
  * spoken form; the direction words stand nowhere else.
  */
-import type {StatInfo} from '../bridge';
 import {MINUS, signed, withUnit} from '../format';
-
-/** The sign of a change: "+", the true minus, or `zero` ("" by default; the rank chips use "±"). */
-export const signOf = (n: number, zero = ''): string => (n > 0 ? '+' : n < 0 ? MINUS : zero);
 
 /** A whole number with its sign: "+20", "−9" (the true minus), "±0" (the MMR change of a rank chip). */
 export const signedNumber = (n: number, zero = '±'): string => signed(n, 0, {zero});
 
-/** A stat's change at the registry's precision (StatInfo, times its scale): "+3" for a percent stat, "−12 km/h";
- * null when it rounds to nothing. */
-export function statChange(delta: number, info: StatInfo | undefined): string | null {
-  const scale = Number(info?.scale);
-  const text = signed(delta * (Number.isFinite(scale) && scale > 0 ? scale : 1), info?.precision);
-  return /^[+−]/.test(text) ? withUnit(text, info?.unit === '%' ? '' : info?.unit) : null;
+/** A stat's change between two shown means (statText of now and of before), so the row's three numbers add up: "+3"
+ * for a percent stat, "−12 km/h"; null when the two print the same or one is missing. */
+export function statChange(now: string, before: string, unit: unknown): string | null {
+  const text = shownDiff(now, before, unit);
+  return text !== null && /^[+−]/.test(text) ? text : null;
 }
 
 const SIGNED_PCT = /^([+\-−±]?\s*\d[\d,]*(?:\.\d+)?)\s*(?:%|pts?|points?)$/;
@@ -68,7 +63,7 @@ export function highlightSide(h: {side?: unknown; band_good?: unknown; direction
 
 const SHOWN_ZERO = /^0(?:\.0+)?(?:\s[^\s\d]+)?$/;  // "0", "0.0", "0 m" (\s holds the no-break space)
 
-/** The spoken form of a shown difference (after changeText): "+59" "59 above the Grand Champ median",
+/** The spoken form of a shown difference (after changeText): "+59" "59 above the Grand Champion median",
  * "−29" "29 under your usual", a zero "level with the Champion median". '' for any other text ("3 vs 1.6", "–"). The
  * only place the direction words stand: a screen reader speaks them; the screen shows the signed number. */
 export function diffWords(text: string, against: string): string {

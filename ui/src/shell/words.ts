@@ -41,7 +41,6 @@ export const REPLAY = {
   downloading: 'Downloading your replays',
   failed: "Couldn't read every replay. The stats below use the matches that worked.",
 };
-export const replaysReading = (done: number, total: number): string => `Reading replays: ${done} of ${total}`;
 
 // One verb for getting replays from Epic, "download". The engine's Download now messages are
 // backpost/brand.py DOWNLOAD_* (running, failed, busy: the same words); tests/test_replay_words.py keeps them equal.
@@ -52,18 +51,18 @@ export const DOWNLOAD = {
   busy: 'Another download is running. Try again in a minute.',
 };
 // A config error is a mistake in the settings text (no Settings row names a key any more): Settings' own
-// bar opens the file (Fix settings); the engine reads it only at its start, so this bar's one action stays Retry
-export const CONFIG_ERROR_TEXT = 'Your settings text has a problem. Fix it in Settings, then Retry.';
+// bar opens the file (Fix settings); the engine reads it only at its start, so this bar's one action stays Try again
+export const CONFIG_ERROR_TEXT = 'There is a mistake in your settings file. Fix it in Settings, then Try again.';
 // On the Settings page the player is already there, and the page's own bar holds Fix settings
-export const CONFIG_ERROR_ON_SETTINGS_TEXT = 'Press Fix settings, then Retry.';
+export const CONFIG_ERROR_ON_SETTINGS_TEXT = 'Press Fix settings, then Try again.';
 // On Settings while the page shows no bar of its own (the text reads well now, or
 // the page's answer is not there yet), there is no Fix settings to name
-export const CONFIG_ERROR_RETRY_TEXT = 'Press Retry.';
+export const CONFIG_ERROR_RETRY_TEXT = 'Press Try again.';
 const STOP_TEXT: Record<string, string> = {crashed: 'Matches you play now are not counted. Press Restart.',
-  locked: `Close the other ${APP_NAME}, then Retry.`, config_error: CONFIG_ERROR_TEXT};
+  locked: `Close the other ${APP_NAME}, then Try again.`, config_error: CONFIG_ERROR_TEXT};
 
 /** The engine bar's sentence `text` as the page `page` shows it: on Settings the config error's sentence names the
- *  page's Fix settings only while the page shows its own bar with it (`fixShown`), else it says "Press Retry."; it
+ *  page's Fix settings only while the page shows its own bar with it (`fixShown`), else it says "Press Try again."; it
  *  never names the page the player is on. Every other sentence and page keeps `text`. */
 export function barTextOn(page: string, text: string, fixShown: boolean): string {
   if (page !== 'settings' || text !== CONFIG_ERROR_TEXT) return text;
@@ -83,10 +82,11 @@ export const EPIC_ONLY_TEXT = `${APP_NAME} works with the Epic Games version of 
 // The short heading of that card and the tab bar chip's text on such a PC (the sentence is the card's body)
 export const EPIC_ONLY_TITLE = 'Epic Games version only';
 
-// The database stop states. Each has a plain title, one sentence and exactly one action, never a raw engine line.
-// The action is a bridge call: restart (Try again), open_folder data or backup (Explorer, nothing changes), or
-// restart_to_update (only while an update is ready). No action deletes, resets or overwrites the database.
-export type DbAction = 'restart' | 'open_data' | 'open_backup' | 'update';
+// The database stop states. Each has a plain title, plain words and exactly one action, never a raw engine line.
+// The action is a bridge call or a page move: restart (Try again), open_folder data (Explorer, nothing changes),
+// restore (opens Settings' Restore a backup page, read-only until the player confirms), or restart_to_update
+// (only while an update is ready). No action deletes, resets or overwrites the database.
+export type DbAction = 'restart' | 'open_data' | 'restore' | 'update';
 export interface DbStop {
   title: string;
   text: string;
@@ -95,6 +95,8 @@ export interface DbStop {
 }
 export const DB_STOP_STATES: readonly string[] = ['database_error', 'schema_newer', 'schema_backup_failed', 'database_unavailable'];
 const NO_CHANGE = `${APP_NAME} made no change to it.`;
+// Guided restore copies the damaged database and its side files into a safety folder before swapping in a backup
+const RESTORE_COPY = `A good backup copy is available. ${APP_NAME} keeps your current files as a copy when you restore one.`;
 const TRY_AGAIN = 'Try again';
 const OPEN_DATA = 'Open the data folder';
 
@@ -103,9 +105,9 @@ const OPEN_DATA = 'Open the data folder';
 export function dbStop(state: string, line: string, updateReady: boolean): DbStop | null {
   const text = String(line || '');
   if (state === 'database_error') {
-    return /newest good backup/i.test(text)
-      ? {title: 'Match database damaged', text: `Your match database is damaged. ${NO_CHANGE} A good backup copy is in the backup folder.`,
-          button: 'Open the backup folder', action: 'open_backup'}
+    return /fullest good backup/i.test(text)
+      ? {title: 'Match database damaged', text: `Your match database is damaged. ${NO_CHANGE} ${RESTORE_COPY}`,
+          button: 'Restore a backup', action: 'restore'}
       : {title: 'Match database damaged', text: `Your match database is damaged. ${NO_CHANGE} No good backup copy was found.`,
           button: OPEN_DATA, action: 'open_data'};
   }

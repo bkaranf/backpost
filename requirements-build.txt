@@ -1,2 +1,3 @@
 pyinstaller==6.22.3
+# The vpk .NET tool must have this version too: tools/build_release.py refuses a package from another one
 velopack==1.2.161

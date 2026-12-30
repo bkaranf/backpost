@@ -73,6 +73,23 @@ def run_games(con: sqlite3.Connection, started_at, ended_at) -> list[dict]:
     return [row for _, row in out]
 
 
+def one_per_match(con: sqlite3.Connection, games: list[dict]) -> list[dict]:
+    """`games` (rows with id and match_guid) in their order, each match once. A replay read under two of the owner's
+    accounts has a games row for each (backfill.game_key): the one its live match is joined to counts, else the newest,
+    which a live match stored later joins (db.insert_match)."""
+    rows: dict[str, list[dict]] = {}
+    for game in games:
+        if guid := db._norm_guid(game["match_guid"]):
+            rows.setdefault(guid, []).append(game)
+    twice = {game["id"]: found for found in rows.values() if len(found) > 1 for game in found}
+    if not twice:
+        return games
+    joined = {game_id for (game_id,) in con.execute(
+        f"SELECT game_id FROM matches WHERE game_id IN ({','.join('?' * len(twice))})", list(twice))}
+    return [game for game in games if game["id"] not in twice or
+            game is max(twice[game["id"]], key=lambda each: (each["id"] in joined, each["id"]))]
+
+
 def _live_started_local(started, ended: datetime) -> datetime | None:
     """The one rule of a live-only match's start: its started_at (stored text or a datetime, read by stored_local)
     as aware local datetime when readable and strictly before ended, else None (missing)."""
@@ -89,25 +106,35 @@ def _select_live(con: sqlite3.Connection, head: str, tail: str, args=()) -> list
     return con.execute(f"SELECT {head}, started_at {tail}", args).fetchall()
 
 
+# A ledger row whose replay is no stored game: not joined to one, and no game has its MatchGUID either (a game whose
+# join failed is stored on its own, pipeline._link_match)
+NO_GAME_SQL = ("game_id IS NULL AND COALESCE(REPLACE(UPPER(match_guid), '-', ''), '') NOT IN "
+               "(SELECT REPLACE(UPPER(match_guid), '-', '') FROM games WHERE match_guid != '')")
+
+
 def run_live_only(con: sqlite3.Connection, started_at, ended_at) -> list[dict]:
-    """The run's live-ledger matches (ended_at inside the run) whose replay never became a game, oldest first, with
-    the ledger's `mode` ('3v3'; the Session row's mode of a playlist with no fixed size, e.g. a tournament)."""
+    """The run's live-ledger matches (ended_at inside [started_at, ended_at + RUN_END_PAD]) whose replay never became
+    a game, oldest first, with the ledger's `mode` ('3v3'; the Session row's mode of a playlist with no fixed size,
+    e.g. a tournament) and `player_id` (the owner's account in the match, None on a row that names none)."""
     start, end = stored_local(started_at), stored_local(ended_at)
     if start is None:
         return []
+    if end is not None:
+        end = end + RUN_END_PAD
     lo, hi = _sql_window(start, end, utc=False)  # ended_at: naive = legacy local, new rows +00:00
     args = (lo,) if hi is None else (lo, hi)
     rows = _select_live(
-        con, "match_guid, ended_at, playlist, own_score, opp_score, won, outcome, mode",
-        f"FROM matches WHERE game_id IS NULL AND outcome != 'abandoned' AND {_range_sql('ended_at', hi)} "
+        con, "match_guid, ended_at, playlist, own_score, opp_score, won, outcome, mode, player_id",
+        f"FROM matches WHERE {NO_GAME_SQL} AND outcome != 'abandoned' AND {_range_sql('ended_at', hi)} "
         "ORDER BY ended_at, id", args)
     rows.sort(key=lambda r: timeutil.instant_key(r[1]))  # By instant; the SQL order is the stable pre-order
     out = []
-    for guid, ended, playlist, own, opp, won, outcome, mode, began in rows:
+    for guid, ended, playlist, own, opp, won, outcome, mode, player_id, began in rows:
         when = stored_local(ended)
         if when is not None and start <= when and (end is None or when <= end):
             out.append({"match_guid": guid, "ended_at": when, "started_at": _live_started_local(began, when),
-                        "playlist_id": playlist, "own_score": own, "opp_score": opp, "won": won, "mode": mode})
+                        "playlist_id": playlist, "own_score": own, "opp_score": opp, "won": won, "mode": mode,
+                        "player_id": player_id})
     return out
 
 
@@ -196,7 +223,7 @@ def run_rows(con: sqlite3.Connection, game_id: int) -> list[dict]:
 
 def live_only_matches(con: sqlite3.Connection) -> list[dict]:
     """Every live-ledger match whose replay is not (yet) an analysed game (no game_id and no games row with its
-    MatchGuid), abandoned ones left out, oldest first, in run_live_only's form plus mode; [] without a ledger.
+    MatchGuid), abandoned ones left out, oldest first, in run_live_only's form; [] without a ledger.
     Raises on a busy or unreadable database."""
     from backpost import stat_list
     tail = (
@@ -204,18 +231,20 @@ def live_only_matches(con: sqlite3.Connection) -> list[dict]:
         "(SELECT REPLACE(UPPER(match_guid), '-', '') FROM games WHERE match_guid IS NOT NULL) ORDER BY ended_at, id"
     )
     try:
-        found = _select_live(con, "match_guid, ended_at, playlist, own_score, opp_score, won, mode", tail)
+        found = _select_live(
+            con, "match_guid, ended_at, playlist, own_score, opp_score, won, mode, player_id", tail)
     except sqlite3.OperationalError as exc:
         if stat_list.is_missing_table(exc):
             warn("focus", exc, "live-only matches read", once="focus-live-only")
             return []
         raise
     out = []
-    for guid, ended, playlist, own, opp, won, mode, began in found:
+    for guid, ended, playlist, own, opp, won, mode, player_id, began in found:
         when = stored_local(ended)
         if when is not None:
             out.append({"match_guid": guid, "ended_at": when, "started_at": _live_started_local(began, when),
-                        "playlist_id": playlist, "own_score": own, "opp_score": opp, "won": won, "mode": mode})
+                        "playlist_id": playlist, "own_score": own, "opp_score": opp, "won": won, "mode": mode,
+                        "player_id": player_id})
     out.sort(key=lambda m: m["ended_at"])
     return out
 
@@ -313,25 +342,24 @@ def _done_all_paths(con: sqlite3.Connection) -> set[str]:
     return done_all
 
 
-def run_pending(con: sqlite3.Connection, ended_at, until=None, *, started_at=None) -> list[str]:
-    """Replays the run's close fetch wrote (fetched at or after ended_at, before `until`) that are still on disk and
-    not yet processed (no replays or games row). With started_at given, a replay of the run's own match counts even
-    when fetched after `until` (an owed close fetch): its ledger match ended inside [started_at, ended_at +
-    RUN_END_PAD], or PsyNet lists the match (psynet_matches) as started inside that window, as the matches a
-    run left open took while no engine ran (replay_fetch._cover_gap)."""
+def run_fetched(con: sqlite3.Connection, ended_at, until=None, *, started_at=None) -> list[tuple[str, str]]:
+    """(guid, path) of the replays the run's close fetch wrote: fetched at or after ended_at, before `until`. With
+    started_at given, a replay of the run's own match counts even when fetched after `until` (an owed close fetch):
+    its ledger match ended inside [started_at, ended_at + RUN_END_PAD], or PsyNet lists the match (psynet_matches) as
+    started inside that window, as the matches a run left open took while no engine ran (replay_fetch._cover_gap)."""
     end, stop = stored_local(ended_at), stored_local(until)
     if end is None:
         return []
 
     lo, hi = _sql_window(end, stop, utc=False)  # fetched_at: legacy local or UTC '+00:00'
     found = []
-    for fetched_at, path in con.execute(
-            f"SELECT fetched_at, path FROM fetched_replays WHERE {_range_sql('fetched_at', hi)}",
+    for guid, fetched_at, path in con.execute(
+            f"SELECT guid, fetched_at, path FROM fetched_replays WHERE {_range_sql('fetched_at', hi)}",
             (lo,) if hi is None else (lo, hi)).fetchall():
         when = stored_local(fetched_at)
         if when is None or when < end or (stop is not None and when >= stop):
             continue
-        found.append(path)
+        found.append((guid, path))
     start = stored_local(started_at)
     if start is not None and stop is not None:  # Owed close fetch landed after `until`; open `stop` already covered all
         last = end + RUN_END_PAD
@@ -353,11 +381,19 @@ def run_pending(con: sqlite3.Connection, ended_at, until=None, *, started_at=Non
                 if guid and str(guid).upper().replace("-", "") in own:
                     when = stored_local(fetched_at)
                     if when is not None and when >= end:
-                        found.append(path)
+                        found.append((guid, path))
+    return [(guid, path) for guid, path in found if path]
+
+
+def run_pending(con: sqlite3.Connection, ended_at, until=None, *, started_at=None) -> list[str]:
+    """The replays the run's close fetch wrote (run_fetched) that are still on disk and not yet processed."""
+    return unprocessed(con, [path for _guid, path in run_fetched(con, ended_at, until, started_at=started_at)])
+
+
+def unprocessed(con: sqlite3.Connection, paths) -> list[str]:
+    """The files of `paths` that are on disk and have no replays and no games row, each once."""
     unique, seen = [], set()
-    for path in found:
-        if not path:
-            continue
+    for path in paths:
         np = _norm_path(path)
         if np not in seen:
             seen.add(np)
@@ -367,7 +403,27 @@ def run_pending(con: sqlite3.Connection, ended_at, until=None, *, started_at=Non
     done_exact: set[str] = set()
     raw_set = {p for p, _ in unique} | {os.path.abspath(str(p)) for p, _ in unique}
     _exact_done(con, list(raw_set), done_exact)
-    unresolved = [(path, np) for path, np in unique if np not in done_exact and Path(path).is_file()]
+    from backpost import paths as bp_paths
+    parent_ok: dict[str, bool] = {}
+
+    def _on_disk(path) -> bool:
+        p = Path(path)
+        parent = p.parent
+        key = _norm_path(parent)
+        if key not in parent_ok:
+            parent_ok[key] = bp_paths.dir_exists(
+                parent, warn_module="focus", warn_label="unread replay folder check",
+                once="focus-unprocessed-dir",
+            )
+        if not parent_ok[key]:
+            return False
+        try:
+            return p.is_file()
+        except OSError as exc:
+            warn("focus", exc, "unread replay file check", once="focus-unprocessed-stat")
+            return False
+
+    unresolved = [(path, np) for path, np in unique if np not in done_exact and _on_disk(path)]
     if not unresolved:
         return []
     norm_extra = list({np for _, np in unresolved} - raw_set)

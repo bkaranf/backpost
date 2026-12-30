@@ -118,12 +118,71 @@ def test_stale_app_lock_and_key_from_a_power_loss(tmp_path, monkeypatch):
             lock.release(handle)
 
 
+def test_acquire_or_signal_retries_briefly_when_old_pipe_still_closes(tmp_path, monkeypatch):
+    """If app.lock is free while the previous process's named pipe is still closing, acquire_or_signal retries
+    briefly and acquires the instance instead of failing with PermissionError."""
+    from multiprocessing.connection import Listener
+    from backpost import app, lock
+    folder = tmp_path / "Backpost"
+    folder.mkdir()
+    monkeypatch.setattr(app, "_instance", {})
+    pipe = rf"\\.\pipe\test-pipe-retry-{os.getpid()}-{time.monotonic_ns()}"
+    old_listener = Listener(pipe, family="AF_PIPE")
+    sleeps = []
+
+    def close_on_retry(seconds):
+        sleeps.append(seconds)
+        if len(sleeps) == 1:
+            old_listener.close()
+
+    monkeypatch.setattr(app.time, "sleep", close_on_retry)
+    try:
+        result = app.acquire_or_signal(folder, lambda: None, pipe=pipe)
+        assert result == "acquired" and len(sleeps) >= 1, (result, sleeps)
+    finally:
+        old_listener.close()
+        listener, handle = app._instance.get("listener"), app._instance.get("lock")
+        if listener is not None:
+            listener.close()
+        if handle is not None:
+            lock.release(handle)
+
+
+def test_acquire_or_signal_still_raises_on_persistent_pipe_access_error(tmp_path, monkeypatch):
+    """A pipe held past the short retry window still raises PermissionError."""
+    from multiprocessing.connection import Listener
+    from backpost import app, lock
+    folder = tmp_path / "Backpost"
+    folder.mkdir()
+    monkeypatch.setattr(app, "_instance", {})
+    monkeypatch.setattr(app, "PIPE_TAKE_SECONDS", 0.06)
+    monkeypatch.setattr(app, "PIPE_TAKE_STEP_S", 0.01)
+    handles, real_acquire = [], lock.acquire
+
+    def track(path):
+        handle = real_acquire(path)
+        if handle is not None:
+            handles.append(handle)
+        return handle
+
+    monkeypatch.setattr(lock, "acquire", track)
+    pipe = rf"\\.\pipe\test-pipe-denied-{os.getpid()}-{time.monotonic_ns()}"
+    held = Listener(pipe, family="AF_PIPE")
+    try:
+        with pytest.raises(PermissionError):
+            app.acquire_or_signal(folder, lambda: None, pipe=pipe)
+    finally:
+        held.close()
+        for handle in handles:
+            lock.release(handle)
+
+
 def _start_without_lock(base: Path, monkeypatch, error: BaseException | None = None, *, logs: Path | None = None):
     """app.run()'s start with the app.lock open raising `error` (a state folder without write access): the real
     acquire_or_signal, a stubbed box (never a real window), the engine log in `logs` (default base\\root\\logs).
     `error` None keeps the real open; its handles go to the returned list, for the test to release.
     Returns (the boxes shown, the state folder, the logs folder, the lock handles)."""
-    from backpost import app, frozen, rl_launch, webview_check
+    from backpost import app, app_log, frozen, rl_launch, webview_check
     inst, root = base / "Backpost", base / "root"
     logs = root / "logs" if logs is None else logs
     boxes: list[tuple[str, str]] = []
@@ -141,7 +200,7 @@ def _start_without_lock(base: Path, monkeypatch, error: BaseException | None = N
     monkeypatch.setattr(app.lock, "acquire", acquire)
     monkeypatch.setattr(app, "_inst_dir", lambda: inst)
     monkeypatch.setattr(frozen, "data_root", lambda *a, **k: root)
-    monkeypatch.setattr(app, "_logs_dir", lambda _root: logs)
+    monkeypatch.setattr(app_log, "_logs_dir", lambda _root: logs)
     return boxes, inst, logs, handles
 
 
@@ -311,10 +370,10 @@ def test_the_start_warm_up_never_runs_while_rocket_league_runs(tmp_path, monkeyp
 
 def test_a_failed_start_warm_up_is_logged_and_never_raises(tmp_path, monkeypatch):
     """A read that raises inside the warm-up goes to the log once; the timer thread ends without an exception."""
-    from backpost import app, stat_views
+    from backpost import app_log, stat_views
     api, _calls, _traced, _lines = _warm_api(tmp_path, monkeypatch)
     warned: list[tuple] = []
-    monkeypatch.setattr(app, "warn", lambda *a, **k: warned.append(a))
+    monkeypatch.setattr(app_log, "warn", lambda *a, **k: warned.append(a))
 
     def broken():
         raise RuntimeError("disk gone")

@@ -2,7 +2,7 @@
 // the surface "match-view" reads, the props the app controller (ui/src/shell/controller.ts) hands it, and the small helpers its parts share. Every value
 // from data goes on screen as React text; a number that sets a size or a place is coerced with Number() first.
 import type {EChartsCoreOption} from 'echarts/core';
-import type {MatchRank, MatchRow, MatchStats, StatTable, StatTableRow} from '../bridge';
+import type {MatchKickoff, MatchRank, MatchRow, MatchStats, StatTable, StatTableRow} from '../bridge';
 import {num as numText} from '../format';
 import type {KeyItem} from '../parts/VisualKey';
 
@@ -18,7 +18,7 @@ export const num = (value: unknown): number => {
 export const share = (value: unknown): string => `${Math.round(Math.max(0, Math.min(1, num(value))) * 1000) / 10}%`;
 /** A caption Python joined with " · ", back as its parts. */
 export const dots = (text: unknown): string[] => str(text).split(' · ').filter(Boolean);
-/** The band in full on the match view: the engine's short band name inside a model's text
+/** The band in full on the match view: "Grand Champ" from older stored payloads inside a model's text
  * ("above the Grand Champ median of 64%", "Grand Champ 64%", a live row's reference) reads "Grand Champion", as the
  * Overview table and the highlight tiles (Highlight.tsx bandFull) say it. */
 export const fullBand = (text: unknown): string => str(text).replace(/\bGrand Champ\b/g, 'Grand Champion');
@@ -195,7 +195,7 @@ export interface MvTrend {
   shown?: number[] | null;
   values?: number[] | null;
   bench_shown?: number | null;
-  /** "Last 9 games; Champion I 71%, dashed". */
+  /** "Last 9 matches; Champion I 71%, dashed". */
   ref?: string | null;
   /** Under five games: the line shown instead of a chart. */
   wait?: string | null;
@@ -210,13 +210,17 @@ export interface TrendPalette {
   caption: number | undefined;
 }
 
-/** The key items for a Trends block: omits the "This match" dot when no trend series includes this match. */
-export function trendKeyItems(rows: readonly MvTrend[]): KeyItem[] {
+/** The key items for a Trends block: omits the "This match" dot when no trend series includes this match, and beside
+ * your lobbies (`lobbies`) the dashed line when they have no median of these stats. */
+export function trendKeyItems(rows: readonly MvTrend[], lobbies = false): KeyItem[] {
   const hasThis = rows.some(t => t.includes_this !== false);
+  const hasRef = !lobbies || rows.some(t => t.bench_shown != null);
   return [
-    {mark: 'line', tone: 'muted', name: 'games', text: 'Your last games'},
+    {mark: 'line', tone: 'muted', name: 'games', text: 'Your last matches'},
     ...(hasThis ? [{mark: 'dot' as const, name: 'this', text: 'This match'}] : []),
-    {mark: 'dashed-line', tone: 'muted', name: 'ref', text: 'The median named under each trend'},
+    ...(hasRef
+      ? [{mark: 'dashed-line' as const, tone: 'muted' as const, name: 'ref', text: 'The median named under each trend'}]
+      : []),
   ];
 }
 
@@ -424,8 +428,10 @@ export interface MvDetail {
   highlights?: unknown;
   /** The one stat table (matches.stat_table); null or absent: no table. */
   table?: MvTable | null;
-  /** The rank choice the answer is against (matches._rank_block); null: no rank numbers (1v1, casual). */
+  /** The rank choice the answer is against (matches._rank_block); null: no rank numbers (casual). */
   rank?: MatchRank | null;
+  /** Your rank and MMR as the match started (rank_benchmarks.kickoff_rank); null: no valid record of the match. */
+  kickoff?: MatchKickoff | null;
   /** The game's own sentences. */
   text?: Record<string, string | null> | null;
   flow?: MvFlow | null;

@@ -21,10 +21,10 @@ def _live(day, won, playlist=13, hour=21):
 
 
 def test_strip_label_counts_the_real_number():
-    assert matches.strip_label(10) == "Last 10 ranked games"
-    assert matches.strip_label(7) == "Last 7 ranked games"
-    assert matches.strip_label(1) == "Last ranked game"
-    assert matches.strip_label(0) == "Last 10 ranked games"
+    assert matches.strip_label(10) == "Last 10 ranked matches"
+    assert matches.strip_label(7) == "Last 7 ranked matches"
+    assert matches.strip_label(1) == "Last ranked match"
+    assert matches.strip_label(0) == "Last 10 ranked matches"
 
 
 def test_each_filter_holds_its_last_ten_ranked_games_newest_first():

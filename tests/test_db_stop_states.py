@@ -1,7 +1,6 @@
 """The database stop states. The engine's start connect that fails (locked, disk full, not openable) is one stop
-state with a stable code (exit 7, database_unavailable) instead of a crash loop; Api.open_folder is the one action
-that shows the data or backup folder; ui/src/shell/words.ts dbStop gives each state plain words and one action (run
-with node as it is). The drawn checks are home.fixtures.json rows (tests/test_home_page.py, tools/ui_smoke_home.mjs)."""
+state with a stable code (exit 7, database_unavailable) instead of a crash loop; Api.open_folder opens the data or
+backup folder; ui/src/shell/words.ts dbStop gives each state plain words and one action (run with node as it is). The drawn checks are home.fixtures.json rows (tests/test_home_page.py, tools/ui_smoke_home.mjs)."""
 import json
 import shutil
 import sqlite3
@@ -204,21 +203,29 @@ def test_open_folder_opens_the_data_folder_and_changes_nothing(tmp_path, monkeyp
     assert opened == [str(tmp_path)]
 
 
-def test_open_folder_backup_opens_the_newest_good_backup(tmp_path, monkeypatch):
-    from backpost import app, backup, rl_launch
+def test_open_folder_backup_opens_the_copy_with_the_most_matches(tmp_path, monkeypatch):
+    """A new install made the three newest copies: open_folder("backup") opens the older, larger one. With no copy it
+    opens nothing."""
+    from backpost import app, backup, db, rl_launch
     api, logged = _api(tmp_path)
-    (tmp_path / "config.yaml").write_text("player_ids: ['Epic:me']\n", encoding="utf-8")
-    good = tmp_path / "backups" / "20261115-030000"
-    good.mkdir(parents=True)
+    (tmp_path / "config.yaml").write_text("player_ids: ['Epic:me']\nbackup_dir: 'backups'\n", encoding="utf-8")
     opened = []
     monkeypatch.setattr(app, "_open_path", opened.append)
     monkeypatch.setattr(rl_launch, "launch_disabled", lambda: False)
-    monkeypatch.setattr(backup, "newest_good", lambda cfg, root=None: good)
-    assert api.open_folder("backup") == {"ok": True, "path": str(good)}
-    assert opened == [str(good)]
-    monkeypatch.setattr(backup, "newest_good", lambda cfg, root=None: None)
     assert api.open_folder("backup") == {"ok": False, "path": ""}
-    assert opened == [str(good)] and logged == ["app: open folder (backup): no folder"]
+    assert opened == [] and logged == ["app: open folder (backup): no folder"]
+    for day, matches in ((1, 500), (12, 1), (13, 1), (14, 1)):
+        con = db.connect(tmp_path / f"{day}.db")
+        con.executemany("INSERT INTO matches (match_guid) VALUES (?)", [(f"match-{i}",) for i in range(matches)])
+        con.commit()
+        con.close()
+        copy = tmp_path / "backups" / f"202611{day:02d}-030000"
+        copy.mkdir(parents=True)
+        db.backup_marker(copy).touch()
+        shutil.copyfile(tmp_path / f"{day}.db", copy / backup.DB_NAME)
+    fullest = str(tmp_path / "backups" / "20261101-030000")
+    assert api.open_folder("backup") == {"ok": True, "path": fullest}
+    assert opened == [fullest]
 
 
 def test_open_folder_is_refused_in_a_test_run(tmp_path, monkeypatch):
@@ -231,8 +238,8 @@ def test_open_folder_is_refused_in_a_test_run(tmp_path, monkeypatch):
 
 
 def test_words_give_every_database_stop_state_one_action():
-    """words.ts dbStop, run with node: a title, one sentence with no engine text and one action per state and kind."""
-    cases = [["database_error", "database: newest good backup: C:\\Backup\\20261115-030000", False],
+    """words.ts dbStop, run with node: a title, plain words with no engine text and one action per state and kind."""
+    cases = [["database_error", "database: fullest good backup: C:\\Backup\\20261115-030000", False],
              ["database_error", "database: no good backup in C:\\Backup", False],
              ["schema_newer", "database: not opened, it was written by a newer Backpost", False],
              ["schema_newer", "database: not opened, it was written by a newer Backpost", True],
@@ -253,7 +260,7 @@ def test_words_give_every_database_stop_state_one_action():
     assert out["states"] == ["database_error", "schema_newer", "schema_backup_failed", "database_unavailable"]
     got = out["got"]
     assert [(g["button"], g["action"]) for g in got[:8]] == [
-        ("Open the backup folder", "open_backup"), ("Open the data folder", "open_data"),
+        ("Restore a backup", "restore"), ("Open the data folder", "open_data"),
         ("Open the data folder", "open_data"), ("Update now", "update"), ("Try again", "restart"),
         ("Try again", "restart"), ("Try again", "restart"), ("Try again", "restart")]
     assert got[8] is None and got[9] is None

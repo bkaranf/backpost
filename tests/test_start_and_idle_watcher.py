@@ -32,7 +32,7 @@ def _setup_backup_start(monkeypatch, tmp_path):
     monkeypatch.delenv("BACKPOST_REPLICA", raising=False)
     monkeypatch.setattr(frozen, "data_root", lambda *a: tmp_path)
     cfg = types.SimpleNamespace(backup=True, backup_dir=str(tmp_path / "bk"))
-    monkeypatch.setattr(config, "load", lambda path: cfg)
+    monkeypatch.setattr(config, "load", lambda path, **k: cfg)
     return cfg
 
 
@@ -119,7 +119,7 @@ def test_unregister_task_waits_for_task_delay_without_waiting_for_catch_up(monke
     monkeypatch.setattr(playback, "active", lambda: False)
     monkeypatch.delenv("BACKPOST_REPLICA", raising=False)
     monkeypatch.setattr(frozen, "data_root", lambda *a: tmp_path)
-    monkeypatch.setattr(config, "load", lambda path: types.SimpleNamespace(backup=False, backup_dir=str(tmp_path)))
+    monkeypatch.setattr(config, "load", lambda path, **k: types.SimpleNamespace(backup=False, backup_dir=str(tmp_path)))
     unregistered = threading.Event()
     waited: list = []
 
@@ -430,6 +430,7 @@ def test_caller_poll_seconds_playback_replica_and_no_fetcher_cap_sleep(monkeypat
 
 def test_run_caps_idle_sleep_when_caller_passes_poll_seconds(monkeypatch, tmp_path):
     """watcher.run passes idle_poll_seconds=IDLE_POLL_S by default, and caps it when poll_seconds is given."""
+    monkeypatch.chdir(tmp_path)
     con = db.connect(":memory:")
     seen: list[tuple[float, float | None, float | None]] = []
 
@@ -459,6 +460,44 @@ def test_run_caps_idle_sleep_when_caller_passes_poll_seconds(monkeypatch, tmp_pa
             (0.5, 0.5, watcher.RETENTION_DELAY_S),
         ], seen
     finally:
+        con.close()
+
+
+def test_an_engine_stop_takes_the_status_of_a_closing_run_along(monkeypatch, tmp_path):
+    """The owner's approved plan for the match strip: "Delete it on completion", and the page never shows work that no
+    engine does. A turn of the fetch thread that ends after the stop, its first one too, is no exception."""
+    from backpost import replay_progress
+    monkeypatch.chdir(tmp_path)
+    con = db.connect(":memory:")
+    tracker = replay_progress.TRACKER
+    left = []
+
+    def files():
+        assert tracker.flush(), "the status was not written within 5 s"
+        return list(replay_progress.folder().iterdir())
+
+    def fake_loop(*_a, **_k):
+        tracker.begin(1, "2026-12-18T19:20:00+00:00", exit_ago=0.0)
+        left.append(len(files()))
+        raise KeyboardInterrupt()
+
+    fetcher = types.SimpleNamespace(stop=lambda: tracker.begin(2, "2026-12-18T21:20:00+00:00", exit_ago=0.0))
+    monkeypatch.setattr(watcher, "_loop", fake_loop)
+    monkeypatch.setattr(watcher, "_start_replay_fetch", lambda *a, **k: fetcher)
+    for start in ("_start_live", "_start_epic_keepalive", "_start_repair"):
+        monkeypatch.setattr(watcher, start, lambda *a, **k: None)
+    monkeypatch.setattr(watcher.overlay, "start", lambda *a, **k: None)
+    monkeypatch.setattr(watcher.launchlog, "start_read", lambda *a, **k: None)
+    try:
+        with pytest.raises(KeyboardInterrupt):
+            watcher.run(types.SimpleNamespace(data_dir=str(tmp_path), playlists=[11, 13], live=False), con, {}, folder=tmp_path)
+        assert left == [1] and files() == []
+        tracker.begin(3, "2026-12-18T22:20:00+00:00", exit_ago=0.0)
+        tracker.discard_all()
+        tracker.begin(3, "2026-12-18T22:20:00+00:00")
+        assert files() == [], "the fetch thread brought a status back"
+    finally:
+        tracker.discard_all()
         con.close()
 
 

@@ -144,12 +144,7 @@ function isLink(p) {
 function npmCiNeeded(ui) {
   const installed = join(ui, 'node_modules', '.package-lock.json');
   const lock = join(ui, 'package-lock.json');
-  if (!existsSync(installed)) return true;
-  try {
-    if (statSync(lock).mtimeMs <= statSync(installed).mtimeMs) return false;
-  } catch {
-    return true;
-  }
+  if (!existsSync(installed) || !existsSync(lock)) return true;
   return !lockMatchesInstalled(lock, installed);
 }
 

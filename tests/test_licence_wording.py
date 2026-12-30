@@ -1,8 +1,8 @@
-"""GPL-3.0 licence wording checks across public docs and notices. The dependency report is in
-test_licence_report_private.py (docs/ is not in the public tree)."""
+"""GPL-3.0 licence wording across public documents and notices."""
 from __future__ import annotations
 
 import hashlib
+import json
 from pathlib import Path
 import re
 
@@ -78,3 +78,15 @@ def test_third_party_notices_intro_and_notes_match_gpl3() -> None:
     assert "GPL-3.0" in first_para
     assert "Backpost Software License" not in head
     assert "closed-source binary" not in head.lower()
+
+
+def test_third_party_notices_names_settings_preview_game_footage() -> None:
+    text = (ROOT / "THIRD_PARTY_NOTICES.md").read_text(encoding="utf-8")
+    head = text.split("## 6. Licence texts", 1)[0]
+    flat = " ".join(head.split()).lower()
+    assert "backpost ships no game art" not in flat
+    assert "backpost/static/previews/" in head
+    assert "recorded" in flat and "gameplay" in flat
+    clips = json.loads((ROOT / "tools" / "preview_clips.json").read_text(encoding="utf-8"))
+    for clip in clips:
+        assert clip["name"] in head, f"missing Settings preview clip {clip['name']!r} in THIRD_PARTY_NOTICES.md"

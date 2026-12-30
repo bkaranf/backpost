@@ -61,6 +61,12 @@ def message(exc: BaseException) -> str:
     return text.replace("\r", " ").replace("\n", " ")[:_MAX_TEXT]
 
 
+def without_path(exc: BaseException) -> BaseException:
+    """`exc` for a line that must not name a folder of the player, because the diagnostics zip holds the log: an OSError
+    keeps its type and reason and loses its file."""
+    return OSError(exc.errno, exc.strerror) if isinstance(exc, OSError) and exc.strerror else exc
+
+
 def _site(tb) -> str:
     code = tb.tb_frame.f_code
     return f"{os.path.basename(code.co_filename)}:{tb.tb_lineno}"

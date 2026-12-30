@@ -333,6 +333,38 @@ def _default_setup_exe() -> str:
     raise SystemExit("website: refuse: PACK_ID not found in tools/build_release.py")
 
 
+def check_download_url(url: str, setup_name: str) -> None:
+    """Refuse a download address that is not an https:// URL of the file `setup_name`."""
+    if (
+        not isinstance(url, str)
+        or not url.startswith("https://")
+        or any(ord(ch) < 32 or ord(ch) == 127 or ch.isspace() or ch in "\"'<>`&\\" for ch in url)
+    ):
+        raise SystemExit(f"website: refuse: download_url {url!r} must be an https:// URL")
+    parsed = urlparse(url)
+    try:
+        _ = parsed.port
+    except ValueError:
+        raise SystemExit(f"website: refuse: download_url {url!r} has an invalid port")
+    if parsed.scheme != "https" or not parsed.netloc or not parsed.hostname or "@" in parsed.netloc:
+        raise SystemExit(f"website: refuse: download_url {url!r} must be an https:// URL with a host")
+    if (
+        parsed.query
+        or parsed.fragment
+        or "?" in url
+        or "#" in url
+        or not parsed.path.endswith("/" + setup_name)
+        or not url.endswith("/" + setup_name)
+    ):
+        raise SystemExit(
+            f"website: refuse: download_url {url!r} must end with /{setup_name}"
+        )
+    if "/releases/latest/download/" in parsed.path:
+        raise SystemExit(
+            f"website: refuse: download_url {url!r} uses /releases/latest/download/; use a versioned release URL"
+        )
+
+
 def _validate_inputs(
     src,
     dest,
@@ -377,30 +409,7 @@ def _validate_inputs(
         raise SystemExit(f"website: refuse: version {version!r} does not match built version {built_version!r}")
 
     if url is not None:
-        if (
-            not isinstance(url, str)
-            or not url.startswith("https://")
-            or any(ord(ch) < 32 or ord(ch) == 127 or ch.isspace() or ch in "\"'<>`&\\" for ch in url)
-        ):
-            raise SystemExit(f"website: refuse: download_url {url!r} must be an https:// URL")
-        parsed = urlparse(url)
-        try:
-            _ = parsed.port
-        except ValueError:
-            raise SystemExit(f"website: refuse: download_url {url!r} has an invalid port")
-        if parsed.scheme != "https" or not parsed.netloc or not parsed.hostname or "@" in parsed.netloc:
-            raise SystemExit(f"website: refuse: download_url {url!r} must be an https:// URL with a host")
-        if (
-            parsed.query
-            or parsed.fragment
-            or "?" in url
-            or "#" in url
-            or not parsed.path.endswith("/" + setup_name)
-            or not url.endswith("/" + setup_name)
-        ):
-            raise SystemExit(
-                f"website: refuse: download_url {url!r} must end with /{setup_name}"
-            )
+        check_download_url(url, setup_name)
 
     return src_path, dest_path
 
@@ -428,11 +437,18 @@ def _validate_repo(repo: str) -> str:
     return clean
 
 
-def default_download_url(repo: str | None = None, setup_name: str | None = None) -> str:
-    """The latest-release installer URL on GitHub for `repo` (default PUBLIC_REPO) and `setup_name` (SETUP_EXE)."""
+def default_download_url(
+    repo: str | None = None,
+    setup_name: str | None = None,
+    *,
+    version: str,
+) -> str:
+    """The versioned GitHub release installer URL for `version`, `repo` (default PUBLIC_REPO), and `setup_name`."""
+    if not isinstance(version, str) or not VERSION_RE.fullmatch(version):
+        raise SystemExit(f"website: refuse: version {version!r} is not a valid release version")
     resolved_repo = _validate_repo(repo if repo is not None else _default_repo())
     exe = setup_name if setup_name is not None else _default_setup_exe()
-    return f"https://github.com/{resolved_repo}/releases/latest/download/{exe}"
+    return f"https://github.com/{resolved_repo}/releases/download/v{version}/{exe}"
 
 
 def repo_link_urls(repo: str | None = None) -> dict[str, str]:
@@ -821,7 +837,7 @@ def fill_website(
     """
     setup_exe = setup_name if setup_name is not None else _default_setup_exe()
     resolved_repo = _validate_repo(repo if repo is not None else _default_repo())
-    resolved_url = url if url is not None else default_download_url(resolved_repo, setup_exe)
+    resolved_url = url if url is not None else default_download_url(resolved_repo, setup_exe, version=version)
     link_urls = repo_link_urls(resolved_repo)
     src_path, dest_path = _validate_inputs(
         src,

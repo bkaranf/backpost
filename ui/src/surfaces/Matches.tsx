@@ -8,16 +8,17 @@
 // One card with Matches title + filter in its head, one role="table" subgrid for the whole
 // list (sticky header row, 40 px day rows, 48 px match rows, Length column omitted when no row carries length_s,
 // muted not-counted rows, Replay state column), and the stat line key drawn under the table.
-import {memo, useEffect, useLayoutEffect, useMemo, useRef, type ReactElement} from 'react';
+import {memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactElement} from 'react';
 import {Button} from '@astryxdesign/core/Button';
 import {Card} from '@astryxdesign/core/Card';
 import type {MatchList, MatchResult, MatchRow, MatchSession, MatchSummary} from '../bridge';
 import {num, rowScore, SCORE_SEP, scoreParts} from '../format';
-import {PANE_OWED, openRowOf, returnFocus} from '../focusKeep';
+import {PANE_OWED, focusFirst, focusMoved, openRowOf, returnFocus} from '../focusKeep';
 import {gameLabel} from '../gameLabel';
 import {useDelayedBusy} from '../loading';
 import {enter, type MotionHandle} from '../motion';
 import {Diff} from '../parts/Diff';
+import {Spinner} from '../parts/Spinner';
 import {VisualKey, type KeyItem} from '../parts/VisualKey';
 import {REPLAY} from '../shell/words';
 import {Icon} from './icons';
@@ -35,7 +36,7 @@ type ExtMatchRow = MatchRow & {
   length_s?: number;
 };
 /** The strip (backpost/matches.py strip_summaries) of each filter, keyed "all", "1v1", "2v2",
- * "3v3", each with its label ("Last 10 ranked games", "Last 7 ranked games", "Last ranked game"). Not yet typed in
+ * "3v3", each with its label ("Last 10 ranked matches", "Last 7 ranked matches", "Last ranked match"). Not yet typed in
  * bridge.ts. */
 type StripSummary = MatchSummary & {
   label?: string;
@@ -58,10 +59,14 @@ export interface MatchesProps {
   sel: number | null;
   /** The open live-only match by its guid, without dashes, upper case (the rail marks it); null otherwise. */
   selLive?: string | null;
+  /** Changes each time a match is opened, the same one again too: the rail brings its row into view. */
+  visit?: number;
   /** Opens the match view of a game. */
   onGame(gameId: number): void;
   /** Opens a live-only match in the match pane. */
   onLive(matchGuid: string): void;
+  /** Opens the whole session of a heading on the Session page, by its run id. */
+  onSession(runId: number): void;
   /** From the rail: opens a live-only match in the match pane (the rail keeps its place). */
   onRailLive(matchGuid: string): void;
   onMode(mode: string): void;
@@ -69,12 +74,16 @@ export interface MatchesProps {
   onTable(): void;
   /** Loads the list again (the Try again button of a failed load); no button without it. */
   onRetry?(): void;
+  /** True while that load runs: the error stays, and its button is busy. */
+  listRetrying?: boolean;
   /** True when older sessions remain after the loaded pages. */
   hasMore?: boolean;
   /** True while the next older page is loading. */
   moreLoading?: boolean;
   /** True when the last older-page request failed (the loaded sessions stay). */
   moreError?: boolean;
+  /** The keys ("g<id>", "live-<guid>") of the matches that the last older page added. */
+  olderRows?: string[];
   /** Loads the next older page when the user scrolls near the end of the list. */
   onLoadMore?(): void;
   /** Retries a failed older-page request. */
@@ -95,7 +104,7 @@ const SKELETON_ROWS = 6;
 /** The loading boxes at the end of the list while an older page loads. */
 const MORE_SKELETON_ROWS = 3;
 /** One text for a failed list, whatever the engine or the controller said. */
-const LIST_FAILED = 'Matches could not be loaded.';
+const LIST_FAILED = "Matches didn't load.";
 /** One text for a failed older page, at the end of the list. */
 const MORE_FAILED = "Older matches didn't load.";
 /** One order in the app, as the Progress switch. */
@@ -105,10 +114,9 @@ const MODES: [string, string][] = [
   ['2v2', '2v2'],
   ['3v3', '3v3'],
 ];
-const FORM_LABEL = 'W won, L lost. One square per game, oldest left.';
-/** The strip holds the last STRIP_GAMES ranked games; with none, as many empty squares and one line. */
+/** The strip holds the last STRIP_GAMES ranked matches; with none, as many empty squares and one line. */
 const STRIP_GAMES = 10;
-const STRIP_EMPTY = 'Each ranked game fills one square.';
+const STRIP_EMPTY = 'Each ranked match fills one square.';
 
 // ---- row helpers and grouping
 
@@ -134,16 +142,20 @@ function hasAnyLength(list: MatchList | null): boolean {
   );
 }
 
-/** Replay column state: "read" (grey), "not read" (grey), or "waiting for the file" (--color-icon-yellow). The engine
- * sends no state field: a replay row (`replay` true) is read; a live row waits while its note is the run's step
- * (matches.py live_note: LIVE_NOTE "Replay coming", ANALYSING_NOTE "Reading replay"); any other note is not read. */
+/** Replay column state using the shared words (words.ts REPLAY): "Read", "Replay coming", "Reading replay",
+ * "Skipped", or "No replay". */
 function replayState(m: MatchRow, lost: boolean): {text: string; waiting: boolean} {
   if (m.replay !== false) {
-    return {text: 'read', waiting: false};
+    return {text: 'Read', waiting: false};
   }
   const note = str(m.note);
-  const waiting = !lost && !m.missing && (note === REPLAY.coming || note === REPLAY.reading);
-  return waiting ? {text: 'waiting for the file', waiting: true} : {text: 'not read', waiting: false};
+  if (!lost && !m.missing && (note === REPLAY.coming || note === REPLAY.reading)) {
+    return {text: note, waiting: true};
+  }
+  if (note === REPLAY.skipped || note.startsWith(`${REPLAY.skipped}:`)) {
+    return {text: REPLAY.skipped, waiting: false};
+  }
+  return {text: REPLAY.none, waiting: false};
 }
 
 /** True when the playlist filter leaves this row. */
@@ -162,6 +174,7 @@ const finite = (value: unknown): value is number => typeof value === 'number' &&
 function headOf(
   session: MatchSession,
   rows: MatchRow[],
+  mode: string,
 ): {wins: number; losses: number; abandoned: number; lost: number; n: number; notCounted: number; span: string} {
   const notCounted = rows.filter(isNotCounted).length;
   const lostRows = rows.filter(isLost).length;
@@ -180,9 +193,6 @@ function headOf(
     const lost = finite(session.lost) ? session.lost : lostRows;
     return {wins, losses, abandoned, lost, n, notCounted, span: session.span};
   }
-  const first = rows[0];
-  const last = rows[rows.length - 1];
-  const span = rows.length === 1 ? str(first?.time) : `${str(last?.time)} to ${str(first?.time)}`;
   return {
     wins: counted.filter(r => r.result === 'Win').length,
     losses: counted.filter(r => r.result === 'Loss').length,
@@ -190,7 +200,7 @@ function headOf(
     lost: lostRows,
     n: session.session !== false ? counted.length : rows.length,
     notCounted,
-    span,
+    span: str(session.spans?.[mode]),
   };
 }
 
@@ -204,13 +214,13 @@ function groupsOf(list: MatchList | null, mode: string): Group[] {
   return (list?.sessions ?? [])
     .map(session => {
       const rows = rowsShown(session, mode);
-      return {session, rows, head: headOf(session, rows)};
+      return {session, rows, head: headOf(session, rows, mode)};
     })
     .filter(group => group.rows.length > 0);
 }
 
 function dayMeta(session: MatchSession, head: ReturnType<typeof headOf>): string {
-  const parts: string[] = [`${whole(head.n)} ${head.n === 1 ? 'game' : 'games'}`];
+  const parts: string[] = [`${whole(head.n)} ${head.n === 1 ? 'match' : 'matches'}`];
   if (session.session !== false) {
     const rec = [
       `${whole(head.wins)} ${head.wins === 1 ? 'win' : 'wins'}`,
@@ -233,6 +243,11 @@ function dayMeta(session: MatchSession, head: ReturnType<typeof headOf>): string
   return parts.join(' · ');
 }
 
+/** A session's React key: its run's id, or the day of a group outside every run (the engine sends one per day). Never its
+ * place in the list: a new session at the top would rebuild every row under it, and the list would lose its scroll and
+ * the focus. */
+const sessionKey = (s: MatchSession): string => (s.run_id === undefined ? `day-${s.label}` : `run-${s.run_id}`);
+
 const keyOf = (m: MatchRow, idx: number): string =>
   m.replay === false ? (str(m.match_guid) ? `live-${m.match_guid}` : `nc-${idx}`) : `g${m.game_id}`;
 
@@ -241,9 +256,9 @@ const keyOf = (m: MatchRow, idx: number): string =>
 /** The result as a letter in its judgement colour; an abandoned match is a dash, a lost match too. */
 function Mark({result, lost, badge}: {result: MatchResult; lost?: boolean; badge?: boolean}): ReactElement {
   const cls = badge ? 'ml-mark ml-badge' : 'ml-mark';
-  if (lost || result === 'Abandoned') {
+  if (lost || result === 'Abandoned' || (result !== 'Win' && result !== 'Loss')) {
     return (
-      <span className={`${cls} ml-quiet`} title={lost ? NO_RESULT : 'Abandoned'}>
+      <span className={`${cls} ml-quiet`} title={lost ? NO_RESULT : result === 'Abandoned' ? 'Abandoned' : result === 'Draw' ? 'Draw' : NO_RESULT}>
         –
       </span>
     );
@@ -281,14 +296,44 @@ function Filters({mode, onMode}: Pick<MatchesProps, 'mode' | 'onMode'>): ReactEl
   );
 }
 
+const NONE_TITLE = '#no-matches .ml-none-title';
+
+/** The focus after Try again in the table (`page` "#m-list") or the rail ("#m-split"). The button leaves with its error, so
+ * the focus falls to the page body: once the load ends, it goes to Try again when the load failed again, else to the
+ * first shown match of `older` (the keys a load of older matches added; none shown: the last match), else to the picked
+ * filter. Returns the press handler of the button. */
+function useRetryFocus(page: string, button: string, busy: boolean, run?: () => void, older?: string[]): (() => void) | undefined {
+  const pressed = useRef(false);
+  const [press, setPress] = useState(0);
+  useEffect(() => {
+    if (!pressed.current || busy) return;
+    pressed.current = false;
+    if (focusMoved(document)) return;
+    // Buttons only: the open match beside the rail carries the same attributes on parts that take no focus
+    const rows = older ? [...document.querySelectorAll<HTMLElement>(`${page} button:is([data-game], [data-live])`)] : [];
+    const added = rows.find(({dataset: {game, live}}) => older?.includes(game ? `g${game}` : `live-${live}`));
+    (document.getElementById(button) ?? added ?? rows[rows.length - 1]
+      ?? document.querySelector<HTMLElement>(`${page} .m-mode [aria-pressed="true"]`)
+      ?? document.querySelector<HTMLElement>(`${page} ${NONE_TITLE}`))?.focus({preventScroll: true});
+  }, [busy, press]);
+  return run && (() => {
+    pressed.current = true;
+    setPress(n => n + 1);
+    run();
+  });
+}
+
 /** A failed load: one text and a Try again button, above or below the list the page keeps. */
 function ListError({
   id,
   rail,
   text = LIST_FAILED,
   buttonId,
+  busy = false,
   onRetry,
-}: {id: string; rail?: boolean; text?: string; buttonId?: string; onRetry?: () => void}): ReactElement {
+}: {id: string; rail?: boolean; text?: string; buttonId?: string; busy?: boolean; onRetry?: () => void}): ReactElement {
+  // No wait before the arc: a load that fails again at once must still show that it ran
+  const working = useDelayedBusy(busy, 0);
   return (
     <div id={id} className={`ml-error${rail ? ' mr-error' : ''}`} role="alert">
       <Icon name="problem" />
@@ -299,8 +344,15 @@ function ListError({
           variant="secondary"
           size="sm"
           label="Try again"
+          icon={working ? <Spinner /> : undefined}
+          aria-busy={working || undefined}
           onClick={onRetry}
         />
+      ) : null}
+      {working ? (
+        <span className="ml-sr" role="status">
+          {LOADING}
+        </span>
       ) : null}
     </div>
   );
@@ -339,7 +391,11 @@ function Summary({strip, mode}: {strip: StripSummary; mode: string}): ReactEleme
             <Record wins={strip.wins} losses={strip.losses} />
           </p>
           {form.length > 0 ? (
-            <p className="ml-form" role="img" aria-label={FORM_LABEL}>
+            <p
+              className="ml-form"
+              role="img"
+              aria-label={`Oldest first: ${form.map(r => (r === 'Win' || r === 'W' ? 'won' : r === 'Loss' || r === 'L' ? 'lost' : 'abandoned')).join(', ')}`}
+            >
               {form.map((result, i) => (
                 <Mark result={result} key={i} />
               ))}
@@ -379,7 +435,7 @@ function ScoreCell({m, muted}: {m: MatchRow; muted?: boolean}): ReactElement {
   const parts = scoreParts(m.own, m.opp, m.score);
   if (parts) {
     return (
-      <span className="ml-score" role="cell">
+      <span className="ml-score">
         <span className={muted ? undefined : 'ml-score-own'}>{parts[0]}</span>
         {SCORE_SEP}
         <span>{parts[1]}</span>
@@ -387,7 +443,7 @@ function ScoreCell({m, muted}: {m: MatchRow; muted?: boolean}): ReactElement {
     );
   }
   return (
-    <span className="ml-score" role="cell">
+    <span className="ml-score">
       {str(m.score)}
     </span>
   );
@@ -400,16 +456,16 @@ function Line({m, note}: {m: MatchRow; note: string | null}): ReactElement {
   const p = lineParts(m.highlight);
   if (note != null && (!p || m.replay === false)) {
     return (
-      <span className="ml-line ml-note" role="cell" title={note || undefined}>
+      <span className="ml-line ml-note" title={note || undefined}>
         {note}
       </span>
     );
   }
   if (!p) {
-    return <span className="ml-line" role="cell" />;
+    return <span className="ml-line" />;
   }
   return (
-    <span className="ml-line" role="cell" title={[lineText(m.highlight), note].filter(Boolean).join(' · ')}>
+    <span className="ml-line" title={[lineText(m.highlight), note].filter(Boolean).join(' · ')}>
       <span className="ml-hl-name">{p.name}</span> <span className="ml-hl-v">{p.value}</span>{' '}
       {p.diff != null ? (
         <>
@@ -473,15 +529,15 @@ function TableRow({
     const reason = str(m.note);
     const cells = (
       <>
-        <span className="ml-res" role="cell" />
+        <span className="ml-res" />
         <ScoreCell m={m} muted />
-        <span className="ml-time" role="cell">
+        <span className="ml-time">
           {m.time}
         </span>
-        <span className="ml-pl" role="cell" title={label || undefined}>
+        <span className="ml-pl" title={label || undefined}>
           {label}
         </span>
-        <span className="ml-nc-reason ml-note" role="cell" title={reason || undefined}>
+        <span className="ml-nc-reason ml-note" title={reason || undefined}>
           {reason}
         </span>
       </>
@@ -490,38 +546,42 @@ function TableRow({
     if (!live && m.game_id != null) {
       const id = Number(m.game_id);
       return (
-        <li className="ml-item">
-          <button
-            type="button"
-            className="ml-row ml-not-counted trow backpost-plain backpost-row"
-            role="row"
-            data-game={id}
-            aria-label={matchRowName(m, lost, note)}
-            onClick={() => onGame(id)}>
-            {cells}
-          </button>
+        <li className="ml-item" role="row">
+          <div className="ml-row-cell" role="cell">
+            <button
+              type="button"
+              className="ml-row ml-not-counted trow backpost-plain backpost-row"
+              data-game={id}
+              aria-label={matchRowName(m, lost, note)}
+              onClick={() => onGame(id)}>
+              {cells}
+            </button>
+          </div>
         </li>
       );
     }
     if (guid) {
       return (
-        <li className="ml-item">
-          <button
-            type="button"
-            className="ml-row ml-not-counted trow backpost-plain backpost-row"
-            role="row"
-            data-live={guid}
-            aria-label={matchRowName(m, lost, note)}
-            onClick={() => onLive(guid)}>
-            {cells}
-          </button>
+        <li className="ml-item" role="row">
+          <div className="ml-row-cell" role="cell">
+            <button
+              type="button"
+              className="ml-row ml-not-counted trow backpost-plain backpost-row"
+              data-live={guid}
+              aria-label={matchRowName(m, lost, note)}
+              onClick={() => onLive(guid)}>
+              {cells}
+            </button>
+          </div>
         </li>
       );
     }
     return (
-      <li className="ml-item">
-        <div className="ml-row ml-not-counted" role="row">
-          {cells}
+      <li className="ml-item" role="row">
+        <div className="ml-row-cell" role="cell">
+          <div className="ml-row ml-not-counted">
+            {cells}
+          </div>
         </div>
       </li>
     );
@@ -529,25 +589,25 @@ function TableRow({
 
   const cells = (
     <>
-      <span className="ml-res" role="cell">
+      <span className="ml-res">
         <Mark result={m.result} lost={lost} badge />
       </span>
       <ScoreCell m={m} />
-      <span className="ml-time" role="cell">
+      <span className="ml-time">
         {m.time}
       </span>
-      <span className="ml-pl" role="cell" title={label || undefined}>
+      <span className="ml-pl" title={label || undefined}>
         {label}
       </span>
       {hasLength ? (
-        <span className="ml-len" role="cell">
+        <span className="ml-len">
           {len ? (
             <>
               <span>{len}</span>
               {m.overtime ? (
                 <>
                   {' '}
-                  <span className="ml-ot">OT</span>
+                  <span className="ml-ot">Overtime</span>
                 </>
               ) : null}
             </>
@@ -555,7 +615,7 @@ function TableRow({
         </span>
       ) : null}
       <Line m={m} note={shown} />
-      <span className={`ml-rep${rep.waiting ? ' ml-rep-wait' : ''}`} role="cell">
+      <span className={`ml-rep${rep.waiting ? ' ml-rep-wait' : ''}`}>
         {rep.text}
       </span>
     </>
@@ -564,31 +624,33 @@ function TableRow({
   if (live) {
     const guid = str(m.match_guid);
     return (
-      <li className="ml-item">
-        <button
-          type="button"
-          className="ml-row trow backpost-plain backpost-row"
-          role="row"
-          data-live={guid}
-          aria-label={matchRowName(m, lost, note)}
-          onClick={() => onLive(guid)}>
-          {cells}
-        </button>
+      <li className="ml-item" role="row">
+        <div className="ml-row-cell" role="cell">
+          <button
+            type="button"
+            className="ml-row trow backpost-plain backpost-row"
+            data-live={guid}
+            aria-label={matchRowName(m, lost, note)}
+            onClick={() => onLive(guid)}>
+            {cells}
+          </button>
+        </div>
       </li>
     );
   }
   const id = Number(m.game_id);
   return (
-    <li className="ml-item">
-      <button
-        type="button"
-        className="ml-row trow backpost-plain backpost-row"
-        role="row"
-        data-game={id}
-        aria-label={matchRowName(m, lost, note)}
-        onClick={() => onGame(id)}>
-        {cells}
-      </button>
+    <li className="ml-item" role="row">
+      <div className="ml-row-cell" role="cell">
+        <button
+          type="button"
+          className="ml-row trow backpost-plain backpost-row"
+          data-game={id}
+          aria-label={matchRowName(m, lost, note)}
+          onClick={() => onGame(id)}>
+          {cells}
+        </button>
+      </div>
     </li>
   );
 }
@@ -610,38 +672,30 @@ function SkeletonHead(): ReactElement {
   );
 }
 
-function Skeleton({mode, onMode}: Pick<MatchesProps, 'mode' | 'onMode'>): ReactElement {
+function Skeleton(): ReactElement {
   return (
-    <div className="ml-skel" aria-hidden="true">
-      <div className="ml-table">
-        <div className="ml-card-head">
-          <h2 className="ml-card-title">Matches</h2>
-          <Filters mode={mode} onMode={onMode} />
+    <div className="ml-grid ml-skel" aria-hidden="true">
+      <TableHeader hasLength />
+      <div className="ml-sess">
+        <div className="ml-day">
+          <span className="ml-day-cell">
+            {box('ml-sk-cap ml-sk-name')}
+            {box('ml-sk-cap ml-sk-span')}
+          </span>
         </div>
-        <div className="ml-grid">
-          <TableHeader hasLength />
-          <div className="ml-sess">
-            <div className="ml-day">
-              <span className="ml-day-cell">
-                {box('ml-sk-cap ml-sk-name')}
-                {box('ml-sk-cap ml-sk-span')}
-              </span>
+        {Array.from({length: SKELETON_ROWS}, (_, i) => (
+          <div className="ml-item" key={i}>
+            <div className="ml-sk-row">
+              <span className="ml-sk-cell">{box('ml-sk-badge')}</span>
+              <span className="ml-sk-cell">{box('ml-sk-line ml-sk-w32')}</span>
+              <span className="ml-sk-cell">{box('ml-sk-line ml-sk-w40')}</span>
+              <span className="ml-sk-cell">{box('ml-sk-line ml-sk-w72')}</span>
+              <span className="ml-sk-cell">{box('ml-sk-line ml-sk-w40')}</span>
+              <span className="ml-sk-cell">{box('ml-sk-line ml-sk-fill')}</span>
+              <span className="ml-sk-cell">{box('ml-sk-line ml-sk-w48')}</span>
             </div>
-            {Array.from({length: SKELETON_ROWS}, (_, i) => (
-              <div className="ml-item" key={i}>
-                <div className="ml-sk-row">
-                  <span className="ml-sk-cell">{box('ml-sk-badge')}</span>
-                  <span className="ml-sk-cell">{box('ml-sk-line ml-sk-w32')}</span>
-                  <span className="ml-sk-cell">{box('ml-sk-line ml-sk-w40')}</span>
-                  <span className="ml-sk-cell">{box('ml-sk-line ml-sk-w72')}</span>
-                  <span className="ml-sk-cell">{box('ml-sk-line ml-sk-w40')}</span>
-                  <span className="ml-sk-cell">{box('ml-sk-line ml-sk-fill')}</span>
-                  <span className="ml-sk-cell">{box('ml-sk-line ml-sk-w48')}</span>
-                </div>
-              </div>
-            ))}
           </div>
-        </div>
+        ))}
       </div>
     </div>
   );
@@ -686,8 +740,34 @@ function RailMoreSkeleton(): ReactElement {
   );
 }
 
-/** Memoized table card so opening a match or stepping Newer/Older does not re-render the hidden table. */
+const OPEN_SESSION = 'Open session';
+
+/** The heading's link to its whole session, whatever the playlist filter shows; none on a day group outside every
+ * run. Its spoken name holds the date and the times: two sessions can share a date. */
+function OpenSession({session, onSession}: {session: MatchSession} & Pick<MatchesProps, 'onSession'>): ReactElement | null {
+  const id = session.run_id;
+  if (id === undefined) {
+    return null;
+  }
+  return (
+    <span className="ml-open-cell" role="cell">
+      <button
+        type="button"
+        className="ml-open backpost-plain"
+        data-session={id}
+        aria-label={`${OPEN_SESSION}, ${session.label}, ${session.span}`}
+        onClick={() => onSession(id)}>
+        {OPEN_SESSION}
+      </button>
+    </span>
+  );
+}
+
+/** Memoized table card so opening a match or stepping Newer/Older does not re-render the hidden table. The loading
+ * boxes stand in the same card, under the same filter: a filter button the player is on keeps the focus when the list
+ * comes. */
 const Table = memo(function Table({
+  boxes,
   list,
   mode,
   hasMore,
@@ -696,40 +776,45 @@ const Table = memo(function Table({
   fadeFrom,
   onGame,
   onLive,
+  onSession,
   onMode,
 }: {
+  boxes: boolean;
   list: MatchList | null;
   mode: string;
   hasMore: boolean;
   moreLoading: boolean;
   moreError: boolean;
   fadeFrom: number;
-} & Pick<MatchesProps, 'onGame' | 'onLive' | 'onMode'>): ReactElement {
+} & Pick<MatchesProps, 'onGame' | 'onLive' | 'onSession' | 'onMode'>): ReactElement {
   const groups = groupsOf(list, mode);
   const any = (list?.sessions ?? []).length > 0;
   const hasLength = hasAnyLength(list);
   const showGrid = groups.length > 0 || moreLoading;
   return (
     <div id="m-sessions" className="ml-table">
-      {any ? (
+      {boxes || any ? (
         <>
           <div className="ml-card-head">
             <h2 className="ml-card-title">Matches</h2>
             <Filters mode={mode} onMode={onMode} />
           </div>
-          {showGrid ? (
+          {boxes ? (
+            <Skeleton />
+          ) : showGrid ? (
             <div className={`ml-grid${hasLength ? '' : ' ml-no-len'}`} role="table" aria-label="Matches">
               <TableHeader hasLength={hasLength} />
               {groups.map(({session, rows, head}, i) => (
                 <section
                   className={`ml-sess${i >= fadeFrom ? ' ml-sess-new' : ''}`}
                   role="rowgroup"
-                  key={`${i}-${session.label}`}>
+                  key={sessionKey(session)}>
                   <div className="ml-day" role="row">
                     <span className="ml-day-cell" role="cell">
                       <span className="ml-day-name">{session.label}</span>
                       <span className="ml-sess-cap">{dayMeta(session, head)}</span>
                     </span>
+                    <OpenSession session={session} onSession={onSession} />
                   </div>
                   <ul className="ml-rows" role="presentation">
                     {rows.map((m, idx) => (
@@ -762,6 +847,9 @@ export function MatchesList(props: MatchesProps): ReactElement {
   const {error, mode, hasMore = false, moreLoading = false, moreError = false, onLoadMore, onMoreRetry} = props;
   const loading = props.list === null && !error;
   const boxes = useDelayedBusy(loading) && !error;
+  const retrying = props.listRetrying === true;
+  const retryList = useRetryFocus('#m-list', 'm-retry', retrying, props.onRetry);
+  const retryMore = useRetryFocus('#m-list', 'm-more-retry', moreLoading, onMoreRetry, props.olderRows ?? []);
   const list = boxes ? null : props.list;
   const sessions = list?.sessions ?? [];
   const any = sessions.length > 0;
@@ -769,7 +857,11 @@ export function MatchesList(props: MatchesProps): ReactElement {
   const hasGroups = any && groups.length > 0;
   const strip = stripOf(list, mode);
   const open = openRowOf(props.list, props.sel, str(props.selLive));
+  const none = list !== null && !any && !error;
   const back = useRef('');
+  // Read before the draw: a first load that fails or brings no match takes the loading boxes away with the filter, and
+  // its focus falls to the page body
+  const onFilter = document.activeElement?.closest('#m-list .m-mode') != null;
   const sentinelRef = useRef<HTMLDivElement | null>(null);
   const prevRef = useRef<{first: string; count: number; mode: string}>({first: '', count: 0, mode: ''});
   const firstSession = sessions[0];
@@ -786,12 +878,16 @@ export function MatchesList(props: MatchesProps): ReactElement {
     prevRef.current = {first: firstKey, count: groups.length, mode};
   }, [firstKey, groups.length, mode]);
   useEffect(() => {
+    if (onFilter && !focusMoved(document)) focusFirst(document, error ? ['#m-retry'] : none ? [NONE_TITLE] : []);
+  }, [error, none]);
+  useEffect(() => {
     back.current = returnFocus(document, back.current, open, PANE_OWED.on);
     if (!open) PANE_OWED.on = false;
   }, [open]);
   useEffect(() => {
     const el = sentinelRef.current;
-    if (!el || !hasMore || moreLoading || moreError || !onLoadMore || typeof IntersectionObserver === 'undefined') {
+    // A retry of the whole list can bring a new cursor, which drops an older page asked before it
+    if (!el || retrying || !hasMore || moreLoading || moreError || !onLoadMore || typeof IntersectionObserver === 'undefined') {
       return;
     }
     const root = el.closest('.m-list');
@@ -805,7 +901,7 @@ export function MatchesList(props: MatchesProps): ReactElement {
     );
     io.observe(el);
     return () => io.disconnect();
-  }, [hasMore, moreLoading, moreError, onLoadMore, sessions.length, mode]);
+  }, [retrying, hasMore, moreLoading, moreError, onLoadMore, sessions.length, mode]);
   return (
     <div className="ml">
       {/* No page h1 on a tab page; the shell's tab panel (aria-labelledby its tab) names the page */}
@@ -813,14 +909,14 @@ export function MatchesList(props: MatchesProps): ReactElement {
       {boxes || strip ? (
         <div className="ml-head">{boxes ? <SkeletonHead /> : strip ? <Summary strip={strip} mode={mode} /> : null}</div>
       ) : null}
-      {error ? <ListError id="m-list-error" onRetry={props.onRetry} /> : null}
+      {error ? <ListError id="m-list-error" busy={retrying} onRetry={retryList} /> : null}
       {loading || boxes ? (
         <p className="ml-sr" role="status">
           {LOADING}
         </p>
       ) : null}
-      {boxes ? <Skeleton mode={mode} onMode={props.onMode} /> : null}
       <Table
+        boxes={boxes}
         list={list}
         mode={mode}
         hasMore={hasMore}
@@ -829,6 +925,7 @@ export function MatchesList(props: MatchesProps): ReactElement {
         fadeFrom={fadeFrom}
         onGame={props.onGame}
         onLive={props.onLive}
+        onSession={props.onSession}
         onMode={props.onMode}
       />
       {moreLoading ? (
@@ -837,15 +934,15 @@ export function MatchesList(props: MatchesProps): ReactElement {
         </p>
       ) : null}
       {moreError ? (
-        <ListError id="m-more-error" buttonId="m-more-retry" text={MORE_FAILED} onRetry={onMoreRetry} />
+        <ListError id="m-more-error" buttonId="m-more-retry" text={MORE_FAILED} onRetry={retryMore} />
       ) : null}
       {hasMore && !moreLoading && !moreError && any ? (
         <div className="ml-sentinel" ref={sentinelRef} aria-hidden="true" />
       ) : null}
       {hasGroups ? <LineKey /> : null}
-      {list && !any && !error ? (
+      {none ? (
         <Card className="ml-none" id="no-matches" padding={6} elevation="none">
-          <p className="ml-none-title">{NO_MATCHES}</p>
+          <p className="ml-none-title" tabIndex={-1}>{NO_MATCHES}</p>
           <p className="ml-empty">{NO_MATCHES_NEXT}</p>
         </Card>
       ) : null}
@@ -883,7 +980,7 @@ const RailItem = memo(function RailItem({
               </span>
             </>
           ) : m.n != null ? (
-            <span>game {whole(m.n)}</span>
+            <span>Match {whole(m.n)}</span>
           ) : null}
         </span>
       </span>
@@ -922,17 +1019,21 @@ const RailItem = memo(function RailItem({
 });
 
 export function MatchesRail(props: MatchesProps): ReactElement {
-  const {list, error, mode, sel, hasMore = false, moreLoading = false, moreError = false, onLoadMore, onMoreRetry} =
+  const {list, error, mode, sel, visit = 0, hasMore = false, moreLoading = false, moreError = false, onLoadMore, onMoreRetry} =
     props;
+  const retrying = props.listRetrying === true;
+  const retryList = useRetryFocus('#m-split', 'rail-retry', retrying, props.onRetry);
+  const retryMore = useRetryFocus('#m-split', 'rail-more-retry', moreLoading, onMoreRetry, props.olderRows ?? []);
   const selLive = str(props.selLive);
   const groups = useMemo(() => groupsOf(list, mode), [list, mode]);
   const boxRef = useRef<HTMLDivElement>(null);
   const sentinelRef = useRef<HTMLDivElement | null>(null);
+  const placed = useRef({open: '', done: false});
   const sessionCount = (list?.sessions ?? []).length;
   useEffect(() => {
     const el = sentinelRef.current;
     const root = boxRef.current;
-    if (!el || !root || !hasMore || moreLoading || moreError || !onLoadMore || typeof IntersectionObserver === 'undefined') {
+    if (!el || !root || retrying || !hasMore || moreLoading || moreError || !onLoadMore || typeof IntersectionObserver === 'undefined') {
       return;
     }
     const io = new IntersectionObserver(
@@ -945,14 +1046,24 @@ export function MatchesRail(props: MatchesProps): ReactElement {
     );
     io.observe(el);
     return () => io.disconnect();
-  }, [hasMore, moreLoading, moreError, onLoadMore, sessionCount, mode]);
+  }, [retrying, hasMore, moreLoading, moreError, onLoadMore, sessionCount, mode]);
+  // One scroll for each opening and filter, once its row is there: older matches, a new match and a retry change
+  // `list` too, and must leave the list where the player scrolled it
   useEffect(() => {
+    const open = `${visit}|${mode}`;
+    if (placed.current.open !== open) {
+      placed.current = {open, done: false};
+    }
+    if (placed.current.done) {
+      return;
+    }
     const scroller = boxRef.current;
     const on = scroller?.querySelector<HTMLElement>('[aria-current="true"]');
     if (!scroller || !on) {
       return;
     }
     const scrollOpen = (): void => {
+      placed.current.done = true;
       const top = on.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop;
       const bottom = top + on.offsetHeight;
       if (bottom <= scroller.scrollTop || top >= scroller.scrollTop + scroller.clientHeight) {
@@ -980,7 +1091,7 @@ export function MatchesRail(props: MatchesProps): ReactElement {
     });
     watch.observe(scroller);
     return () => watch.disconnect();
-  }, [sel, selLive, list, mode]);
+  }, [visit, sel, selLive, list, mode]);
   return (
     <div className="mr">
       <div className="mr-head">
@@ -990,10 +1101,10 @@ export function MatchesRail(props: MatchesProps): ReactElement {
         </div>
         <Filters mode={mode} onMode={props.onMode} />
       </div>
-      {error ? <ListError id="rail-list-error" rail onRetry={props.onRetry} /> : null}
+      {error ? <ListError id="rail-list-error" rail busy={retrying} onRetry={retryList} /> : null}
       <div id="rail-list" className="mr-list" ref={boxRef}>
-        {groups.map(({session, rows, head}, i) => (
-          <section className="mr-group" key={`${i}-${session.label}`}>
+        {groups.map(({session, rows, head}) => (
+          <section className="mr-group" key={sessionKey(session)}>
             <div className="mr-group-h">
               <h2 className="mr-group-name">{session.label}</h2>
               {session.session === false ? null : <Record wins={head.wins} losses={head.losses} />}
@@ -1017,7 +1128,7 @@ export function MatchesRail(props: MatchesProps): ReactElement {
         ))}
         {moreLoading ? <RailMoreSkeleton /> : null}
         {moreError ? (
-          <ListError id="rail-more-error" buttonId="rail-more-retry" rail text={MORE_FAILED} onRetry={onMoreRetry} />
+          <ListError id="rail-more-error" buttonId="rail-more-retry" rail text={MORE_FAILED} onRetry={retryMore} />
         ) : null}
         {hasMore && !moreLoading && !moreError && sessionCount > 0 ? (
           <div className="ml-sentinel" ref={sentinelRef} aria-hidden="true" />

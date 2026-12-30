@@ -9,7 +9,6 @@ import argparse
 import csv
 import json
 import math
-import re
 import sys
 from datetime import date, datetime, timezone
 from pathlib import Path
@@ -41,20 +40,10 @@ VALID_TIERS = (
 )
 _TIER_INDEX = {tier: idx for idx, tier in enumerate(VALID_TIERS)}
 _REQUIRED_COLS = ("playlist", "tier", "min_mmr", "top_share_percent", "source_url")
-_SEASON_RE = re.compile(r"^f(\d+)$", re.IGNORECASE)
 
 
 class ValidationError(ValueError):
     """Raised when the source CSV fails any structural or domain check."""
-
-
-def _source_label(season: str) -> str:
-    """The table's `source`: where its numbers were read. The shares were read from the Esports
-    Tales seasonal rank distribution page (the first source rows, 758a00d8), the tier floors from RLStats; the label
-    names those pages, not a Psyonix release that no row was read from."""
-    match = _SEASON_RE.match(season.strip())
-    tag = f"s{match.group(1)}" if match else season.strip()
-    return f"esportstales-{tag}-shares + rlstats-mmr"
 
 
 def _parse_mmr(raw: str, row_num: int) -> int | float:
@@ -121,6 +110,7 @@ def build_table(
         raise ValidationError(f"row {header_line_num}: missing required columns {missing_cols}")
 
     by_playlist: dict[str, dict[str, tuple[int, int | float, float]]] = {}
+    sources: list[str] = []
     for (row_num, _), row in zip(kept[1:], reader):
         playlist = (row.get("playlist") or "").strip()
         if playlist not in VALID_PLAYLISTS:
@@ -132,6 +122,11 @@ def build_table(
             raise ValidationError(f"row {row_num}: unknown tier {tier!r}")
         min_mmr = _parse_mmr(row.get("min_mmr") or "", row_num)
         share_pct = _parse_share_percent(row.get("top_share_percent") or "", row_num)
+        source_url = (row.get("source_url") or "").strip()
+        if not source_url:
+            raise ValidationError(f"row {row_num}: empty source_url")
+        if source_url not in sources:
+            sources.append(source_url)
         pl_rows = by_playlist.setdefault(playlist, {})
         if tier in pl_rows:
             raise ValidationError(f"row {row_num}: duplicate entry for playlist {playlist!r} tier {tier!r}")
@@ -174,7 +169,7 @@ def build_table(
         "season": season,
         "season_end": season_end.strip(),
         "built_at": ts.isoformat(),
-        "source": _source_label(season),
+        "source": "; ".join(sources),
         "playlists": playlists_out,
     }
 
@@ -188,8 +183,8 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         default=Path(__file__).with_name("rank_distribution_source.csv"),
         help="Path to the source CSV",
     )
-    parser.add_argument("--season", default="f23", help="Season identifier, e.g. f23")
-    parser.add_argument("--season-end", default="2026-09-23", help="Season end ISO date (YYYY-MM-DD)")
+    parser.add_argument("--season", default="f24", help="Season identifier, e.g. f24")
+    parser.add_argument("--season-end", default="2026-12-14", help="Season end ISO date (YYYY-MM-DD)")
     parser.add_argument(
         "--out",
         type=Path,

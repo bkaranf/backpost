@@ -187,7 +187,7 @@ def test_report_chord_opens_shown_match(tmp_path, monkeypatch):
     from types import SimpleNamespace
     from backpost import config, db, live, overlay, pipeline
     from datetime import datetime
-    from backpost import app, opener
+    from backpost import app, app_signal, opener
     monkeypatch.chdir(tmp_path)  # the live report is written under the data root (cwd)
     guid = "D1E2F3A4000000000000000000000001"
     line = {"score": 205, "goals": 0, "assists": 0, "saves": 2, "shots": 3}  # made up
@@ -206,8 +206,8 @@ def test_report_chord_opens_shown_match(tmp_path, monkeypatch):
     monkeypatch.setattr(overlay, "rl_foreground", lambda: True)
     monkeypatch.setattr(opener, "rl_foreground", lambda: True)
     sent = []
-    monkeypatch.setattr(app, "_allow_foreground", lambda: None)
-    monkeypatch.setattr(app, "_send", lambda folder, pipe, message, seconds: sent.append(message) or True)
+    monkeypatch.setattr(app_signal, "_allow_foreground", lambda: None)
+    monkeypatch.setattr(app_signal, "_send", lambda folder, pipe, message, seconds: sent.append(message) or True)
     panel = overlay.Overlay(playlists=[13], reports_dir=reports)
     panel.open_runner = lambda fn: fn()  # the open attempt runs inline so the asserts see it
     monkeypatch.setattr(panel, "_start_debrief", lambda: None)  # no host process in a test

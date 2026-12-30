@@ -13,7 +13,8 @@ from datetime import datetime, timezone
 
 import pytest
 
-from backpost import app, db, epic, lock, logutil, opener, playback, psynet, replay_fetch, timeutil, watcher
+from backpost import (app, app_signal, brand, db, epic, lock, logutil, opener, playback, psynet, replay_fetch, timeutil,
+                      watcher)
 
 SYSTEM = (4, 0, "system")
 GAME = (900, 4, opener.RL_EXE)
@@ -98,7 +99,7 @@ class _FakeUser32:
 
 
 def _make_fake_shell(monkeypatch, *, fullscreen: bool = False, grant: bool = True, top: bool = False):
-    """Build an app._App instance with faked window/user32 calls, matching tests/helpers_session_close.py."""
+    """Use a fake window and fake user32 calls to keep the test off the desktop."""
     user32 = _FakeUser32(grant=grant, top=top)
     state = types.SimpleNamespace(fullscreen=fullscreen)
     said: list[str] = []
@@ -208,7 +209,7 @@ def test_session_signal_sent_within_2s_of_game_exit(tmp_path, monkeypatch, with_
                 signals.append((int(sid), os_state.now, detail))
                 return True
 
-            monkeypatch.setattr(app, "signal_session", fake_signal_session, raising=False)
+            monkeypatch.setattr(app_signal, "signal_session", fake_signal_session, raising=False)
 
             client = types.SimpleNamespace(
                 connected=True,
@@ -256,7 +257,7 @@ def test_session_signal_sent_within_2s_of_game_exit(tmp_path, monkeypatch, with_
             assert sig_sid == sid
             assert latency <= 2.0, f"signal latency {latency:.2f} s exceeded 2.0 s"
             assert detail["ok"] is True and detail["state"] == "closing", detail.get("state")
-            assert detail["progress"] == {"text": app.SESSION_CLOSING_TEXT, "done": None, "total": None}, (
+            assert detail["progress"] == {"text": brand.REPLAYS_DOWNLOADING, "done": 0, "total": 1}, (
                 detail.get("progress")
             )
             assert detail["matches"] == 1 and detail["wins"] == 1, detail
@@ -305,12 +306,12 @@ def test_empty_run_stays_quiet_and_relaunch_inside_debounce_rearms_signal(tmp_pa
             signals: list[tuple[int, float]] = []
             agains: list[int] = []
             monkeypatch.setattr(
-                app, "signal_session",
+                app_signal, "signal_session",
                 lambda sid, *a, **k: signals.append((int(sid), os_state.now)) or True,
                 raising=False,
             )
             monkeypatch.setattr(
-                app, "signal_session_again",
+                app_signal, "signal_session_again",
                 lambda sid, *a, **k: agains.append(int(sid)) or True,
                 raising=False,
             )
@@ -658,8 +659,8 @@ def test_quick_restart_rearms_app_front_and_real_close_signals_within_2s(tmp_pat
                 shell.session_again(int(sid))
                 return True
 
-            monkeypatch.setattr(app, "signal_session", deliver_session, raising=False)
-            monkeypatch.setattr(app, "signal_session_again", deliver_again, raising=False)
+            monkeypatch.setattr(app_signal, "signal_session", deliver_session, raising=False)
+            monkeypatch.setattr(app_signal, "signal_session_again", deliver_again, raising=False)
 
             client = types.SimpleNamespace(
                 connected=True,
@@ -753,7 +754,7 @@ def test_confirmed_exit_stops_fast_fresh_snapshots_and_returns_to_normal_rate(tm
             monkeypatch.setattr(psynet, "match_history", lambda *a, **k: history_calls.append(os_state.now) or [])
             monkeypatch.setattr(replay_fetch, "CLOSING", set())
             monkeypatch.setattr(watcher, "_send_failed", {})
-            monkeypatch.setattr(app, "signal_session", lambda *a, **k: True, raising=False)
+            monkeypatch.setattr(app_signal, "signal_session", lambda *a, **k: True, raising=False)
 
             client = types.SimpleNamespace(
                 connected=True,
@@ -815,7 +816,8 @@ def test_confirmed_exit_stops_fast_fresh_snapshots_and_returns_to_normal_rate(tm
 
 def test_relaunch_releases_signal_lock_before_pipe_send_and_never_raises(tmp_path, monkeypatch):
     """_on_rl_relaunch resets app_opened_at inside _signal_lock, releases the lock before calling
-    app.signal_session_again (so another thread can signal without waiting on a slow pipe), and logs+swallows errors."""
+    app_signal.signal_session_again (so another thread can signal without waiting on a slow pipe), and logs+swallows
+    errors."""
     os_state = _setup_fake_os(monkeypatch, with_handle=True)
     try:
         db_path = tmp_path / "backpost.db"
@@ -849,9 +851,9 @@ def test_relaunch_releases_signal_lock_before_pipe_send_and_never_raises(tmp_pat
                 again_release.wait(5.0)
                 return True
 
-            monkeypatch.setattr(app, "signal_session_again", blocking_again, raising=False)
+            monkeypatch.setattr(app_signal, "signal_session_again", blocking_again, raising=False)
             monkeypatch.setattr(
-                app, "signal_session",
+                app_signal, "signal_session",
                 lambda sid, *_a, **_k: sent_sessions.append(int(sid)) or True,
                 raising=False,
             )
@@ -894,13 +896,13 @@ def test_relaunch_releases_signal_lock_before_pipe_send_and_never_raises(tmp_pat
                 def failing_again(_sid, *_a, **_k):
                     raise RuntimeError("pipe boom")
 
-                monkeypatch.setattr(app, "signal_session_again", failing_again, raising=False)
+                monkeypatch.setattr(app_signal, "signal_session_again", failing_again, raising=False)
                 watcher._on_rl_relaunch(str(db_path), sid1)
             finally:
                 logutil.set_sink(None)
             row = con1.execute("SELECT app_opened_at FROM rl_sessions WHERE id = ?", (sid1,)).fetchone()
             assert row == (None,), row
-            assert any("app relaunch signal" in line and "pipe boom" in line for line in logs), logs
+            assert any("app front reset signal" in line and "pipe boom" in line for line in logs), logs
         finally:
             con1.close()
             con2.close()
@@ -934,7 +936,7 @@ def test_fetch_loop_follows_rl_check_cadence_and_wakes_immediately(tmp_path, mon
 
             signals: list[tuple[int, float]] = []
             monkeypatch.setattr(
-                app, "signal_session",
+                app_signal, "signal_session",
                 lambda sid, *_a, **_k: signals.append((int(sid), os_state.now)) or True,
                 raising=False,
             )

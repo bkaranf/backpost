@@ -1,11 +1,13 @@
-"""Tests that the test suite is isolated from the PC's real Launch.log, live rlapi, and Rocket League process list."""
+"""Tests that the test suite is isolated from the PC's real Launch.log, live rlapi, Rocket League process list, and
+checkout working folder."""
 import sys
 import threading
 import urllib.request
 
 import pytest
 
-from backpost import epic, opener, paths, psynet, stats_ini
+import conftest
+from backpost import epic, opener, paths, psynet, stats_ini, watcher
 from conftest import _band_psynet_mod as band_psynet  # None only in the public tree, which leaves the band tool out
 
 
@@ -177,3 +179,153 @@ def test_explicit_rl_process_fake_overrides_default_and_reverts(monkeypatch):
     assert epic._rl_running() is False
     if band_psynet is not None:
         assert band_psynet.rl_running() is False
+
+
+def test_outbound_http_to_external_hosts_is_blocked_while_loopback_is_allowed(rlapi_guard):
+    """Non-loopback HTTP requests (Epic, GitHub, Ballchasing) fail in tests; loopback stays allowed."""
+    import urllib.request
+    for url in ("https://api.epicgames.dev/epic/oauth/v2/token",
+                "https://api.github.com/repos/bkaranf/backpost/releases/latest",
+                "https://ballchasing.com/api/v2/upload"):
+        with pytest.raises(pytest.fail.Exception, match="blocked in tests"):
+            urllib.request.urlopen(url, timeout=1)
+        assert rlapi_guard.hits[-1] == url
+    rlapi_guard.hits.clear()
+
+
+@pytest.mark.filterwarnings("ignore::pytest.PytestUnhandledThreadExceptionWarning")
+def test_watcher_run_at_checkout_root_is_blocked_while_disposable_dir_is_allowed(
+    tmp_path, monkeypatch, watcher_cwd_guard
+):
+    """watcher.run fails before startup cleanup when cwd is the checkout root, including from a background thread,
+    and runs normally inside a disposable folder (even one shaped like a throwaway checkout)."""
+    seen = []
+    monkeypatch.setattr(conftest, "_REAL_WATCHER_RUN", lambda *a, **k: seen.append(conftest.Path.cwd().resolve()))
+
+    monkeypatch.chdir(conftest.REPO)
+    with pytest.raises(pytest.fail.Exception, match="checkout root"):
+        watcher.run(None, None, {})
+    assert seen == []
+    assert len(watcher_cwd_guard.hits) == 1
+    with pytest.raises(pytest.fail.Exception, match="1 refused"):
+        watcher_cwd_guard.check()
+    assert watcher_cwd_guard.hits == []
+
+    worker = threading.Thread(target=lambda: watcher.run(None, None, {}))
+    worker.start()
+    worker.join(10)
+    assert not worker.is_alive()
+    assert seen == []
+    assert len(watcher_cwd_guard.hits) == 1
+    with pytest.raises(pytest.fail.Exception, match="1 refused"):
+        watcher_cwd_guard.check()
+    assert watcher_cwd_guard.hits == []
+
+    # A throwaway checkout under tmp_path is disposable, not the real checkout root, so it stays allowed.
+    disposable_checkout = tmp_path / "checkout"
+    (disposable_checkout / "backpost").mkdir(parents=True)
+    (disposable_checkout / "backpost" / "__init__.py").write_text("", encoding="utf-8")
+    (disposable_checkout / ".git").mkdir()
+    monkeypatch.chdir(disposable_checkout)
+    watcher.run(None, None, {})
+    assert seen == [disposable_checkout.resolve()]
+    assert watcher_cwd_guard.hits == []
+
+
+def test_native_calls_unwraps_guarded_module_functions():
+    """native_calls unwraps __wrapped__ guards before checking __module__, so guarded functions stay scanned."""
+    import functools
+    import types
+    from backpost import backup
+    from helpers_native import native_calls
+
+    assert native_calls(watcher) == set()
+    assert native_calls(backup) == set()
+
+    mod = types.ModuleType("fake_product")
+
+    def real_with_wraps():
+        return "SendInput"
+
+    real_with_wraps.__module__ = mod.__name__
+
+    @functools.wraps(real_with_wraps)
+    def wrapped_same_module():
+        return real_with_wraps()
+
+    def real_bare_wrapped():
+        return "AttachThreadInput"
+
+    real_bare_wrapped.__module__ = mod.__name__
+
+    def wrapped_other_module():
+        return real_bare_wrapped()
+
+    wrapped_other_module.__wrapped__ = real_bare_wrapped
+    mod.run_a = wrapped_same_module
+    mod.run_b = wrapped_other_module
+
+    assert native_calls(mod) == {"SendInput", "AttachThreadInput"}
+    assert native_calls(wrapped_same_module) == {"SendInput"}
+    assert native_calls(wrapped_other_module) == {"AttachThreadInput"}
+
+
+def test_module_strings_unwraps_guarded_module_functions():
+    """module_strings unwraps __wrapped__ guards before checking __module__, so backup.run and wrapped functions stay
+    scanned."""
+    import functools
+    import os
+    import types
+    from backpost import backup
+    from helpers_native import module_strings
+
+    assert backup.run.__module__ != backup.__name__
+    assert hasattr(backup.run, "__wrapped__")
+    assert {"acquire", "release"} <= module_strings(backup, names=True)
+
+    mod = types.ModuleType("fake_product")
+
+    def real_with_wraps():
+        return "steam://run/252950"
+
+    real_with_wraps.__module__ = mod.__name__
+
+    @functools.wraps(real_with_wraps)
+    def wrapped_same_module():
+        return real_with_wraps()
+
+    def real_bare_wrapped():
+        os.startfile("com.epicgames.launcher://apps/Sugar")
+
+    real_bare_wrapped.__module__ = mod.__name__
+
+    def wrapped_other_module():
+        return real_bare_wrapped()
+
+    wrapped_other_module.__wrapped__ = real_bare_wrapped
+
+    def foreign_real():
+        return "foreign-only-string"
+
+    foreign_real.__module__ = "other_module"
+
+    def wrapped_foreign():
+        return foreign_real()
+
+    wrapped_foreign.__wrapped__ = foreign_real
+
+    mod.run_a = wrapped_same_module
+    mod.run_b = wrapped_other_module
+    mod.imported = wrapped_foreign
+
+    strings_only = module_strings(mod)
+    assert "steam://run/252950" in strings_only
+    assert "com.epicgames.launcher://apps/Sugar" in strings_only
+    assert "startfile" not in strings_only
+    assert "foreign-only-string" not in strings_only
+
+    with_names = module_strings(mod, names=True)
+    assert "steam://run/252950" in with_names
+    assert "com.epicgames.launcher://apps/Sugar" in with_names
+    assert "startfile" in with_names
+    assert "foreign-only-string" not in with_names

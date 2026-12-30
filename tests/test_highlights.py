@@ -4,6 +4,7 @@ import json
 import re
 from datetime import datetime, timedelta, timezone
 import pytest
+from helpers_band_file import own_rank
 from backpost import db, highlights, matches, rank_benchmarks, site_stats, stat_list, stats_store
 from backpost.highlights import Candidate
 
@@ -45,7 +46,7 @@ def con(tmp_path):
 @pytest.fixture
 def band_file(tmp_path, monkeypatch):
     """A baseline file with 3v3 champion cells for KP and KD; the own band is champion."""
-    monkeypatch.setattr(rank_benchmarks, "current_band", lambda con, pl, player_id=None: "champion")
+    own_rank(monkeypatch)
     data = {"built_at": "2026-11-17T05:05:20+00:00", "replay_dates": {"from": "2025-06-01", "to": "2026-04-19"},
             "playlists": {"13": {"champion": {"n_replays": 100, "stats": {
                 KP: {"median": 50.0, "p25": 40.0, "p75": 60.0, "n": 400},
@@ -59,7 +60,7 @@ def band_file(tmp_path, monkeypatch):
 
 @pytest.fixture
 def no_band(tmp_path, monkeypatch):
-    monkeypatch.setattr(rank_benchmarks, "current_band", lambda con, pl, player_id=None: "champion")
+    own_rank(monkeypatch)
     path = tmp_path / "empty_baseline.json"
     path.write_text(json.dumps({"playlists": {}}), encoding="utf-8")
     monkeypatch.setattr(stat_list, "BASELINE_FILE", path)
@@ -78,8 +79,10 @@ def _game(con, i, values=None, playlist=13, player=ME, source=site_stats.SOURCE,
                active_seconds=290.0, game_key=key)
     gid = db.insert_game(con, row)
     for src, vals in ([(source, values)] if values is not None else []) + list((extra or {}).items()):
-        stats_store.write_stats(con, key, [{"player": player, "key": k, "value": float(v), "is_owner": True}
-                                           for k, v in vals.items()], src, "t", played_at=_at(i))
+        rows = [{"player": player, "key": k, "value": float(v), "is_owner": True} for k, v in vals.items()]
+        if src == site_stats.SOURCE:
+            rows.append({"player": stats_store.MATCH_PLAYER, "key": stat_list.PLAY, "value": 300.0})
+        stats_store.write_stats(con, key, rows, src, "t", played_at=_at(i))
     con.commit()
     return gid
 
@@ -117,7 +120,7 @@ def test_hidden_detector_and_unknown_keys_never_become_candidates(con, no_band):
 # ---------------------------------------------------------------- the fallback: no site_aligned rows
 
 def test_game_without_site_aligned_rows_has_no_highlight(con, band_file):
-    for i in range(6):
+    for i in range(10):
         _game(con, i, {KP: 40.0})
     # only old replay-metric rows and parser rows: no 'site_aligned' rows of the owner
     gid = _game(con, 10, None, extra={"replay": {"percent_behind_ball": 90.0},
@@ -131,7 +134,7 @@ def test_game_without_site_aligned_rows_has_no_highlight(con, band_file):
 
 
 def test_history_games_without_site_aligned_rows_stay_out(con, no_band):
-    for i in range(6):
+    for i in range(10):
         _game(con, i, None, extra={"replay": {"percent_behind_ball": 10.0}})  # surfaces read it; no aligned rows
     gid = _game(con, 10, {KP: 50.0})
     c = _by_key(highlights.candidates(con, _row(con, gid)))[KP]
@@ -170,29 +173,29 @@ def test_own_baseline_counts_the_last_20_games_of_that_key(con, no_band):
 
 
 def test_own_baseline_leaves_out_abandoned_games(con, no_band, monkeypatch):
-    ids = [_game(con, i, {KP: 10.0}) for i in range(6)]
-    gid = _game(con, 10, {KP: 50.0})
+    ids = [_game(con, i, {KP: 10.0}) for i in range(11)]
+    gid = _game(con, 20, {KP: 50.0})
     monkeypatch.setattr(matches, "abandoned_ids", lambda con: {ids[0], ids[1]})
     c = _by_key(highlights.candidates(con, _row(con, gid)))[KP]
-    assert c.own_n == 4 and c.own_mean is None  # 6 games, 2 abandoned: below the floor
+    assert c.own_n == 9 and c.own_mean is None  # 11 games, 2 abandoned: below the floor
 
 
-def test_fewer_than_5_games_give_no_own_baseline(con, no_band):
-    # The own baseline needs 5 earlier values of the key (highlights.OWN_MIN_GAMES): 4 give none, 5 give the mean
-    for i in range(4):
+def test_fewer_than_10_games_give_no_own_baseline(con, no_band):
+    # The own baseline needs 10 earlier values of the key (highlights.OWN_MIN_GAMES): 9 give none, 10 give the mean
+    for i in range(9):
         _game(con, i, {KP: 40.0})
     gid = _game(con, 10, {KP: 50.0})
     c = _by_key(highlights.candidates(con, _row(con, gid)))[KP]
-    assert c.own_n == 4
+    assert c.own_n == 9
     assert (c.own_mean, c.own_sd, c.own_diff, c.own_z) == (None, None, None, None)
-    _game(con, 5, {KP: 40.0})
+    _game(con, 9, {KP: 40.0})
     c = _by_key(highlights.candidates(con, _row(con, gid)))[KP]
-    assert c.own_n == 5 and c.own_mean == pytest.approx(40.0)
+    assert c.own_n == 10 and c.own_mean == pytest.approx(40.0)
     assert c.own_sd == 0.0 and c.own_z is None  # no spread: no z
 
 
 def test_unreadable_played_at_gives_no_own_baseline(con, no_band):
-    for i in range(6):
+    for i in range(10):
         _game(con, i, {KP: 40.0})
     gid = _game(con, 10, {KP: 45.0})
     game = {**_row(con, gid), "played_at": None}
@@ -225,7 +228,7 @@ def test_playlist_outside_the_baseline_has_no_band(con, band_file):
 
 def test_payload_fields_labels_and_display_units(con, monkeypatch, band_file):
     monkeypatch.setattr(highlights, "pick_highlights", keep_all)
-    for i in range(6):
+    for i in range(10):
         _game(con, i, {KD: 1500.0}, extra={"subtr": {"boost.small_pads_stolen": 1.0, "core.goals": 1.0}})
     gid = _game(con, 10, {KD: 1400.0}, extra={"subtr": {"boost.small_pads_stolen": 3.0, "core.goals": 3.0}})
     got = {h["key"]: h for h in highlights.match_highlights(con, _row(con, gid), limit=99)}
@@ -234,23 +237,21 @@ def test_payload_fields_labels_and_display_units(con, monkeypatch, band_file):
     assert set(sp) == {"key", "measure_keys", "label", "short", "unit", "precision", "direction", "value", "value_text",
                        "own_mean",
                        "own_mean_text", "own_n", "own_diff", "own_diff_text", "own_good", "band", "band_label",
-                       "band_median", "band_median_text", "band_date", "band_replay_dates", "band_diff",
+                       "band_median", "band_median_text", "band_diff",
                        "band_diff_text", "band_good", "good"}
     words = stat_list.SITE_STATS[KD]
     assert (sp["label"], sp["short"], sp["unit"], sp["precision"]) == (words["label"], words["short"], "m", 1)
     # A no-break space between a number and its word unit
     assert (sp["value"], sp["value_text"]) == (14.0, "14.0 m")  # 1400 uu x 0.01
-    assert (sp["own_mean"], sp["own_n"], sp["own_diff"], sp["own_diff_text"]) == (15.0, 6, -1.0, "−1.0 m")
+    assert (sp["own_mean"], sp["own_n"], sp["own_diff"], sp["own_diff_text"]) == (15.0, 10, -1.0, "−1.0 m")
     assert (sp["band"], sp["band_label"], sp["band_median"], sp["band_median_text"]) == (
         "champion", "Champion", 16.0, "16.0 m")
     assert (sp["band_diff"], sp["band_diff_text"]) == (-2.0, "−2.0 m")  # 14.0 vs 16.0 as shown
-    assert sp["band_date"] == "2026-11-17T05:05:20+00:00"
-    assert sp["band_replay_dates"] == {"from": "2025-06-01", "median": None, "to": "2026-04-19"}
     # A file without the rank ladder gives no better side, so no colour flag; the usual never has one
     assert (sp["direction"], sp["own_good"], sp["band_good"], sp["good"]) == (None, None, None, None)
     small = got[SMALL]  # a parser-pair key: read like every surface reads it
-    assert (small["label"], small["value_text"], small["own_diff_text"]) == ("Small pads stolen", "3", "+2")
-    assert small["band"] is None and small["band_label"] is None and small["band_date"] is None
+    assert (small["label"], small["value_text"], small["own_diff_text"]) == ("Small pads stolen per 5 min", "3", "+2")
+    assert small["band"] is None and small["band_label"] is None
     json.dumps(list(got.values()))
 
 
@@ -263,7 +264,7 @@ def _ladder_file(tmp_path, monkeypatch, medians: dict) -> None:
     path = tmp_path / "ladder_baseline.json"
     path.write_text(json.dumps({"playlists": {"13": cells}}), encoding="utf-8")
     monkeypatch.setattr(stat_list, "BASELINE_FILE", path)
-    monkeypatch.setattr(rank_benchmarks, "current_band", lambda con, pl, player_id=None: "champion")
+    own_rank(monkeypatch)
 
 
 def test_band_good_follows_the_better_side_of_the_band_median(con, monkeypatch, tmp_path):
@@ -353,7 +354,7 @@ TONE = re.compile(r"\b(better|worse|improve\w*|should|try|need\w*|great|nice|goo
 def test_no_advice_or_tone_words_in_any_highlight_field(con, monkeypatch, band_file):
     monkeypatch.setattr(highlights, "pick_highlights", keep_all)
     keys = sorted(highlights.shown_keys() & stat_list.ALIGNED_KEYS)  # the keys the aligned source holds
-    for i in range(6):
+    for i in range(10):
         _game(con, i, {k: 10.0 + i for k in keys})
     gid = _game(con, 10, {k: 30.0 for k in keys})
     got = highlights.match_highlights(con, _row(con, gid), limit=999)
@@ -375,7 +376,7 @@ def test_no_advice_or_tone_words_in_any_highlight_field(con, monkeypatch, band_f
 
 def test_home_insights_and_match_detail_carry_highlights(con, monkeypatch, no_band, tmp_path):
     monkeypatch.setattr(highlights, "pick_highlights", keep_all)
-    for i in range(6):
+    for i in range(10):
         _game(con, i, {KP: 40.0})
     gid = _game(con, 10, {KP: 60.0})
     game = _row(con, gid)
@@ -386,7 +387,7 @@ def test_home_insights_and_match_detail_carry_highlights(con, monkeypatch, no_ba
     assert "stats" in home
     detail = matches.match_detail(con, gid, tmp_path / "reports")
     assert detail["ok"] is True and detail["highlights"] == home["highlights"]
-    assert detail["priority"] is None and detail["verdict"]["line"] is None
+    assert "priority" not in detail and detail["verdict"]["line"] is None
     json.dumps(detail["highlights"])
 
 
@@ -401,7 +402,7 @@ def test_payload_highlights_none_when_the_rule_fails(con, monkeypatch, no_band):
 
 def test_overlay_payload_carries_highlights(con, no_band):
     from backpost import debrief
-    for i in range(6):
+    for i in range(10):
         _game(con, i, {KP: 40.0 + i})
     gid = _game(con, 10, {KP: 70.0})
     data = debrief.build(con, gid, frames=False)
@@ -411,23 +412,12 @@ def test_overlay_payload_carries_highlights(con, no_band):
     json.dumps(data["highlights"])
 
 
-def test_no_highlight_warning_in_a_normal_run(con, no_band, monkeypatch):
-    said = []
-    monkeypatch.setattr(matches, "warn", lambda *a, **k: said.append((a, k)))
-    for i in range(6):
-        _game(con, i, {KP: 40.0 + i})
-    gid = _game(con, 10, {KP: 70.0})
-    got = matches.stat_highlights(con, _row(con, gid))
-    assert isinstance(got, list) and got
-    assert said == []
-
-
 def test_all_weak_match_gives_empty_payload_lists_and_no_warning(con, no_band, monkeypatch):
     from backpost import debrief
     said = []
     monkeypatch.setattr(matches, "warn", lambda *a, **k: said.append((a, k)))
     keys = sorted(highlights.shown_keys() & stat_list.ALIGNED_KEYS)  # the keys the aligned source holds
-    for i in range(6):  # every stat alternates 10 / 20: mean 15, sd about 5.5
+    for i in range(10):  # every stat alternates 10 / 20: mean 15, sd about 5.3
         _game(con, i, {k: 10.0 if i % 2 else 20.0 for k in keys})
     gid = _game(con, 10, {k: 15.5 for k in keys})  # z about 0.09 everywhere, no band
     assert highlights.candidates(con, _row(con, gid))  # there are candidates, all weak
@@ -435,14 +425,17 @@ def test_all_weak_match_gives_empty_payload_lists_and_no_warning(con, no_band, m
     assert matches.stat_highlights(con, _row(con, gid)) == []
     assert matches.home_insights(con, _row(con, gid))["highlights"] == []
     assert debrief.build(con, gid, frames=False)["highlights"] == []
-    assert not [s for s in said if "highlights" in str(s)], said
+    strong = _game(con, 11, {KP: 70.0})
+    got_strong = matches.stat_highlights(con, _row(con, strong))
+    assert isinstance(got_strong, list) and got_strong
+    assert said == []
 
 
 def test_abandoned_match_has_no_highlights_and_its_list_line_says_so(con, no_band, monkeypatch, tmp_path):
     """An abandoned game has no stat highlight; its Matches row's "Stat that stood out" line reads
     "Match abandoned" (the row's note), paged and unpaged. Every other row has no note."""
     from backpost import debrief
-    for i in range(6):
+    for i in range(10):
         _game(con, i, {KP: 40.0 + i})
     gid = _game(con, 10, {KP: 70.0})
     assert matches.stat_highlights(con, _row(con, gid))  # a strong highlight while not abandoned
@@ -460,7 +453,7 @@ def test_highlights_module_has_no_rank_medians_path(con, no_band, monkeypatch):
     """The highlights of a match never read the rank medians: with every function
     of rank_benchmarks broken, the pick is the same (the own rank tier is no_band's fake)."""
     from backpost import rank_benchmarks
-    for i in range(6):
+    for i in range(10):
         _game(con, i, {KP: 40.0 + i})
     gid = _game(con, 10, {KP: 70.0})
     before = highlights.match_highlights(con, _row(con, gid))
@@ -506,12 +499,15 @@ def test_pick_returns_at_most_limit_given_candidates(limit):
     assert isinstance(got, list) and len(got) <= limit
     assert all(c in SET for c in got)
     assert len({c.key for c in got}) == len(got)
+    if limit == 3:
+        assert all(highlights.pick_highlights(list(SET), 3) == got for _ in range(3))
+        assert highlights.pick_highlights(list(reversed(SET)), 3) == got
 
 
 def test_a_match_shows_3_highlights_by_default(con, no_band):
     # Three highlights per match by default (highlights.LIMIT): four kept keys far from their own baseline give three
     mates = "positioning.avg_distance_to_mates"
-    for i in range(6):
+    for i in range(10):
         _game(con, i, {k: 40.0 + i for k in (KP, KD, KF, mates)})
     gid = _game(con, 10, {KP: 90.0, KD: 400.0, KF: 90.0, mates: 400.0})
     assert len(highlights.pick_highlights(highlights.candidates(con, _row(con, gid)), 10)) == 4
@@ -524,12 +520,6 @@ def test_pick_never_takes_a_zero_difference():
     flat = [_cand("boost.bcpm", 400.0, own_mean=400.0, own_sd=20.0, band_median=400.0, band_spread=50.0)]
     assert highlights.pick_highlights(flat, 3) == []
     assert highlights.pick_highlights([], 3) == []
-
-
-def test_pick_is_deterministic_and_order_free():
-    first = highlights.pick_highlights(list(SET), 3)
-    assert all(highlights.pick_highlights(list(SET), 3) == first for _ in range(5))
-    assert highlights.pick_highlights(list(reversed(SET)), 3) == first
 
 
 def test_pick_cap_makes_freak_values_tie_and_key_decides():
@@ -669,7 +659,7 @@ def test_measure_groups_hold_shown_keys_and_every_time_percent_pair():
 
 def test_payload_carries_the_measure_keys(con, monkeypatch, no_band):
     monkeypatch.setattr(highlights, "pick_highlights", keep_all)
-    for i in range(6):
+    for i in range(10):
         _game(con, i, {KP: 30.0 + i, KD: 1000.0 + i})
     gid = _game(con, 10, {KP: 60.0, KD: 2000.0})
     got = {h["key"]: h for h in highlights.match_highlights(con, _row(con, gid), limit=10)}
@@ -695,7 +685,7 @@ def test_rows_cards_and_insight_tiles_carry_the_site_key(con, no_band):
     """Owner sheet and Home: the tile "Behind ball" and the highlight "Percent behind the ball" both
     showed; the surfaces now match a tile by its site key, so every tile and row carries one."""
     from backpost import debrief
-    for i in range(6):
+    for i in range(10):
         _game(con, i, {KP: 40.0 + i})
     gid = _game(con, 10, {KP: 70.0})
     con.execute("UPDATE games SET percent_behind_ball = 70.0, shots = 3, score = 400, saves = 1, "
@@ -704,9 +694,9 @@ def test_rows_cards_and_insight_tiles_carry_the_site_key(con, no_band):
     data = debrief.build(con, gid, frames=False)
     assert data["rows"] == []  # the five "This game" rows left the sheet; Home keeps its cards
     assert data["highlights"] and data["highlights"][0]["key"] == KP  # a kept stat
-    model = debrief.game_model(con, gid, frames=False)
+    model = debrief.game_model(con, gid, frames=False, include_stat_cards=True)
     assert model["rows"] == []
-    rows = {r["key"]: r["site_key"] for r in debrief.this_game_rows(con, _row(con, gid), None)}
+    rows = {r["key"]: r["site_key"] for r in debrief._rows(con, _row(con, gid), None)}
     # A row carries the site key of a kept stat only (matches.TILE_KEYS); the rows of cut stats carry None
     assert rows == {"shots": None, "score": None, "saves": None,
                     "percent_behind_ball": None, "percent_supersonic": "movement.percent_supersonic_speed"}
@@ -721,18 +711,19 @@ def test_rows_cards_and_insight_tiles_carry_the_site_key(con, no_band):
 def test_value_own_mean_and_band_read_one_source_and_scale(con, monkeypatch, tmp_path):
     """The match value, the own mean and the band median must all use the same scale (0-100 boost units) so a
     highlight compares like with like: the match value and the own values come from the one reader
-    (stat_list.owner_match_values: the parser's per-game total in the site's 0-100 boost units) and the band median is
-    the site's per-game value as stored."""
+    (stat_list.owner_match_values: the parser's total in the site's 0-100 boost units, per five minutes of play time)
+    and the band median is the rank file's value per five minutes as stored. The games here last 300 s of play time, so
+    a total is its own value per five minutes."""
     key = "boost.amount_stolen"  # a kept stat of the boost 0-255 to 0-100 pair
-    monkeypatch.setattr(rank_benchmarks, "current_band", lambda con, pl, player_id=None: "champion")
+    own_rank(monkeypatch)
     path = tmp_path / "band.json"
     path.write_text(json.dumps({"playlists": {"13": {"champion": {"n_replays": 200, "stats": {
         key: {"median": 49.0, "p25": 10.0, "p75": 92.25, "n": 40}}}}}}), encoding="utf-8")
     monkeypatch.setattr(stat_list, "BASELINE_FILE", path)
-    raws = [10.0, 20.0, 30.0, 40.0, 50.0, 60.0]
+    raws = [10.0 * n for n in range(1, 11)]  # Ten games: the fewest that give a usual
     for i, raw in enumerate(raws):
         _game(con, i, {KP: 50.0}, extra={"subtr": {"boost.amount_stolen": raw}})
-    gid = _game(con, 10, {KP: 50.0}, extra={"subtr": {"boost.amount_stolen": 394.0}})
+    gid = _game(con, 20, {KP: 50.0}, extra={"subtr": {"boost.amount_stolen": 394.0}})
     c = _by_key(highlights.candidates(con, _row(con, gid)))[key]
     assert c.value == pytest.approx(394.0 * stat_list.BOOST)
     assert c.own_mean == pytest.approx(sum(raws) / len(raws) * stat_list.BOOST)
@@ -753,7 +744,7 @@ def test_value_own_mean_and_band_read_one_source_and_scale(con, monkeypatch, tmp
 def test_session_cards_carry_the_match_highlights(tmp_path, monkeypatch):
     from backpost import app, db, highlights, matches, rank_benchmarks, site_stats, stats_store
     from backpost.metrics import METRICS
-    monkeypatch.setattr(rank_benchmarks, "current_band", lambda con, pl, player_id=None: "champion")
+    own_rank(monkeypatch)
     con = db.connect(tmp_path / "backpost.db")
     try:
         start = datetime(2026, 10, 1, 12, 0, 0)

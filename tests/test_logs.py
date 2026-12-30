@@ -2,8 +2,7 @@
 %LOCALAPPDATA% path is touched. No sleep: ages come from os.utime.
 
 Seam: app_engine.Supervisor._prune_logs() deletes engine-*.txt in its log_dir last written
-more than app_engine.LOG_KEEP_DAYS (30) days ago; each engine start runs it on the engine's runner thread.
-The game-guard log cap is in test_game_guard_log_private.py (that module is not in the public tree)."""
+more than app_engine.LOG_KEEP_DAYS (30) days ago; each engine start runs it on the engine's runner thread."""
 import os
 import sys
 import threading

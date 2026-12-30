@@ -39,7 +39,8 @@ def _epoch(hms):
 
 
 def test_seven_matches_fetch_six_then_the_late_one(tmp_path, monkeypatch, capsys, support):
-    from backpost import app, brand, config, db, epic, focus, matches, opener, psynet, replay_fetch, timeutil, watcher
+    from backpost import (app, app_signal, brand, config, db, epic, focus, matches, opener, psynet, replay_fetch, timeutil,
+                          watcher)
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "lad"))
     monkeypatch.delenv("BACKPOST_PLAYBACK", raising=False)
     monkeypatch.delenv("BACKPOST_FAKE_PSYNET", raising=False)
@@ -73,11 +74,12 @@ def test_seven_matches_fetch_six_then_the_late_one(tmp_path, monkeypatch, capsys
         downloads.append(url.rsplit("/", 1)[-1])
         return b"replay " + url.encode()
 
+    from helpers_watcher_replay_fetch import fake_download
     monkeypatch.setattr(psynet, "match_history", history)
-    monkeypatch.setattr(replay_fetch, "_get", get)
+    monkeypatch.setattr(replay_fetch, "_get", fake_download(get))
     monkeypatch.setattr(replay_fetch, "CLOSING", set())
     signals = []
-    monkeypatch.setattr(app, "signal_session",
+    monkeypatch.setattr(app_signal, "signal_session",
                         lambda sid, *a, **k: signals.append((int(sid), clock[0])) or True, raising=False)
 
     t0 = _epoch(ENGINE_START)
@@ -200,7 +202,7 @@ def test_seven_matches_fetch_six_then_the_late_one(tmp_path, monkeypatch, capsys
     assert state_after_first == "fetching", state_after_first
     assert first_signal == signals_before_games and signals == first_signal, (first_signal, signals)
     assert detail["ok"] and detail["state"] == "fetching", detail.get("state")
-    assert detail["progress"] == {"text": brand.REPLAYS_DOWNLOADING, "done": None, "total": None}, detail["progress"]
+    assert detail["progress"] == {"text": brand.REPLAYS_DOWNLOADING, "done": 1, "total": 7}, detail["progress"]
     cards = detail["cards"]
     assert len(cards) == 7, cards
     replayed = [c for c in cards if c["replay"]]
@@ -226,7 +228,7 @@ PARSE_S = 1.6  # one replay parse on the watch thread, one after the other
 
 
 def _world(tmp_path, monkeypatch, support):
-    from backpost import app, config, epic, opener, psynet, replay_fetch, timeutil
+    from backpost import app_signal, config, epic, opener, psynet, replay_fetch, timeutil
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "lad"))
     monkeypatch.delenv("BACKPOST_PLAYBACK", raising=False)
     monkeypatch.delenv("BACKPOST_FAKE_PSYNET", raising=False)
@@ -262,10 +264,11 @@ def _world(tmp_path, monkeypatch, support):
         w.downloads.append((url.rsplit("/", 1)[-1], w.clock[0]))
         return b"replay " + url.encode()
 
+    from helpers_watcher_replay_fetch import fake_download
     monkeypatch.setattr(psynet, "match_history", history)
-    monkeypatch.setattr(replay_fetch, "_get", get)
+    monkeypatch.setattr(replay_fetch, "_get", fake_download(get))
     monkeypatch.setattr(replay_fetch, "CLOSING", set())
-    monkeypatch.setattr(app, "signal_session",
+    monkeypatch.setattr(app_signal, "signal_session",
                         lambda sid, *a, **k: w.signals.append((int(sid), w.clock[0])) or True, raising=False)
 
     class FakeDateTime(datetime.datetime):
@@ -416,7 +419,8 @@ def test_downloads_run_in_parallel_bounded_by_the_pool(tmp_path, monkeypatch, su
             with lock:
                 now[0] -= 1
 
-    monkeypatch.setattr(replay_fetch, "_get", get)
+    from helpers_watcher_replay_fetch import fake_download
+    monkeypatch.setattr(replay_fetch, "_get", fake_download(get))
     demos = tmp_path / "DemosEpic"
     demos.mkdir()
     con = db.connect(tmp_path / "backpost.db")
@@ -444,7 +448,8 @@ def test_a_failed_download_in_the_pool_is_counted_and_its_tmp_removed(tmp_path, 
             raise OSError("download failed: HTTP 503")
         return b"replay"
 
-    monkeypatch.setattr(replay_fetch, "_get", get)
+    from helpers_watcher_replay_fetch import fake_download
+    monkeypatch.setattr(replay_fetch, "_get", fake_download(get))
     demos = tmp_path / "DemosEpic"
     demos.mkdir()
     con = db.connect(tmp_path / "backpost.db")

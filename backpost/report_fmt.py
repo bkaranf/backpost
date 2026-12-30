@@ -43,7 +43,7 @@ def _playlist_int(value) -> int | None:
 def playlist_label(playlist_id=None, mode=None) -> str:
     """The one game label of the engine (ui/src/gameLabel.ts is its twin in the UI): "Ranked 2v2", "Ranked 3v3",
     "Ranked 1v1", "Casual 2v2"; other playlists keep their name and add the mode ("Tournament 3v3", "Private Match 2v2",
-    "Ranked Hoops 2v2"); an unknown id reads "Playlist <id>" plus the mode. Never "Doubles", "Standard" or a bare
+    "Ranked Hoops 2v2"); an unknown id reads "Other" plus the mode. Never "Doubles", "Standard" or a bare
     "Ranked" for a standard playlist. `mode` ("1v1" to "4v4") counts only where the id fixes none; "" without both."""
     pid = _playlist_int(playlist_id)
     found = _MODE_RE.search(str(mode or "").lower())
@@ -51,7 +51,7 @@ def playlist_label(playlist_id=None, mode=None) -> str:
     kind = PLAYLIST_KIND.get(pid)
     if kind:
         return f"{kind} {shown}"
-    name = PLAYLIST_NAMES.get(pid) or (f"Playlist {pid}" if pid is not None else "")
+    name = PLAYLIST_NAMES.get(pid) or ("Other" if pid is not None else "")
     return " ".join(filter(None, (name, shown)))
 
 

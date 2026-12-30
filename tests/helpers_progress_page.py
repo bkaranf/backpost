@@ -182,7 +182,7 @@ def fixtures(tmp_dir) -> dict:
     long = copy.deepcopy(out["pg2_all"])
     long.update(games=12345, total_games=12345, sessions=1234, with_replay=12000)
     long["rank"].update(value=2034, label="Supersonic Legend", delta=-1234,
-                        top=progress.rank_top(11, 2034, 22, NOW))  # over the top floor: "Top < 0.054%"
+                        top=progress.rank_top(11, 2034, 22, NOW))  # over the top floor: "Top < 0.037%"
     long["record"].update(wins=6789, losses=5556)
     out["pg_long"] = long
     return out

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import errno
 import os
 import sqlite3
 import sys
@@ -18,6 +19,7 @@ _LAZY_MODS = {
     "config": ("backpost", "config"),
     "db": ("backpost", "db"),
     "lock": ("backpost", "lock"),
+    "restore": ("backpost", "restore"),
     "watcher": ("backpost", "watcher"),
     "demos_dir": ("backpost.paths", "demos_dir"),
 }
@@ -74,7 +76,7 @@ def _main(argv: list[str] | None = None) -> int:
     app_parser = subcommands.add_parser("app", help=f"the {brand.NAME} window and tray, supervising watch mode")
     app_parser.add_argument("--tray", action="store_true",
                             help="start in the tray with the window hidden (Start with Windows)")
-    subcommands.add_parser("backup", help=f"copy {brand.DB_NAME} and reports to the backup folder, keep 3")
+    subcommands.add_parser("backup", help=f"copy {brand.DB_NAME}, reports and settings to the backup folder, keep 3")
     from backpost import playback
     playback.add_arguments(subcommands.add_parser(
         "playback", help="replay a recorded ranked match into a sandboxed engine (fake Stats API, RL closed)"))
@@ -83,7 +85,14 @@ def _main(argv: list[str] | None = None) -> int:
     parser.add_argument("--backfill", action="store_true", help=f"parse the newest 30 replays into {brand.DB_NAME}")
     parser.add_argument("--mmr", nargs=2, metavar=("PLAYLIST", "VALUE"),
                         help="record your MMR: playlist 1v1/10, 2v2/11 or 3v3/13, value 0-3000 (e.g. --mmr 3v3 1234)")
+    parser.add_argument("--runtime-version", action="store_true",
+                        help="print the loaded Python and SQLite versions as JSON and exit")
     args = parser.parse_args(argv)
+    if args.runtime_version:
+        import json
+        from backpost import live
+        print(json.dumps(live.runtime_info()), flush=True)
+        return 0
     if args.command == "playback":
         return playback.cli(args)
     try:
@@ -100,19 +109,19 @@ def _main(argv: list[str] | None = None) -> int:
         return record_mmr(parser, *args.mmr)
 
     backup_stop = None
-    if args.supervised:
-        from backpost.app_engine import install_stdin_stop
-        install_stdin_stop()
-        _install_session_end_handler()
-        backup_stop = _register_backup_task()
-    lock_mod = _lazy("lock")
-    handle = lock_mod.acquire(lock_mod.LOCK_FILE)  # next to the database; one instance only
-    if handle is None:
-        if backup_stop is not None:
-            backup_stop.set()
-        print(f"{brand.NAME} is already running ({lock_mod.LOCK_FILE} is locked)", flush=True)
-        return 3
+    lock_mod = None
+    handle = None
     try:
+        if args.supervised:
+            from backpost.app_engine import install_stdin_stop
+            install_stdin_stop()
+            _install_session_end_handler()
+            backup_stop = _register_backup_task()
+        lock_mod = _lazy("lock")
+        handle = lock_mod.acquire(lock_mod.LOCK_FILE)  # next to the database; one instance only
+        if handle is None:
+            print(f"{brand.NAME} is already running ({lock_mod.LOCK_FILE} is locked)", flush=True)
+            return 3
         if not args.backfill:
             from backpost import secrets as token_store
             token_store.migrate(Path("config.yaml"))  # A plaintext yaml token moves to the DPAPI store once
@@ -125,16 +134,17 @@ def _main(argv: list[str] | None = None) -> int:
     finally:
         if backup_stop is not None:
             backup_stop.set()
-        lock_mod.release(handle)
+        if handle is not None:
+            lock_mod.release(handle)
 
 
 def run_backup() -> int:
     """`python -m backpost backup` / `Backpost.exe backup` (the nightly task, backup.task_exe): one backup.run of the
-    data root's database and reports; 0 when a copy was saved, else 1. The task's cwd is not the data root.
+    data root's database, reports and settings; 0 when a copy was saved, else 1. The task's cwd is not the data root.
     The windowed exe has no stdout or stderr, so every backup line also goes to the engine log of the day
     (app_engine.Supervisor._log: <data_dir>\\logs\\engine-<yyyymmdd>.txt, appended). Any other failure is one
     line and exit 1, never a traceback: the windowed exe would show an unhandled one in a dialog."""
-    from backpost import backup, frozen
+    from backpost import app_settings, backup, frozen
     try:
         root = frozen.data_root()
     except Exception as exc:
@@ -142,7 +152,7 @@ def run_backup() -> int:
         return 1
     writer = None
     try:
-        from backpost.app import _logs_dir
+        from backpost.app_log import _logs_dir
         from backpost.app_engine import Supervisor
         # starts nothing: only the log writer is used. A store that answers On and saves nothing, so the task
         # reads no On/Off choice (on-off.json is the app's); it runs while Off too (it records no match)
@@ -156,8 +166,9 @@ def run_backup() -> int:
         backup._log("nightly run")
         config_mod = _lazy("config")
         try:
-            cfg = config_mod.load(root / "config.yaml")
-        except config_mod.ConfigError as exc:
+            root = frozen.data_root(frozen.REPO, True)  # Until here `root` only places the log
+            cfg = app_settings.load_saved(root / "config.yaml", backup._log)
+        except (config_mod.ConfigError, FileNotFoundError) as exc:
             backup._log(f"warning: skipped, {exc}")
             return 1
         if not backup.enabled(cfg, root):  # A task left over after the user turned backup off
@@ -171,7 +182,7 @@ def run_backup() -> int:
         backup.set_sink(None)
 
 
-# Wait after start before registering the nightly backup task so schtasks does not run at second 0,
+# Wait after start before checking or registering the nightly backup task so Task Scheduler COM does not run at second 0,
 # and wait until CATCH_UP_DELAY_S before running backup.catch_up so it does not compete with first page load,
 # StartCheck (5 s), live_events retention (15 s), or the startup replay fetch (30 s).
 TASK_REGISTER_DELAY_S = 10.0
@@ -182,16 +193,17 @@ def _register_backup_task(stop: threading.Event | None = None) -> threading.Even
     """The supervised engine (once per app start) registers the nightly backup task in the background after
     TASK_REGISTER_DELAY_S and checks that it queries (backup.ensure_task). Frozen only (the task runs the windowed
     Backpost.exe beside the engine, so no console window opens; backpost-engine.exe when that file is missing:
-    backup.task_exe); never under playback. In the replica sandbox only against its fake schtasks
-    (backup.SCHTASKS_HOOK), never the real Task Scheduler; without the hook it stays off. The /F create replaces an
-    existing task's settings at every start. Then, in the same thread after the remaining wait up to
+    backup.task_exe); never under playback. On normal installs backup.ensure_task reads the existing task via
+    in-process COM first and skips registration when it already matches. In the replica sandbox it runs only against
+    its fake schtasks (backup.SCHTASKS_HOOK), never the real Task Scheduler; without the hook it stays off. Then, in
+    the same thread after the remaining wait up to
     CATCH_UP_DELAY_S (cancelled early when `stop` is set on engine exit), backup.catch_up (one backup when the
     newest good copy is more than 24 h old or there is none); off in the replica sandbox (its data is not the
     owner's, as the session-end backup).
     All of it only while backup.enabled. `backup: false` (the user turned it off): backup.unregister_task (this
-    install's task only) after TASK_REGISTER_DELAY_S, no catch-up. No key and no earlier copy found: one line,
-    nothing registered, nothing deleted, no catch-up (a folder that cannot be read at this start never removes a
-    working task). A config.yaml that does not load leaves the task as it is."""
+    copy's task only) after TASK_REGISTER_DELAY_S, no catch-up. No folder, or no key and no earlier copy found: one
+    line, nothing registered, nothing deleted, no catch-up (a folder that cannot be read at this start never removes a
+    working task). A config.yaml that does not load, or is not restored from its .bak yet, leaves the task as it is."""
     from backpost import frozen, playback
     if not frozen.is_frozen() or playback.active():
         return None
@@ -210,10 +222,10 @@ def _register_backup_task(stop: threading.Event | None = None) -> threading.Even
     def work() -> None:
         if task_delay > 0 and cancel.wait(task_delay):
             return
-        from backpost import backup
+        from backpost import app_settings, backup
         try:
-            root = frozen.data_root()
-            cfg = _lazy("config").load(root / "config.yaml")
+            root = frozen.data_root(frozen.REPO, True)
+            cfg = app_settings.load_saved(root / "config.yaml", backup._log)
         except Exception as exc:
             backup._log(f"task left as is, catch-up off: {type(exc).__name__}: {exc}")
             return
@@ -221,7 +233,7 @@ def _register_backup_task(stop: threading.Event | None = None) -> threading.Even
             backup.unregister_task()
             return
         if not backup.enabled(cfg, root):
-            backup._log("off: no earlier copy found; task left as is, catch-up off")
+            backup._log("off: no backup folder found; task left as is, catch-up off")
             return
         backup.ensure_task(backup.task_exe(engine_exe))
         if replica:
@@ -454,6 +466,7 @@ def _run(args) -> int:
         if not getattr(args, "supervised", False):  # A supervised engine's lines are stamped by the app
             sys.stdout = TimestampedStdout(sys.stdout)
         print(f"{brand.NAME.lower()} version {live.coach_version()}", flush=True)  # Provenance before any config error
+        print(f"runtime {live.runtime_version()}", flush=True)
     from backpost import app_settings
     restored = app_settings.restore_config("config.yaml")  # Cut damage only, from a loadable .bak
     if restored:
@@ -464,11 +477,17 @@ def _run(args) -> int:
     except config_mod.ConfigError as exc:
         print(exc)
         return 2
+    if app_settings.restore_pending("config.yaml"):  # The defaults stand in: no copy by a choice nobody could read
+        cfg.backup = False
     demos_fn = _lazy("demos_dir")
     folder = _resolve_demos_dir(demos_fn, cfg)
     if args.backfill and not folder.is_dir():  # Watch mode waits for the folder; backfill needs it now
         print(f"replay folder not found: {folder} (set demos_dir in config.yaml)")
         return 2
+    try:
+        _lazy("restore").recover_if_needed(Path.cwd())
+    except Exception as exc:  # The database may lack its -wal file now: a write to it would lose that file's rows
+        return database_not_opened(exc)
     # Once per start. Before any connect only when connect would upgrade the schema (no upgrade on damage) and
     # for --backfill; else after watch mode started, on its own read-only connection (StartCheck)
     blocking = args.backfill or db_mod.start_check_blocks(brand.DB_NAME)
@@ -480,13 +499,22 @@ def _run(args) -> int:
         con = connect_start(brand.DB_NAME, primary_account=cfg.player_id)  # An older DB's mmr rows are the owner's
     except sqlite3.OperationalError as exc:  # Disk full, not openable or still locked after the retries:
         return database_not_opened(exc)  # a stop state, not a crash loop
-    check = None
+    except sqlite3.DatabaseError as exc:  # The version is readable but the table list is not: no check ran before
+        damage = damage_behind(exc)
+        if damage is None:
+            raise
+        return database_damaged(cfg, damage)
+    # Bound here, before its thread runs: a check that fails at once interrupts start() itself, and the lines below
+    # then need its answer
+    check = None if blocking else StartCheck(brand.DB_NAME)
+    damage = None
     try:
         if args.backfill:
             _lazy("backfill").run(cfg, con, limit=30, folder=folder)
         else:
-            check = None if blocking else StartCheck(brand.DB_NAME).start()
             try:
+                if check is not None:
+                    check.start()
                 _lazy("watcher").run(cfg, con, _lazy("bm").load(cfg, con=con), folder=folder,
                                      resolve=lambda: _resolve_demos_dir(demos_fn, cfg))  # A missing folder is looked up again until it appears
             finally:
@@ -495,40 +523,61 @@ def _run(args) -> int:
     except KeyboardInterrupt:
         if check is None or check.damage is None:
             print("stopped", flush=True)
+    except sqlite3.DatabaseError as exc:
+        damage = damage_behind(exc)  # Watch mode can read damaged pages before StartCheck's delay ends
+        if damage is None:
+            raise
     finally:
-        if check is None or check.damage is None:
+        if check is not None and check.damage is not None:
+            damage = check.damage
+        if damage is None:
             db_mod.checkpoint_truncate(con, "stop")  # The -wal file shrinks to 0 bytes at a clean stop (busy: left)
-        con.close()
-    if check is not None and check.damage is not None:
-        return database_damaged(cfg, check.damage)
-    return 0
+            con.close()
+        else:
+            db_mod.close_unwritten(con)
+    return 0 if damage is None else database_damaged(cfg, damage)
+
+
+def damage_behind(exc: sqlite3.DatabaseError) -> str | None:
+    """quick_check's answer after `exc` ended the start's connect or watch mode. None, and the error stays a crash, for
+    an OperationalError (a lock, a full disk) and for a file the check finds sound (one statement broke a row rule):
+    the damaged state tells the user to put an older copy back."""
+    return None if isinstance(exc, sqlite3.OperationalError) else _lazy("db").quick_check(brand.DB_NAME)
 
 
 def database_damaged(cfg, damage: str) -> int:
-    """The failed start check's two last lines and exit 4 (app_engine.EXIT_DATABASE: the app shows "Database
+    """A failed check's two last lines and exit 4 (app_engine.EXIT_DATABASE: the app shows "Database
     damaged" and does not restart)."""
     from backpost import backup
-    good = backup.newest_good(cfg)  # never raises; resolved first so the two lines below are the last ones
+    good = backup.fullest_good(cfg)  # never raises; resolved first so the two lines below are the last ones
     print(f"database: check failed: {damage}", flush=True)
     if good is not None:
-        print(f"database: newest good backup: {good}", flush=True)
+        print(f"database: fullest good backup: {good}", flush=True)
     else:
-        print(f"database: no good backup in {backup.target_dir(cfg)}", flush=True)
+        folder = backup.target_dir(cfg)
+        print(f"database: no good backup in {folder}" if folder else "database: no good backup found", flush=True)
     return 4
 
 
-def database_not_opened(exc: sqlite3.OperationalError) -> int:
+def database_not_opened(exc: Exception) -> int:
     """The start's connect failed (another program held a lock through every try of connect_start, the disk is
-    full, the file cannot be opened). One "database: not opened: <kind>" line (kind locked, full or open, read by the
+    full, the file cannot be opened), or a restore that stopped in the middle cannot be ended yet
+    (restore.recover_if_needed). One "database: not opened: <kind>" line (kind locked, full or open, read by the
     app's words) and exit 7 (app_engine.EXIT_DATABASE_OPEN: the app shows the state with Try again and does not
     restart by itself)."""
     from backpost.app_engine import EXIT_DATABASE_OPEN
-    print(f"database: not opened: {db_open_kind(exc)} ({type(exc).__name__}: {exc})", flush=True)
+    why = exc.strerror if isinstance(exc, OSError) else exc  # str() of an OSError holds the path
+    print(f"database: not opened: {db_open_kind(exc)} ({type(exc).__name__}: {why})", flush=True)
     return EXIT_DATABASE_OPEN
 
 
-def db_open_kind(exc: sqlite3.OperationalError) -> str:
-    """The kind of a failed connect: "locked" (another connection holds sqlite's lock), "full" or "open"."""
+def db_open_kind(exc: Exception) -> str:
+    """The kind of a failed connect: "locked" (another connection holds sqlite's lock, or another program a file of an
+    unfinished restore), "full" or "open"."""
+    if isinstance(exc, (PermissionError, BlockingIOError)):
+        return "locked"
+    if isinstance(exc, OSError) and exc.errno == errno.ENOSPC:
+        return "full"
     text = str(exc).lower()
     return "locked" if "locked" in text or "busy" in text else "full" if "full" in text else "open"
 
@@ -537,7 +586,7 @@ def db_open_kind(exc: sqlite3.OperationalError) -> str:
 # stopped until the user clicks Try again). Each try waits up to DB_OPEN_WAIT_S on sqlite's own lock (db.connect's
 # busy timeout, its default) for each statement; the pauses between the tries grow. 4 tries take about
 # 4 x 5 + 1 + 3 + 6 = 30 s when the lock holds through all of them, the lock wait that the engine's other write
-# connections take in one go (db.connect(..., timeout=30.0): watcher.py, pipeline.py, match_store.py; backup.py).
+# connections take in one go (db.connect(..., timeout=30.0): watcher.py, pipeline.py, match_store.py).
 DB_OPEN_WAIT_S = 5.0
 DB_OPEN_PAUSES_S = (1.0, 3.0, 6.0)
 
@@ -579,8 +628,9 @@ class StartCheck:
     """The start's db.quick_check after watch mode started, in a daemon thread on quick_check's own read-only
     connection, START_CHECK_DELAY_S after start(). On damage it keeps the answer in `damage` and stops watch mode
     through KeyboardInterrupt (the stop path); _run then prints the same lines and returns the same 4 as the check
-    before the connect. leave() (watch mode ended) cancels a check that has not begun and any later stop; a check
-    already running finishes in the background. `done` is set when the thread ends."""
+    before the connect. That interrupt can arrive inside start(), so the caller keeps the object first. leave()
+    (watch mode ended) cancels a check that has not begun and any later stop; a check already running finishes in the
+    background. `done` is set when the thread ends."""
 
     def __init__(self, path: str) -> None:
         self.path = path
@@ -590,9 +640,8 @@ class StartCheck:
         self._left = threading.Event()
         self._lock = threading.Lock()
 
-    def start(self) -> "StartCheck":
+    def start(self) -> None:
         threading.Thread(target=self._work, name="backpost-start-check", daemon=True).start()
-        return self
 
     def _work(self) -> None:
         try:

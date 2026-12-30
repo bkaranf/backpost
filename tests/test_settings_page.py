@@ -58,7 +58,7 @@ def test_setup_sentence_is_true_at_every_width():
     assert (off.name, off.level) == ("replay_source", "off"), off
     assert off.text == "Replay download is off. Turn it on in Settings.", off.text
     progress_setup = json.loads(read_settings(REPO / "ui" / "smoke" / "progress-setup.fixtures.json"))
-    assert progress_setup["states"]["setup-signed-out"]["expect"]["#check-list > :nth-child(4)"] == (
+    assert progress_setup["states"]["setup-signed-out"]["expect"]["#check-list > :nth-child(5)"] == (
         "Replay source Off Replay download is off. Turn it on in Settings. Open Settings")
 
 
@@ -212,14 +212,12 @@ def test_the_register_pass_stores_what_windows_said(tmp_path, monkeypatch, capsy
 
 
 def test_account_warning_names_no_removed_field(tmp_path, monkeypatch):
-    """The engine's account line (Setup's Epic card draws it: test_settings_page_slow.py
-    test_setup_epic_card_shows_the_account_warning) says what the condition means in plain words: the Epic sign-in
-    is not the account Backpost saves matches for. It names no removed Settings field and no config key. The account
-    line over it already says "Signed in as <name>", so the warning does not say it again."""
+    """The engine's account line names the saved account(s) so the player can press Change.
+    It names no removed Settings field and no config key."""
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "lad"))
     api, _ = _api(tmp_path)
     line = api._account_warning({"account_id": "abc"})
-    assert line == "This is not the account Backpost saves matches for.", line
+    assert line is not None and line.startswith("Matches are saved for ") and line.endswith("."), line
     assert "player_ids" not in line and "Your accounts" not in line
     assert api._account_warning({"account_id": ""}) is None
     # no fixture names the config key
@@ -229,9 +227,8 @@ def test_account_warning_names_no_removed_field(tmp_path, monkeypatch):
 
 def test_no_account_warning_before_an_account_is_saved(tmp_path, monkeypatch):
     """A new user signs in to Epic in Settings before any account is saved (a settings file
-    with `player_ids: []`, or no file yet: it loads with no ids). The Replay download card must not say "This is not
-    the account Backpost saves matches for.": no account is saved, and roster() takes the signed-in one at its next
-    read."""
+    with `player_ids: []`, or no file yet: it loads with no ids). The Replay download card must not warn
+    before an account is saved; roster() takes the signed-in one at its next read."""
     from backpost import app
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "lad"))
     api, cfg = _api(tmp_path)
@@ -243,9 +240,9 @@ def test_no_account_warning_before_an_account_is_saved(tmp_path, monkeypatch):
     # no settings file yet: the same
     missing = app.Api(SimpleNamespace(), tmp_path / "reports2", tmp_path / "none" / "config.yaml")
     assert missing._account_warning({"account_id": "abc"}) is None
-    # one saved account that is not the sign-in still gets the line
+    # one saved account that is not the sign-in gets the saved-accounts warning
     cfg.write_text(re.sub(r"(?m)^player_ids:.*$", 'player_ids: ["Epic:me"]', text, count=1), encoding="utf-8")
-    assert api._account_warning({"account_id": "abc"}) == "This is not the account Backpost saves matches for."
+    assert api._account_warning({"account_id": "abc"}) == "Matches are saved for Epic:me."
     assert api._account_warning({"account_id": "me"}) is None
 
 

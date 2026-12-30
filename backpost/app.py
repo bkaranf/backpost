@@ -3,7 +3,6 @@
 `run()`."""
 from __future__ import annotations
 
-import collections
 import contextlib
 import logging
 import os
@@ -13,10 +12,29 @@ import threading
 import time
 from pathlib import Path
 
-from backpost import brand, frozen, lock, logutil, timeutil, win_format
+from backpost import app_signal, brand, frozen, fsutil, lock, logutil, timeutil, win_format
 from backpost import secrets as token_store  # The ballchasing token store (not the standard library's)
 from backpost.app_engine import TREE_WAIT
-from backpost.logutil import warn
+from backpost.app_log import (_app_log, _data_dir, _default_data_dir, _flush_early_log, _log_exc, _LogBuffer,
+                              _logs_dir, _say)
+from backpost.app_signal import (DRAW_MESSAGE, OPEN_PREFIX, QUIT_MESSAGE, SESSION_AGAIN, SESSION_PREFIX, _default_pipe,
+                                 _inst_dir, _session_message)
+from backpost.logutil import warn, without_path
+from backpost.session_data import _home_stats, _progress_views, session_detail, session_list, _with_band
+from backpost.title_bar import (SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, _enable_drag_regions, _TitleBar,
+                                _window_is_normal)
+from backpost.updater import UPDATE_BUSY_MAX_S, UPDATE_CHECK_FAILED_TEXT, Updater
+# Not used in this file. Each public name of these modules stays importable from here; the private names are the ones
+# that other files read through this module.
+from backpost.app_log import log_before_run
+from backpost.app_signal import (OPEN_SECONDS, PIPE_PREFIX, SESSION_SIGNED_OUT, _allow_foreground, instance_target,
+                                 _send, signal_open, signal_quit, signal_session, signal_session_again)
+from backpost.session_data import (RANK_AFTER_S, RANK_PROVED_S, STATS_FILL_S, _counted_live, _duration, _history_note,
+                                   _proved_before, _rank_cards, _RankHistory, _result_counts, _session_date,
+                                   _session_day, _session_duration, _session_groups, _session_stats, _session_usual,
+                                   _stat_game_counts, _stats_fill, _usual_filling)
+from backpost.title_bar import TITLE_BAR_PX, TITLE_CONTROL_PX, TITLE_CONTROLS
+from backpost.updater import UPDATE_CHECK_INTERVAL_S, UPDATE_GAME_POLL_S, UPDATE_RETRY_S
 
 REPO = Path(__file__).resolve().parent.parent  # dev's default data root; frozen.data_root() picks the real one
 HTML = Path(__file__).resolve().parent / "static" / "app" / "app.html"
@@ -50,10 +68,6 @@ TRAY_TURN_ON = "Turn on"
 TRAY_DISPLAY_SCALE = "Display scale"
 TRAY_AUTO_SIZE = "Auto-size"
 TRAY_RESET_POSITION = "Reset app position"
-# The drawn title bar (docs/design-system/index.html 6.9.1), in CSS px (x the window's DPI scale)
-TITLE_BAR_PX = 32
-TITLE_CONTROL_PX = 44
-TITLE_CONTROLS = 3
 def _system_folder(env, names, *tail) -> Path:
     """The first set variable of `names` (a stranger's Windows may sit on D: or use other folders), else
     <the home drive>\\<tail[0]>; then the rest of `tail`. No fixed drive letter."""
@@ -98,19 +112,25 @@ SAVED_AFTER_MATCH = "Saved. It applies when this match ends."
 ACCOUNT_SAVED = f"Saved. {brand.NAME} restarts with your account."
 SIGNED_OUT = "Signed out."
 LIVE_QUIET_S = 120.0  # A match whose newest live event is older than this is not being played any more
-# The Esc pause switch: the overlay reads it fresh. The opacity slider and the live switch left (the engine uses
-# their defaults); Api.settings sends neither value
-APPEARANCE_KEYS = ("pause_rl_on_sheet",)
+# The Esc pause switch, display size and show-on-close switch: apply at once without restarting watching.
+# The opacity slider and the live switch left (the engine uses their defaults); Api.settings sends neither value.
+APPEARANCE_KEYS = ("pause_rl_on_sheet", "display_scale", "show_session_on_close")
 
 
-def _appearance_values(config_path) -> dict:
+def _appearance_values(config_path, cfg=None) -> dict:
     from backpost import config
-    return {"pause_rl_on_sheet": config.load(config_path).pause_rl_on_sheet}
+    if cfg is None:
+        cfg = config.load(config_path)
+    return {
+        "pause_rl_on_sheet": cfg.pause_rl_on_sheet,
+        "display_scale": cfg.display_scale,
+        "show_session_on_close": cfg.show_session_on_close,
+    }
 
 
 # Settings' Help "Support Backpost" link: the one place the support address is written. Empty: no link and
 # Api.open_support opens nothing; only an https:// address turns the link on.
-SUPPORT_URL = ""
+SUPPORT_URL = "https://ko-fi.com/backpost"
 
 
 def _support_address() -> str:
@@ -131,9 +151,10 @@ LOBBY_KEYS = ("lobby_overlay", "lobby_hide_at_kickoff", "lobby_records", "lobby_
 JOURNAL_KEYS = ("journal_enabled", "journal_reminders")  # Restarts watching; the tracker reads them fresh
 
 
-def _lobby_values(config_path) -> dict:
+def _lobby_values(config_path, cfg=None) -> dict:
     from backpost import config
-    cfg = config.load(config_path)
+    if cfg is None:
+        cfg = config.load(config_path)
     return {key: getattr(cfg, key) for key in LOBBY_KEYS + JOURNAL_KEYS}
 
 
@@ -183,9 +204,10 @@ def _binding_defaults() -> dict:
 
 
 # A picked data folder applies by itself, with no restart of the app: the engine
-# moves to it (Api._switch_root) now, or, while Rocket League runs (or its state is unknown), once it has closed
+# moves to it (Api._move_root) now, or, while Rocket League runs (or its state is unknown), once it has closed
 ROOT_NOTICE = "Saved. It applies when you close Rocket League."
 ROOT_APPLIED = "Now using this data folder"  # A pick out of a held start applies at once, no restart
+FOLDER_MOVED = "Your data folder changed. This was not saved."  # The page drops this reply and reads the new folder
 # The low-disk state of Api.status()["disk"]: the data root's drive under 10 GB free.
 STARTUP_CHECK_WAIT_S = 6.0  # Api.startup waits this long for the start check (under the UI's 8 s timer)
 WARM_AFTER_START_S = 60.0  # Api.warm_after_start: the one background Home read after the app's start
@@ -194,85 +216,80 @@ LOW_DISK_MARGIN_GB = 1  # clears only at LOW_DISK_GB + this, so a drive at the l
 DISK_CHECK_S = 60.0  # one disk read per minute, whatever the page's poll rate
 
 
-def _default_data_dir() -> str:
-    """Config's default data_dir (frozen.default_root(), read at call time)."""
-    return str(frozen.default_root(REPO))
-
-
 def __getattr__(name):
     """DEFAULT_DATA_DIR (Config's default data_dir) and UPDATE_FEED (the local Velopack feed,
     <DEFAULT_DATA_DIR>\\releases) follow frozen.default_root() at each read, so they match Config() in one process.
-    app.run builds its Updater from BACKPOST_UPDATE_FEED, else the configured data_dir's releases folder."""
+    app.run builds its Updater from BACKPOST_UPDATE_FEED, else the configured data_dir's releases folder.
+    last_signal_reason is app_signal's at each read: the senders there set it anew."""
     if name == "DEFAULT_DATA_DIR":
         return _default_data_dir()
     if name == "UPDATE_FEED":
         return str(Path(_default_data_dir()) / "releases")
+    if name == "last_signal_reason":
+        return app_signal.last_signal_reason
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 _instance: dict = {}  # keeps the lock handle and the listener alive for the process lifetime
 
 
-PIPE_PREFIX = "\\\\.\\pipe\\backpost-app-"  # \\.\pipe\backpost-app-<USERNAME>: the single-instance pipe
-
-
-def _default_pipe() -> str:
-    from backpost import playback
-    suffix = playback.PIPE_SUFFIX if playback.active() else ""  # A playback app never answers the real one
-    return f"{PIPE_PREFIX}{os.environ.get('USERNAME', 'user')}{suffix}"
-
-
-def instance_target(env=None) -> tuple[Path, str]:
-    """The app.key folder and the pipe of the app that runs under `env` (its LOCALAPPDATA and USERNAME; default
-    this process's environment), playback aside: the same folder as frozen.state_dir() and the same pipe as
-    _default_pipe() inside that app. A tool passes both to signal_quit, so the message reaches that app and no other
-    (a replica sandbox app runs under its own LOCALAPPDATA and USERNAME)."""
-    env = os.environ if env is None else env
-    local = env.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local"
-    return Path(local) / brand.STATE_FOLDER, f"{PIPE_PREFIX}{env.get('USERNAME', 'user')}"
-
-
-def _inst_dir() -> Path:
-    """app.lock / app.key folder: %LOCALAPPDATA%\\Backpost; under playback its playback subfolder."""
-    from backpost import playback
-    return frozen.state_dir() / "playback" if playback.active() else frozen.state_dir()
-
-
-# The journal's "next" entry (saved with Rocket League closed) lives for one app run. A tray quit and each start
-# clear it; an update restart keeps it: _update writes this marker (a timestamp) in _inst_dir() right before its quit,
-# and the next start removes it and keeps the entry when it is younger than UPDATE_MARKER_MAX_S.
+# _update writes this marker in _inst_dir() right before it hands the update over: a timestamp line, then the version
+# that is to be installed. The next start removes it and reads two things from it:
+# - Velopack starts the old version again when an install fails after the quit. A start whose version is not the
+#   marker's knows that this install failed, and gives that version no automatic try (Updater.failed_version).
+#   Without it such a start would install, quit and start again without end.
+# - The journal's "next" entry (saved with Rocket League closed) lives for one app run: a tray quit and each start
+#   clear it, but a start with a marker younger than UPDATE_MARKER_MAX_S keeps it.
 UPDATE_MARKER = "update-restart.marker"
 UPDATE_MARKER_MAX_S = 15 * 60.0
 JOURNAL_CLEAR_TIMEOUT_S = 1.0  # the quit and the start never wait long on a busy database
 
 
-def write_update_marker(inst_dir: Path, now: float | None = None) -> None:
+def write_update_marker(inst_dir: Path, version: str = "", now: float | None = None) -> None:
     folder = Path(inst_dir)
     folder.mkdir(parents=True, exist_ok=True)
-    (folder / UPDATE_MARKER).write_text(f"{time.time() if now is None else now:.3f}\n", encoding="utf-8")
+    stamp = f"{time.time() if now is None else now:.3f}"
+    (folder / UPDATE_MARKER).write_text(f"{stamp}\n{version}\n", encoding="utf-8")
 
 
-def take_update_marker(inst_dir: Path, now: float | None = None) -> bool:
-    """Read and remove the update marker. True only for a readable marker under UPDATE_MARKER_MAX_S old, so a failed
-    or aborted update keeps the entry for one start at most."""
+def drop_update_marker(inst_dir: Path) -> None:
+    """No install follows after all (the hand-over failed): this version runs on, and its next start is a plain one."""
+    try:
+        (Path(inst_dir) / UPDATE_MARKER).unlink(missing_ok=True)
+    except OSError as exc:
+        warn("app", exc, "update marker remove")
+
+
+def take_update_marker(inst_dir: Path, now: float | None = None) -> tuple[bool, str]:
+    """Read and remove the update marker: (fresh, version). `fresh` only for a readable marker under
+    UPDATE_MARKER_MAX_S old, so a failed or aborted update keeps the entry for one start at most. `version` is the one
+    that was to be installed, at any age; "" with no marker and with one that holds only a time."""
     path = Path(inst_dir) / UPDATE_MARKER
     if not path.exists():
-        return False
+        return False, ""
     try:
         text = path.read_text(encoding="utf-8")
-    except OSError as exc:
+    except (OSError, ValueError) as exc:  # ValueError: bytes that are not UTF-8 (a disk fault, a cut write)
         warn("app", exc, "update marker read")
         text = ""
     try:
         path.unlink(missing_ok=True)
     except OSError as exc:
         warn("app", exc, "update marker remove")
+    lines = text.split("\n")
+    version = lines[1].strip() if len(lines) > 1 else ""
     try:
-        stamp = float(text.strip())
+        stamp = float(lines[0].strip())
     except ValueError as exc:  # unreadable: as no marker
         warn("app", exc, "update marker")
-        return False
+        return False, version
     age = (time.time() if now is None else now) - stamp
-    return 0 <= age < UPDATE_MARKER_MAX_S
+    return 0 <= age < UPDATE_MARKER_MAX_S, version
+
+
+def failed_update(target: str, running: str) -> str | None:
+    """The version whose install failed, from the marker's version and the version of this start
+    (live.coach_version(): "<version>+<commit>"); None when it is the running one or there was no update."""
+    return target if target and target != running.split("+", 1)[0] else None
 
 
 def _journal_clear_allowed(db_path) -> bool:
@@ -294,15 +311,17 @@ def _journal_clear_allowed(db_path) -> bool:
 
 def clear_next_entry(db_path, move: bool = False) -> int | None:
     """Delete the journal's "next" entry (journal.clear_next) in one transaction. `move`: a session open now takes the
-    entry first (journal.move_next), as at its start. Never raises: a missing database or a schema below this build's
-    (db.schema_ready) returns None cleanly with no warning; a newer schema or a busy database gives one warning line
-    and None; the next start tries again. Else the number of rows deleted. Under playback only a database inside the
-    valid sandbox is cleared (_journal_clear_allowed): never the owner's."""
-    from backpost import db, journal
+    entry first (journal.move_next), as at its start. Never raises: a missing database, a schema below this build's
+    (db.schema_ready) or a restore that is not ended (restore.unfinished) returns None cleanly with no warning; a newer
+    schema or a busy database gives one warning line and None; the next start tries again. Else the number of rows
+    deleted. Under playback only a database inside the valid sandbox is cleared (_journal_clear_allowed): never the
+    owner's. At a start (no `move`) no check has read the file yet, so the close leaves a hard stop's -wal file to the
+    engine; at a quit it copies the last writes into the database, so no side file stays."""
+    from backpost import db, journal, restore
     if not _journal_clear_allowed(db_path):
         return None
     path = Path(db_path)
-    if not path.is_file():
+    if not path.is_file() or restore.unfinished(path.parent):
         return None
     try:
         ro = db.connect_readonly(path, timeout=JOURNAL_CLEAR_TIMEOUT_S)
@@ -333,14 +352,17 @@ def clear_next_entry(db_path, move: bool = False) -> int | None:
         warn("app", exc, "journal: clear the next entry")
         return None
     finally:
-        con.close()
+        if move:
+            con.close()
+        else:
+            db.close_unwritten(con)
 
 
-def journal_at_start(inst_dir: Path, db_path, log, now: float | None = None) -> None:
+def journal_at_start(update_restart: bool, db_path, log) -> None:
     """At a start as the holder with a readable data root, before the engine starts: an update restart (a
-    fresh marker) keeps the "next" entry; any other start (after a crash, a force close, a PC restart) clears it.
-    Never moves it: the engine's tracker does that when a session starts."""
-    if take_update_marker(inst_dir, now):
+    fresh marker, take_update_marker) keeps the "next" entry; any other start (after a crash, a force close, a PC
+    restart) clears it. Never moves it: the engine's tracker does that when a session starts."""
+    if update_restart:
         log("app: journal: next entry kept (update restart)")
         return
     gone = clear_next_entry(db_path)
@@ -348,37 +370,78 @@ def journal_at_start(inst_dir: Path, db_path, log, now: float | None = None) -> 
         log("app: journal: next entry cleared at start")
 
 
-OPEN_PREFIX = "open "  # "open <game id>" / "open live-<guid>": show the window on that match
-OPEN_SECONDS = 1.5  # signal_open gives up after this: the overlay thread never waits longer
-SESSION_PREFIX = "session "  # "session <id>": Rocket League closed, show the window on that Session page
-SESSION_SIGNED_OUT = "out"  # "session <id> out": the owner is not signed in to Epic
-SESSION_AGAIN = "again"  # "session <id> again": RL relaunched inside debounce; re-arm front
-QUIT_MESSAGE = "quit"  # "quit": ask the running app to quit cleanly (same path as tray Quit)
-# "draw hidden": the replica sandbox's test copy only (BACKPOST_REPLICA=1): the hidden window's page draws while the
-# window stays hidden (_App.draw_hidden), so the release check reads Home with no window. Any other app takes it as an
-# unknown message.
-DRAW_MESSAGE = "draw hidden"
-
-
-last_signal_reason: str = ""  # Why the last signal_open/signal_session/signal_quit ended: "delivered" | "no_app" |
-# "no_answer" (timed out) | an exception class name; the public return stays bool
-
-
 HWND_TOPMOST, HWND_NOTOPMOST = -1, -2
-SWP_NOSIZE, SWP_NOMOVE, SWP_NOZORDER, SWP_NOACTIVATE = 0x1, 0x2, 0x4, 0x10
+SW_HIDE, SW_SHOWNORMAL, SW_SHOWMINNOACTIVE, SW_SHOWNA = 0, 1, 7, 8
+WPF_RESTORETOMAXIMIZED = 0x2
+WM_SHOWWINDOW = 0x18
 GW_HWNDPREV = 3
 WS_EX_TOPMOST = 0x8
 DWMWA_CLOAKED = 14
 
 
-def _window_is_normal(user32, hwnd: int) -> bool:
-    """True when `hwnd` is neither minimized (IsIconic) nor maximized (IsZoomed)."""
+def _window_placement(user32, hwnd: int):
+    """The window's WINDOWPLACEMENT: its state, and in rcNormalPosition the place a restore gives it."""
     import ctypes
-    if isinstance(user32, ctypes.CDLL):
-        user32.IsIconic.argtypes = [ctypes.c_void_p]
-        user32.IsZoomed.argtypes = [ctypes.c_void_p]
-    h = ctypes.c_void_p(hwnd)
-    return not bool(user32.IsIconic(h)) and not bool(user32.IsZoomed(h))
+    from ctypes import wintypes
+
+    class WINDOWPLACEMENT(ctypes.Structure):
+        _fields_ = [
+            ("length", wintypes.UINT),
+            ("flags", wintypes.UINT),
+            ("showCmd", wintypes.UINT),
+            ("ptMinPosition", wintypes.POINT),
+            ("ptMaxPosition", wintypes.POINT),
+            ("rcNormalPosition", wintypes.RECT),
+        ]
+
+    placement = WINDOWPLACEMENT()
+    placement.length = ctypes.sizeof(placement)
+    if not user32.GetWindowPlacement(ctypes.c_void_p(hwnd), ctypes.byref(placement)):
+        raise OSError("GetWindowPlacement failed")
+    return placement
+
+
+def _get_normal_rect(user32, hwnd: int) -> tuple[int, int, int, int] | None:
+    """The (x, y, w, h) on the screen a restore gives the window; None when unreadable or empty."""
+    from backpost import display_scale
+    try:
+        rc = _window_placement(user32, hwnd).rcNormalPosition
+    except Exception as exc:
+        warn("app", exc, "read window placement")
+        return None
+    x, y, w, h = int(rc.left), int(rc.top), int(rc.right - rc.left), int(rc.bottom - rc.top)
+    if w <= 0 or h <= 0:
+        return None
+    dx, dy = display_scale.workspace_offset((x, y, w, h))
+    return (x + dx, y + dy, w, h)
+
+
+def _set_normal_placement(user32, hwnd: int, rect: tuple[int, int, int, int], *, show: bool = False) -> bool:
+    """Set the place on the screen a restore gives the window; nothing on the screen changes. `show`: the window opens
+    there at once, neither minimized nor maximized."""
+    import ctypes
+    from ctypes import wintypes
+    from backpost import display_scale
+    try:
+        h_ptr = ctypes.c_void_p(hwnd)
+        placement = _window_placement(user32, hwnd)
+        # SetWindowPlacement shows the window as showCmd says, and a read gives 2 or 3 (minimized, maximized) for a
+        # hidden window too: handed back, they open it over the game.
+        if show:
+            placement.showCmd = SW_SHOWNORMAL
+        elif not user32.IsWindowVisible(h_ptr):
+            placement.showCmd = SW_HIDE
+        elif user32.IsIconic(h_ptr):
+            placement.showCmd = SW_SHOWMINNOACTIVE
+        else:
+            placement.showCmd = SW_SHOWNA
+        dx, dy = display_scale.workspace_offset(rect)
+        x, y, w, h = rect[0] - dx, rect[1] - dy, rect[2], rect[3]
+        placement.rcNormalPosition = wintypes.RECT(x, y, x + w, y + h)
+        return bool(user32.SetWindowPlacement(h_ptr, ctypes.byref(placement)))
+    except Exception as exc:
+        warn("app", exc, "set window placement")
+        return False
 
 
 def _set_window_state_normal(native) -> None:
@@ -389,6 +452,16 @@ def _set_window_state_normal(native) -> None:
     except ImportError as exc:
         logging.getLogger(__name__).debug("System.Windows.Forms unavailable (%s); using string WindowState", exc)
         native.WindowState = "Normal"
+
+
+def _set_window_state_maximized(native) -> None:
+    """Set WinForms native.WindowState to Maximized (falls back to 'Maximized' when System.Windows.Forms is absent)."""
+    try:
+        from System.Windows.Forms import FormWindowState
+        native.WindowState = FormWindowState.Maximized
+    except ImportError as exc:
+        logging.getLogger(__name__).debug("System.Windows.Forms unavailable (%s); using string WindowState", exc)
+        native.WindowState = "Maximized"
 
 
 def _on_top(user32, hwnd: int, limit: int = 5000) -> bool:
@@ -461,150 +534,34 @@ def _on_top(user32, hwnd: int, limit: int = 5000) -> bool:
         return False
 
 
-def _allow_foreground() -> None:
-    """The engine got the hotkey (or saw Rocket League close), so it may pass its foreground right on: only the app's
-    own process may take the foreground once (AllowSetForegroundWindow(pid), the pid from BACKPOST_APP_PID, which
-    Supervisor._launch sets). The grant to any process is gone. A missing or bad pid: no grant, one line.
-    Windows only; failure ignored."""
-    if os.name != "nt":
-        return
-    raw = os.environ.get("BACKPOST_APP_PID", "")
-    try:
-        pid = int(raw)
-        if pid <= 0:
-            raise ValueError(f"BACKPOST_APP_PID {raw!r} is not a positive pid")
-    except ValueError as exc:
-        warn("app", exc, "foreground grant skipped (no app pid)", once="foreground-pid")
-        return
-    try:
-        import ctypes
-        ctypes.WinDLL("user32").AllowSetForegroundWindow(ctypes.c_uint32(pid).value)
-    except Exception as exc:
-        warn("app", exc, "foreground grant")
-
-
-def _send(dir, pipe, message, seconds: float) -> bool:
-    """Send one message to the app holding dir/app.lock over its authenticated pipe, on a daemon thread so a hung
-    holder cannot outlast `seconds`; True when it was delivered. Sets last_signal_reason. Never raises."""
-    global last_signal_reason
-    from multiprocessing.connection import Client
-
-    key_path = Path(dir) / "app.key"
-    done: list = []
-    reason: list = []
-
-    def attempt():
-        try:
-            key = key_path.read_bytes()
-            if len(key) != 32:  # a stale or torn key: no app holds it
-                reason.append("no_app")
-                return
-            conn = Client(pipe or _default_pipe(), family="AF_PIPE", authkey=key)
-            try:
-                conn.send(message)
-            finally:
-                conn.close()
-            done.append(True)
-        except FileNotFoundError:  # silent: no key file, or the pipe does not exist: no app holds it
-            reason.append("no_app")
-        except Exception as exc:
-            reason.append(type(exc).__name__)
-
-    try:
-        worker = threading.Thread(target=attempt, name="backpost-app-signal", daemon=True)
-        worker.start()
-        worker.join(max(0.0, seconds))
-    except Exception as exc:
-        last_signal_reason = type(exc).__name__
-        return False
-    if done:
-        last_signal_reason = "delivered"
-        return True
-    last_signal_reason = reason[0] if reason else "no_answer"
-    return False
-
-
-def signal_open(path, dir=None, pipe=None) -> bool:
-    """Ask the running Backpost app to show its window on a match (one attempt, at most OPEN_SECONDS): `path` is the
-    game id (the app opens '#match/<id>') or "live-<guid>". True when the app took the
-    request, False when no app answers (why: last_signal_reason). Never starts the app and never raises."""
-    global last_signal_reason
-    try:
-        folder = _inst_dir() if dir is None else Path(dir)
-        _allow_foreground()
-        return _send(folder, pipe, OPEN_PREFIX + str(path), OPEN_SECONDS)
-    except Exception as exc:
-        last_signal_reason = type(exc).__name__
-        return False
-
-
-def signal_session(session_id, signed_in: bool = True, dir=None, pipe=None) -> bool:
-    """Ask the running Backpost app to open the Session page of rl_sessions row `session_id` (sent by the
-    engine once per non-empty Rocket League run, after Rocket League closed); it says whether the
-    owner is signed in to Epic. The app shows that page
-    behind and flashes its taskbar button, so no foreground is granted here. True when the app took it, False
-    when no app answers. Never starts the app and never raises."""
-    global last_signal_reason
-    try:
-        folder = _inst_dir() if dir is None else Path(dir)
-        message = SESSION_PREFIX + str(int(session_id)) + ("" if signed_in else f" {SESSION_SIGNED_OUT}")
-        return _send(folder, pipe, message, OPEN_SECONDS)
-    except Exception as exc:
-        last_signal_reason = type(exc).__name__
-        return False
-
-
-def signal_quit(dir=None, pipe=None) -> bool:
-    """Ask the running Backpost app to quit cleanly (one attempt, at most OPEN_SECONDS), over the same
-    authenticated single-instance pipe as signal_open. True when the app took the message, False when no
-    app answers (why: last_signal_reason). Never starts the app and never raises.
-    True does not mean the app quits: it is also True when the app was already quitting (the listener answers
-    "quitting" and _send does not read the reply), when the app has no window yet (the message is logged and
-    dropped), and when an older app without the "quit" message takes it and does nothing. A caller judges the
-    quit by the app's pids ending."""
-    global last_signal_reason
-    try:
-        folder = _inst_dir() if dir is None else Path(dir)
-        return _send(folder, pipe, QUIT_MESSAGE, OPEN_SECONDS)
-    except Exception as exc:
-        last_signal_reason = type(exc).__name__
-        return False
-
-
-def signal_session_again(session_id, dir=None, pipe=None) -> bool:
-    """Tell the running Backpost app that Rocket League relaunched inside the close debounce for
-    rl_sessions row `session_id`, so it forgets any prior front of that run and the later real close can bring
-    the app forward again. True when the app took it, False when no app answers. Never raises."""
-    global last_signal_reason
-    try:
-        folder = _inst_dir() if dir is None else Path(dir)
-        message = f"{SESSION_PREFIX}{int(session_id)} {SESSION_AGAIN}"
-        return _send(folder, pipe, message, OPEN_SECONDS)
-    except Exception as exc:
-        last_signal_reason = type(exc).__name__
-        return False
-
-
-def _session_message(message: str) -> tuple[int, bool | str] | None:
-    """"session <id>" (signed in) -> (id, True), "session <id> out" -> (id, False),
-    "session <id> again" -> (id, SESSION_AGAIN); None when malformed."""
-    if not isinstance(message, str) or not message.startswith(SESSION_PREFIX):
-        return None
-    words = message[len(SESSION_PREFIX):].split(" ")
-    if not (words[0].isascii() and words[0].isdigit()) or len(words) > 2 or len(words[0]) > 18:
-        return None
-    if len(words) == 1:
-        return int(words[0]), True
-    if words[1] == SESSION_SIGNED_OUT:
-        return int(words[0]), False
-    if words[1] == SESSION_AGAIN:
-        return int(words[0]), SESSION_AGAIN
-    return None
-
-
 class StateFolderError(OSError):
     """acquire_or_signal: a write in its folder failed (the mkdir, the app.lock open, the app.key write); the
     OSError is its __cause__. Any other OSError (the pipe) leaves acquire_or_signal as it is."""
+
+
+PIPE_ANSWER_S = 10.0  # A caller on the single-instance pipe that says nothing for this long is dropped
+PIPE_TAKE_SECONDS = 0.5  # Windows closes an exiting process's lock handle before its pipe handle
+PIPE_TAKE_STEP_S = 0.02
+# A pipe close without an answer is either a running holder or one that died mid-reply: try app.lock alone first
+CLOSE_LOCK_SECONDS = 1.0
+CLOSE_LOCK_STEP_S = 0.02
+
+
+class _TimedPipe:
+    """A pipe connection for the handshake of multiprocessing.connection, whose own reads wait without an end: a read
+    past `until` (time.monotonic) is a TimeoutError."""
+
+    def __init__(self, conn, until: float):
+        self._conn, self._until = conn, until
+        self.send_bytes = conn.send_bytes
+
+    def wait(self) -> None:
+        if not self._conn.poll(max(0.0, self._until - time.monotonic())):
+            raise TimeoutError(f"the caller said nothing for {PIPE_ANSWER_S:.0f} s")
+
+    def recv_bytes(self, maxlength=None):
+        self.wait()
+        return self._conn.recv_bytes(maxlength)
 
 
 @contextlib.contextmanager
@@ -620,15 +577,16 @@ def acquire_or_signal(dir, on_show, pipe=None, on_open=None, on_session=None, on
     """Single instance (design section 2). Take dir/app.lock and listen on `pipe` (on_show() per "show",
     on_open(path) per "open <path>", on_session(id, signed_in) per "session <id>[ out]",
     on_session_again(id) per "session <id> again", on_quit() per "quit", on_draw() per "draw hidden" while
-    BACKPOST_REPLICA=1, else that message is an unknown one): "acquired". Lock held: send
-    "show" to the holder: "signalled" (also when it answers UPDATING: its quit hands over to an update). A holder
-    that is quitting answers "quitting"; only that answer starts the RETRY_SECONDS wait, in which the lock is retried
-    and this instance starts normally ("acquired") once the holder has exited. A silent holder (no key, no pipe, no
-    answer) is "busy" after SIGNAL_SECONDS. A holder that hangs on the pipe, or a lock still held after RETRY_SECONDS
-    once "quitting" was seen: "busy".
+    BACKPOST_REPLICA=1, else that message is an unknown one): "acquired". Lock held: send "show" to the holder.
+    When the pipe closes without an answer (also after an earlier "quitting"), retry only app.lock for at most
+    CLOSE_LOCK_SECONDS without sending another "show": "acquired" through take() if the lock frees, else
+    "signalled". An explicit UPDATING answer is final ("signalled" at once). Only a real "quitting" answer starts
+    the RETRY_SECONDS wait or lets `take_over` end a holder. A silent holder (no key, no pipe, no answer) is "busy"
+    after SIGNAL_SECONDS. A holder that hangs on the pipe, or a lock still held after RETRY_SECONDS once "quitting"
+    was seen: "busy".
     `take_over` (a StaleHolder; only run() passes one) ends a holder that still answers "quitting": at
     take_over.after once it has no engine left, at take_over.limit in any case; then the lock is retried."""
-    from multiprocessing.connection import Client, Listener
+    from multiprocessing.connection import Client, Listener, answer_challenge, deliver_challenge
 
     folder = Path(dir)
     with _state_folder_step():
@@ -642,12 +600,83 @@ def acquire_or_signal(dir, on_show, pipe=None, on_open=None, on_session=None, on
         with _state_folder_step():
             tmp.write_bytes(key)
             os.replace(tmp, key_path)
-        listener = Listener(pipe, family="AF_PIPE", authkey=key)
+        # No authkey here: with one, accept() itself does the handshake, and a caller that opens the pipe and stays
+        # silent holds up every later show, open and quit. heard() does it, on the caller's own thread
+        pipe_end = time.monotonic() + PIPE_TAKE_SECONDS
+        while True:
+            try:
+                listener = Listener(pipe, family="AF_PIPE")
+                break
+            except PermissionError:
+                if time.monotonic() >= pipe_end:
+                    raise
+                time.sleep(PIPE_TAKE_STEP_S)
         quitting = threading.Event()  # set by instance_quitting(): every request is answered `reply`
         reply = [QUITTING]  # instance_quitting() sets UPDATING when the quit hands over to an update
         _instance.update(lock=handle, listener=listener, quitting=quitting, reply=reply)
 
-        def dispatch(handler, args):
+        def heard(conn):
+            """The caller's one message, after the handshake; None (one warning line, except for a quit's answer)
+            when there is none to act on. Closes the connection."""
+            try:
+                timed = _TimedPipe(conn, time.monotonic() + PIPE_ANSWER_S)
+                deliver_challenge(timed, key)
+                answer_challenge(timed, key)
+                timed.wait()
+                message = conn.recv()
+                if not quitting.is_set():
+                    return message
+                try:
+                    conn.send(reply[0])
+                except Exception as exc:
+                    warn("app", exc, "quitting reply")
+                    return None
+                try:
+                    conn.poll(1.0)  # let the caller read it before the pipe closes
+                except (BrokenPipeError, EOFError) as exc:
+                    # The caller read QUITTING and hung up, the normal end: debug level, no warning line
+                    logging.getLogger(__name__).debug("quitting reply: caller hung up (%s)", type(exc).__name__)
+                except Exception as exc:
+                    warn("app", exc, "quitting reply wait")
+            except Exception as exc:  # a caller with a bad key, a silent one or a broken pipe
+                warn("app", exc, "pipe read")
+            finally:
+                conn.close()
+            return None
+
+        def answer(conn):
+            message = heard(conn)
+            if message is None:
+                return
+            handler, args = None, ()
+            if message == "show":
+                handler = on_show
+            elif message == QUIT_MESSAGE:
+                if on_quit is None:
+                    _say("app: quit signal ignored (no handler)")
+                    return
+                handler = on_quit
+            elif message == DRAW_MESSAGE and on_draw is not None and os.environ.get("BACKPOST_REPLICA") == "1":
+                handler = on_draw  # The replica sandbox only; the real app warns of it as of any unknown message
+            elif isinstance(message, str) and message.startswith(OPEN_PREFIX) and len(message) > len(OPEN_PREFIX):
+                if on_open is not None:
+                    handler, args = on_open, (message[len(OPEN_PREFIX):],)
+            elif isinstance(message, str) and message.startswith(SESSION_PREFIX):
+                parsed = _session_message(message)
+                if parsed is not None:
+                    if parsed[1] == SESSION_AGAIN:
+                        if on_session_again is not None:
+                            handler, args = on_session_again, (parsed[0],)
+                    elif on_session is not None:
+                        handler, args = on_session, parsed
+                else:
+                    warn("app", ValueError(f"malformed pipe message: {message!r}"),
+                         "pipe message", once="app-pipe-malformed")
+            else:
+                warn("app", ValueError(f"malformed pipe message: {message!r}"),
+                     "pipe message", once="app-pipe-malformed")
+            if handler is None:
+                return
             try:
                 handler(*args)
             except Exception as exc:
@@ -657,71 +686,34 @@ def acquire_or_signal(dir, on_show, pipe=None, on_open=None, on_session=None, on
             while True:
                 try:
                     conn = listener.accept()
-                except Exception as exc:  # a caller with a bad key, or a broken pipe: keep serving
+                except Exception as exc:
                     warn("app", exc, "pipe accept")
                     if listener._listener is None:  # closed
                         return
                     continue
+                # A silent caller and a slow or hung handler (a stalled evaluate_js) never stop the next accept
                 try:
-                    message = conn.recv()
-                    if quitting.is_set():
-                        try:
-                            conn.send(reply[0])
-                        except Exception as exc:
-                            warn("app", exc, "quitting reply")
-                            continue
-                        try:
-                            conn.poll(1.0)  # let the caller read it before the pipe closes
-                        except (BrokenPipeError, EOFError) as exc:
-                            # The caller read QUITTING and hung up, the normal end: debug level, no warning line
-                            logging.getLogger(__name__).debug("quitting reply: caller hung up (%s)",
-                                                              type(exc).__name__)
-                        except Exception as exc:
-                            warn("app", exc, "quitting reply wait")
-                        continue
+                    threading.Thread(target=answer, args=(conn,), name="backpost-app-request", daemon=True).start()
                 except Exception as exc:
-                    warn("app", exc, "pipe read")
-                    continue
-                finally:
                     conn.close()
-                handler, args = None, ()
-                if message == "show":
-                    handler = on_show
-                elif message == QUIT_MESSAGE:
-                    if on_quit is None:
-                        _say("app: quit signal ignored (no handler)")
-                        continue
-                    handler = on_quit
-                elif message == DRAW_MESSAGE and on_draw is not None and os.environ.get("BACKPOST_REPLICA") == "1":
-                    handler = on_draw  # The replica sandbox only; the real app warns of it as of any unknown message
-                elif isinstance(message, str) and message.startswith(OPEN_PREFIX) and len(message) > len(OPEN_PREFIX):
-                    if on_open is not None:
-                        handler, args = on_open, (message[len(OPEN_PREFIX):],)
-                elif isinstance(message, str) and message.startswith(SESSION_PREFIX):
-                    parsed = _session_message(message)
-                    if parsed is not None:
-                        if parsed[1] == SESSION_AGAIN:
-                            if on_session_again is not None:
-                                handler, args = on_session_again, (parsed[0],)
-                        elif on_session is not None:
-                            handler, args = on_session, parsed
-                    else:
-                        warn("app", ValueError(f"malformed pipe message: {message!r}"),
-                             "pipe message", once="app-pipe-malformed")
-                else:
-                    warn("app", ValueError(f"malformed pipe message: {message!r}"),
-                         "pipe message", once="app-pipe-malformed")
-                if handler is None:
-                    continue
-                # A slow or hung handler (a stalled evaluate_js) never stops the next accept
-                try:
-                    threading.Thread(target=dispatch, args=(handler, args), name="backpost-app-request",
-                                     daemon=True).start()
-                except Exception as exc:
-                    warn("app", exc, "request dispatch")
+                    warn("app", exc, "request thread")
 
         threading.Thread(target=serve, name="backpost-app-instance", daemon=True).start()
         return "acquired"
+
+    _CLOSED = object()  # pipe closed without an answer
+
+    def wait_lock_after_close() -> str:
+        deadline = time.monotonic() + CLOSE_LOCK_SECONDS
+        while True:
+            with _state_folder_step():
+                handle = lock.acquire(str(folder / "app.lock"))
+            if handle is not None:
+                return take(handle)
+            now = time.monotonic()
+            if now >= deadline:
+                return "signalled"
+            time.sleep(min(CLOSE_LOCK_STEP_S, deadline - now))
 
     def signal(done):
         try:
@@ -731,20 +723,23 @@ def acquire_or_signal(dir, on_show, pipe=None, on_open=None, on_session=None, on
                 try:
                     conn.send("show")
                     try:  # A quitting holder answers QUITTING; a running one just closes the pipe
-                        reply = conn.recv() if conn.poll(SIGNAL_SECONDS) else None
+                        if conn.poll(SIGNAL_SECONDS):
+                            reply = conn.recv()
+                        else:
+                            reply = None
                     except (BrokenPipeError, EOFError) as exc:
-                        # Running holder closed the pipe after reading "show": debug level, no warning line
+                        # Holder closed the pipe without an answer (running or dying): debug level, no warning line
                         logging.getLogger(__name__).debug("signal reply: holder closed pipe (%s)",
                                                           type(exc).__name__)
-                        reply = None
+                        reply = _CLOSED
                     except Exception as exc:
                         warn("app", exc, "signal reply")
-                        reply = None
+                        reply = _CLOSED
                     if reply == QUITTING and take_over is not None:
                         take_over.grab(conn)  # the holder's pid, read while this connection is open
                 finally:
                     conn.close()
-                done.append(reply != QUITTING)
+                done.append(reply)
         except Exception:  # silent: first instance still starting up, or gone: no key or no pipe
             pass
 
@@ -761,7 +756,9 @@ def acquire_or_signal(dir, on_show, pipe=None, on_open=None, on_session=None, on
             attempt = threading.Thread(target=signal, args=(done,), name="backpost-app-signal", daemon=True)
             attempt.start()
             attempt.join(2 * SIGNAL_SECONDS)
-            if done and done[0]:
+            if done and done[0] is _CLOSED:
+                return wait_lock_after_close()
+            if done and done[0] != QUITTING:
                 return "signalled"
             if done:  # the holder answered QUITTING: wait for it to exit
                 end = start + RETRY_SECONDS
@@ -1006,28 +1003,27 @@ def _size(path):
         return None
 
 
-def _data_dir(root=None) -> Path:
-    from backpost import config
-    root = frozen.data_root(REPO) if root is None else Path(root)
-    try:
-        return Path(config.load(root / "config.yaml").data_dir or _default_data_dir())
-    except Exception:  # silent: the engine reports a config error itself (exit 2)
-        return Path(_default_data_dir())
-
-
-def _logs_dir(root) -> Path:
-    """The engine log folder for data root `root`: <data_dir>\\logs; under playback <root>\\logs."""
-    from backpost import playback
-    return Path(root) / "logs" if playback.active() else _data_dir(root) / "logs"
-
-
 def _drive_of(path) -> str:
     """"D:" (or the UNC share) of `path`; the current drive for a path without one."""
     return Path(path).drive or Path.cwd().drive
 
 
+def _drive_words(drive: str) -> str:
+    """`drive` (_drive_of) for a log line: its letter, or "a network folder", because the name of a share is a folder
+    that the player chose."""
+    return "a network folder" if drive.startswith("\\\\") else drive
+
+
+def _network_drive(drive: str) -> bool:
+    """A UNC share, or a letter that Windows maps to one (GetDriveTypeW: DRIVE_REMOTE, 4). Asks no server."""
+    if drive.startswith("\\\\"):
+        return True
+    import ctypes
+    return ctypes.windll.kernel32.GetDriveTypeW(drive + "\\") == 4
+
+
 def _check_env() -> dict:
-    """The paths for the setup checks; Documents via paths.documents_dir() (sandboxed under BACKPOST_REPLICA=1)."""
+    """The paths for the setup checks; Documents via paths.documents_dir() (in a sandbox, paths.sandbox_folder)."""
     from backpost import paths
     try:
         documents = paths.documents_dir()
@@ -1101,22 +1097,6 @@ def _version_text() -> str | None:
     return text if text and text != "unknown" else None
 
 
-def _say(text: str) -> None:
-    logutil.emit(text)
-
-
-def _log_exc(where: str, exc: BaseException) -> None:
-    """The exception class and text go to the log only, never to the player.
-    One warning format everywhere (logutil.warn; it never raises)."""
-    warn("app", exc, where)
-
-
-def _app_log(sup, text: str) -> None:
-    """One line in the app log (the supervisor's), else on stdout (a test's stand-in supervisor has no log)."""
-    log = getattr(sup, "_log", None)
-    (log if callable(log) else _say)(text)
-
-
 def match_open(con, now: float, quiet: float = LIVE_QUIET_S) -> bool:
     """A match is being played: the newest live_events row (the engine appends, so the highest rowid) is under
     `quiet` seconds old (the engine stores an UpdateState every 5 s of a match) and its match has neither an end event
@@ -1174,6 +1154,8 @@ def _clipboard_text() -> str:
 
 
 DOWNLOAD_FAILED_TEXT = brand.DOWNLOAD_FAILED  # Download now's failure, one verb (brand.DOWNLOAD_*)
+# Download now while the match database is damaged: the opening sentence of ui/src/shell/words.ts dbStop
+DATABASE_DAMAGED_TEXT = "Your match database is damaged."
 # Download now with no replay folder and no Rocket League folder to make it in; no path (the log has it)
 REPLAY_FOLDER_NOT_FOUND_TEXT = "Replay folder not found"
 
@@ -1181,7 +1163,6 @@ REPLAY_FOLDER_NOT_FOUND_TEXT = "Replay folder not found"
 # A backup folder whose drive or parent folder is not there is refused at save: the backup would skip with
 # only a log line (backup.run: "skipped, <parent> does not exist") and the player would never know
 BACKUP_DIR_MISSING = "That folder's drive or parent folder was not found. Pick a folder that exists."
-BACKUP_ONEDRIVE_MISSING = "OneDrive is not on this PC. Enter an existing backup folder first."
 
 
 def _backup_parent_ok(config_path, folder: str) -> bool:
@@ -1208,7 +1189,7 @@ def _fetch_text(fetcher, lines, fetched: str) -> str:
     if error == "rocket league running":
         return "Close Rocket League first. Signing in kicks you from the game."
     if error == "signed out":
-        return "Turn on replay download in Settings first."
+        return "Sign in to Epic in Settings first."
     if error == "busy":
         return brand.DOWNLOAD_BUSY
     if error:
@@ -1228,541 +1209,6 @@ def _fetch_text(fetcher, lines, fetched: str) -> str:
     return fetched
 
 
-# ---------------------------------------------------------------- Session page data
-SESSION_CARD_METRICS = 3
-RANK_AFTER_S = 2 * 3600  # the close fetch's rank read lands after Rocket League closed: count it for the run
-RANK_PROVED_S = 7 * 86400  # A `before` read older than this before the run start proves nothing
-
-
-
-def _session_groups(con) -> list[tuple]:
-    """The Session page's sessions, oldest first: (id, started_at, ended_at, state, member ids).
-    Reads focus.session_windows so Session, Matches and the match page share one session rule."""
-    from backpost import focus
-    return [(s["id"], s["started_at"], s["ended_at"], s["state"], list(s["member_ids"]))
-            for s in focus.session_windows(con)]
-
-
-def _session_rows(con) -> list[tuple]:
-    """The sessions as (id, started_at, ended_at, state), oldest first (one per Rocket League run, _session_groups)."""
-    return [g[:4] for g in _session_groups(con)]
-
-
-def _duration(start, end) -> str | None:
-    if start is None or end is None:
-        return None
-    minutes = max(0, int(round((end - start).total_seconds() / 60)))
-    return f"{minutes // 60} h {minutes % 60:02d} min" if minutes >= 60 else f"{minutes} min"
-
-
-def _session_duration(games, live, start, end) -> str | None:
-    """The Session duration (page and list) over the same bounds as its span (matches.session_bounds: first
-    game start to last match end); the run's own start and end only when it holds no match."""
-    from backpost import matches
-    first, last = matches.session_bounds(games, live)
-    return _duration(first, last) if first is not None else _duration(start, end)
-
-
-def _session_date(start) -> str | None:
-    """'Wed 25 Nov, 10:52' or 'Wed, Nov 25, 10:52 AM' (the short day of matches._day, the year only when it is
-    not this year; the Windows form, timeutil.day_clock_text). The day alone is the answer's own field "day"
-    (_session_day): no page cuts it out of this text."""
-    from backpost import debrief, timeutil
-    return timeutil.day_clock_text(start, debrief._now()) if start is not None else None
-
-
-def _session_day(start) -> str | None:
-    """The day of _session_date alone: 'Wed 25 Nov' or 'Wed, Nov 25' (the Session header)."""
-    from backpost import matches
-    return matches._day(start) if start is not None else None
-
-
-def _counted_live(live_only, cfg) -> list[dict]:
-    """The live-only matches that count in a run (playlist in cfg.playlists, else the defaults);
-    the others are listed with their note only. A ranked forfeit counts."""
-    from backpost import matches
-    tracked = matches.tracked_playlists(cfg)
-    return [m for m in live_only if m["playlist_id"] in tracked]
-
-
-def _result_counts(games, live_only, abandoned=frozenset()) -> tuple[int, int]:
-    """(wins, losses) of a run: its games (an abandoned one in neither) and its counted live-only
-    matches."""
-    from backpost import matches
-    return matches.wins_losses([matches._result(g, abandoned) for g in games] +
-                               ["Win" if m["won"] else "Loss" for m in live_only])
-
-
-def session_list(con, cfg=None) -> dict:
-    """The Rocket League runs newest first: {ok, sessions: [{id, state, started_at, ended_at, date, duration,
-    matches, wins, losses}]}."""
-    from backpost import focus, matches
-    windows = focus.session_windows(con)
-    if not windows:
-        return {"ok": True, "sessions": []}
-    abandoned = matches.abandoned_ids(con)
-    games_by_sid: dict[int, list[dict]] = {}
-    timed_games = []
-    for gid, played_at, duration_s, won in con.execute(
-            "SELECT id, played_at, duration_s, won FROM games ORDER BY played_at, id").fetchall():
-        when = focus.try_local(played_at)
-        if when is not None:
-            timed_games.append((when, {"id": gid, "played_at": played_at, "duration_s": duration_s, "won": won}))
-    timed_games.sort(key=lambda item: (item[0], item[1]["id"]))
-    for when, game in timed_games:
-        run = focus.run_holding(windows, when)
-        if run is not None:
-            games_by_sid.setdefault(run["id"], []).append(game)
-    raw_live = focus._select_live(
-        con, "match_guid, ended_at, playlist, own_score, opp_score, won, outcome, mode",
-        "FROM matches WHERE game_id IS NULL AND outcome != 'abandoned' ORDER BY ended_at, id")
-    raw_live.sort(key=lambda r: timeutil.instant_key(r[1]))
-    live_by_sid: dict[int, list[dict]] = {}
-    for guid, ended, playlist, own, opp, won, outcome, mode, began in raw_live:
-        when = focus.stored_local(ended)
-        if when is None:
-            continue
-        run = focus.run_holding(windows, when)
-        if run is not None:
-            end = None if run["end"] is None else run["end"] - focus.RUN_END_PAD
-            if end is None or when <= end:
-                live_by_sid.setdefault(run["id"], []).append(
-                    {"match_guid": guid, "ended_at": when, "started_at": focus._live_started_local(began, when),
-                     "playlist_id": playlist, "own_score": own, "opp_score": opp, "won": won, "mode": mode})
-    out = []
-    for w in reversed(windows):
-        sid, started_at, ended_at, state = w["id"], w["started_at"], w["ended_at"], w["state"]
-        start = w["start"]
-        end = None if w["end"] is None else w["end"] - focus.RUN_END_PAD
-        games = games_by_sid.get(sid, [])
-        every_live = live_by_sid.get(sid, [])
-        live_only = _counted_live(every_live, cfg)
-        wins, losses = _result_counts(games, live_only, abandoned)
-        out.append({"id": sid, "state": state, "started_at": focus.shown(started_at), "ended_at": focus.shown(ended_at),
-                    "date": _session_date(start), "duration": _session_duration(games, every_live, start, end),
-                    "matches": len(games) + len(live_only), "wins": wins, "losses": losses})
-    return {"ok": True, "sessions": out}
-
-
-class _RankHistory:
-    """Per-call parsed, instant-ordered rank history and match end times (no module cache)."""
-
-    def __init__(self, con):
-        self._con = con
-        self._mmr: dict[int, tuple[list, list]] = {}
-        self._matches_loaded = False
-        self._matches_by_playlist: dict[int | None, list] = {}
-        self._extra_matches: dict[int, list] = {}
-        self._seasons_loaded = False
-        self._season_starts: list[dict] = []
-
-    def season_cutoff(self, at_time, *, through=None):
-        """The newest ranked season start at or before `at_time` (aware UTC), or None when none exists
-        or the season read failed. Reads season_reset.season_starts at most once per _RankHistory."""
-        if at_time is None:
-            return None
-        from datetime import timezone
-        at_utc = at_time.astimezone(timezone.utc)
-        if not self._seasons_loaded:
-            self._seasons_loaded = True
-            from backpost import season_reset
-            try:
-                # The first playlist can finish before another playlist's close read. Cache the whole
-                # window once, then restrict each lookup to its own reading time.
-                self._season_starts = season_reset.season_starts(self._con, now=through or at_utc)
-            except Exception as exc:
-                warn("app", exc, "session rank card season starts", once="session-rank-season-read")
-                self._season_starts = []
-        cutoff = None
-        for entry in self._season_starts:
-            start = entry.get("start")
-            if start is not None and start <= at_utc and (cutoff is None or start > cutoff):
-                cutoff = start
-        return cutoff
-
-    def session_afters(self, start, end, until, *, since=None) -> list[tuple[int, int]]:
-        """(playlist_id, after) for each ranked playlist with a reading in [max(start, since), stop]."""
-        from bisect import bisect_right
-        from datetime import timedelta
-        from backpost import matches
-        if start is None or end is None:
-            return []
-        stop = end + timedelta(seconds=RANK_AFTER_S)
-        if until is not None:
-            stop = min(stop, until)
-        if stop < start:
-            return []
-        floor = max(start, since) if since is not None else start
-        if stop < floor:
-            return []
-        out = []
-        for playlist in matches.MMR_PLAYLISTS:
-            times, entries = self.mmr(playlist)
-            hi = bisect_right(times, stop)
-            if hi > 0 and times[hi - 1] >= floor:
-                out.append((playlist, entries[hi - 1][1]))
-        return out
-
-    def mmr(self, playlist: int) -> tuple[list, list]:
-        cached = self._mmr.get(playlist)
-        if cached is not None:
-            return cached
-        from backpost import focus
-        parsed = []
-        for value, entered, source in self._con.execute(
-                "SELECT value, entered_at, source FROM mmr WHERE playlist = ? ORDER BY entered_at, id",
-                (playlist,)).fetchall():
-            when = focus.stored_local(entered)
-            if when is not None:
-                parsed.append((when, int(value), source))
-        parsed.sort(key=lambda item: item[0])  # Stable sort preserves SQL (entered_at, id) on equal instants
-        times = [item[0] for item in parsed]
-        self._mmr[playlist] = (times, parsed)
-        return times, parsed
-
-    def has_match_between(self, playlist: int, after, before) -> bool:
-        from bisect import bisect_right
-        from backpost import focus, matches
-        if playlist not in matches.MMR_PLAYLISTS:
-            times = self._extra_matches.get(playlist)
-            if times is None:
-                times = []
-                for (ended,) in self._con.execute(
-                        "SELECT ended_at FROM matches WHERE playlist = ? OR playlist IS NULL",
-                        (playlist,)).fetchall():
-                    played = focus.stored_local(ended)
-                    if played is not None:
-                        times.append(played)
-                times.sort()
-                self._extra_matches[playlist] = times
-            idx = bisect_right(times, after)
-            return idx < len(times) and times[idx] < before
-        if not self._matches_loaded:
-            playlists = tuple(matches.MMR_PLAYLISTS)
-            marks = ", ".join("?" * len(playlists))
-            buckets: dict[int | None, list] = {}
-            for pl, ended in self._con.execute(
-                    f"SELECT playlist, ended_at FROM matches WHERE playlist IN ({marks}) OR playlist IS NULL",
-                    playlists).fetchall():
-                played = focus.stored_local(ended)
-                if played is not None:
-                    buckets.setdefault(pl, []).append(played)
-            for lst in buckets.values():
-                lst.sort()
-            self._matches_by_playlist = buckets
-            self._matches_loaded = True
-        for key in (playlist, None):
-            times = self._matches_by_playlist.get(key)
-            if times:
-                idx = bisect_right(times, after)
-                if idx < len(times) and times[idx] < before:
-                    return True
-        return False
-
-
-def _proved_before(con, playlist, start, *, since=None, _history: _RankHistory | None = None) -> int | None:
-    """The newest snapshot at or before the run start, in the same season as the after reading.
-    Only a close-fetch read within RANK_PROVED_S counts, with no intervening match of that playlist
-    (or without a playlist). Otherwise None."""
-    from bisect import bisect_right
-    from datetime import timedelta
-    times, entries = (_history if _history is not None else _RankHistory(con)).mmr(playlist)
-    idx = bisect_right(times, start)
-    if idx == 0:
-        return None
-    when, value, source = entries[idx - 1]
-    if since is not None and when < since:
-        return None
-    if source != "psynet" or start - when > timedelta(seconds=RANK_PROVED_S):
-        return None
-    if _history is not None:
-        return None if _history.has_match_between(playlist, when, start) else value
-    from backpost import focus
-    for (ended,) in con.execute("SELECT ended_at FROM matches WHERE playlist = ? OR playlist IS NULL",
-                                (playlist,)).fetchall():
-        played = focus.stored_local(ended)
-        if played is not None and when < played < start:
-            return None
-    return value
-
-
-def _session_mmr(con, start, end, until, *, _history: _RankHistory | None = None,
-                 _need_before: bool = True) -> list[dict]:
-    """MMR per ranked playlist: `after` = the last snapshot stored during the run (or by its close fetch's rank read);
-    `before` = _proved_before, so `change` is proved; unproved: before and change None. No
-    `after`: no entry."""
-    from bisect import bisect_right
-    from datetime import timedelta
-    from backpost import matches
-    if start is None or end is None:
-        return []
-    stop = end + timedelta(seconds=RANK_AFTER_S)
-    if until is not None:
-        stop = min(stop, until)
-    if stop < start:
-        return []
-    history = _history if _history is not None else _RankHistory(con)
-    out = []
-    for playlist, mode in matches.MMR_PLAYLISTS.items():
-        times, entries = history.mmr(playlist)
-        hi = bisect_right(times, stop)
-        if hi > 0 and times[hi - 1] >= start:
-            after_at, after, _ = entries[hi - 1]
-            before = None
-            if _need_before:
-                cutoff = history.season_cutoff(after_at, through=stop)
-                before = _proved_before(con, playlist, start, since=cutoff, _history=history)
-            out.append({"playlist_id": playlist, "mode": mode, "before": before, "after": after,
-                        "change": None if before is None else after - before})
-    return out
-
-
-SPARK_RUNS = 5  # The rank card sparkline spans the last <= 5 runs (this one last)
-BAND_STRIP = 5  # metrics on the "Session vs <band>" strip
-
-
-def _rank_cards(con, rows, at, mmr, cards, *, _history: _RankHistory | None = None) -> list[dict]:
-    """Rank cards: _session_mmr entries plus band (the owner's own band), wl (W/L per match of that playlist,
-    oldest first) and sparkline (MMR after of the last <= SPARK_RUNS runs by started_at at or after the newest
-    season start <= the card's time, this one last; [] when fewer than 2 points)."""
-    if not mmr:
-        return []
-    from backpost import focus, matches, rank_benchmarks
-    history = _history if _history is not None else _RankHistory(con)
-    starts = [focus.stored_local(r[1]) for r in rows]
-
-    def started(i):  # Legacy local and new UTC stamps order by instant, not by text
-        when = starts[i]
-        return (when.timestamp() if when is not None else float("-inf"), rows[i][0])
-    by_start = sorted(range(len(rows)), key=started)
-    pos = by_start.index(at)
-    window = by_start[max(0, pos - SPARK_RUNS + 1):pos + 1]
-    card_end = focus.stored_local(rows[at][2])
-    cutoff = history.season_cutoff(card_end if card_end is not None else starts[at])
-    afters: dict[int, list[int]] = {}
-    for i in window:
-        until = starts[i + 1] if i + 1 < len(rows) else None
-        for playlist_id, after in history.session_afters(
-                starts[i], focus.stored_local(rows[i][2]), until, since=cutoff):
-            afters.setdefault(playlist_id, []).append(after)
-    out = []
-    for m in mmr:
-        playlist = m["playlist_id"]
-        rank = rank_benchmarks.current_rank(con, playlist)  # The reading the band came from
-        tier_band = rank_benchmarks.band_of_tier(rank[1]) if rank is not None else None
-        tier = rank[1] if tier_band is not None else None
-        band = ("champion" if rank is None else
-                tier_band or rank_benchmarks.default_band(playlist, rank[0], rank_benchmarks.thresholds()))
-        spark = afters.get(playlist, [])
-        out.append(dict(m, band=band, band_label=rank_benchmarks.LABELS.get(band, band),
-                        tier=tier, division=rank[2] if rank is not None and tier is not None else None,
-                        rank_label=rank_benchmarks.TIER_NAMES.get(tier) or rank_benchmarks.LABELS.get(band, band),
-                        reference_label=rank_benchmarks.LABELS[rank_benchmarks.reference_band(band)],
-                        playlist=matches.playlist_label(playlist, m["mode"]),  # "Ranked 2v2", the chip's title
-                        wl=["W" if c["result"] == "Win" else "L" for c in cards if c.get("playlist_id") == playlist
-                            and c["result"] in ("Win", "Loss") and c.get("counted", True)],
-                        sparkline=spark if len(spark) >= 2 else []))
-    return out
-
-
-def _session_gaps(con, games, benches, own_ref=None) -> dict[str, list[dict]]:
-    """Per metric, each analysed match's gap to the owner's own band median (benchmarks.own_reference):
-    raw = signed percent difference as report._deltas, judged = raw with the favourable direction positive.
-    Neutral metrics (no favourable direction) and metrics without a band median are left out. `own_ref`: the page's
-    per-playlist reference reader (matches._own_refs), so the band is read once per playlist for the page."""
-    from backpost import matches, report
-    own_ref = own_ref or matches._own_refs(con)
-    out: dict[str, list[dict]] = {}
-    for game in games:
-        pl = game["playlist_id"]
-        ref = own_ref(pl)
-        if ref is None:
-            continue
-        rated, _unrated = report._deltas(game, benches)
-        for r in rated:
-            median = ref["values"].get(r["metric"])
-            bench = report._bench(benches, r["metric"], pl)
-            if r["neutral"] or median in (None, 0) or not bench:
-                continue
-            raw = (r["value"] - float(median)) / abs(float(median)) * 100
-            out.setdefault(r["metric"], []).append({"raw": raw, "judged": raw if bench[1] else -raw,
-                                                    "value": r["value"], "median": float(median)})
-    return out
-
-
-def _home_stats(cards: list[dict]) -> list[dict]:
-    """Home shows a percentage reference as a whole percent ('vs Champion 70%'), next to the
-    whole-percent gap; the report rows and the overlay keep their 1 dp."""
-    import re
-    from decimal import Decimal, ROUND_HALF_UP
-    out = []
-    for c in cards:
-        m = re.fullmatch(r"(-?\d+(?:\.\d+)?)%", str(c.get("ref") or ""))
-        if m:
-            c = {**c, "ref": format(Decimal(m[1]).quantize(Decimal(1), rounding=ROUND_HALF_UP), "f") + "%"}
-        out.append(c)
-    return out
-
-def _best(gaps) -> dict | None:
-    """"Best this session": the largest favourable session-average gap among metrics present in >= 2 matches;
-    k = matches whose gap on it is favourable (beyond report.PAR_BAND). None when no metric qualifies."""
-    from backpost import report
-    par = report.PAR_BAND * 100
-    best = None
-    for metric, rows in gaps.items():
-        if len(rows) < 2:
-            continue
-        judged = sum(r["judged"] for r in rows) / len(rows)
-        # Never pick a stat beaten in fewer than half the matches (k * 2 < n)
-        if sum(1 for r in rows if r["judged"] >= par) * 2 < len(rows):
-            continue
-        if judged < par or (best is not None and judged <= best[0]):
-            continue
-        best = (judged, metric, rows)
-    if best is None:
-        return None
-    _judged, metric, rows = best
-    n = len(rows)
-    return {"metric": metric, "label": report.LABELS.get(metric, metric),
-            "gap": round(sum(r["raw"] for r in rows) / n, 1),
-            "value": report.fmt(metric, sum(r["value"] for r in rows) / n),
-            "median": report.fmt(metric, sum(r["median"] for r in rows) / n, True),
-            "k": sum(1 for r in rows if r["judged"] >= par), "n": n}
-
-
-def _band_strip(gaps) -> list[dict]:
-    """"Session vs <band>": per metric (the BAND_STRIP furthest from the median), the band median and the
-    session average; better True/False beyond report.PAR_BAND, None on par. No IQR: only medians are stored."""
-    from backpost import report
-    par = report.PAR_BAND * 100
-    out = []
-    for metric, rows in gaps.items():
-        n = len(rows)
-        raw, judged = sum(r["raw"] for r in rows) / n, sum(r["judged"] for r in rows) / n
-        value, median = sum(r["value"] for r in rows) / n, sum(r["median"] for r in rows) / n
-        out.append({"metric": metric, "label": report.LABELS.get(metric, metric),
-                    "median": report.fmt(metric, median, True), "session_avg": report.fmt(metric, value),
-                    "gap": round(raw, 1),  # The gap of the two values as shown
-                    "gap_text": report.shown_gap(metric, report.fmt(metric, value), report.fmt(metric, median, True)),
-                    "better": None if abs(judged) < par else judged > 0, "_rank": -abs(judged)})
-    out.sort(key=lambda r: r["_rank"])
-    for r in out:
-        del r["_rank"]
-    return out[:BAND_STRIP]
-
-
-def _card_metrics(con, game, benches, own_ref=None) -> list[dict]:
-    """The SESSION_CARD_METRICS stats furthest from the band, as the Matches view rates them (report._deltas).
-    `own_ref`: the page's per-playlist reference reader (matches._own_refs); without it the band is read here."""
-    from backpost import benchmarks, report
-    from backpost.debrief_ui import COUNT_METRICS, GC_REF_LABEL, count_gap
-    rated, _unrated = report._deltas(game, benches)
-    pl = game["playlist_id"]
-    band = own_ref(pl) if own_ref is not None else benchmarks.own_reference(con, pl)
-    if band is not None:  # Judged against the own band, as the Matches bench
-        return _band_card_metrics(game, benches, report._band_rated(rated, band), band)
-    # Rate stats first (the Session chip reads the first non-count row), counts after, each by the gap size
-    order = sorted(rated, key=lambda r: (r["metric"] in report._NEUTRAL_METRICS, r["metric"] in COUNT_METRICS,
-                                         -abs(r["raw"])))
-    out = []
-    for r in order[:SESSION_CARD_METRICS]:
-        m = r["metric"]
-        value, gc_avg = report.fmt(m, r["value"]), report.fmt(m, r["bench"], True)
-        out.append({"metric": m, "label": report.LABELS.get(m, m), "value": value, "ref": gc_avg,
-                    "ref_label": GC_REF_LABEL,
-                    "gap": count_gap(m, r["bench"], value, gc_avg) or report.shown_gap(m, value, gc_avg),
-                    "count": m in COUNT_METRICS, "better": r["delta"] >= 0})
-    return out
-
-
-def _band_card_metrics(game, benches, rated, band) -> list[dict]:
-    """The Session card rows against the own band's medians: ref '<band> median', the gap in the
-    metric's unit (report.shown_gap, as the Home cards and the Matches band rows), better judged on the band."""
-    from backpost import report
-    from backpost.debrief_ui import COUNT_METRICS
-
-    def judged(r):  # positive = better than the band median (neutral stats: the plain gap)
-        b = report._bench(benches, r["metric"], game["playlist_id"])
-        return r["raw"] if r["neutral"] or not b or b[1] else -r["raw"]
-
-    order = sorted(rated, key=lambda r: (r["neutral"], r["metric"] in COUNT_METRICS, -abs(r["raw"])))
-    out = []
-    for r in order[:SESSION_CARD_METRICS]:
-        m = r["metric"]
-        value, ref = report.fmt(m, r["value"]), report.fmt(m, r["bench"], True)
-        out.append({"metric": m, "label": report.LABELS.get(m, m), "value": value,
-                    "ref": ref, "ref_label": f"{band['label']} median",
-                    "gap": report.shown_gap(m, value, ref), "count": m in COUNT_METRICS,
-                    "better": judged(r) >= 0})
-    return out
-
-
-_HEADER_CACHE_MAX = 512
-_header_cache: dict = {}  # (normcase abs path, mtime_ns, size) -> local header time, or None when unreadable
-_header_cache_lock = threading.Lock()
-
-
-def _header_local_time(path):
-    """A replay's header date as local time, or None when unreadable; read at most once per file version."""
-    from backpost import replay
-    from backpost.timeutil import try_local
-    try:
-        st = os.stat(path)
-        key = (os.path.normcase(os.path.abspath(path)), st.st_mtime_ns, st.st_size)
-    except OSError:  # silent: a missing replay file has no cache key
-        key = None
-    if key is not None:
-        with _header_cache_lock:
-            if key in _header_cache:
-                return _header_cache[key]
-    try:
-        when = try_local(replay.load_info(path).date)
-    except Exception as exc:
-        warn("app", exc, "replay header")
-        when = None
-    if key is not None:
-        with _header_cache_lock:
-            _header_cache[key] = when
-            while len(_header_cache) > _HEADER_CACHE_MAX:
-                del _header_cache[next(iter(_header_cache))]
-    return when
-
-
-def _session_pending(con, paths: list[str], start, end) -> list[str]:
-    """The close-fetched replays still to analyse that belong to the run: their match is one of the run's live
-    matches (file name = match GUID) or their header date is inside [start, end]. Older replays fetched in the same
-    close are left out; a replay whose time cannot be read counts."""
-    from backpost import focus
-    if start is None:
-        return list(paths)
-
-    def inside(when) -> bool:
-        return when is not None and start <= when and (end is None or when <= end)
-
-    live = {}
-    for guid, ended in con.execute("SELECT match_guid, ended_at FROM matches").fetchall():
-        if guid:
-            live[str(guid).lower()] = ended
-    out = []
-    for path in paths:
-        stem = Path(path).stem.lower()
-        if stem in live:
-            if inside(focus.stored_local(live[stem])):
-                out.append(path)
-            continue
-        when = _header_local_time(path)
-        if when is None or inside(when):
-            out.append(path)
-    return out
-
-
-def _live_card(reports_dir, match_guid, band=None) -> dict:
-    """A live-only card's live rows and live goals (matches.live_card); judged at
-    read time against the own band (`band`, benchmarks.own_reference), as Matches and Home."""
-    from backpost import matches
-    return matches.live_card(reports_dir, match_guid, band, judged=True)
-
-
 # A save or an account pick while config.yaml does not load; Settings' error bar opens the file (Fix
 # settings). The Advanced tab and its text view left.
 SETTINGS_TEXT_MISTAKE = "Your settings text has a mistake. Fix it first with Fix settings in Settings."
@@ -1771,329 +1217,9 @@ PLAYER_IDS_MISSING = "Add at least one account."
 PLAYER_IDS_INVALID = "That doesn't look like an account id. It's Epic: followed by 32 letters and numbers."
 TRAY_LABEL = {"locked": "Already open", "config_error": "Settings problem"}  # The app controller (ui/src/shell/controller.ts) STATE_LABEL in short
 TRAY_STATUS_UNKNOWN = "Status unknown"
+UPDATING_TITLE = f"{brand.NAME} - Updating"
 TRAY_POLL_S = 2.0  # The tray status loop's step while the window shows or the state just changed
 TRAY_IDLE_POLL_S = 5.0  # Its step while the window is hidden and the state did not change
-SESSION_ERROR_TEXT = brand.REPLAYS_FAILED
-# The Session page's replay words while the run closes: the replays download, then are read ("Reading
-# replays: 3 of 9"); one word set with the match notes (brand.REPLAY_*, ui words.ts REPLAY)
-SESSION_DOWNLOADING_TEXT = brand.REPLAYS_DOWNLOADING
-SESSION_READING_TEXT = brand.REPLAYS_READING
-# The run's row stays 'playing' until the engine's close debounce ends; the app's own Rocket League check (a
-# held process handle answers at once) shows the page "closing" in that gap
-SESSION_CLOSING_TEXT = SESSION_DOWNLOADING_TEXT
-STATS_FILL_S = 600.0  # The usual card waits this long after the run's end for its games' stat rows
-
-
-def session_detail(con, session_id: int, reports_dir, cfg=None, *, rl_up=None, now=None,
-                   band=None, sort=None) -> dict:
-    """One Rocket League run for the Session page: {ok, id, state, started_at, ended_at, date, duration, progress,
-    matches, wins, losses, mmr, cards (oldest first; a live-only match says matches.MISSING_NOTE)}. Board: mmr[]
-    rank cards (+ band, wl, sparkline), best, band_strip, band_label;
-    cards[] gain playlist_id and duration_s. No session digest, proposal or other carry-over key.
-    `rl_up` (a callable, True while Rocket League runs or its state is unknown): the newest session's 'playing'
-    run with Rocket League closed is shown as state "closing". `now` (aware) is the clock of usual.fill."""
-    from backpost import focus, matches, report, report_fmt
-    windows = focus.session_windows(con)
-    rows = [(w["id"], w["started_at"], w["ended_at"], w["state"]) for w in windows]
-    at = next((i for i, w in enumerate(windows) if session_id in w["member_ids"]), None)
-    if at is None:
-        return {"ok": False, "error": "Session not found."}
-    target = windows[at]
-    sid, started_at, ended_at, state = rows[at]
-    until = rows[at + 1][1] if at + 1 < len(rows) else None
-    start, end = target["start"], focus.stored_local(ended_at)
-    games = [g for g in focus.run_games(con, started_at, ended_at)
-             if focus.run_holding(windows, focus.try_local(g["played_at"])) is target]
-    live_only = [m for m in focus.run_live_only(con, started_at, ended_at)
-                 if focus.run_holding(windows, m["ended_at"]) is target]
-    counted = _counted_live(live_only, cfg)
-    abandoned = matches.abandoned_ids(con)
-    wins, losses = _result_counts(games, counted, abandoned)
-    progress = None
-    if state == "fetching":
-        progress = {"text": SESSION_DOWNLOADING_TEXT, "done": None, "total": None}
-    elif state == "analysing":
-        pending = focus.run_pending(con, ended_at, until, started_at=started_at)  # An owed close fetch counts
-        total = len(games) + len(_session_pending(con, pending, start, end))
-        progress = {"text": SESSION_READING_TEXT.format(done=len(games), total=total), "done": len(games),
-                    "total": total}
-    elif state == "error":  # The close failed SESSION_CLOSE_TRIES times; the page says so
-        progress = {"text": SESSION_ERROR_TEXT, "done": None, "total": None}
-    shown = state
-    if state == "playing" and at == len(rows) - 1 and rl_up is not None and not rl_up():
-        shown = "closing"  # The close is seen; the engine's row follows after its debounce
-        progress = {"text": SESSION_CLOSING_TEXT, "done": None, "total": None}
-    from backpost import highlights
-    benches = report._benchmarks(con)
-    # Every average of the page leaves out the games out of the averages (matches.average_out: abandoned and short
-    # games); a short game's card keeps its stats and its highlight, and its result counts as any other
-    left_out = matches.average_out(con, abandoned)
-    session_hl = highlights.session_highlights(con, games, abandoned=abandoned)
-    own_ref = matches._own_refs(con)  # Each playlist's own band, read once for the page
-    cards = []
-    for game in games:
-        when = focus.try_local(game["played_at"])
-        cards.append((when, {
-            "game_id": game["id"], "time": timeutil.clock_text(when) if when else None, "replay": True,
-            "weekday": f"{when:%a}" if when else None, "date": f"{when:%Y-%m-%d}" if when else None,
-            "playlist_id": game["playlist_id"], "duration_s": game.get("duration_s"),
-            "playlist": matches._playlist(game), "mode": matches.game_mode(game),
-            "result": matches._result(game, abandoned),
-            "score": report_fmt.score_text(game["own_score"], game["opp_score"]),
-            "own": game["own_score"], "opp": game["opp_score"],
-            "highlights": session_hl.get(game["id"]),  # The row's first highlight on the Session page
-            "metrics": _card_metrics(con, game, benches, own_ref),
-            "overtime": matches.list_overtime(game, reports_dir),  # "· OT": the stored column, else the file
-            "report_url": matches._report_url(game, reports_dir)}))
-    from backpost import app_settings
-    data_dir = getattr(cfg, "data_dir", None)
-    owed_marks: list = []  # The fetch_owed marks, read once for the page when a ready run's note needs them
-    dl_state: str | None = None
-    game_updated: bool | None = None
-
-    def owed(m) -> bool | None:
-        """matches._fetch_owed with the marks read once per page; None where live_note does not read them."""
-        if state != "ready":
-            return None
-        if not owed_marks:
-            owed_marks.append(matches._owed_keys(con))
-        if not owed_marks[0] or m.get("ended_at") is None:
-            return False
-        from backpost.replay_fetch import FETCH_OWED_KEY
-        found = matches._run_at(con, m["ended_at"])
-        return found is not None and FETCH_OWED_KEY.format(found[0]) in owed_marks[0]
-
-    unread_note_text = matches.skipped_note("parse_error")
-    unread = 0
-    replays = matches.LocalReplays(con, cfg)  # The replay folder listed at most once for the page
-    for m in live_only:
-        is_owed = owed(m)
-        if state == "ready" and is_owed:
-            if dl_state is None:
-                dl_state = app_settings.replay_download_state()
-            if game_updated is None and dl_state == "on":
-                game_updated = matches._last_fetch_game_updated(con, data_dir)
-        note = matches.live_note(con, m, state, is_owed, download_state=dl_state,
-                                 game_updated=game_updated, data_dir=data_dir, replays=replays)
-        is_counted = m in counted
-        if is_counted and note == unread_note_text:
-            unread += 1
-        cards.append((m["ended_at"], {
-            "game_id": None, "match_guid": m["match_guid"], "time": timeutil.clock_text(m["ended_at"]), "replay": False,
-            "note": note, "playlist_id": m["playlist_id"], "duration_s": None,
-            "playlist": matches._live_playlist(m["playlist_id"], m.get("mode")), "counted": is_counted,
-            "mode": matches.mode_of(m["playlist_id"], None, m.get("mode")),  # Was None
-            "weekday": f"{m['ended_at']:%a}", "date": f"{m['ended_at']:%Y-%m-%d}",
-            "result": "Win" if m["won"] else "Loss",
-            "score": report_fmt.score_text(m["own_score"], m["opp_score"]),
-            "own": m["own_score"], "opp": m["opp_score"],
-            "metrics": [], "report_url": None,
-            **_live_card(reports_dir, m["match_guid"], own_ref(m["playlist_id"]))}))
-    lost = [m for m in matches.run_lost(con, started_at, ended_at)
-            if focus.run_holding(windows, m["ended_at"]) is target]
-    for m in lost:  # A lost match: a card with its fact line, in no W-L count and not in `matches`
-        cards.append((m["ended_at"], {**matches.lost_fields(m), "counted": False, "duration_s": None, "metrics": []}))
-    cards.sort(key=lambda item: item[0].timestamp() if item[0] is not None else 0.0)
-    cards = [card for _, card in cards]
-    gaps = _session_gaps(con, [g for g in games if g["id"] not in left_out], benches, own_ref)
-    rank_history = _RankHistory(con)
-    mmr = _session_mmr(con, start, end, focus.stored_local(until), _history=rank_history)
-    bands = []
-    for c in cards:
-        if c["replay"] and c["playlist_id"] not in bands:
-            bands.append(c["playlist_id"])
-    from backpost import rank_benchmarks
-    # band_label names the reference band (the own band), own_label the own rank
-    band_labels = list(dict.fromkeys(rank_benchmarks.LABELS.get(b, b) for b in
-                                     (rank_benchmarks.reference_band(rank_benchmarks.current_band(con, pl))
-                                      for pl in bands)))
-    own_labels = list(dict.fromkeys(rank_benchmarks.own_label(con, pl) for pl in bands))
-    return {"ok": True, "id": sid, "state": shown, "started_at": focus.shown(started_at),
-            "ended_at": focus.shown(ended_at),
-            "date": _session_date(start), "day": _session_day(start),
-            "duration": _session_duration(games, live_only, start, end),
-            "progress": progress,
-            "matches": len(games) + len(counted), "wins": wins, "losses": losses, "lost": len(lost),
-            "mmr": _rank_cards(con, rows, at, mmr, cards, _history=rank_history), "cards": cards,
-            "best": _best(gaps), "band_strip": _band_strip(gaps),
-            "band_label": " / ".join(band_labels), "own_label": " / ".join(own_labels),
-            "history_note": _history_note(con, sid),
-            "unread_note": _unread_note(unread) if state in ("ready", "error") else None,
-            # The owner's stats of the run's analysed games through the registry (stat_list.owner_summary);
-            # With `fill` while stat rows may still come (_stats_card_fill)
-            "stats": _session_stats(con, games, left_out, end, now),
-            # The session's stats table (backpost/stat_views.py) and per-game breakdown
-            "usual": _session_usual(con, games, left_out, end, now,
-                                    counted if state in ("ready", "error") else (),
-                                    band=band, sort=sort),  # Replays all in
-            "games": _session_games(con, games, left_out),
-            # The Matches span (first game start to last game end, live rows included)
-            "span": matches.session_span(games, live_only)}
-
-
-def _session_stats(con, games, abandoned, end=None, now=None) -> dict:
-    """The mean per game of every stored stat of the owner over the run's counted analysed games (`abandoned`: the
-    games left out, matches.average_out). `fill`
-    {n, m, filling} (_stats_card_fill) only while fewer of those games hold stat rows than can hold them; Home's Last
-    session card reads the same answer."""
-    from backpost import stat_list
-    ids = [g["id"] for g in games if g["id"] not in abandoned]
-    try:  # a failed read costs only the stats card: the rest of the Session page and Home's card load
-        summary = stat_list.owner_summary(con, ids)
-        fill = _stats_card_fill(con, summary, ids, end, now)
-    except Exception as exc:
-        _log_exc("session stats read", exc)
-        return {"error": True}  # the page shows "Stats unavailable" in place of the tiles
-    if fill is not None:
-        summary["fill"] = fill
-    return summary
-
-
-def _stats_card_fill(con, summary: dict, ids: list, end, now) -> dict | None:
-    """The usual card's fill rule (_stats_fill) for the stats card: n, the games that hold an owner stat
-    (owner_summary `games`), against m, the run's games that can hold stat rows (a games row with a match key, the
-    rows owner_summary reads; one per match and player); None when all are in. `filling` (_filling): the run is open or ended
-    under STATS_FILL_S ago, so the rows may still come (the page keeps asking)."""
-    import json
-    from backpost import stats_store
-    # stats_store.match_key_for_game of every id, in one read
-    rows = con.execute("SELECT match_guid, game_key, player_id FROM games WHERE id IN (SELECT value FROM json_each(?))",
-                       (json.dumps([int(gid) for gid in ids]),)).fetchall() if ids else []
-    m = len({(key, player) for guid, game_key, player in rows
-             if (key := stats_store.match_key(guid) or stats_store.match_key(game_key))})
-    n = int(summary.get("games") or 0)
-    if n >= m:
-        return None
-    return {"n": n, "m": m, "filling": _filling(end, now)}
-
-
-def _session_usual(con, games, abandoned, end=None, now=None, live=(), *, band=None, sort=None) -> dict | None:
-    """stat_views.session_usual over the run's counted analysed games; None (no card) when it cannot be read.
-    `fill` {n, m, filling} while fewer of the card's games hold stat rows than are analysed (_stats_fill). While
-    no game holds them yet and more may come, the card still shows: state "filling" (_usual_filling).
-    `no_replay`: the counted live-only matches (`live`) of the card's playlist, which the card leaves out."""
-    from backpost import matches, stat_views
-    ids = [g["id"] for g in games if g["id"] not in abandoned]
-    try:  # a failed read costs only this card
-        kw = {k: v for k, v in (("band", band), ("sort", sort)) if v is not None}
-        usual = stat_views.session_usual(con, ids, **kw)
-        if usual:
-            usual["fill"] = _stats_fill(con, usual, ids, end, now)
-            # the card reads the ranked playlist of its mode only (stat_views._read_games, matches.MMR_PLAYLISTS): a
-            # casual or other match of the same team size is not one of its games, so it is not named here either
-            usual["no_replay"] = sum(1 for m in live or ()
-                                     if matches.MMR_PLAYLISTS.get(m.get("playlist_id")) == usual.get("mode"))
-            return usual
-        return _usual_filling(con, ids, end, now)
-    except Exception as exc:
-        _log_exc("session usual read", exc)
-        return None
-
-
-def _session_games(con, games, abandoned) -> dict | None:
-    """stat_views.session_games over the run's counted analysed games; None when it cannot be read."""
-    from backpost import stat_views
-    ids = [g["id"] for g in games if g["id"] not in abandoned]
-    try:
-        return stat_views.session_games(con, ids)
-    except Exception as exc:
-        _log_exc("session games read", exc)
-        return None
-
-
-def _stat_game_counts(con, ids) -> dict:
-    """{playlist name: the session's analysed games of that ranked playlist that can hold stat rows}
-    (progress._stat_games, the set stat_views reads)."""
-    from backpost import matches, progress
-    wanted, owner = set(ids), progress.owner_id(con)
-    return {name: sum(1 for g in progress._stat_games(con, pid, owner) if g["game_id"] in wanted)
-            for pid, name in matches.MMR_PLAYLISTS.items()}
-
-
-def _filling(end, now) -> bool:
-    """The per-game stat rows may still come: the run is open or ended less than STATS_FILL_S before `now`."""
-    from datetime import datetime
-    clock = now or datetime.now().astimezone()
-    return end is None or (clock - end).total_seconds() < STATS_FILL_S
-
-
-def _stats_fill(con, usual: dict, ids: list, end, now) -> dict | None:
-    """The card's games of its playlist that hold stat rows (n, usual['games']) against the session's analysed
-    games of that playlist that can hold them (m, _stat_game_counts); None when all are in. `filling` (_filling): the
-    page keeps asking."""
-    m = _stat_game_counts(con, ids).get(usual.get("mode"), 0)
-    n = int(usual.get("games") or 0)
-    if n >= m:
-        return None
-    return {"n": n, "m": m, "filling": _filling(end, now)}
-
-
-def _usual_filling(con, ids: list, end, now) -> dict | None:
-    """The usual card before any game of the session holds stat rows: state "filling", the playlist with the most
-    games that can hold them, fill {n 0, m, filling true}. None (no card) when no game can hold them or no more can
-    come (the run ended STATS_FILL_S ago)."""
-    from backpost import stat_views
-    counts = _stat_game_counts(con, ids)
-    mode = max(counts, key=lambda k: counts[k]) if counts else None
-    if not mode or not counts[mode] or not _filling(end, now):
-        return None
-    return {"ok": True, "state": "filling", "mode": mode, "n": 0, "games": 0, "won": 0, "lost": 0, "rows": [],
-            "new": [], "words": stat_views.words("usual"), "fill": {"n": 0, "m": counts[mode], "filling": True}}
-
-
-def _progress_views(con, playlist: str, range_: str, band=None) -> dict:
-    """The Progress page's band position (the page's playlist and range); None (no block) when it cannot be read,
-    so the rest of the page loads. "Your highest" left (progress.moving's two lists took its place). `band`
-    the picked rank band."""
-    from backpost import stat_views
-    out: dict = {}
-    for name, read in (("band_position", lambda: stat_views.band_position(con, playlist, range_, band=band)),):
-        try:
-            out[name] = read()
-        except Exception as exc:
-            _log_exc(f"progress {name} read", exc)
-            out[name] = None
-    return out
-
-
-def _history_note(con, session_id) -> str | None:
-    """The run lost replays older than PsyNet's 20-match history (the close fetch's meta row)."""
-    from backpost import replay_fetch
-    try:
-        row = con.execute("SELECT value FROM meta WHERE key = ?", (replay_fetch.HISTORY_GAP_KEY.format(session_id),)
-                          ).fetchone()
-        n = int(row[0]) if row and row[0] else 0
-    except Exception as exc:
-        warn("app", exc, "history gap read")
-        return None
-    if n <= 0:
-        return None
-    # The replay word ("No replay"), never the service's name
-    return (f"{brand.REPLAY_NONE} for {n} {'match' if n == 1 else 'matches'}: Rocket League keeps the replays of "
-            f"your last 20 matches only.")
-
-
-def _unread_note(n: int) -> str | None:
-    """Count of counted live-only matches whose replay could not be read."""
-    if n <= 0:
-        return None
-    if n == 1:
-        return f"{brand.REPLAY_SKIPPED} for 1 match: the replay could not be read."
-    return f"{brand.REPLAY_SKIPPED} for {n} matches: the replays could not be read."
-
-
-def _with_band(con, m):
-    """A live-only match with its playlist's own band reference (benchmarks.own_reference) under
-    "band", so Home judges its live card as Matches and Session do; None stays None."""
-    if m is None:
-        return None
-    from backpost import benchmarks
-    try:
-        band = benchmarks.own_reference(con, m["playlist_id"])
-    except Exception as exc:  # no thresholds or no readable table: the GC rows as stored
-        warn("app", exc, "own rank band")
-        band = None
-    return {**m, "band": band}
 
 
 # ---------------------------------------------------------------- window + tray
@@ -2104,15 +1230,70 @@ class Api(JournalApi):
     """js_api of the main window (design sections 4 and 7). Nothing here shows or focuses the window."""
 
     # pywebview runs each bridge call on its own thread. Every method that rewrites config.yaml holds this lock
-    # around its read, change and save, so two saves never lose one another's change (one lock for the class: every
-    # Api of the process writes the same file).
+    # around its read, change and save (_config_edit), so two saves never lose one another's change (one lock for the
+    # class: every Api of the process writes the same file). A change of the data folder holds it too: a save never
+    # reads one folder and writes the other.
     _config_lock = threading.Lock()
+    # The number of the data folder in use: _rebind_root adds 1, also when it binds the same path again after a repair.
+    # It changes last, under this lock and _checks_lock: with the new number come only the new folder's answers.
+    # Lock order: _config_lock, then _disk_lock or _checks_lock.
+    # An answer about the folder carries it as `data_change`. A page's write sends the number of the folder that the
+    # page showed, so a write that comes after the change is refused, never saved in the new folder.
+    _data_change = 0
+
+    def _folder(self) -> tuple[Path, int]:
+        """(config.yaml, its _data_change), read together. Never inside _config_edit: the lock is not re-entrant."""
+        with self._config_lock:
+            return self._config, self._data_change
+
+    def _moved(self, change) -> str | None:
+        """FOLDER_MOVED when a page's write with the number `change` belongs to an earlier data folder, else None.
+        `change` None is the app's own edit: it reads and writes the folder in use. Needs _config_lock."""
+        return None if change is None or change == self._data_change else FOLDER_MOVED
+
+    @contextlib.contextmanager
+    def _config_edit(self, change=None):
+        """One read, change and save of config.yaml. Gives None, or the player's text when the edit must be refused
+        before it reads or compares a value: the edit belongs to an earlier data folder (_moved), the chosen data
+        folder is not bound (self._config is then the default folder's file, never the player's), or a damaged or
+        missing file is not restored from its .bak yet (its values are defaults then)."""
+        from backpost import app_settings
+        with self._config_lock:
+            blocked = self._moved(change) or self._root_problem
+            if blocked is None:
+                restored = app_settings.restore_config(self._config)
+                if restored:
+                    _app_log(self._sup, restored)
+                blocked = app_settings.restore_pending(self._config)
+            yield blocked
+
+    def _journal_db(self, change):
+        """JournalApi's choice of the database, by the folder of the page's edit (_moved). While a start is held,
+        _db_path() is the default folder's database, never the player's: no edit goes there."""
+        from backpost import journal
+        with self._config_lock:
+            if self._moved(change):
+                return None, {"ok": False, "code": "folder", "message": FOLDER_MOVED, "data_change": self._data_change}
+            if self._root_problem:
+                return None, {"ok": False, "code": "save", "message": journal.SAVE_FAULT}
+            return self._db_path(), None
+
+    def _journal_write(self, fn, db):
+        """JournalApi's write, refused while a restore runs or waits for its end: the swap would lose the entry. A
+        restore that begins meanwhile waits for this write (_write_lock), so its kept copy holds the entry."""
+        from backpost import journal, restore
+        with self._write_lock:
+            if self._restoring or restore.unfinished(Path(db).parent):
+                return None, {"ok": False, "code": "save", "message": journal.SAVE_FAULT}
+            return super()._journal_write(fn, db)
 
     def __init__(self, supervisor, reports_dir, config_path=None, check_env=_check_env, match_live=None, clock=None):
         self._sup = supervisor
         self._reports = Path(reports_dir)
         win_format.refresh()  # The Windows time form at app start (again each time the window opens)
         self._config = Path(config_path) if config_path else frozen.data_root(REPO) / "config.yaml"
+        # The text of the held start until _rebind_root (set by run(), _still_held and _start_in_use)
+        self._root_problem: str | None = None
         self._check_env = check_env
         # True while a match is live (a test injects it); a restart of watching or an update waits for its end
         self._match_live = match_live or self._match_live_now
@@ -2121,18 +1302,33 @@ class Api(JournalApi):
         self._restart_due: str | None = None  # why watching restarts when no match is live; None: nothing waits
         self._restart_waiting = False  # the wait for the match's end is logged once per wait
         self._root_due: Path | None = None  # The data folder the engine moves to once Rocket League is closed
-        self._root_waiting = False  # that wait is logged once
+        self._root_repaired = False  # its config.yaml was restored at the pick: the engine must read it again
+        self._root_picked: Path | None = None  # The newest pick in Settings: an older pick's reply says nothing
+        self._root_waiting: str | None = None  # why that folder waits; each reason is logged once
+        self._root_failed: Path | None = None  # The folder of the last failed switch, until the next pick
+        self._switch_lock = threading.Lock()  # One folder switch or restore at a time
+        self._write_lock = threading.Lock()  # One Journal write at a time, and none across the start of a restore
+        self._restoring = False  # restore_backup runs: no engine start, no install of an update, no Journal write
+        if hasattr(supervisor, "restoring"):  # A stand-in for a bridge that only reads may lack it
+            supervisor.restoring = lambda: self._restoring
         self.rl_check = None  # The Rocket League check of the folder switch (a test injects it); None: rl_state
+        self._saved_names = None  # (key, accounts) of the last _saved_accounts that found every name
         self._take_warned = False  # A failed save of the Epic sign-in's account is logged once per run
         self._app = None  # the _App, for the folder dialog and Restart to update (set by run())
+        self._look_in: Path | None = None  # The folder of the last restore_look_in, until the next restore_list
         self._updater = None
         self._checks_lock = threading.Lock()
         self._checks: dict = {}  # name -> Check of the current or last run
         self._checking = False
+        self._checks_again = False  # A request came during the run: one more run follows it
         self._disk_lock = threading.Lock()  # The cached low-disk state of status()["disk"]
         self._disk, self._disk_at, self._disk_low, self._disk_failed = None, None, False, False
+        self._disk_drive: str | None = None
+        self._network_free: dict[str, float] = {}
+        self._network_reads: set[str] = set()
         self._no_live_lock = threading.Lock()  # Tracks when RL started running without live stats
         self._no_live_since: float | None = None
+        self._live_seen = False  # Live stats came in this run of the game (_pill_status: which grace applies)
         self._capture_lock = threading.Lock()  # Cancels a prior capture_pad when a new one starts
         self._capture_stop: threading.Event | None = None
         self._warm_timer = None  # The pending warm-up of warm_after_start; stop_warm cancels it
@@ -2175,6 +1371,8 @@ class Api(JournalApi):
         and whether Rocket League is running (None: not read yet). Off is the user's switch only (`user_off`):
         Rocket League closed is pill "on" with reason `rl_closed`."""
         from backpost import app_engine
+        if running is False:  # Before the returns of Off and stopping: a game can close then too
+            self._reset_no_live(seen=False)
         if s.off and s.state != "stopping":
             self._reset_no_live()
             return {"pill": "off", "reason": "user_off", "label": "Off",
@@ -2185,7 +1383,7 @@ class Api(JournalApi):
                     "why": app_engine.PILL_WHY_USER_OFF if s.off else "", "fault": False}
         fault = s.state not in ("starting", "watching", "stopped", "paused")
         if s.state == "watching" and s.rl_connected:  # the live link proves the process runs
-            self._reset_no_live()
+            self._reset_no_live(seen=True)
             return {"pill": "on", "reason": None, "label": "On", "why": app_engine.PILL_WHY_ON, "fault": False}
         if running is None:
             # Process state not read yet: no closed answer; pill "starting" with the engine's own label (Starting)
@@ -2194,7 +1392,6 @@ class Api(JournalApi):
                     "why": "", "fault": fault}
         if running is not True:
             # Rocket League closed is not Off: pill on, reason kept; watching reads On, other states their label
-            self._reset_no_live()
             return {"pill": "on", "reason": "rl_closed", "label": "On" if s.state == "watching" else s.label,
                     "why": app_engine.PILL_WHY_RL_CLOSED, "fault": fault}
         if s.state == "starting":
@@ -2206,7 +1403,8 @@ class Api(JournalApi):
                 if self._no_live_since is None:
                     self._no_live_since = now
                 elapsed = now - self._no_live_since
-            if elapsed >= app_engine.NO_LIVE_STATS_S:
+                grace = app_engine.NO_LIVE_STATS_S if self._live_seen else app_engine.NO_LIVE_START_S
+            if elapsed >= grace:
                 return {"pill": "on", "reason": "no_live_stats", "label": app_engine.NO_LIVE_STATS_LABEL,
                         "why": app_engine.PILL_WHY_NO_LIVE_STATS, "fault": True}
             return {"pill": "on", "reason": None, "label": "On", "why": app_engine.PILL_WHY_ON, "fault": False}
@@ -2215,9 +1413,11 @@ class Api(JournalApi):
         return {"pill": "on", "reason": None, "label": s.label, "why": app_engine.PILL_WHY_NO_LIVE_STATS,
                 "fault": fault}
 
-    def _reset_no_live(self) -> None:
+    def _reset_no_live(self, seen: bool | None = None) -> None:
         with self._no_live_lock:
             self._no_live_since = None
+            if seen is not None:
+                self._live_seen = seen
 
     def status(self):
         from backpost import rl_launch
@@ -2225,14 +1425,15 @@ class Api(JournalApi):
         running = rl_launch.rl_running()  # Cached, a background refresh; never waits on the process list
         pill = self._pill_status(s, running)
         return {"state": s.state, "label": pill["label"], "rl_connected": s.rl_connected,
+                "data_change": self._data_change,  # When it grows, the page drops the old folder's answers
                 "pill": pill["pill"], "reason": pill["reason"], "why": pill["why"], "fault": pill["fault"],
                 "last_line": s.last_line, "restart_in": s.restart_in,
                 "off": s.off,  # The On/Off switch itself (the chip never reads it from the state's name)
                 # The engine runs with no replay folder; a fact for checks, no label of its own
                 "replay_folder_missing": bool(getattr(s, "replay_folder_missing", False)),
-                "app_voice": {},  # The voiced status lines left; the key stays (the page keeps its own words)
+                "overlay_stopped": bool(getattr(s, "overlay_stopped", False)),  # The chip says it, with Restart
                 "first_run": self._first_run(),  # Home's Setup card in its first-run form
-                "disk": self.disk_state(),  # The data drive's low-disk state (None: unreadable)
+                "disk": self.disk_state(),  # The fullest drive's low-disk state (None: unreadable)
                 # RocketLeague.exe runs (None: not read yet);
                 # steam_only, the last checks found only the Steam version (the rl_install check row)
                 "rl_running": running, "steam_only": self._steam_only(),
@@ -2283,26 +1484,63 @@ class Api(JournalApi):
             if con is not None:
                 con.close()
 
+    def _saved_accounts(self, cfg) -> list[dict]:
+        """roster.saved_accounts for cfg.player_ids. Home asks every 5 s while another account is signed in, so an
+        answer that names every account is kept until the accounts, the data folder or the sign-in change."""
+        from backpost import app_settings, roster
+        if cfg is None or not cfg.player_ids:
+            return []
+        account = self._signed_in("roster")
+        key = (str(self._db_path()), tuple(cfg.player_ids), account and (account["id"], account["name"]))
+        if self._saved_names is not None and self._saved_names[0] == key:
+            return [dict(p) for p in self._saved_names[1]]
+        signed_raw = {"account_id": account["id"], "display_name": account["name"]} if account else None
+        folder = app_settings._demos_folder(cfg, self._check_env()["documents"])
+        con = None
+        try:
+            try:
+                con = roster.open_readonly(self._db_path())
+            except Exception as exc:
+                warn("app", exc, "saved accounts db read", once="app-saved-accounts-db")
+            found = roster.saved_accounts(con, cfg.player_ids, folder, signed_raw)
+        finally:
+            if con is not None:
+                con.close()
+        if all(p["name"] != p["id"] for p in found):
+            self._saved_names = key, found
+        return [dict(p) for p in found]
+
     def roster(self):
-        """Setup's "Your account" card. {ok, players: [{id, name, platform, source}], needs_account, account}:
-        the players the user may be, while config.yaml has no account (needs_account); ok False when the settings do
-        not load (the config check says why). With no account and one Epic sign-in the app takes
-        that account itself (_take_signed_in) and asks nothing. `account`: the signed-in Epic player when config.yaml
-        holds its id ({id, name, platform, source}), so Setup names the account it found; else None."""
-        cfg = self._cfg_or_none()
+        """Setup's "Your account" card. {ok, players: [{id, name, platform, source}], saved: [...],
+        needs_account, account}:
+        `players` lists candidates the user may pick or tick (saved accounts + signed-in Epic + last match/replay).
+        `saved` lists every account currently stored in config.yaml's player_ids.
+        With no account and one Epic sign-in the app takes that account itself (_take_signed_in) and asks nothing.
+        `account`: the signed-in Epic player when saved, else the first saved account, else None."""
+        with self._config_edit() as blocked:  # A damaged file reads as "no account": restored before that is decided
+            cfg = None if blocked else self._cfg_or_none()
         if cfg is None:
-            return {"ok": False, "players": [], "needs_account": False, "account": None}
+            return {"ok": False, "players": [], "saved": [], "needs_account": False, "account": None}
         if not cfg.player_ids and self._take_signed_in(cfg) is not None:
             cfg = self._cfg_or_none() or cfg
         needs = not cfg.player_ids
+        saved = self._saved_accounts(cfg)
         try:
-            players = self._roster_candidates(cfg) if needs else []
-        except Exception as exc:
+            candidates = self._roster_candidates(cfg)
+        except Exception as exc:  # The saved accounts still show: only the players to add are missing
             warn("app", exc, "roster", once="app-roster")
-            return {"ok": False, "error": "Your account didn't load. Try again.",
-                    "players": [], "needs_account": needs, "account": None}
-        return {"ok": True, "players": players, "needs_account": needs,
-                "account": None if needs else self._signed_in_account(cfg)}
+            if needs:
+                return {"ok": False, "error": "Your account didn't load. Try again.",
+                        "players": [], "saved": [], "needs_account": needs, "account": None}
+            candidates = []
+        names = {p["id"].lower(): p["name"] for p in candidates}
+        for p in saved:  # An account picked after its first match has no stored match of its own yet
+            if p["name"] == p["id"]:
+                p["name"] = names.get(p["id"].lower(), p["id"])
+        have = {p["id"].lower() for p in saved}
+        merged = saved + [p for p in candidates if p["id"].lower() not in have]
+        account = None if needs else self._signed_in_account(cfg) or saved[0]
+        return {"ok": True, "players": merged, "saved": saved, "needs_account": needs, "account": account}
 
     @staticmethod
     def _signed_in(where: str):
@@ -2333,7 +1571,9 @@ class Api(JournalApi):
         signed = self._signed_in("take account")
         if signed is None:
             return None
-        with self._config_lock:  # Read, change and save as one step
+        with self._config_edit() as blocked:
+            if blocked:
+                return self._take_failed(blocked)
             token_store.migrate(self._config)
             try:
                 if config.load(self._config).player_ids:  # a pick landed meanwhile: the user's choice wins
@@ -2347,47 +1587,66 @@ class Api(JournalApi):
                 return None
             error = app_settings.save_text(self._config, app_settings.apply_form(text, {"player_ids": [signed["id"]]}))
         if error:
-            if not self._take_warned:  # roster() is a read the page repeats: one line per run, not one per call
-                self._take_warned = True
-                _app_log(self._sup, f"app: warning account from the Epic sign-in not saved: {error}")
-            return None
+            return self._take_failed(error)
         _app_log(self._sup, f"app: account taken from the Epic sign-in ({signed['platform']})")
         if restart:
             self._restart_when_free("account taken from the Epic sign-in")
             self.run_checks()
         return signed
 
-    def pick_account(self, player_id):
-        """Save `player_id` (one of roster()'s players) as player_ids: [<id>] through the validated save path,
-        then restart watching so the engine reads it. Refused for an id that is not a current candidate.
-        {ok, message}. The log line names the platform only, never the id."""
+    def _take_failed(self, error: str) -> None:
+        if not self._take_warned:  # roster() is a read the page repeats: one line per run, not one per call
+            self._take_warned = True
+            _app_log(self._sup, f"app: warning account from the Epic sign-in not saved: {error}")
+
+    def pick_account(self, player_id, change=0):
+        """Setup's first pick: `player_id` (one of roster()'s players) becomes the one account (_save_accounts)."""
+        return self._save_accounts([player_id], change,
+                                   "That player isn't in the list. Play a match or sign in with Epic, then pick again.")
+
+    def set_accounts(self, player_ids, change=0):
+        """The ticked accounts of Setup's Change list become the accounts (_save_accounts)."""
+        ticked = [x for x in player_ids if str(x or "").strip()] if isinstance(player_ids, list) else []
+        if not ticked:
+            return {"ok": False, "message": "Tick at least one account."}
+        return self._save_accounts(ticked, change, "That account is not in your list. Try again.")
+
+    def _save_accounts(self, player_ids: list, change, refusal: str) -> dict:
+        """Save `player_ids` as config.yaml's player_ids through the validated save path, then restart watching so the
+        engine reads them; stored matches stay. An id that is neither saved nor a current candidate is refused with
+        `refusal` and nothing is written. {ok, message}. The log line names the platforms only, never an id.
+        `change`: _data_change."""
         from backpost import app_settings, roster
-        pid = str(player_id or "").strip()
-        cfg = self._cfg_or_none()
-        if cfg is None:
-            return {"ok": False, "message": SETTINGS_TEXT_MISTAKE}
-        try:
-            known = {p["id"] for p in self._roster_candidates(cfg)}
-        except Exception as exc:
-            warn("app", exc, "pick account: candidates")
-            return {"ok": False, "message": "Your account didn't load. Try again."}
-        if not pid or pid not in known:
-            _say("app: account pick refused: not a player of the last match")
-            return {"ok": False, "message": "That player isn't in your last match. Play a match, then pick again."}
-        with self._config_lock:  # Read, change and save as one step
+        with self._config_edit(change) as blocked:  # The lookup too: a player of one folder is never saved in another
+            if blocked:
+                return {"ok": False, "message": blocked, "data_change": self._data_change}
+            cfg = self._cfg_or_none()
+            if cfg is None:
+                return {"ok": False, "message": SETTINGS_TEXT_MISTAKE}
+            try:
+                known = [p["id"] for p in self._roster_candidates(cfg)]
+            except Exception as exc:
+                warn("app", exc, "save accounts: candidates")
+                return {"ok": False, "message": "Your account didn't load. Try again."}
+            by_id = {pid.lower(): pid for pid in [*known, *cfg.player_ids] if roster._usable(pid)}
+            chosen = list(dict.fromkeys(by_id.get(str(x or "").strip().lower()) for x in player_ids))
+            if None in chosen:
+                _say("app: account pick refused: not a known player")
+                return {"ok": False, "message": refusal}
             token_store.migrate(self._config)  # An old yaml token goes to the store before any rewrite
             try:
                 text = app_settings.read_text(self._config)
             except FileNotFoundError as exc:
-                warn("app", exc, "pick account: no config.yaml yet, one is written")
+                warn("app", exc, "save accounts: no config.yaml yet, one is written")
                 from backpost import config
                 text = config.bootstrap_text()
             except OSError as exc:
+                warn("app", app_settings.without_path(exc), "pick account: read settings")
                 return {"ok": False, "message": app_settings.io_problem("read your settings", exc)}
-            error = app_settings.save_text(self._config, app_settings.apply_form(text, {"player_ids": [pid]}))
+            error = app_settings.save_text(self._config, app_settings.apply_form(text, {"player_ids": chosen}))
         if error:
             return {"ok": False, "message": error}
-        _say(f"app: account picked ({roster.platform_of(pid) or 'other'})")
+        _say(f"app: account picked ({', '.join(roster.platform_of(pid) for pid in chosen)})")
         self._restart_when_free("account picked")  # After the match while one is live
         self.run_checks()
         return {"ok": True, "message": SAVED_NOTICE if self._sup.is_off() else ACCOUNT_SAVED}
@@ -2413,10 +1672,15 @@ class Api(JournalApi):
         return {"maximized": bool(app.maximized())}
 
     def restart(self):
-        """Home's fault button (Restart, Retry) and the engine bar's action. The page has no pause or resume
+        """Home's fault button (Restart, Try again) and the engine bar's action. The page has no pause or resume
         call any more."""
         self._sup.start(source="page")
         return True
+
+    def restart_overlay(self):
+        """The Restart button beside the chip's "On, overlay stopped": the engine turns its overlay on again and keeps
+        the live match. ok False: no engine runs, or its overlay did not stop."""
+        return {"ok": self._sup.restart_overlay()}
 
     def set_on(self, on):
         """The status chip's On/Off button. False: Off, stored; the engine
@@ -2475,7 +1739,7 @@ class Api(JournalApi):
             try:
                 unlinked = tuple(con.execute(
                     "SELECT id, match_guid, ended_at, playlist, own_score, opp_score, won, outcome, "
-                    "mode, end_reason, end_json FROM matches WHERE game_id IS NULL ORDER BY id"
+                    "mode, end_reason, end_json, player_id FROM matches WHERE game_id IS NULL ORDER BY id"
                 ).fetchall())
             except sqlite3.OperationalError as exc:
                 msg = str(exc).lower()
@@ -2569,10 +1833,22 @@ class Api(JournalApi):
             bench_row = con.execute("SELECT value FROM meta WHERE key = 'benchmarks'").fetchone()
             bench_stamp = bench_row[0] if bench_row else None
             g_rows = base[2]
-            latest_gid = max(g_rows, key=lambda r: (r[1] is not None, r[1] or "", r[0]))[0] if g_rows else None
+            latest_row = max(g_rows, key=lambda r: (r[1] is not None, r[1] or "", r[0])) if g_rows else None
+            latest_gid = latest_row[0] if latest_row is not None else None
             latest_game_stamp = None
             detail_stamp = None
             disk_stamp = None
+            kickoff_game = (
+                rank_benchmarks.kickoff_rank(con, latest_row[3], latest_row[4], latest_row[5])
+                if latest_row is not None else None
+            )
+            live_ko_items = [{"playlist_id": r[3], "player_id": r[11], "match_guid": r[1]}
+                             for r in unlinked if len(r) >= 12]
+            live_ko = rank_benchmarks.kickoff_ranks(con, live_ko_items)
+            kickoff_stamp = (
+                tuple(sorted(kickoff_game.items())) if kickoff_game else None,
+                tuple(sorted((k, tuple(sorted(v.items()))) for k, v in live_ko.items())),
+            )
             if latest_gid is not None:
                 try:
                     latest_game_stamp = con.execute(
@@ -2613,7 +1889,7 @@ class Api(JournalApi):
                     (_mtime(replay_path), _size(replay_path)) if replay_path else None,
                 )
             return ("content", base, unlinked, live_note_stamp, mmr_stamp, bench_stamp,
-                    latest_game_stamp, detail_stamp, disk_stamp, cfg_stamp, ref_files, signed_in)
+                    latest_game_stamp, detail_stamp, disk_stamp, kickoff_stamp, cfg_stamp, ref_files, signed_in)
         finally:
             con.close()
 
@@ -2622,6 +1898,51 @@ class Api(JournalApi):
         matches.latest_game_id), opened in the app by its game id (url '#match/<id>'). The whole result is cached by
         (game id, content stamp, Windows time form), so live writes that touch none of the card's tables keep the
         cache warm. A newer counted live-only match is the latest instead, with TEXT."""
+        with self._one_folder():
+            return self._latest_report()
+
+    def _drop_folder_answers(self) -> None:
+        """Forget the answers about the data folder that was in use."""
+        self._look_in = None
+        self._latest_cache = self._live_pick = self._latest_game_cache = self._replay_count_cache = None
+        from backpost import progress
+        progress.clear_cache()
+
+    @contextlib.contextmanager
+    def _one_folder(self):
+        """Around a read that caches its answer. When the data folder changed meanwhile, the caches are dropped again
+        after the read: it may have filled them with the old folder's answer after _rebind_root dropped them."""
+        change = self._data_change
+        try:
+            yield
+        finally:
+            if self._data_change != change:
+                self._drop_folder_answers()
+
+    @staticmethod
+    def _progress_rev(stamp) -> str | None:
+        """Revision of stored ranked games per playlist and stat_values writes from _latest_stamp's content base
+        (zero extra reads; None without a content stamp). Format: '1v1=n:max:w|2v2=n:max:w|3v3=n:max:w|r=rev:ab'.
+        Changes when any ranked replay is stored, a stored win flips, any stat_values write lands, or the count of
+        abandoned rows in matches changes, even when Home's latest match by play time stays the same. Live-only
+        writes leave it alone."""
+        if not (isinstance(stamp, tuple) and len(stamp) >= 2 and stamp[0] == "content"):
+            return None
+        _, _, g_rows, rev, ab_rows = stamp[1]
+        by_pid = {10: [0, 0, 0], 11: [0, 0, 0], 13: [0, 0, 0]}
+        for row in g_rows:
+            slot = by_pid.get(row[3])
+            if slot is not None:
+                slot[0] += 1
+                slot[1] = row[0]
+                if row[2]:
+                    slot[2] += row[0]
+        parts = [f"{name}={by_pid[pid][0]}:{by_pid[pid][1]}:{by_pid[pid][2]}"
+                 for pid, name in ((10, "1v1"), (11, "2v2"), (13, "3v3"))]
+        parts.append(f"r={rev}:{len(ab_rows)}")
+        return "|".join(parts)
+
+    def _latest_report(self):
         db_path = Path(self._db_path())
         wal = db_path.with_name(db_path.name + "-wal")  # WAL mode: a commit may touch only the database's -wal file
         db_mtime = (_mtime(db_path), _mtime(wal), _size(wal))
@@ -2629,23 +1950,25 @@ class Api(JournalApi):
             stamp = self._latest_stamp(db_path, db_mtime)
         except Exception as exc:
             _log_exc("latest match read", exc)
-            return {"ok": False, "error": "Your last match didn't load. Try again."}
+            return {"ok": False, "error": "Your latest match didn't load. Try again."}
         live = self._latest_live(stamp)
         if isinstance(live, dict) and live.get("ok") is False:
             return live
+        progress_rev = self._progress_rev(stamp)
         from backpost import matches
-        # "voice" stays None and "app_voice" {} for the pages (empty until the UI stream)
-        av = {}
         if live is not None:  # A live-only match newer than every analysed game (its replay comes later)
             from backpost.debrief import EMPTY, TEXT
             card = matches.live_fields(live, self._reports, band=live.get("band"))  # Own band
-            return {"latest": {"name": None, "url": None, **card, "voice": None},
-                    "empty": dict(EMPTY), "text": dict(TEXT), "app_voice": av}
+            out = {"latest": {"name": None, "url": None, **card},
+                   "empty": dict(EMPTY), "text": dict(TEXT)}
+            if progress_rev is not None:
+                out["progress_rev"] = progress_rev
+            return out
         try:
             gid = self._latest_game_id(stamp)
         except Exception as exc:
             _log_exc("latest match read", exc)
-            return {"ok": False, "error": "Your last match didn't load. Try again."}
+            return {"ok": False, "error": "Your latest match didn't load. Try again."}
         key = (gid, stamp, win_format.current())  # A new Windows time form builds the card again
         cached = getattr(self, "_latest_cache", None)
         if cached is not None and cached[0] == key:
@@ -2657,13 +1980,13 @@ class Api(JournalApi):
                     latest.update(self._latest_card(gid))
                 except Exception as exc:
                     _log_exc("latest match read", exc)
-                    return {"ok": False, "error": "Your last match didn't load. Try again."}
+                    return {"ok": False, "error": "Your latest match didn't load. Try again."}
             from backpost.debrief import EMPTY  # R50a: Home's empty-state strings are the overlay's
             result = {"latest": latest, "empty": dict(EMPTY)}
+            if progress_rev is not None:
+                result["progress_rev"] = progress_rev
             self._latest_cache = (key, result)
-        if result["latest"] is None:
-            return {**result, "app_voice": av}
-        return {**result, "latest": {**result["latest"], "voice": None}, "app_voice": av}  # the cache is never changed
+        return dict(result)
 
     def _latest_live(self, stamp):
         """The newest live-only match newer than every analysed game (matches.latest_live), or None; cached by the
@@ -2675,7 +1998,7 @@ class Api(JournalApi):
             if stamp is not None and (not isinstance(stamp, tuple) or not stamp or stamp[0] is not None):
                 cfg = self._cfg_or_none()
                 found = self._read(lambda con: {"ok": True, "m": _with_band(con, matches.latest_live(con, cfg))},
-                                   {"ok": True, "m": None}, error="Your last match didn't load. Try again.")
+                                   {"ok": True, "m": None}, error="Your latest match didn't load. Try again.")
                 if found.get("ok") is False:
                     return found
                 picked = found.get("m")
@@ -2697,11 +2020,12 @@ class Api(JournalApi):
         self._latest_game_cache = (stamp, gid)
         return gid
 
-    # The native Matches view. Each call reads the data root's database read-only and never raises.
+    # The native Matches view. Each call reads the data root's database read-only and never raises. One answer is one
+    # view: a game the engine stores between two of its reads is in all of it or in none.
     def _read(self, fill, missing: dict, error: str = "Matches didn't load. Try again.", *,
               timeout: float | None = None) -> dict:
         from backpost import journal
-        from backpost.db import connect_readonly, schema_ready
+        from backpost.db import connect_readonly, one_view, schema_ready
 
         path = Path(self._db_path())
         if not path.is_file():
@@ -2712,7 +2036,8 @@ class Api(JournalApi):
             try:
                 if not schema_ready(con):
                     return missing
-                return fill(con)
+                with one_view(con):
+                    return fill(con)
             finally:
                 con.close()
         except Exception as exc:
@@ -2737,6 +2062,15 @@ class Api(JournalApi):
              "summary": None, "summaries": matches.strip_summaries(())},
             error="Matches didn't load. Try again."))
 
+    def live_match(self, guid) -> dict:
+        """Targeted lookup for one live-only match by GUID across the whole history."""
+        from backpost import matches
+        cfg = self._cfg_or_none()
+        return win_format.stamp(self._read(
+            lambda con: matches.live_match(con, self._reports, cfg, str(guid or "")),
+            {"ok": False, "error": "No matches yet."},
+            error="This match didn't load. Try again."))
+
     def run_list(self) -> dict:
         """The Rocket League runs newest first ({id, state, started_at, ended_at, date, matches, wins,
         losses}); empty runs are listed with state 'empty'. the app controller (ui/src/shell/controller.ts) calls it as api().sessions()."""
@@ -2746,9 +2080,10 @@ class Api(JournalApi):
 
     sessions = run_list  # the JS name (the run list keeps it; the gap-rule focus.sessions is gone)
 
-    def session(self, session_id, band=None, sort=None) -> dict:
-        """One Rocket League run for the Session page (session_detail). Optional `band` (rank key) and `sort`
-        ('rank' | 'toward' | 'away') for the session table."""
+    def session(self, session_id, band=None, sort=None, follow=False) -> dict:
+        """One Rocket League run for the Session page (session_detail). Optional `band` (rank key or {mode: rank key}
+        map) and `sort` ('rank' | 'toward' | 'away') for the session table. `follow`: the Session page shows it now
+        (Home's card asks without it)."""
         try:
             sid = int(session_id)
         except (TypeError, ValueError):  # silent: a bad id from the page is refused with player text
@@ -2763,39 +2098,74 @@ class Api(JournalApi):
                 return opener.rl_up_or_unknown()
 
         return win_format.stamp(self._read(
-            lambda con: {**session_detail(con, sid, self._reports, cfg, rl_up=rl_up, band=band, sort=sort),
+            lambda con: {**session_detail(con, sid, self._reports, cfg, rl_up=rl_up, band=band, sort=sort,
+                                          follow=follow is True),
                          "empty": dict(EMPTY),
-                         "text": dict(TEXT), "app_voice": {}},  # No voiced copy
+                         "text": dict(TEXT)},
             {"ok": False, "error": "No sessions yet."},
             error="This session didn't load. Try again."))
+
+    def session_progress(self, session_id) -> dict:
+        """The closing run's match strip alone (session_strip.answer), for the page's short poll: no card, no stat and
+        no fetch. The page asks `session` for the rest when this answer shows a new state or another count."""
+        try:
+            sid = int(session_id)
+        except (TypeError, ValueError):  # silent: a bad id from the page is refused with player text
+            return {"ok": False, "error": "Unknown session."}
+        from backpost import opener, session_strip
+        cfg = self._cfg_or_none()
+
+        def rl_up() -> bool:
+            with opener.fresh_checks():
+                return opener.rl_up_or_unknown()
+
+        return self._read(
+            lambda con: session_strip.answer(con, sid, cfg, rl_up=rl_up),
+            {"ok": False, "error": "No sessions yet."}, error="This session didn't load. Try again.")
 
     def progress(self, playlist, range_="last8", band=None) -> dict:
         """One playlist's sessions for the Progress page, `range_` "last8" or "all"
         (backpost/progress.py). `band` the rank band the page compares with (None: the default)."""
         from backpost import progress
-        return self._read(lambda con: {**progress.progress(con, str(playlist), str(range_), band=band),
-                                       **_progress_views(con, str(playlist), str(range_), band)},
-                          progress.empty(str(playlist), str(range_)),
-                          error="Progress didn't load. Try again.")
+        pids = self._configured_player_ids()
+        cfg = self._cfg_or_none()
+        target_rank = getattr(cfg, "target_rank", None)
+        return self._read(
+            lambda con: {**progress.progress(con, str(playlist), str(range_), band=band, player_ids=pids),
+                         **_progress_views(con, str(playlist), str(range_), band,
+                                           target_rank=target_rank, player_ids=pids)},
+            progress.empty(str(playlist), str(range_)),
+            error="Progress didn't load. Try again.",
+        )
+
+    def set_target_rank(self, rank, change=0) -> dict:
+        """Persist a whole target rank (rank_benchmarks.BAND_ORDER) into config.yaml. `change`: _data_change."""
+        from backpost import app_settings
+        with self._config_edit(change) as blocked:
+            if blocked:
+                return {"ok": False, "error": blocked, "data_change": self._data_change}
+            res = app_settings.save_target_rank(self._config, str(rank or ""))
+        if res.get("ok"):
+            self._latest_cache = None
+        return res
 
     def match(self, game_id, band=None) -> dict:
         """One match for the Match view (backpost/matches.py match_detail)."""
-        from backpost import matches, rank_benchmarks
+        from backpost import matches
         try:
             gid = int(game_id)
         except (TypeError, ValueError):  # silent: a bad id from the page is refused with player text
             return {"ok": False, "error": "Unknown match."}
-        picked = band if isinstance(band, str) and band in rank_benchmarks.BAND_ORDER else None
         cfg = self._cfg_or_none()
-        return self._read(lambda con: matches.match_detail(con, gid, self._reports, cfg, band=picked),
+        return self._read(lambda con: matches.match_detail(con, gid, self._reports, cfg, band=band),
                           {"ok": False, "error": "No matches yet."},
                           error="This match didn't load. Try again.")
 
     def match_stats(self, game_id, band=None) -> dict:
         """Every stored stat of one match for the Match page's All stats tab (backpost/stat_list.py); read-only."""
-        from backpost import rank_benchmarks, stat_list
-        picked = band if isinstance(band, str) and band in rank_benchmarks.BAND_ORDER else None
-        return self._read(lambda con: stat_list.match_stat_list(con, game_id, band=picked),
+        from backpost import stat_list
+        pids = self._configured_player_ids()
+        return self._read(lambda con: stat_list.match_stat_list(con, game_id, band=band, player_ids=pids),
                           {"ok": False, "error": "No matches yet."},
                           error="Match stats didn't load. Try again.")
 
@@ -2804,7 +2174,8 @@ class Api(JournalApi):
         `playlist` ("2v2" / "3v3") keeps the stats and their game counts to the page's playlist."""
         from backpost import stat_list
         asked = str(playlist) if playlist is not None else None
-        return self._read(lambda con: stat_list.owner_stat_keys(con, asked),
+        pids = self._configured_player_ids()
+        return self._read(lambda con: stat_list.owner_stat_keys(con, asked, player_ids=pids),
                           {"ok": True, "playlist": None, "default": [], "groups": [], "stats": {}},
                           error="Stat list didn't load. Try again.")
 
@@ -2812,9 +2183,13 @@ class Api(JournalApi):
         """One stored stat of the owner over time in one playlist and range (backpost/progress.py stat_trend).
         `band` the rank band of the trend's strip (None: the own band)."""
         from backpost import progress
-        return self._read(lambda con: progress.stat_trend(con, str(playlist), str(range_), str(key or ""), band=band),
-                          {"ok": False, "error": "No matches yet."},
-                          error="Stat trend didn't load. Try again.")
+        pids = self._configured_player_ids()
+        return self._read(
+            lambda con: progress.stat_trend(con, str(playlist), str(range_), str(key or ""), band=band,
+                                            player_ids=pids),
+            {"ok": False, "error": "No matches yet."},
+            error="Stat trend didn't load. Try again.",
+        )
 
     def _latest_card(self, game_id) -> dict:
         """Home's card fields for a game (by its id): stats, team, playlist, arena, played. The
@@ -2832,7 +2207,7 @@ class Api(JournalApi):
             return {}
         card = {}
         try:
-            from backpost import debrief, journal, report, stat_list
+            from backpost import debrief, journal, stat_list
             from backpost.db import connect_readonly, schema_ready
 
             wait = getattr(self, "_read_timeout", journal.READ_TIMEOUT_S)
@@ -2854,7 +2229,7 @@ class Api(JournalApi):
                     cfg = None
                 from backpost import matches
                 try:
-                    model = debrief.game_model(con, game["id"], frames=False, cfg=cfg)
+                    model = debrief.game_model(con, game["id"], frames=False, cfg=cfg, include_stat_cards=True)
                 except Exception as exc:
                     if isinstance(exc, sqlite3.Error) and not stat_list.is_missing_table(exc):
                         raise
@@ -2874,9 +2249,16 @@ class Api(JournalApi):
                     card["verdict"] = model.get("verdict")  # line None (abandoned: its line), sub the facts
                     if model["stat_cards"]:
                         card["stats"] = _home_stats(model["stat_cards"])
-                try:  # The hero's band chip, the own rank's name (no division)
+                kickoff = None
+                try:  # The hero's band chip: rank at kickoff when known, else own rank name, else 'Rank not read yet'
                     from backpost import rank_benchmarks
-                    card["band_label"] = rank_benchmarks.own_label(con, game["playlist_id"])
+                    kickoff = rank_benchmarks.kickoff_rank(con, game["playlist_id"], game.get("player_id"),
+                                                           game.get("match_guid"))
+                    known_label = (kickoff["label"] if kickoff
+                                   else rank_benchmarks.known_own_label(con, game["playlist_id"],
+                                                                        game.get("player_id")))
+                    card["rank_known"] = known_label is not None
+                    card["band_label"] = known_label or rank_benchmarks.NO_RANK_LABEL
                 except Exception as exc:
                     if isinstance(exc, sqlite3.Error) and not stat_list.is_missing_table(exc):
                         raise
@@ -2901,7 +2283,8 @@ class Api(JournalApi):
                     warn("app", exc, "home insights")
                     card["insights"] = None
                 try:  # The card's stat rows, this match against your usual and your rank
-                    card["table"] = matches.stat_table(con, game, matches.CARD_KEYS)
+                    card["table"] = matches.stat_table(con, game, matches.CARD_KEYS,
+                                                       band=kickoff["band"] if kickoff else None, kickoff=kickoff)
                 except Exception as exc:
                     if isinstance(exc, sqlite3.Error) and not stat_list.is_missing_table(exc):
                         raise
@@ -2953,11 +2336,12 @@ class Api(JournalApi):
             return {}
 
     # Each database call owns its connection to the data root's database, next to reports/.
-    def _cfg_or_none(self):
-        """config.yaml (match views), or None when it does not load."""
+    def _cfg_or_none(self, file=None):
+        """config.yaml (match views), or None when it does not load. `file`: that one, for a read that must stay in one
+        data folder."""
         try:
             from backpost import config
-            return config.load(self._config)
+            return config.load(file or self._config)
         except Exception:  # silent: the engine reports a config error itself
             return None
 
@@ -2967,22 +2351,27 @@ class Api(JournalApi):
     # rate_moment and moment_ratings (a rating of a retired text line) are gone; no page called them.
 
     # Settings (design section 7). Secrets never leave app_settings (form_values holds no secret key).
-    # The product never pulls from ballchasing, so the page has no token row and the payload no token key;
-    # a token left in an old config.yaml or the DPAPI store is ignored here (the owner's tools/medians_pull.py reads it).
-    # The Rank medians row and the replay folder box left the page, and with them the payload's
-    # rank_medians and resolved_demos.
+    # The product never pulls from ballchasing.com, so the payload has no token key; a token left in an old config.yaml
+    # or the DPAPI store is ignored here (the owner's tools/medians_pull.py reads it). The key of Share ranked replays
+    # only uploads, and no answer holds it (replays_share_on).
+    # The Rank medians row left the page, and with it the payload's rank_medians.
     def settings(self):
-        from backpost import app_settings, config
+        from backpost import app_settings, config, paths, whats_new
+        file, change = self._folder()
+        ver = _version_text()
+        notes = whats_new.current(ver)
+        dismissed = sorted(app_settings.dismissed_setup_offers())
         try:
-            form = app_settings.form_values(self._config)
-            form.update(_appearance_values(self._config))
-            form.update(_lobby_values(self._config))
+            cfg = config.load(file)
+            form = app_settings.form_values(file, cfg=cfg)
+            form.update(_appearance_values(file, cfg=cfg))
+            form.update(_lobby_values(file, cfg=cfg))
         except config.ConfigError:  # silent: the settings page shows check_config's text
-            return {"form": None, "error": app_settings.check_config(self._config).text,
-                    "path": str(self._config), "default_backup": _default_backup(), "version": _version_text(),
+            return {"form": None, "error": app_settings.check_config(file).text, "data_change": change,
+                    "path": str(file), "version": ver,
+                    "whats_new": notes, "setup_offers_dismissed": dismissed,
                     "replay_download": app_settings.replay_download_state(),
                     "support": bool(_support_address())}
-        cfg = self._cfg_or_none()
         # The Shortcuts card's chords (toggle, report and lobby); the engine registers them only while Rocket League
         # runs
         from backpost import hotkeys as hotkey_rules, lobby
@@ -2994,21 +2383,42 @@ class Api(JournalApi):
             if lobby.normalize_pad(form[key]) == lobby.DEFAULT_PAD:
                 form[key] = lobby.PADS[lobby.DEFAULT_PAD][1]
         from backpost import backup
-        backup_info = backup.copies_info(cfg, root=self._config.parent) if cfg is not None else None
-        return {"form": form, "error": None, "path": str(self._config),
-                "default_backup": _default_backup(), "backup_info": backup_info,
+        backup_info = backup.copies_info(cfg, root=file.parent) if cfg is not None else None
+        documents = Path(self._check_env()["documents"])
+        demos = (app_settings._demos_folder(cfg, documents) if cfg is not None
+                 else documents / paths.TAGAME_SUBDIR / paths.EPIC_DEMOS)
+        replay_folder = {
+            "path": str(demos),
+            "exists": demos.is_dir(),
+            "configured": bool(cfg and cfg.demos_dir),
+        }
+        dl_custom = paths.replay_download_dir(cfg) if cfg is not None else None
+        replay_download_info = (
+            {"path": str(dl_custom), "exists": paths.dir_exists(
+                dl_custom, warn_module="app", warn_label="replay download folder check",
+                once="app-replay-download-dir-check")}
+            if dl_custom is not None else None
+        )
+        return {"form": form, "error": None, "path": str(file), "data_change": change,
+                "backup_info": backup_info,
+                "replay_folder": replay_folder,
+                "replay_download_info": replay_download_info,
                 "slots": slots, "defaults": _binding_defaults(),
-                "version": _version_text(),
+                "version": ver, "whats_new": notes,
+                "setup_offers_dismissed": dismissed,
                 "replay_download": app_settings.replay_download_state(),  # The version line; None when it cannot be read
                 "support": bool(_support_address())}  # Help draws the Support link only while true
 
-    def save_settings(self, form):
+    def save_settings(self, form, change=0):
         """Apply the changed form keys to config.yaml's text and save it through the validated path. A change the
         engine reads only at its start restarts watching by itself (_restart_when_free); the reply is {ok, message}
         and asks for no restart. A key that is not a form key (an old switch: live, overlay_opacity, coach_voice) is
-        ignored."""
-        from backpost import app_settings, backup, config, lobby
-        with self._config_lock:  # Read, change and save as one step
+        ignored. `change`: _data_change."""
+        from types import SimpleNamespace
+        from backpost import app_settings, backup, config, display_scale, lobby, paths
+        with self._config_edit(change) as blocked:
+            if blocked:
+                return {"ok": False, "message": blocked, "data_change": self._data_change}
             token_store.migrate(self._config)  # An old yaml token goes to the store before any rewrite
             try:
                 current = app_settings.form_values(self._config)
@@ -3018,6 +2428,7 @@ class Api(JournalApi):
             except config.ConfigError:  # silent: the settings page shows a fix-it message
                 return {"ok": False, "message": SETTINGS_TEXT_MISTAKE}
             except OSError as exc:
+                warn("app", app_settings.without_path(exc), "save settings: read settings")
                 return {"ok": False, "message": app_settings.io_problem("read your settings", exc)}
             changes = {}
             for key in app_settings.FORM_KEYS + APPEARANCE_KEYS + LOBBY_KEYS + JOURNAL_KEYS:
@@ -3025,10 +2436,33 @@ class Api(JournalApi):
                     continue
                 value = form[key]
                 if key == "player_ids":
-                    items = value.splitlines() if isinstance(value, str) else (value or [])
+                    if value is None:
+                        items = []
+                    elif isinstance(value, str):
+                        items = value.splitlines()
+                    elif isinstance(value, (list, tuple)):
+                        items = value
+                    else:
+                        return {"ok": False, "field": "player_ids", "message": "player_ids must be a list of account IDs."}
                     value = [str(v).strip() for v in items if str(v).strip()]
-                elif key in ("demos_dir", "backup_dir"):
-                    value = str(value or "").strip() if key == "backup_dir" else str(value or "")
+                elif key in ("demos_dir", "backup_dir", "replay_download_dir"):
+                    value = str(value or "").strip()
+                elif key == "display_scale":
+                    try:
+                        value = display_scale.parse_scale("auto" if value is None else value)
+                    except ValueError as exc:
+                        _say(f"app: display_scale refused: {exc}")
+                        return {"ok": False, "field": "display_scale",
+                                "message": "Display size must be Auto-size or 50% to 200% in steps of 10."}
+                elif key == "show_session_on_close":
+                    if not isinstance(value, bool):
+                        return {"ok": False, "field": "show_session_on_close",
+                                "message": "Show the session must be on or off."}
+                elif key == "replay_download_folder":
+                    if not isinstance(value, str) or value.strip().lower() not in config.REPLAY_DOWNLOAD_FOLDERS:
+                        return {"ok": False, "field": "replay_download_folder",
+                                "message": "Choose Game's folder or Backpost folder."}
+                    value = value.strip().lower()
                 elif key in PAD_KEYS:
                     normalized = lobby.normalize_pad(value)
                     if normalized is not None:
@@ -3036,20 +2470,42 @@ class Api(JournalApi):
                 elif key == "lobby_records":
                     if not isinstance(value, str) or value not in lobby.RECORDS_SCOPES:
                         return {"ok": False, "field": "lobby_records",
-                                "message": f"lobby_records must be one of {', '.join(lobby.RECORDS_SCOPES)}."}
+                                "message": "Pick one of the three choices for With and Vs records."}
                 if value != current[key]:
-                    changes[key] = None if key in ("demos_dir", "backup_dir") and value == "" else value
+                    changes[key] = None if key in ("demos_dir", "backup_dir", "replay_download_dir") and value == "" else value
+            # Choosing Game's folder or Backpost folder clears any custom replay_download_dir so the choice takes effect
+            if (isinstance(form, dict) and "replay_download_folder" in form
+                    and not (isinstance(form.get("replay_download_dir"), str) and form["replay_download_dir"].strip())
+                    and current["replay_download_dir"]):
+                changes["replay_download_dir"] = None
             # A coach_voice key in the form is not a form key any more: it is ignored, with no error (so are
             # live and overlay_opacity, whose rows left; the engine uses their defaults)
             if not changes:
                 return {"ok": True, "message": "No changes."}
+            if changes.get("demos_dir") and not Path(changes["demos_dir"]).is_dir():
+                return {"ok": False, "field": "demos_dir", "message": "That folder does not exist. Pick a folder that exists."}
+            if changes.get("replay_download_dir"):
+                cfg = config.load(self._config)
+                dl_target = paths.replay_download_dir(
+                    SimpleNamespace(replay_download_dir=changes["replay_download_dir"], data_dir=cfg.data_dir)
+                )
+                if dl_target is None or not paths.dir_exists(
+                        dl_target, warn_module="app", warn_label="replay download folder check",
+                        once="app-replay-download-dir-save"):
+                    return {"ok": False, "field": "replay_download_folder",
+                            "message": "That folder does not exist. Pick a folder that exists."}
+                refusal = backup.test_writable_folder(dl_target, self._config.parent, kind="replay download")
+                if refusal:
+                    return {"ok": False, "field": "replay_download_folder", "message": refusal}
             if changes.get("backup_dir") and not _backup_parent_ok(self._config, changes["backup_dir"]):
                 return {"ok": False, "field": "backup_dir", "message": BACKUP_DIR_MISSING}
             if "backup" in changes or "backup_dir" in changes:
-                backup_on = changes.get("backup", current["backup"])
-                backup_dir = (changes["backup_dir"] or "") if "backup_dir" in changes else (current["backup_dir"] or "")
-                if backup_on is True and not backup_dir and not _backup_parent_ok(self._config, str(backup.default_dir())):
-                    return {"ok": False, "field": "backup_dir", "message": BACKUP_ONEDRIVE_MISSING}
+                # A settings file from before 0.2.9 may hold no switch and no folder: what is in use now is written
+                # with the change, so a new folder neither stops backup (it holds no copy yet) nor starts it (its copies)
+                cfg = config.load(self._config)
+                changes = {"backup": current["backup"], **backup.found_settings(cfg, self._config.parent), **changes}
+                if changes["backup"] and not (changes["backup_dir"] if "backup_dir" in changes else cfg.backup_dir):
+                    return {"ok": False, "field": "backup_dir", "message": backup.FOLDER_NEEDED}
             error = app_settings.save_text(self._config, app_settings.apply_form(text, changes))
         if error:
             if "player_ids" in error:  # Player words under the field; the log keeps
@@ -3057,22 +2513,45 @@ class Api(JournalApi):
                 return {"ok": False, "field": "player_ids",
                         "message": PLAYER_IDS_MISSING if "required" in error else PLAYER_IDS_INVALID}
             return {"ok": False, "message": error}
+        if "display_scale" in changes and self._app is not None:
+            new_scale = changes["display_scale"]
+            with self._app._display_scale_lock():
+                self._app._display_scale = new_scale
+            threading.Thread(target=self._app._apply_zoom, kwargs={"resize": True},
+                             name="backpost-settings-scale", daemon=True).start()
+        if set(changes) & {"demos_dir", "backup", "backup_dir", "replay_download_folder", "replay_download_dir"}:
+            self._replay_count_cache = None
+            with self._disk_lock:
+                self._disk_at = None
         if not set(changes) - set(APPEARANCE_KEYS + LOBBY_KEYS):  # Applies at once; overlay at next sheet
             return {"ok": True, "message": SAVED_NOTICE}
         self.run_checks()
         return self._saved_reply("settings saved")
 
+    def dismiss_setup_offer(self, offer):
+        """Persist a 'Not now' of Setup ('controller' or 'backup')."""
+        from backpost import app_settings
+        key = str(offer or "").strip().lower()
+        error = app_settings.dismiss_setup_offer(key)
+        dismissed = sorted(app_settings.dismissed_setup_offers())
+        if error:
+            return {"ok": False, "message": error, "dismissed": dismissed}
+        return {"ok": True, "message": "", "dismissed": dismissed}
+
     def _save_display_scale(self, value) -> str | None:
         """Persist display_scale to config.yaml through the validated save path; no engine restart.
         Not on the JS bridge (leading underscore). Returns None on success, else the error message."""
         from backpost import app_settings, config
-        with self._config_lock:
+        with self._config_edit() as blocked:
+            if blocked:
+                return blocked
             try:
                 text = app_settings.read_text(self._config)
             except FileNotFoundError as exc:
                 warn("app", exc, "display scale: no config.yaml yet, one is written")
                 text = config.bootstrap_text()
             except OSError as exc:
+                warn("app", app_settings.without_path(exc), "display scale: read settings")
                 return app_settings.io_problem("read your settings", exc)
             return app_settings.save_text(self._config, app_settings.apply_form(text, {"display_scale": value}))
 
@@ -3110,8 +2589,8 @@ class Api(JournalApi):
                 self._capture_stop = None
         return result[0]
 
-    def apply_bindings(self, pending):
-        """The Shortcuts card's one Apply. `pending` maps any subset of the six slots to a value: key
+    def apply_bindings(self, pending, change=0):
+        """Save the shortcuts that the Shortcuts card changed. `pending` maps any subset of the six slots to a value: key
         slots "toggle", "report", "lobby" (a chord "ctrl+alt+k" or a mouse button "mouse4", today's hotkeys.normalize
         rules) and controller slots "sheet_pad", "report_pad", "lobby_pad" (a button in lobby.PADS). None, "", "off" or
         "Not set" is a slot that is not set (stored "off"; a key that is not set is never registered).
@@ -3140,17 +2619,21 @@ class Api(JournalApi):
         answers its stored value and state, as before the call; a "refused" slot's value and label are the stored
         ones too. A slot name outside the six or a `pending` that is not a mapping refuses the call with no slot
         "refused" (nothing saved, the slots as stored); a config.yaml that does not load answers every slot "refused"
-        with SETTINGS_TEXT_MISTAKE."""
+        with SETTINGS_TEXT_MISTAKE, and one that may not be edited now with the text of _config_edit. `change`:
+        _data_change."""
         from backpost import app_settings, config, hotkeys, lobby
-        with self._config_lock:  # Read, check and save as one step
+        with self._config_edit(change) as blocked:
             try:
-                cfg = config.load(self._config)
-                text = app_settings.read_text(self._config)
+                if not blocked:
+                    cfg = config.load(self._config)
+                    text = app_settings.read_text(self._config)
             except (OSError, config.ConfigError) as exc:
                 warn("app", exc, "apply bindings read")
-                return {"ok": False, "slots": {slot: {"state": "refused", "reason": SETTINGS_TEXT_MISTAKE,
-                                                      "value": None, "label": hotkeys.NOT_SET}
-                                               for slot in BINDING_SLOTS}}
+                blocked = SETTINGS_TEXT_MISTAKE
+            if blocked:
+                return {"ok": False, "data_change": self._data_change,
+                        "slots": {slot: {"state": "refused", "reason": blocked,
+                                         "value": None, "label": hotkeys.NOT_SET} for slot in BINDING_SLOTS}}
             keys = {a: getattr(cfg, k) for a, k in hotkeys.CONFIG_KEYS.items()}
             pads = {k: getattr(cfg, k) for k in PAD_KEYS}
             if not isinstance(pending, dict) or set(pending) - set(BINDING_SLOTS):
@@ -3234,14 +2717,15 @@ class Api(JournalApi):
 
     def restart_if_due(self) -> bool:
         """The waiting restart of watching (_restart_when_free) runs when no match is live. True: it ran now.
-        While an update installs (its held stop) it waits: its start would run an engine during the install."""
-        if self._root_if_due():
+        While an update installs or a backup restore runs (their held stops) it waits: its start would run an engine
+        meanwhile."""
+        if self._root_if_due() is not None:
             return True
         with self._restart_lock:
             why = self._restart_due
         if why is None:
             return False
-        if getattr(self._updater, "applying", False):
+        if getattr(self._updater, "applying", False) or self._restoring:
             return False
         if self._live_match():
             with self._restart_lock:
@@ -3257,37 +2741,109 @@ class Api(JournalApi):
         self.restart_watching()
         return True
 
-    def _root_if_due(self) -> bool:
-        """The data folder picked in Settings (choose_data_folder) applies with no restart of the app: the engine
-        stops, Api, the log and the feed move to the folder (_rebind_root, as a held start's pick) and the engine starts
-        there (no start while the user's Off stands). It waits while Rocket League runs or its state is unknown (a
-        fresh check), while a match is live and while an update installs (the new version reads settings.json). It
-        also does the waiting restart of watching: the new start reads the saved settings. True: the switch began."""
+    def _root_if_due(self) -> threading.Thread | None:
+        """Begin the switch to the data folder that waits (_move_root) when nothing holds it now. The answer is the
+        switch's thread, else None. The switch also does the waiting restart of watching: the new start reads the
+        saved settings."""
         with self._restart_lock:
             root = self._root_due
-        if root is None or getattr(self._updater, "applying", False):
-            return False
+        if root is None or self._root_waits(root):
+            return None
+        thread = threading.Thread(target=self._move_root, args=(False,), name="backpost-data-folder", daemon=True)
+        thread.start()
+        return thread
+
+    def _root_waits(self, root: Path) -> bool:
+        """True while the switch to data folder `root` must wait: an update installs (the new version reads
+        settings.json), Rocket League runs or its state is unknown (a fresh check), a match is live, or the folder has
+        no config.yaml now (its drive is gone, or the file went after the pick restored it)."""
+        if getattr(self._updater, "applying", False):
+            return True
+        why = None
         if self._rl_state() is not False or self._live_match():
-            with self._restart_lock:
-                say, self._root_waiting = not self._root_waiting, True
-            if say:
-                _app_log(self._sup, f"app: data folder {root} applies when Rocket League is closed")
-            return False
+            why = "applies when Rocket League is closed"
+        elif not os.path.isfile(root / "config.yaml"):
+            why = "waits: it is not there or has no config.yaml"
         with self._restart_lock:
-            if self._root_due != root:  # another thread took it meanwhile
-                return False
-            self._root_due, self._root_waiting = None, False
-            self._restart_due, self._restart_waiting = None, False
+            say, self._root_waiting = why not in (None, self._root_waiting), why
+        if say:
+            _app_log(self._sup, f"app: data folder {root} {why}")
+        return why is not None
 
-        def switch():
-            self._sup.stop(source="data folder")  # as restart_watching
-            self._rebind_root(root)
-            self._latest_cache = self._live_pick = self._latest_game_cache = self._replay_count_cache = None
-            self._sup.cwd = root
+    def _move_root(self, wait: bool = True) -> None:
+        """Move to the data folder that waits (_root_due), with no restart of the app: the engine stops, Api, the log
+        and the feed move to the folder (_rebind_root, as a held start's pick) and the engine starts there (no start
+        while the user's Off stands). A folder that must wait stays due. Switches run one after the other, and each
+        reads the newest pick and asks _root_waits only when its turn comes: the stop before it may take long enough
+        for Rocket League to start. `wait` False gives up when another switch runs. After a fault the engine goes on
+        in the folder that is still in use (_start_in_use)."""
+        if not self._switch_lock.acquire(blocking=wait):
+            return
+        try:
+            with self._restart_lock:
+                root = self._root_due
+                if root is not None and not self._root_repaired and root == self._config.parent.resolve():
+                    self._root_due = root = None
+            if root is None or self._root_waits(root):
+                return
+            with self._restart_lock:
+                if self._root_due != root:  # A newer pick: its own call waits for this lock
+                    return
+                self._root_due, self._root_repaired = None, False
+                self._restart_due, self._restart_waiting = None, False
+            try:
+                self._sup.cwd = root  # First: a start that comes from elsewhere meanwhile runs in the new folder
+                self._sup.stop(source="data folder")  # as restart_watching
+                self._restore_settings(root / "config.yaml")
+                if not os.path.isfile(root / "config.yaml"):  # Gone during the stop: its settings would be defaults
+                    raise FileNotFoundError(f"{root} has no config.yaml")
+                self._rebind_root(root)
+                page = getattr(self._app, "root_changed", None)  # The page drops the old folder's answers now
+                if page is not None:
+                    page()
+            except Exception as exc:
+                _log_exc(f"change to data folder {root}", exc)
+                with self._restart_lock:
+                    self._root_failed = root
+            finally:
+                self._start_in_use()
+        finally:
+            self._switch_lock.release()
+
+    def _restore_settings(self, file: Path) -> bool:
+        """Restore a missing or damaged config.yaml `file` from its .bak, with its log line. True when it did."""
+        from backpost import app_settings
+        with self._config_lock:
+            restored = app_settings.restore_config(file)
+        if restored:
+            _app_log(self._sup, restored)
+        return restored is not None
+
+    def _start_in_use(self) -> None:
+        """The start that ends a folder switch, in the folder in use. After a fault that folder may have lost its
+        config.yaml too: the start is then held, as at the app's start, since the settings would load as the defaults."""
+        self._sup.cwd = self._config.parent
+        self._restore_settings(self._config)
+        if os.path.isfile(self._config):
             self._sup.start(source="data folder")
+            return
+        text = frozen.missing_root_text(self._config.parent)
+        with self._config_lock:
+            self._root_problem = text
+        self._sup.hold_config_error(text, self._still_held)
 
-        threading.Thread(target=switch, name="backpost-data-folder", daemon=True).start()
-        return True
+    def _still_held(self) -> str | None:
+        """What a held engine asks at each start (Supervisor.hold_config_error): the text that still stands, else None
+        with Api, the log and the feed on the engine's folder. A folder that the pick has bound is not bound again."""
+        found, text = _start_root()
+        if text is not None:
+            with self._config_lock:
+                self._root_problem = text
+            return text
+        self._sup.cwd = found
+        if self._root_problem is not None or self._config.parent.resolve() != Path(found).resolve():
+            self._rebind_root(found)
+        return None
 
     def _rl_state(self):
         """Rocket League: True (runs), False (closed) or None (unknown), from a fresh process snapshot (the rule
@@ -3364,52 +2920,76 @@ class Api(JournalApi):
         return None
 
     def copy_diagnostics(self):
-        """Settings' Copy diagnostics. The redacted zip (backpost/diagnostics.py) goes to Downloads and onto the
-        clipboard as a file; nothing leaves the PC. {ok, path, text}. The page passes no folder (the bridge
-        method takes no argument); tests call _copy_diagnostics."""
+        """Settings' Copy diagnostics. The redacted zip (backpost/diagnostics.py) goes to Downloads, and onto the
+        clipboard as a file unless some player names may still be in it (then ok False, with its path); nothing leaves
+        the PC. {ok, path, text}. The page passes no folder (the bridge method takes no argument); tests call
+        _copy_diagnostics."""
         return self._copy_diagnostics()
 
-    def _diagnostics_names(self, cfg) -> list[str]:
-        """Read-only display names for diagnostics redaction (config, Epic sign-in, live/replay roster).
+    def _diagnostics_names(self, cfg) -> tuple[list[str], str]:
+        """Read-only display names for diagnostics redaction (Epic sign-in, newest replay; diagnostics.build adds those
+        of config.yaml and the database) and what could not be read ("" when all was). Each source is read on its own,
+        so a broken one loses no name of another.
         Never calls roster() or _take_signed_in(), so config.yaml and the engine stay untouched."""
-        from backpost import diagnostics, epic, roster
+        from backpost import config_redact, epic, paths, roster
         names: list[str] = []
-        try:
-            names.extend(diagnostics.config_and_local_names(self._config))
-        except Exception as exc:
-            warn("app", exc, "diagnostics: config names", once="app-diag-config-names")
+        unread: list[str] = []
         try:
             acct = epic.account()
             if isinstance(acct, dict):
                 display = str(acct.get("display_name") or "").strip()
                 if display:
                     names.append(display)
+            elif fsutil.exists(epic.tokens_path()):  # account() answers "signed out" for a sign-in it can't read
+                unread.append("the Epic account")
         except Exception as exc:
             warn("app", exc, "diagnostics: Epic account name", once="app-diag-epic-name")
+            unread.append("the Epic account")
         try:
-            for player in self._roster_candidates(cfg):
-                if not isinstance(player, dict):
-                    continue
-                name = str(player.get("name") or "").strip()
-                if not name or name == player.get("id"):
-                    continue
-                if player.get("source") == roster.SIGNED_IN and name == "Epic account":
-                    continue
-                names.append(name)
+            for folder in paths.replay_watch_dirs(cfg):
+                for player in roster.replay_players(folder, strict=True):
+                    if player["name"] != player["id"]:
+                        names.append(str(player["name"]).strip())
+            # Settings that don't load give the game's default folder, which can't answer for the folder they name
+            missed = cfg is None and fsutil.is_file(self._config) and config_redact.read(self._config).replay_folder
         except Exception as exc:
-            warn("app", exc, "diagnostics: roster names", once="app-diag-roster-names")
-        return names
+            warn("app", without_path(exc), "diagnostics: replay names", once="app-diag-replay-names")
+            missed = True
+        if missed:
+            unread.append("the newest replay")
+        return names, ", ".join(unread)
+
+    @staticmethod
+    def _diagnostics_game_roots(env: dict) -> list[object]:
+        """The folders of _check_env that a log can name: Documents, and the game's folder when the player chose it."""
+        from backpost import app_settings
+        roots: list[object] = [env["documents"]]
+        try:
+            install = app_settings.find_install(env["manifests_dir"], env["default_roots"], env["installs_file"])
+        except Exception as exc:
+            warn("app", without_path(exc), "diagnostics: game folder", once="app-diag-game-folder")
+            return roots
+        if install is not None and install not in [Path(root) for root in env["default_roots"]]:
+            roots.append(install)
+        return roots
 
     def _copy_diagnostics(self, dest=None, copy=None):
         """copy_diagnostics with the zip's folder `dest` and the clipboard step `copy` (tests). Not on the bridge
         (pywebview leaves out names that start with "_")."""
-        from backpost import app_settings, diagnostics, paths
-        lines = [f"{item['label']}: {item['level']}: {item['text']}".rstrip() for item in self.checks()["items"]]
+        from backpost import app_settings, backup, diagnostics, paths
+        lines = []
+        for item in self.checks()["items"]:
+            lines.append(f"{item['label']}: {item['level']}: {item['text']}".rstrip())
+            if item.get("title"):  # the row's tooltip: the file it read, the values found, the read error
+                lines.append(f"  {item['title']}")
         cfg = self._cfg_or_none()
         home = Path.home()
         dest_dir = dest or diagnostics.downloads_dir()
-        known_names = self._diagnostics_names(cfg)
-        extra_roots: list[object] = [dest_dir]
+        known_names, names_problem = self._diagnostics_names(cfg)
+        env = _check_env()
+        # The folder of a Portable copy as a root of its own: the first line of an older crash file names it in front of
+        # the version, which goes too when nothing tells where the folder ends
+        extra_roots: list[object] = [dest_dir, Path(sys.executable).parent, *self._diagnostics_game_roots(env)]
         missing = frozen.missing_root()
         if missing is not None:
             extra_roots.append(missing)
@@ -3418,15 +2998,25 @@ class Api(JournalApi):
                 extra_roots.append(paths.demos_dir(cfg))
             except Exception as exc:
                 warn("app", exc, "diagnostics: replay folder", once="app-diag-demos-dir")
+            dl_custom = paths.replay_download_dir(cfg)
+            if dl_custom is not None:
+                extra_roots.append(dl_custom)
+            backups = backup._abs_target(cfg, self._config.parent)  # The Backup folder row names it in the checks text
+            if backups is not None:
+                extra_roots.append(backups)
         custom_roots = diagnostics.filter_custom_roots(extra_roots, home=home)
         try:
-            path = diagnostics.build(dest_dir, state_dir=frozen.state_dir(),
-                                     data_dir=self._sup.log_dir.parent, user_name=os.environ.get("USERNAME", ""),
-                                     home=home, checks="\n".join(lines) + "\n", config_path=self._config,
-                                     names=known_names, path_roots=custom_roots)
+            path, names_left = diagnostics.build(
+                dest_dir, state_dir=frozen.state_dir(), data_dir=self._sup.log_dir.parent,
+                user_name=os.environ.get("USERNAME", ""), home=home, checks="\n".join(lines) + "\n",
+                config_path=self._config, names=known_names, path_roots=custom_roots,
+                usual_roots=env["default_roots"], names_problem=names_problem)
         except OSError as exc:
             self._sup._log(f"app: diagnostics zip failed: {type(exc).__name__}: {exc.strerror or exc}")
             return {"ok": False, "path": "", "text": app_settings.io_problem("save the diagnostics zip", exc)}
+        if names_left:  # off the clipboard, so no paste shares the zip before the player has read the warning
+            self._sup._log(f"app: diagnostics saved: {path.name}; not copied: some player names may still be in it")
+            return {"ok": False, "path": str(path), "text": diagnostics.NAMES_LEFT_TEXT}
         problem = (copy or diagnostics.copy_file_to_clipboard)(path)
         self._sup._log(f"app: diagnostics saved: {path.name}" + (f"; not copied: {problem}" if problem else ""))
         if problem:
@@ -3436,21 +3026,120 @@ class Api(JournalApi):
 
     # Data folder, Start with Windows, updates (design section 8).
     def data_folder(self):
-        root = self._config.parent
-        return {"path": str(root), "default": str(frozen.default_root(REPO)),
+        file, change = self._folder()
+        return {"path": str(file.parent), "data_change": change, "default": str(frozen.default_root(REPO)),
                 "configured": frozen.configured_root() is not None}
 
+    def restore_list(self):
+        """The Restore page's list: the backup copies with date, match count, Journal count and size, beside the counts
+        of the current data (restore.list_copies). A folder that the player looked in before is forgotten."""
+        self._look_in = None
+        return self._restore_list()
+
+    def _restore_list(self) -> dict:
+        from backpost import restore
+        file, change = self._folder()
+        return {**restore.list_copies(self._backup_cfg(file), file.parent, look_in=self._look_in), "data_change": change}
+
+    def _backup_cfg(self, file):
+        """config.yaml for a read of the copies. Settings that cannot be read name no backup folder: then only the old
+        OneDrive places are read."""
+        from types import SimpleNamespace
+        return self._cfg_or_none(file) or SimpleNamespace(backup_dir=None, backup=False)
+
+    def restore_look_in(self):
+        """The Restore page's "Look in a folder…": the folder window, then restore_list with the copies of that folder
+        too. The folder is kept here, for restore_backup, and saved nowhere; a cancel answers changed False."""
+        from backpost import backup
+        chosen, reply = self._pick_folder_dialog(self._backup_start())
+        if chosen is None:
+            return reply
+        self._look_in = backup.copies_folder(chosen)
+        return self._restore_list()
+
+    def restore_backup(self, copy_id, kind="backup", change=0):
+        """Restore the backup copy `copy_id`, one of the folder looked in (`kind` "folder", restore_look_in), or undo a
+        restore with the copy it kept (`kind` "safety"). The copy is checked first; then the engine stops and stays
+        stopped until the restore ends (restore.execute_restore). The reply carries a new data_change whenever the data
+        changed, so every page reads again."""
+        from backpost import restore
+        look_in = self._look_in
+        if not self._switch_lock.acquire(blocking=False):
+            return {"ok": False, "message": "Another folder change or restore is already running."}
+        stopped, result = False, {"ok": False, "message": restore.NOT_CHANGED}
+        try:
+            with self._config_lock:
+                blocked = self._moved(change) or self._root_problem
+                if blocked:
+                    return {"ok": False, "message": blocked, "data_change": self._data_change}
+                file = self._config
+            root = file.parent.resolve()
+            cfg = self._backup_cfg(file)
+            blocked = self._restore_waits() or restore.validate_copy(cfg, root, copy_id, kind=kind, look_in=look_in)[2]
+            if blocked is None:
+                with self._write_lock:  # A Journal write in flight ends first
+                    self._restoring = True
+                blocked = self._restore_waits()  # Again: the check of the copy can take minutes
+            if blocked:
+                return {"ok": False, "message": blocked}
+            stopped = True
+            self._sup.stop(source="restore", hold=True)
+            result = restore.execute_restore(cfg, root, copy_id, kind=kind, look_in=look_in)
+            if result["ok"] or result.get("changed"):
+                result["data_change"] = self._data_replaced()
+        except Exception as exc:
+            _log_exc("restore backup", exc)
+        finally:
+            self._restoring = False
+            try:
+                if stopped:
+                    self._start_in_use()
+                    self.run_checks()
+            finally:
+                self._switch_lock.release()
+        return result
+
+    def _restore_waits(self) -> str | None:
+        """Why a restore cannot begin now, in the player's words."""
+        if getattr(self._updater, "applying", False):
+            return "An update is installing right now. Wait for Backpost to restart."
+        if self._rl_state() is not False:
+            return "Close Rocket League before restoring a backup."
+        if self._live_match():
+            return "Wait until your match ends before restoring a backup."
+        return None
+
+    def _data_replaced(self) -> int:
+        """The data in the folder in use is another one now: the cached answers go and the pages read again, as after
+        _rebind_root. The answer is the new _data_change."""
+        with self._config_lock:
+            if self._database_marked_damaged(self._db_path()):
+                self._sup.database_damaged = False
+                if hasattr(self._sup, "database_damaged_root"):
+                    self._sup.database_damaged_root = None
+            with self._disk_lock:
+                self._disk_at = None
+            self._drop_folder_answers()
+            with self._checks_lock:
+                self._checks = {}
+                self._data_change += 1
+                change = self._data_change
+        page = getattr(self._app, "root_changed", None)
+        if page is not None:
+            page()
+        return change
+
     def open_folder(self, which="data"):
-        """The one action of a database stop state. "data": the data folder (the database's folder); "backup": the
-        newest backup folder whose copy passes its check (backup.newest_good); "logs": the engine log folder. Opens it
-        in Explorer and nothing else: no file is copied, moved, written or deleted (except creating an absent logs
-        folder). Refused under BACKPOST_NO_LAUNCH or a test run (rl_launch's guard). {"ok", "path"}."""
+        """Open a Backpost folder in Explorer. "data": the data folder (the database stop states' folder action);
+        "backup": the backup copy with the most history (backup.fullest_good); "logs": the engine log folder.
+        Opens it in Explorer and nothing else: no file is copied, moved, written or deleted (except creating an absent
+        logs folder). Refused under BACKPOST_NO_LAUNCH or a test run (rl_launch's guard). {"ok", "path"}."""
         from backpost import backup, config, rl_launch
         root = self._config.parent
         folder = root
         if which == "backup":
             try:
-                folder = backup.newest_good(config.load(self._config), root=root)
+                folder = backup.fullest_good(config.load(self._config), root=root)
             except Exception as exc:
                 warn("app", exc, "backup folder look-up")
                 folder = None
@@ -3534,148 +3223,374 @@ class Api(JournalApi):
         return {"ok": True, "path": str(path)}
 
     def choose_data_folder(self):
-        """Settings' Change button: a folder dialog, then save_data_root; the new root applies on restart."""
+        """Settings' Change button: a folder dialog, then save_data_root. A missing or damaged config.yaml is restored
+        from its .bak first; a folder that still has none is refused and nothing is saved. The folder applies now
+        (ROOT_APPLIED, sent once the engine has moved) or, with waiting True, when Rocket League closes (ROOT_NOTICE).
+        A pick of the folder in use stops nothing and drops a folder that waits; a held engine starts on any pick. The
+        reply says what became of this pick: ok False with no message when the change failed, `superseded` when a
+        newer pick took its place."""
         from backpost import app_settings
-        window = getattr(self._app, "window", None)
-        if window is None:
-            return {"ok": False, "message": "No window"}
-        import webview
-        try:
-            picked = window.create_file_dialog(webview.FileDialog.FOLDER, directory=str(self._config.parent))
-        except Exception as exc:
-            _log_exc("folder dialog", exc)  # The raw error goes to the log only
-            return {"ok": False, "message": "Couldn't open the folder picker. Try again."}
-        if not picked:
-            return {"ok": True, "message": "", "changed": False}
-        folder = picked[0] if isinstance(picked, (list, tuple)) else picked
-        error = app_settings.save_data_root(folder)
+        chosen, reply = self._pick_folder_dialog(self._config.parent)
+        if chosen is None:
+            return reply
+        restored = self._restore_settings(chosen / "config.yaml")
+        if not os.path.isfile(chosen / "config.yaml"):
+            return {"ok": False, "message": app_settings.NO_CONFIG}
+        error = app_settings.save_data_root(chosen)
         if error:
             return {"ok": False, "message": error}
-        chosen = Path(folder).resolve()
-        if self._sup.status().state == "config_error":  # The held engine starts on the picked root
-            self._rebind_root(chosen)  # Api, the log and the feed follow the engine there, no restart
-            self._sup.cwd = chosen
-            self._sup.start()
-            return {"ok": True, "message": ROOT_APPLIED, "changed": True, "path": str(chosen)}
+        held = self._sup.status().state == "config_error"
         with self._restart_lock:
-            self._root_due, self._root_waiting = chosen, False
-        if self._root_if_due():  # Rocket League is closed: the engine moves to the folder now
-            return {"ok": True, "message": ROOT_APPLIED, "changed": True, "path": str(chosen)}
-        return {"ok": True, "message": ROOT_NOTICE, "changed": True, "path": str(chosen)}
+            # Also a pick after a failed switch or during a held start: the engine never took the folder
+            self._root_repaired = (restored or self._root_problem is not None or self._root_failed == chosen
+                                   or (self._root_repaired and self._root_due == chosen))
+            self._root_due, self._root_picked, self._root_waiting = None if held else chosen, chosen, None
+            self._root_failed = None
+        if held:  # The held engine starts on the picked root
+            with self._switch_lock:
+                self._rebind_root(chosen)  # Api, the log and the feed follow the engine there, no restart
+                self._sup.cwd = chosen
+                self._sup.start()
+        else:
+            self._move_root()
+        return self._pick_reply(chosen)
+
+    def _pick_folder_dialog(self, initial: Path) -> tuple[Path | None, dict]:
+        """A native folder window that starts at `initial`, else its parent, else the home folder: (the picked folder,
+        {}), or (None, the page's answer) after a cancel or a fault."""
+        window = getattr(self._app, "window", None)
+        if window is None:
+            return None, {"ok": False, "message": "No window"}
+        import webview
+        from backpost import paths
+        start = next((f for f in (initial, initial.parent)
+                      if paths.dir_exists(f, warn_module="app", warn_label="folder dialog start",
+                                          once="app-folder-dialog-start")), Path.home())
+        try:
+            picked = window.create_file_dialog(webview.FileDialog.FOLDER, directory=str(start))
+        except Exception as exc:
+            _log_exc("folder dialog", exc)  # The raw error goes to the log only
+            return None, {"ok": False, "message": "The folder picker didn't open. Try again."}
+        if not picked:
+            return None, {"ok": True, "message": "", "changed": False}
+        return Path(picked[0] if isinstance(picked, (list, tuple)) else picked).resolve(), {}
+
+    def _choose_folder(self, key: str, initial: Path, change) -> dict:
+        """The folder window for the setting `key`, then save_settings: its reply with changed and path."""
+        chosen, reply = self._pick_folder_dialog(initial)
+        if chosen is None:
+            return reply
+        reply = self.save_settings({key: str(chosen)}, change=change)
+        return {**reply, "changed": reply["ok"], "path": str(chosen)}
+
+    def _backup_start(self) -> Path:
+        """Where the folder window opens for the backup folder: the folder in use, else the home folder."""
+        from backpost import backup
+        cfg = self._cfg_or_none()
+        return (backup._abs_target(cfg, self._config.parent) if cfg is not None else None) or Path.home()
+
+    def choose_backup_folder(self, turn_on=False, change=0):
+        """The folder window for the backup folder, for Settings' "Choose…" and, with `turn_on`, for Setup's "Choose
+        folder…" and Settings' switch while no folder is chosen: those also turn backup on. The copies get a folder of
+        their own in the pick, where a write is tested first (backup.prepare_folder); after a refusal the earlier folder
+        stays. Copies in the earlier folder stay there, and the answer says how many."""
+        from backpost import backup
+        chosen, reply = self._pick_folder_dialog(self._backup_start())
+        if chosen is None:
+            return reply
+        root, cfg = self._config.parent, self._cfg_or_none()
+        folder, made, refusal = backup.prepare_folder(chosen, root)
+        if folder is None:
+            return {"ok": False, "field": "backup_dir", "message": refusal, "changed": False}
+        earlier = backup._abs_target(cfg, root) if cfg is not None else None
+        kept = ([] if earlier is None or backup._same_path(earlier, folder)
+                else backup.own_copies(earlier, backup.source_id(root, create=False)))
+        reply = self.save_settings({"backup_dir": str(folder), **({"backup": True} if turn_on is True else {})},
+                                   change=change)
+        if not reply["ok"]:
+            if made:
+                backup.drop_empty_folder(folder)
+            return {**reply, "changed": False}
+        if kept:
+            copies = "1 earlier copy stays" if len(kept) == 1 else f"{len(kept)} earlier copies stay"
+            reply["earlier"] = f"{copies} in {earlier}."
+        return {**reply, "changed": True, "path": str(folder)}
+
+    def choose_replay_folder(self, change=0):
+        """Settings, Files and folders: Choose… of the replay folder."""
+        from backpost import app_settings
+        cfg, documents = self._cfg_or_none(), Path(self._check_env()["documents"])
+        start = app_settings._demos_folder(cfg, documents) if cfg is not None else documents
+        return self._choose_folder("demos_dir", start, change)
+
+    def choose_replay_download_folder(self, change=0):
+        """Settings, Replay download: Another folder of Save downloaded replays in. Tests that Backpost may save
+        there (backup.test_writable_folder); after a refusal the earlier choice stays."""
+        from backpost import backup, paths
+        cfg = self._cfg_or_none()
+        start = (paths.replay_download_dir(cfg) if cfg is not None else None) or Path.home()
+        chosen, reply = self._pick_folder_dialog(start)
+        if chosen is None:
+            return reply
+        reply = self.save_settings({"replay_download_dir": str(chosen)}, change=change)
+        if not reply["ok"]:
+            return {**reply, "changed": False}
+        if reply.get("message") == "No changes.":
+            refusal = backup.test_writable_folder(chosen, self._config.parent, kind="replay download")
+            if refusal:
+                return {"ok": False, "field": "replay_download_folder", "message": refusal, "changed": False}
+        return {**reply, "changed": True, "path": str(chosen)}
+
+    def _pick_reply(self, chosen: Path) -> dict:
+        """choose_data_folder's answer, read from the state that its pick of `chosen` left."""
+        with self._restart_lock:
+            due, newest, failed = self._root_due, self._root_picked, self._root_failed
+        file, change = self._folder()
+        reply = {"ok": True, "message": ROOT_APPLIED, "changed": True, "path": str(chosen), "data_change": change}
+        if newest != chosen:
+            return {**reply, "message": "", "changed": False, "superseded": True}
+        if due == chosen:
+            return {**reply, "message": ROOT_NOTICE, "waiting": True}
+        if file.parent.resolve() == chosen and failed != chosen and self._root_problem is None:
+            return reply
+        return {**reply, "ok": False, "message": "", "changed": False}
 
     def _rebind_root(self, root):
         """Point config.yaml, reports, the engine log and the update feed at data root `root` (the engine's new
-        cwd). Moves, copies and deletes nothing: files already written under the old root stay where they are.
+        cwd). Files already written under the old root stay where they are; under the new one only a damaged or
+        missing config.yaml is restored, before a page call can save over it. The cached answers, the rows of the
+        checks and the message of the last download go, since they are about the folder that was in use; a download that
+        runs keeps its guard (one at a time). The checks run again.
         Not on the bridge (no page calls it; pywebview leaves out names that start with "_")."""
+        from backpost import app_settings
         root = Path(root).resolve()
-        old = self._config.parent
-        self._config, self._reports = root / "config.yaml", root / "reports"
+        with self._config_lock:
+            restored = app_settings.restore_config(root / "config.yaml")
+            old = self._config.parent
+            self._config, self._reports = root / "config.yaml", root / "reports"
+            self._root_problem = None
+            with self._disk_lock:
+                self._disk_at = None  # the next status() reads the new root's drive
+            self._drop_folder_answers()
+            with self._checks_lock:
+                self._checks = {}
+                fetching = (getattr(self, "_fetch_state", None) or {}).get("running")
+                self._fetch_state = {"running": True, "message": "", "left": True} if fetching else {}
+                self._data_change += 1
         self._sup.log_dir = _logs_dir(root)
+        if restored:
+            _app_log(self._sup, restored)
         updater = self._updater
         if updater is not None and not os.environ.get("BACKPOST_UPDATE_FEED"):
             updater.feed = str(_data_dir(root) / "releases")  # As run() sets it
-        with self._disk_lock:
-            self._disk_at = None  # the next status() reads the new root's drive
         if old.resolve() != root:
             self._sup._log(f"app: data folder now {root} (was {old}); settings, reports and logs follow it")
+        self.run_checks()
+
+    def _disk_folders(self) -> list[tuple[Path, str]]:
+        """Each folder that Backpost writes to, with its name on the low-disk row."""
+        from backpost import app_settings, backup, paths
+        folders = [(self._config.parent, "data")]
+        cfg = self._cfg_or_none()
+        if cfg is None:
+            return folders
+        demos = app_settings._demos_folder(cfg, self._check_env()["documents"])
+        folders.append((demos, "replays"))
+        download = paths.replay_download_target(cfg, self._check_env()["documents"], game=demos)
+        if os.path.normcase(os.path.abspath(download)) != os.path.normcase(os.path.abspath(demos)):
+            folders.append((download, "replays"))
+        if backup.enabled(cfg, self._config.parent):
+            folders.append((backup._abs_target(cfg, self._config.parent), "backup"))
+        return folders
+
+    def _free_gb(self, drive: str) -> float | None:
+        """Free space of `drive`. A network drive is read on its own thread and answers with its last reading (None
+        before the first): an offline share takes many seconds, and status() holds _disk_lock here."""
+        import shutil
+
+        def read():
+            return shutil.disk_usage(drive + "\\").free / 1024 ** 3
+
+        if not _network_drive(drive):
+            return read()
+
+        def store():
+            try:
+                self._network_free[drive] = read()
+            except OSError as exc:
+                self._network_free.pop(drive, None)
+                where = _drive_words(drive)
+                warn("app", without_path(exc), f"free space of {where}", once=f"disk-check-{where}")
+            finally:
+                self._network_reads.discard(drive)
+
+        if drive not in self._network_reads:
+            self._network_reads.add(drive)
+            threading.Thread(target=store, name="backpost-network-disk", daemon=True).start()
+        return self._network_free.get(drive)
 
     def disk_state(self):
-        """{"low", "free_gb", "drive", "threshold_gb"} for the drive with the least free space
-        of the data root's; read once per DISK_CHECK_S, else the cached answer. None when
-        no drive could be read. One log line when the state flips (and one when the reads start failing)."""
+        """{"low", "free_gb", "drive", "role", "threshold_gb"} for the drive with the least free space across the data,
+        replay and backup folders (`role` names those on it, "data, replays"); read once per DISK_CHECK_S, else the
+        cached answer. None when no drive could be read. One log line when the state flips (and one when the reads
+        start failing)."""
         with self._disk_lock:
             now = time.monotonic()
             if self._disk_at is not None and now - self._disk_at < DISK_CHECK_S:
                 return self._disk
             self._disk_at = now
-            import shutil
-            folders = [self._config.parent]
+            by_drive: dict[str, list[str]] = {}
+            for folder, role in self._disk_folders():
+                roles = by_drive.setdefault(_drive_of(folder), [])
+                if role not in roles:
+                    roles.append(role)
             least, errors = None, []
-            for drive in dict.fromkeys(_drive_of(f) for f in folders):
+            for drive, roles in by_drive.items():
                 try:
-                    free = shutil.disk_usage(drive + "\\").free / 1024 ** 3
+                    free = self._free_gb(drive)
                 except Exception as exc:
-                    warn("app", exc, f"free space of {drive}", once=f"disk-check-{drive}")
-                    errors.append(f"{drive} {type(exc).__name__}: {exc}")
+                    where, exc = _drive_words(drive), without_path(exc)
+                    warn("app", exc, f"free space of {where}", once=f"disk-check-{where}")
+                    errors.append(f"{where} {type(exc).__name__}: {exc}")
                     continue
-                if least is None or free < least[0]:
-                    least = (free, drive)
+                if free is not None and (least is None or free < least[0]):
+                    least = (free, drive, roles)
             if least is None:
-                if not self._disk_failed:
+                if errors and not self._disk_failed:
                     self._sup._log("app: free space check failed: " + "; ".join(errors))
-                self._disk_failed, self._disk = True, None
+                self._disk_failed, self._disk = bool(errors), None
                 return None
             self._disk_failed = False
-            free, drive = least
-            if not self._disk_low and free < LOW_DISK_GB:
+            free, drive, roles = least
+            # A different drive starts at LOW_DISK_GB instead of inheriting the previous drive's 1 GB margin
+            threshold = LOW_DISK_GB + LOW_DISK_MARGIN_GB if (self._disk_low and drive == self._disk_drive) else LOW_DISK_GB
+            low = free < threshold
+            self._disk_drive = drive
+            if low and not self._disk_low:
                 self._disk_low = True
-                self._sup._log(f"app: low disk: {free:.1f} GB free on {drive} (below {LOW_DISK_GB} GB)")
-            elif self._disk_low and free >= LOW_DISK_GB + LOW_DISK_MARGIN_GB:
+                self._sup._log(f"app: low disk: {free:.1f} GB free on {_drive_words(drive)} (below {LOW_DISK_GB} GB)")
+            elif not low and self._disk_low:
                 self._disk_low = False
-                self._sup._log(f"app: disk space ok again: {free:.1f} GB free on {drive}")
+                self._sup._log(f"app: disk space ok again: {free:.1f} GB free on {_drive_words(drive)}")
             self._disk = {"low": self._disk_low, "free_gb": round(free, 1), "drive": drive,
-                          "threshold_gb": LOW_DISK_GB}
+                          "role": ", ".join(roles), "threshold_gb": LOW_DISK_GB}
             return self._disk
 
     def startup(self):
         from backpost import app_settings
-        app_settings.startup_check_wait(STARTUP_CHECK_WAIT_S)  # The first-run card shows the made shortcut
-        return {"available": frozen.is_frozen(), "enabled": app_settings.startup_enabled()}
+        # With the choice on, the start check may still be making a missing shortcut; an early read would draw the switch off
+        app_settings.startup_check_wait(STARTUP_CHECK_WAIT_S)
+        return app_settings.startup_state()
 
     def set_startup(self, on):
         from backpost import app_settings
-        if not frozen.is_frozen():
-            return {"ok": False, "message": "Installed app only", "enabled": app_settings.startup_enabled()}
-        error = app_settings.set_startup(bool(on))
-        return {"ok": error is None, "message": error or "", "enabled": app_settings.startup_enabled()}
+        if not app_settings.startup_here():
+            return {"ok": False, "message": app_settings.STARTUP_PORTABLE_NOTE, **app_settings.startup_state()}
+        if isinstance(on, bool):
+            flag = on
+        elif isinstance(on, str):
+            low = on.strip().lower()
+            if low in ("1", "true", "yes", "on"):
+                flag = True
+            elif low in ("0", "false", "no", "off", ""):
+                flag = False
+            else:
+                return {"ok": False, "message": "Invalid startup value.", **app_settings.startup_state()}
+        else:
+            flag = bool(on)
+        error = app_settings.set_startup(flag)
+        return {"ok": error is None, "message": error or "", **app_settings.startup_state()}
 
-    # Settings > Replays: the built-in replay fetch's Epic sign-in (device code; tokens stay in backpost.epic).
+    # Settings > Replay download: the built-in replay fetch's Epic sign-in (device code; tokens stay in backpost.epic).
     def replays_status(self):
-        from backpost import app_settings, epic
+        from backpost import app_settings, epic, replay_share
         try:
             acct = epic.account()
         except Exception as exc:
             warn("app", exc, "Epic account", once="app-replays-epic")
             acct = None
-        state = app_settings.replay_download_state()
-        source = app_settings._guard("replay_source", app_settings.check_replay_source)
+        state = app_settings.replay_download_state(acct=acct)
+        source = app_settings._guard("replay_source", lambda: app_settings.replay_source_for_state(state))
         with self._checks_lock:
             fetch = dict(getattr(self, "_fetch_state", {}) or {})
         name = (acct or {}).get("display_name") or (acct or {}).get("account_id", "")[:8]
         expired = state == "expired"  # The name stays, sign in again
+        try:
+            share = replay_share.status()
+        except Exception as exc:
+            warn("app", exc, "replay share", once="app-replay-share")
+            share = None
         return {"signed_in": state == "on", "expired": expired, "replay_download": state, "name": name,
                 "source": source.text, "source_level": source.level,
                 "fetching": bool(fetch.get("running")), "fetch_message": fetch.get("message", ""),
                 "last_fetch": self._last_fetch(), "account_warning": self._account_warning(acct),
-                "count": self._replay_count(), "replays": self._replay_folder()}
+                "count": self._replay_count(), "replays": self._replay_folder(), "share": share}
+
+    def replays_share_on(self, key=""):
+        """The yes to "Make your ranked replays public?" with the player's own upload key. The key goes into the
+        encrypted share file (replay_share) and nowhere else: no log line, no answer to the page."""
+        from backpost import replay_share
+        if not replay_share.is_key(key):
+            return {"ok": False, "message": replay_share.BAD_KEY}
+        return self._share_change("on", lambda: replay_share.turn_on(key))
+
+    def replays_share_off(self):
+        from backpost import replay_share
+        return self._share_change("off", replay_share.turn_off)
+
+    def _share_change(self, what, change):
+        from backpost import replay_share
+        try:
+            change()
+            return {"ok": True, "share": replay_share.status()}
+        except Exception as exc:
+            _log_exc(f"replay share {what}", exc)
+            return {"ok": False, "message": "Try again."}
+
+    def replays_share_page(self):
+        """Open the page that shows the player's upload key in the default browser. Refused under BACKPOST_NO_LAUNCH or
+        a test run, as open_issues."""
+        from backpost import replay_share, rl_launch
+        if rl_launch.launch_disabled():
+            return {"ok": False}
+        try:
+            import webbrowser
+            return {"ok": bool(webbrowser.open(replay_share.KEY_PAGE))}
+        except Exception as exc:
+            warn("app", exc, "open upload page")
+            return {"ok": False}
 
     def _replay_folder_read(self):
-        """(count, folder answer), cached 60 s. count: the *.replay count of the demos folder
-        (app_settings.count_replays), None when the folder is missing or the config is unreadable. The folder answer
-        Setup's Replays check row (app_settings.check_replays) as {"state", "level", "text"}, state
-        "missing" (no folder), "empty" (no .replay in it) or "ok" (from the check's level); None when the config is
-        unreadable."""
+        """(count, folder answer), cached 60 s for one data folder (its number). count: the *.replay file count of
+        the folders that Backpost reads (paths.replay_watch_dirs, app_settings.scan_replays), None when the folder is
+        missing or the config is unreadable. The folder answer: Setup's Replays check row (app_settings.scan_replays)
+        as {"state", "level", "text"}, state "missing" (no folder), "empty" (no .replay file in it) or "ok" (from the
+        check's level); None when the config is unreadable."""
         from backpost import app_settings, config
         now = time.monotonic()
+        file, change = self._folder()
         cached = getattr(self, "_replay_count_cache", None)
-        if cached and now - cached[0] < 60:
-            return cached[1]
+        if cached and cached[1] == change and now - cached[0] < 60:
+            return cached[2]
         try:
-            cfg = config.load(self._config)
+            from backpost import paths
+            cfg = config.load(file)
             documents = self._check_env()["documents"]
-            count = app_settings.count_replays(cfg, documents)
             folder = app_settings._demos_folder(cfg, documents)
-            check = app_settings.check_replays(folder)
-            state = "missing" if not Path(folder).is_dir() else "ok" if check.level == "ok" else "empty"
+            extra = paths.replay_watch_dirs(cfg, documents)[1:]
+            count, check = app_settings.scan_replays(folder, extra_folders=extra)
+            here = any(paths.dir_exists(f, warn_module="app", warn_label="replay folder check",
+                                        once="app-replay-folder-check") for f in (folder, *extra))
+            state = "missing" if not here else "ok" if check.level == "ok" else "empty"
             answer = {"state": state, "level": check.level, "text": check.text}
         except Exception as exc:
             warn("app", exc, "replay count", once="app-replay-count")
             count, answer = None, None
-        self._replay_count_cache = (now, (count, answer))
+        self._replay_count_cache = (now, change, (count, answer))
         return count, answer
 
     def _replay_count(self):
-        """The *.replay count of the demos folder (see _replay_folder_read); None when the folder is missing or the
+        """The *.replay count (see _replay_folder_read); None when the folder is missing or the
         config is unreadable."""
         return self._replay_folder_read()[0]
 
@@ -3686,15 +3601,15 @@ class Api(JournalApi):
 
     def _account_warning(self, acct):
         """The line under Settings' Replay download card when the signed-in Epic account is not an id of
-        config.yaml's player_ids (its replays download, but Backpost saves the matches of the player_ids account);
-        None when it is, when signed out, when the config is unreadable, and when no account is saved yet (a first
-        sign-in: roster() takes the signed-in account at the next read)."""
+        config.yaml's player_ids (names the saved accounts so the player can press Change);
+        None when it is, when signed out, when the config is unreadable, and when no account is saved yet."""
         from backpost import config
         raw = str((acct or {}).get("account_id") or "").strip()
         if not raw:
             return None
         try:
-            ids = {str(x).strip().lower() for x in (config.load(self._config).player_ids or [])}
+            cfg = config.load(self._config)
+            ids = {str(x).strip().lower() for x in (cfg.player_ids or [])}
         except Exception:  # silent: the engine reports a config error itself
             return None
         if not ids:
@@ -3702,12 +3617,13 @@ class Api(JournalApi):
         account = raw if raw.startswith("Epic:") else f"Epic:{raw}"
         if account.lower() in ids:
             return None
-        return f"This is not the account {brand.NAME} saves matches for."
+        return f"Matches are saved for {', '.join(p['name'] for p in self._saved_accounts(cfg))}."
 
     def _last_fetch(self):
-        """The engine's last fetch from <data_dir>/logs/replay-fetch.json: {time "HH:MM", count,
-        failed, error} or None (no file yet, unreadable, no valid config)."""
+        """The engine's last fetch from <data_dir>/logs/replay-fetch.json: {time, count,
+        failed, error} or None (no file yet, unreadable, no valid config). Shows the day when not today."""
         import json
+        from datetime import datetime
         from backpost import config, focus, replay_fetch
         try:
             path = Path(config.load(self._config).data_dir) / "logs" / replay_fetch.STATUS_NAME
@@ -3721,28 +3637,41 @@ class Api(JournalApi):
             return None
         when = str(data.get("time") or "")
         local = focus.stored_local(when)  # The UTC stamp shows as the local clock
-        return {"time": timeutil.clock_text(local) if local is not None else when, "count": int(data.get("count") or 0),
-                "failed": int(data.get("failed") or 0), "error": data.get("error") or None,
+        try:
+            count = int(data.get("count") or 0)
+            failed = int(data.get("failed") or 0)
+        except (TypeError, ValueError) as exc:
+            warn("app", exc, "fetch status fields", once="app-fetch-status-fields")
+            return None
+        if local is not None:
+            now = datetime.now(local.tzinfo)
+            time_text = timeutil.clock_text(local)
+            if local.date() != now.date():
+                time_text = f"{timeutil.short_day_text(local, now)}, {time_text}"
+        else:
+            time_text = when
+        return {"time": time_text, "count": count, "failed": failed, "error": data.get("error") or None,
                 "table": data.get("table") or None}
 
     def replays_sign_in(self):
         """Start the device-code sign-in; opens Epic's page with the code in the default browser."""
         from backpost import epic
+        self._epic_url = ""
         try:
             info = epic.start_sign_in()
         except Exception as exc:
             _log_exc("Epic sign-in", exc)
             return {"ok": False, "message": "Epic sign-in failed. Try again."}
-        url = info.get("verification_uri_complete") or ""
-        self._epic_url = url
-        self.replays_open_page()
-        return {"ok": True, "user_code": info.get("user_code", ""), "url": url,
-                "expires_in": info.get("expires_in", 0)}
+        opened = self.replays_open_page()
+        return {"ok": True, "opened": opened, "user_code": info.get("user_code", ""),
+                "url": info.get("verification_uri_complete") or "", "expires_in": info.get("expires_in", 0)}
 
     def replays_open_page(self):
-        """Open Epic's device-code page (https only) in the default browser."""
-        url = getattr(self, "_epic_url", "") or ""
-        if not url.startswith("https://"):
+        """Open the page of the sign-in in progress in the default browser; only a page of Epic (epic.is_epic_page).
+        True when it opened."""
+        from backpost import epic
+        url = epic.device_page() or getattr(self, "_epic_url", "")  # _epic_url: the login page, never one with a code
+        if not epic.is_epic_page(url):
             return False
         try:
             import webbrowser
@@ -3770,6 +3699,8 @@ class Api(JournalApi):
             _log_exc("Epic browser sign-in", exc)
             return {"status": "error", "message": "Epic sign-in failed. Try again or use the other way to sign in.",
                     "fallback": True}
+        if out.get("status") == "done":
+            self._epic_url = ""
         return out
 
     def replays_clipboard_code(self):
@@ -3795,12 +3726,14 @@ class Api(JournalApi):
     def replays_sign_in_cancel(self):
         from backpost import epic
         epic.cancel_sign_in()
+        self._epic_url = ""
         return True
 
     def replays_sign_out(self):
         """The Epic sign-out. The engine restarts by itself after it (_restart_when_free, as pick_account: after
         the match while one is live; while Off it starts nothing); the reply asks the player for nothing."""
         from backpost import epic
+        self._epic_url = ""
         try:
             epic.sign_out()
         except Exception as exc:
@@ -3809,70 +3742,127 @@ class Api(JournalApi):
         self._restart_when_free("signed out of Epic")
         return {"ok": True, "message": SIGNED_OUT}
 
-    def replays_fetch_now(self):
-        """One fetch on a background thread (owner-initiated); replays_status reports the result. Disabled
-        under playback (no Epic/PsyNet call)."""
-        from backpost import playback
-        if playback.active():
-            with self._checks_lock:
-                self._fetch_state = {"running": False, "message": brand.DOWNLOAD_OFF}
+    def _database_marked_damaged(self, database: str | Path) -> bool:
+        """True when the supervisor flagged `database`'s data root as damaged."""
+        sup = self._sup
+        if not getattr(sup, "database_damaged", False):
             return False
-        with self._checks_lock:
-            state = getattr(self, "_fetch_state", None) or {}
-            if state.get("running"):
-                return False
-            self._fetch_state = {"running": True, "message": brand.DOWNLOAD_RUNNING}
-        threading.Thread(target=self._fetch_now, name="backpost-replay-fetch-now", daemon=True).start()
+        damaged_root = getattr(sup, "database_damaged_root", None)
+        if damaged_root is not None:
+            return os.path.normcase(os.path.normpath(str(Path(database).parent))) == os.path.normcase(
+                os.path.normpath(str(damaged_root)))
         return True
 
-    def _fetch_now(self):
-        from backpost import app_settings, config, replay_fetch
+    def replays_fetch_now(self, change=0):
+        """One fetch on a background thread (owner-initiated); replays_status reports the result. It is for the data
+        folder that the page showed (`change`: _data_change), also when the folder changes before the thread runs.
+        Disabled under playback (no Epic/PsyNet call)."""
+        from backpost import playback
+        if playback.active():
+            self._fetch_ended(brand.DOWNLOAD_OFF)
+            return False
+        with self._config_lock:
+            if self._moved(change):
+                return {"ok": False, "code": "folder", "message": FOLDER_MOVED, "data_change": self._data_change}
+            origin = None if self._root_problem else (self._config, self._db_path())
+            with self._checks_lock:
+                state = getattr(self, "_fetch_state", None) or {}
+                if state.get("running"):
+                    return False
+                if self._root_problem:
+                    self._fetch_state = {"running": False, "message": self._root_problem}
+                    return {"ok": False, "code": "folder", "message": self._root_problem,
+                            "data_change": self._data_change}
+                if origin is not None and self._database_marked_damaged(origin[1]):
+                    self._fetch_state = {"running": False, "message": DATABASE_DAMAGED_TEXT}
+                    return False
+                self._fetch_state = {"running": True, "message": brand.DOWNLOAD_RUNNING}
+        threading.Thread(target=self._fetch_now, args=(origin,), name="backpost-replay-fetch-now", daemon=True).start()
+        return True
+
+    def _fetch_ended(self, message: str) -> None:
+        """The end of a download. Its message is about the data folder it began in: after a change of the folder
+        (_rebind_root sets "left") the page gets none."""
+        with self._checks_lock:
+            left = (getattr(self, "_fetch_state", None) or {}).get("left")
+            self._fetch_state = {"running": False, "message": "" if left else message}
+
+    def _fetch_now(self, origin: tuple[Path, str] | None = None):
+        """The download for `origin`: (config.yaml, database) of one data folder; None: of the folder in use."""
+        from backpost import app_settings, config, db, paths, replay_fetch, restore
         lines = []
         try:
-            cfg = config.load(self._config)
-            folder = app_settings._demos_folder(cfg, self._check_env()["documents"])
-            fetcher = replay_fetch.ReplayFetcher(cfg, folder, self._db_path(), log=lines.append)
-            if not Path(folder).is_dir():
+            if origin is None:
+                with self._config_lock:
+                    origin = self._config, self._db_path()
+            file, database = origin
+            if self._database_marked_damaged(database):
+                self._fetch_ended(DATABASE_DAMAGED_TEXT)
+                return
+            if restore.unfinished(Path(database).parent):
+                _say("app: replay fetch skipped: a restore of the database is not finished")
+                self._fetch_ended(DOWNLOAD_FAILED_TEXT)
+                return
+            check_state, check_detail = db.quick_check_state(database)
+            if check_state == "damaged":
+                _say(f"app: replay fetch skipped: database damaged ({check_detail})")
+                self._fetch_ended(DATABASE_DAMAGED_TEXT)
+                return
+            if check_state != "ok":
+                _say(f"app: replay fetch skipped: database {check_state} ({check_detail})")
+                self._fetch_ended(DOWNLOAD_FAILED_TEXT)
+                return
+            cfg = config.load(file)
+            documents = self._check_env()["documents"]
+            folder = paths.replay_download_target(cfg, documents, game=Path(app_settings._demos_folder(cfg, documents)))
+            fetcher = replay_fetch.ReplayFetcher(cfg, folder, database, log=lines.append)
+            fetcher._db_checked = True
+            write_dir = fetcher._target_dir() if hasattr(fetcher, "_target_dir") else folder
+            if not paths.dir_exists(write_dir, warn_module="app", warn_label="replay folder check",
+                                    once="app-fetch-folder-check"):
                 # Make the folder as the timed fetch does (one level, only under an existing
-                # TAGame folder); with no such parent say so with no path (the path goes to the log) and fetch nothing
+                # TAGame or data folder); with no such parent say so with no path (the path goes to the log) and fetch nothing
                 try:
-                    fetcher._ensure_folder()
+                    fetcher._ensure_folder(write_dir)
                 except OSError as exc:
-                    warn("app", exc, f"replay folder {folder}")
+                    warn("app", exc, f"replay folder {write_dir}")
                 for line in lines:
                     _say(f"app: {line}")
                 lines.clear()
-                if not Path(folder).is_dir():
-                    _say(f"app: replay fetch: replay folder {folder} not found")
-                    with self._checks_lock:
-                        self._fetch_state = {"running": False, "message": REPLAY_FOLDER_NOT_FOUND_TEXT}
+                if not paths.dir_exists(write_dir, warn_module="app", warn_label="replay folder check",
+                                        once="app-fetch-folder-check"):
+                    _say(f"app: replay fetch: replay folder {write_dir} not found")
+                    self._fetch_ended(REPLAY_FOLDER_NOT_FOUND_TEXT)
                     return
                 self._replay_count_cache = None  # The new folder: Setup and Home read it at once
             n = fetcher.fetch_now()
+            if n > 0:
+                self._replay_count_cache = None
             fetched = _downloaded(n)  # One verb, "download"
             failed = getattr(fetcher, "last_failed", 0) or 0
             if failed:  # "Downloaded 0 new replays" only when nothing failed
                 reason = str(fetcher.last_error or "download failed")
+                plural = "s" if failed != 1 else ""
                 if not reason.startswith("Rocket League updated"):  # Raw error to the log only
                     _say(f"app: replay fetch failed: {reason}")
-                    reason = "download failed"
-                message = f"Could not download {failed} replay{'s' if failed != 1 else ''}: {reason}"
+                    message = f"{failed} replay{plural} didn't download. {brand.NAME} tries again."
+                else:
+                    message = f"{failed} replay{plural} didn't download: {reason}"
                 if n > 0:
-                    message = f"{fetched}; {message}"
+                    message = f"{fetched}. {message}"
             else:
                 message = _fetch_text(fetcher, lines, fetched)
         except Exception as exc:
             _log_exc("replay fetch", exc)
             message = DOWNLOAD_FAILED_TEXT
-        with self._checks_lock:
-            self._fetch_state = {"running": False, "message": message}
+        self._fetch_ended(message)
 
     def update_status(self):
         u = self._updater
         from backpost import live
         return {"ready": bool(u and u.ready()), "version": u.version if u else None,
                 "applying": bool(u and u.applying),
-                "failed": bool(u and u.failed()),  # Its install failed in this run; no automatic try until a start
+                "failed": bool(u and u.failed()),  # Its install failed; no automatic try until the next start
                 # The last check or its download failed (until the next check): the sentence that replaces a
                 # Check for updates note that said "downloading"
                 "check_error": UPDATE_CHECK_FAILED_TEXT if (u and u.check_failed) else None,
@@ -3896,8 +3886,10 @@ class Api(JournalApi):
         with self._checks_lock:
             done, running = dict(self._checks), self._checking
         items = []
-        # A PC with only the Steam version gets the one rl_install row
-        for name in ("rl_install",) if "rl_install" in done else app_settings.CHECK_NAMES:
+        # A PC with only the Steam version gets the one rl_install row; display_mode shows only in Fullscreen
+        names = (("rl_install",) if "rl_install" in done else
+                 app_settings.CHECK_NAMES + (("display_mode",) if "display_mode" in done else ()))
+        for name in names:
             c = done.get(name)
             items.append({"name": name, "label": app_settings.CHECK_LABELS[name],
                           "level": c.level if c else ("checking" if running else "pending"),
@@ -3914,14 +3906,14 @@ class Api(JournalApi):
             reply = fn(self._check_env()["documents"])
         except Exception as exc:
             _log_exc(f"stats api ini {verb}", exc)
-            reply = {"ok": False, "text": "That didn't work. The log has details.", "result": "refused"}
+            reply = {"ok": False, "text": f"Couldn't {verb} live stats. The log has details.", "result": "refused"}
         result = reply.get("result") or ("written" if reply.get("ok") else "refused")
         _say(f"app: stats api ini {result}" + ("" if reply.get("ok") else f": {reply.get('text', '')}"))
         self.run_checks()
         return {"ok": bool(reply.get("ok")), "text": str(reply.get("text") or "")}
 
     def stats_api_enable(self):
-        """Setup's "Turn on for me": PacketSendRate and WebPort into TAStatsAPI.ini while Rocket League is closed."""
+        """Setup's "Turn on": stats_ini.enable, while Rocket League is closed."""
         from backpost import config, stats_ini
         try:
             port = config.load(self._config).stats_port
@@ -3936,9 +3928,12 @@ class Api(JournalApi):
         return self._stats_ini_call("undo", stats_ini.undo)
 
     def run_checks(self):
-        """Start the four read-only checks on a background thread (one run at a time); returns at once."""
+        """Start the read-only setup checks on a background thread; returns at once. One run at a time: a request
+        during a run gets one more run after it, since the run may have read the settings before they changed. False:
+        a run was in progress."""
         with self._checks_lock:
             if self._checking:
+                self._checks_again = True
                 return False
             self._checking = True
             self._checks = {}
@@ -3947,177 +3942,24 @@ class Api(JournalApi):
 
     def _run_checks(self):
         from backpost import app_settings
-
-        def store(check):
-            with self._checks_lock:
-                self._checks[check.name] = check
-
-        try:
-            app_settings.run_checks(self._config, on_result=store, **self._check_env())
-        except Exception as exc:
-            _log_exc("checks", exc)
-            store(app_settings.Check("config", "problem", f"The checks broke. {app_settings.CHECK_AGAIN}"))
-        finally:
-            with self._checks_lock:
-                self._checking = False
-
-
-UPDATE_CHECK_INTERVAL_S = 4 * 3600  # The running app re-checks the feed every 4 h
-UPDATE_CHECK_FAILED_TEXT = "Couldn't check for updates. Try again later."  # A failed check, or its failed download
-# An automatic install waits for the engine's session close or backup (Api._engine_busy) at most this long in a
-# row; a run left in a close state can never hold an update back for good
-UPDATE_BUSY_MAX_S = 600.0
-
-
-class Updater:
-    """Velopack updates (design section 8), frozen only. check() runs on a background thread: check, then
-    download; a ready update only sets a flag the page polls (no popup, no focus). Each check picks its source
-    with update_feed.choose (BACKPOST_UPDATE_FEED, else the local feed folder when it exists, else the public GitHub
-    repo when set, else none), so a folder that appears later wins at the next check.
-    Any error (no feed folder, not installed, network or download failure) is one app log line and no banner.
-    The thread checks at start, then every UPDATE_CHECK_INTERVAL_S until `stopped` is set
-    (run() sets it on exit); a found update downloads silently and sets ready as the start check does."""
-
-    def __init__(self, feed=None, log=_say, env_feed=None):
-        self.feed = str(feed if feed is not None else Path(_default_data_dir()) / "releases")  # UPDATE_FEED
-        self.env_feed = env_feed or None  # BACKPOST_UPDATE_FEED as run() read it: always wins, never falls through
-        self.log = log
-        self.version: str | None = None
-        self.applying = False
-        # The version whose install failed in this run: it gets no automatic try again until the next app start
-        # (Home's Restart to update still tries it)
-        self.failed_version: str | None = None
-        self._manager = None
-        self._info = None
-        self.checks = 0
-        self.downloading: str | None = None  # The found version while its download runs (outside _lock)
-        self.check_failed = False  # The last check or its download failed, until the next check (update_status)
-        self._download_thread: threading.Thread | None = None  # A download that check_now started
-        self._lock = threading.Lock()
-        self.stopped = threading.Event()  # set by run() on exit: the re-check timer ends with the app
-
-    def start(self) -> None:
-        if frozen.is_frozen():
-            threading.Thread(target=self._loop, name="backpost-update-check", daemon=True).start()
-
-    def _loop(self) -> None:
         while True:
-            if self._info is None and not self.applying:  # a downloaded update waits for Restart to update
-                self.check()
-            if self.stopped.wait(UPDATE_CHECK_INTERVAL_S):
-                return
+            file, change = self._folder()
 
-    def stop(self) -> None:
-        self.stopped.set()
+            def store(check, change=change):
+                with self._checks_lock:
+                    if change == self._data_change:  # A row about the folder that was left is never shown
+                        self._checks[check.name] = check
 
-    def check(self) -> None:
-        """The start and periodic check, on the update thread: the check, then the download, both here."""
-        with self._lock:
-            found = self._find_locked()
-        if isinstance(found, tuple):
-            self._download(*found)
-
-    def _find_locked(self):
-        """The check phase, under _lock: "ready", "downloading" (a download already runs), "up_to_date", "none",
-        "error", or (manager, info) when a newer version is found; then self.downloading holds its version and
-        the caller runs _download outside the lock. A found version that is ready or downloading is never checked
-        or downloaded a second time."""
-        from backpost import update_feed
-        if self._info is not None:
-            return "ready"
-        if self.downloading is not None:
-            return "downloading"
-        self.check_failed = False
-        self.checks += 1
-        choice = update_feed.choose(self.env_feed, self.feed)
-        self.log(f"app: update: check {self.checks} ({update_feed.describe(choice)})")
-        try:
-            kind, where = choice
-            if kind == "none":
-                return "none"
-            if kind == "folder" and not Path(where).is_dir():  # only an BACKPOST_UPDATE_FEED folder gets here missing
-                self.log(f"app: update feed {where} not found")
-                return "none"
-            import velopack
-            token = None if (self.env_feed and str(self.env_feed).strip()) else ""
-            manager = velopack.UpdateManager(update_feed.source(choice, token=token))
-            info = manager.check_for_updates()
-            if info is None:
-                return "up_to_date"
-            self.downloading = info.TargetFullRelease.Version
-            return manager, info
-        except Exception as exc:
-            self.log(f"app: update check failed: {type(exc).__name__}: {update_feed.redact(str(exc))}")
-            self.check_failed = True
-            return "error"
-
-    def _download(self, manager, info) -> None:
-        """The download phase, outside _lock (a click answers while it runs). Ready, or one log line on failure and
-        check_failed set; either way self.downloading ends (also on an error that is not an Exception)."""
-        done = False
-        try:
-            manager.download_updates(info)
-            done = True
-        except Exception as exc:
-            from backpost import update_feed
-            self.log(f"app: update check failed: {type(exc).__name__}: {update_feed.redact(str(exc))}")
-        finally:
-            with self._lock:
-                if done:
-                    self._manager, self._info = manager, info
-                    self.version = info.TargetFullRelease.Version
-                else:
-                    self.check_failed = True
-                self.downloading = None
-        if done:
-            self.log(f"app: update {self.version} ready")
-
-    def _downloading_answer(self) -> dict:
-        return {"ok": True, "state": "downloading", "version": self.downloading,
-                "message": f"Version {self.downloading} is downloading. The bar shows when it is ready."}
-
-    def check_now(self) -> dict:
-        """The manual update check (Settings > Help). It answers once the check answers: a found version downloads
-        on its own thread (the bar shows when it is ready), and a click while a download runs answers at once.
-        _lock serializes it with the periodic check; no download runs under _lock."""
-        if not frozen.is_frozen():
-            return {"ok": True, "state": "dev", "message": "Updates are off when running from source."}
-        with self._lock:
-            found = self._find_locked()
-            if isinstance(found, tuple):
-                self._download_thread = threading.Thread(target=self._download, args=found,
-                                                         name="backpost-update-download", daemon=True)
-                self._download_thread.start()
-                found = "downloading"
-            if found == "ready":
-                return {"ok": True, "state": "ready", "version": self.version,
-                        "message": f"Update {self.version} is ready. Restart to update."}
-            if found == "downloading":
-                return self._downloading_answer()
-            if found == "up_to_date":
-                return {"ok": True, "state": "up_to_date", "message": "You are on the latest version."}
-            if found == "none":
-                return {"ok": True, "state": "none", "message": "No update source is configured."}
-            return {"ok": False, "state": "error", "message": UPDATE_CHECK_FAILED_TEXT}
-
-    def ready(self) -> bool:
-        return self._info is not None
-
-    def failed(self) -> bool:
-        """The downloaded version's install failed in this run (no automatic try until the next start)."""
-        return self.failed_version is not None and self.failed_version == (self.version or "")
-
-    def apply(self, restart_args=None) -> str | None:
-        """Hand the downloaded update to Velopack's Update.exe, which waits for this process to exit, applies
-        it and restarts the app (with `restart_args`, ["--tray"] keeps a window in the tray there). None when
-        handed over, else the error (the current version keeps running)."""
-        try:
-            self._manager.wait_exit_then_apply_updates(self._info, silent=True, restart=True,
-                                                       restart_args=restart_args)
-            return None
-        except Exception as exc:
-            from backpost import update_feed
-            return f"{type(exc).__name__}: {update_feed.redact(str(exc))}"
+            try:
+                app_settings.run_checks(file, on_result=store, **self._check_env())
+            except Exception as exc:
+                _log_exc("checks", exc)
+                store(app_settings.Check("config", "problem", f"The checks broke. {app_settings.CHECK_AGAIN}"))
+            with self._checks_lock:
+                if not self._checks_again:
+                    self._checking = False
+                    return
+                self._checks_again, self._checks = False, {}
 
 
 _EXIT_GUARD_LOCK = threading.Lock()
@@ -4153,6 +3995,10 @@ class _App:
         self._placed: bool = False
         self._placing: bool = False
         self._scale_lock = threading.Lock()
+
+    def root_changed(self) -> None:
+        """Tell the page that the data folder changed; with no page yet its first status read says it."""
+        self._run_js("window.backpostRootChanged && window.backpostRootChanged()")
 
     # Only user actions call these (tray clicks, the second-instance show, first launch).
     # open_session (Rocket League closed) is engine-driven: show_behind() + flash(), never show().
@@ -4206,8 +4052,8 @@ class _App:
 
     def _foreground(self):
         """Raise and focus the window over a fullscreen Rocket League; the engine allowed it
-        (AllowSetForegroundWindow with this app's pid, app._allow_foreground) before it sent the request. Windows
-        only; failure ignored."""
+        (AllowSetForegroundWindow with this app's pid, app_signal._allow_foreground) before it sent the request.
+        Windows only; failure ignored."""
         if os.name != "nt":
             return
         try:
@@ -4249,19 +4095,23 @@ class _App:
             return None
 
     def open_latest(self, *_):
+        """Open the latest match off the tray thread; always shows the window even when no match exists."""
+        t = threading.Thread(target=self._run_open_latest, name="backpost-open-latest", daemon=True)
+        t.start()
+        return t
+
+    def _run_open_latest(self) -> None:
         latest = self._latest()
-        if self.window is None or latest is None:
+        if self.window is None:
             return
-        if latest.get("game_id") is not None:  # The app opens '#match/<id>'
-            self._run_js(f"window.backpostOpenMatch && window.backpostOpenMatch({int(latest['game_id'])})")
-        elif latest.get("match_guid"):  # a live-only latest match opens as the overlay's "live-<guid>" does
-            from backpost.live import normalize_guid
-            guid = normalize_guid(latest["match_guid"])
-            if not guid.isalnum():
-                return
-            self._run_js(f"window.backpostOpenLive && window.backpostOpenLive({guid!r})")
-        else:
-            return
+        if latest is not None:
+            if latest.get("game_id") is not None:  # The app opens '#match/<id>'
+                self._run_js(f"window.backpostOpenMatch && window.backpostOpenMatch({int(latest['game_id'])})")
+            elif latest.get("match_guid"):  # a live-only latest match opens as the overlay's "live-<guid>" does
+                from backpost.live import normalize_guid
+                guid = normalize_guid(latest["match_guid"])
+                if guid.isalnum():
+                    self._run_js(f"window.backpostOpenLive && window.backpostOpenLive({guid!r})")
         self.show()
 
     def open_report(self, path):
@@ -4288,8 +4138,9 @@ class _App:
         self.open_session(session_id)
 
     def session_again(self, session_id):
-        """Rocket League relaunched inside the close debounce: forget any prior front of this run so
-        the later real close can bring the app forward again. Unknown or malformed run id is a no-op."""
+        """Forget any prior front of this run so its next close signal can bring the app forward again: Rocket
+        League relaunched inside the close debounce, or the run's cut-off close runs again. Unknown or malformed
+        run id is a no-op."""
         if isinstance(session_id, bool):
             return
         if isinstance(session_id, int):
@@ -4318,6 +4169,12 @@ class _App:
         if self.window is None or self.quitting.is_set():
             return
         self._run_js(f"window.backpostOpenSession && window.backpostOpenSession({sid})")
+        from backpost import config
+        api = getattr(self, "api", None)
+        cfg_path = getattr(api, "_config", None)
+        if cfg_path is not None and not config.show_session_on_close_at(cfg_path):
+            self._log_line("app: session ready, staying where it is (show_session_on_close off)")
+            return
         self.show_behind()
         self.flash()
         # The page is told it shows, so its polls start again (the status pill, the Session page's 2 s chain)
@@ -4455,6 +4312,15 @@ class _App:
             user32.IsZoomed.argtypes = [ctypes.c_void_p]
             user32.ShowWindow.argtypes = [ctypes.c_void_p, ctypes.c_int]
             hwnd = ctypes.c_void_p(native.Handle.ToInt64())
+            if self.maximized() and not user32.IsZoomed(hwnd):
+                # A start in the tray only notes "maximized" on the hidden form, and each call that maximizes takes the
+                # focus. SW_SHOWNOACTIVATE opens a minimized window maximized when Windows holds this flag. Windows
+                # sends no WM_SHOWWINDOW for the minimized one, and without it the form counts as hidden.
+                placement = _window_placement(user32, hwnd.value)
+                placement.showCmd, placement.flags = SW_SHOWMINNOACTIVE, WPF_RESTORETOMAXIMIZED
+                user32.SetWindowPlacement(hwnd, ctypes.byref(placement))
+                user32.SendMessageW.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_size_t, ctypes.c_ssize_t]
+                user32.SendMessageW(hwnd, WM_SHOWWINDOW, 1, 0)
             user32.ShowWindow(hwnd, 8 if user32.IsZoomed(hwnd) else 4)  # SW_SHOWNA if maximized, else SW_SHOWNOACTIVATE
         except Exception as exc:
             warn("app", exc, "window placement")
@@ -4597,6 +4463,10 @@ class _App:
         db_path = getattr(getattr(self, "api", None), "_db_path", None)
         if not callable(db_path):  # a shell with no bridge (tests): no database to clear
             return
+        if getattr(self.api, "_restoring", False):  # The quit cuts the restore off: a write now could mix two databases
+            return
+        if getattr(self.sup, "database_damaged", False):  # The damage message says that the app made no change to it
+            return
         try:
             gone = clear_next_entry(db_path(), move=True)
             if gone:
@@ -4640,9 +4510,11 @@ class _App:
         to 30 s for digests) first, then the update; a failed hand-over restarts the engine and keeps this version
         running. `tray`: the new version starts in the tray (--tray), as a window in the tray expects."""
         updater = self.api._updater
-        if self.quitting.is_set() or updater is None or updater.applying:
+        if self.quitting.is_set() or updater is None or not updater.claim():
             return False
-        updater.applying = True
+        if getattr(self.api, "_restoring", False):  # After the claim: the restore reads `applying` after its own flag
+            updater.applying = False
+            return False
         threading.Thread(target=self._update, args=(updater, tray, auto), name="backpost-update", daemon=True).start()
         return True
 
@@ -4650,9 +4522,9 @@ class _App:
         """An update the Updater downloaded installs by itself, with no click, at a free moment
         (_install_blocker: Rocket League closed, no live match, the window in the tray, so the player who reads a
         match keeps the window) once the engine closes no session and runs no backup (_engine_wait). It starts in the
-        tray again. A version whose install failed gets no second automatic try in this run (Updater.failed; Home's
-        Restart to update still tries). The check and the download are the Updater's, unchanged. True: the install
-        started (restart_to_update)."""
+        tray again. A version whose install failed gets no second automatic try until the next app start
+        (Updater.failed; Home's Restart to update still tries). The check and the download are the Updater's. True:
+        the install started (restart_to_update)."""
         api = self.api
         updater = getattr(api, "_updater", None)
         if updater is None or not updater.ready() or updater.applying or updater.failed() or self.quitting.is_set():
@@ -4680,9 +4552,11 @@ class _App:
 
     def _install_blocker(self, fresh: bool = False) -> str | None:
         """Why an automatic install waits now, else None: Rocket League runs (or its state is unknown), a match
-        is live (Api._live_match), or the main window shows."""
+        is live (Api._live_match), a backup restore runs, or the main window shows."""
         if self._rl_answer(fresh) is not False:
             return "Rocket League runs"
+        if getattr(self.api, "_restoring", False):  # A stand-in api may lack it
+            return "a backup restore runs"
         if self.api._live_match():
             return "a match is live"
         if not self._window_hidden():
@@ -4708,24 +4582,29 @@ class _App:
     def _update(self, updater, tray: bool = False, auto: bool = False):
         before = self.icon.title if self.icon is not None else None
         if self.icon is not None:
-            self.icon.title = f"{brand.NAME} - Updating"
+            self.icon.title = UPDATING_TITLE
         self.sup.stop(30.0, hold=True)  # Held, so auto_resume never starts an engine during the update
         why = self._install_blocker(fresh=True) if auto else None  # The stop took up to 30 s; ask again
         if why is not None:  # The app never closes while Rocket League runs
             _app_log(self.sup, f"app: update {updater.version or ''} waits ({why})")
             self._update_ends(updater, before)
             return
-        error = updater.apply(["--tray"]) if tray else updater.apply()
-        if error:
-            _app_log(self.sup, f"app: warning update not installed: {error}")  # This version runs on
-            # no automatic try of this version again until the next start (Updater.failed)
-            updater.failed_version = getattr(updater, "version", None) or ""
-            self._update_ends(updater, before)
-            return
-        try:  # The next start keeps the journal's "next" entry
-            write_update_marker(_inst_dir())
+        version = getattr(updater, "version", None) or ""
+        error = None
+        try:  # Before the hand-over: from there on nothing here is sure to run
+            write_update_marker(_inst_dir(), version)
         except OSError as exc:
             warn("app", exc, "update marker write")
+            if auto:  # With no marker a failed install would come back to this same automatic install without end
+                error = "its marker was not written"
+        if error is None:
+            error = updater.apply(["--tray"]) if tray else updater.apply()
+        if error:
+            drop_update_marker(_inst_dir())
+            _app_log(self.sup, f"app: warning update not installed: {error}")  # This version runs on
+            updater.failed_version = version  # no automatic try of it until the next start (Updater.failed)
+            self._update_ends(updater, before)
+            return
         self.quit()  # exit normally; Update.exe applies after this process is gone and restarts Backpost
 
     def _update_ends(self, updater, title) -> None:
@@ -4805,6 +4684,8 @@ class _App:
             return True
         self._save_rect()
         self._page_shown(False)  # Before the form hides, so the page stops its polls
+        from backpost import progress
+        progress.clear_cache()
         self.window.hide()
         if not self.notified and self.icon is not None:
             self.notified = True
@@ -4826,53 +4707,73 @@ class _App:
             return False
         try:
             db_path = Path(api._db_path())
+            key = (str(db_path), getattr(api, "_data_change", 0))
+            if getattr(self, "_has_latest_true", None) == key:
+                return True
             if not db_path.is_file():
+                self._has_latest_false = None
+                return False
+            wal = db_path.with_name(db_path.name + "-wal")
+            cfg_path = getattr(api, "_config", None)
+            cfg_stamp = (_mtime(cfg_path), _size(cfg_path)) if cfg_path is not None else None
+            stamp = (_mtime(db_path), _size(db_path), _mtime(wal), _size(wal), cfg_stamp)
+            if getattr(self, "_has_latest_false", None) == (key, stamp):
                 return False
             import sqlite3
             from backpost import db, journal, matches, stat_list
             timeout = getattr(api, "_read_timeout", journal.READ_TIMEOUT_S)
             con = db.connect_readonly(db_path, timeout=timeout)
             try:
-                if not db.schema_ready(con):
-                    return False
-                try:
-                    if con.execute("SELECT 1 FROM games LIMIT 1").fetchone() is not None:
-                        return True
-                except sqlite3.OperationalError as exc:
-                    if not stat_list.is_missing_table(exc):
-                        raise
-                tracked = sorted(matches.tracked_playlists(api._cfg_or_none()))
-                if not tracked:
-                    return False
-                marks = ",".join("?" * len(tracked))
-                try:
-                    row = con.execute(
-                        "SELECT 1 FROM matches WHERE game_id IS NULL "
-                        "AND match_guid IS NOT NULL AND match_guid != '' "
-                        "AND ended_at IS NOT NULL AND ended_at != '' "
-                        f"AND playlist IN ({marks}) "
-                        "AND (outcome != 'abandoned' OR end_reason IS NOT NULL) LIMIT 1",
-                        tracked,
-                    ).fetchone()
-                except sqlite3.OperationalError as exc:
-                    if stat_list.is_missing_table(exc):
-                        return False
-                    if "no such column" not in str(exc).lower():
-                        raise
-                    row = con.execute(
-                        "SELECT 1 FROM matches WHERE game_id IS NULL "
-                        "AND match_guid IS NOT NULL AND match_guid != '' "
-                        "AND ended_at IS NOT NULL AND ended_at != '' "
-                        f"AND playlist IN ({marks}) "
-                        "AND outcome != 'abandoned' LIMIT 1",
-                        tracked,
-                    ).fetchone()
-                return row is not None
+                found = self._has_latest_in_db(con, api, sqlite3, db, matches, stat_list)
             finally:
                 con.close()
+            if found:
+                self._has_latest_true = key
+                self._has_latest_false = None
+            else:
+                self._has_latest_false = (key, stamp)
+            return found
         except Exception as exc:
             warn("app", exc, "latest match check", once="app-has-latest")
             return None
+
+    @staticmethod
+    def _has_latest_in_db(con, api, sqlite3, db, matches, stat_list) -> bool:
+        if not db.schema_ready(con):
+            return False
+        try:
+            if con.execute("SELECT 1 FROM games LIMIT 1").fetchone() is not None:
+                return True
+        except sqlite3.OperationalError as exc:
+            if not stat_list.is_missing_table(exc):
+                raise
+        tracked = sorted(matches.tracked_playlists(api._cfg_or_none()))
+        if not tracked:
+            return False
+        marks = ",".join("?" * len(tracked))
+        try:
+            row = con.execute(
+                "SELECT 1 FROM matches WHERE game_id IS NULL "
+                "AND match_guid IS NOT NULL AND match_guid != '' "
+                "AND ended_at IS NOT NULL AND ended_at != '' "
+                f"AND playlist IN ({marks}) "
+                "AND (outcome != 'abandoned' OR end_reason IS NOT NULL) LIMIT 1",
+                tracked,
+            ).fetchone()
+        except sqlite3.OperationalError as exc:
+            if stat_list.is_missing_table(exc):
+                return False
+            if "no such column" not in str(exc).lower():
+                raise
+            row = con.execute(
+                "SELECT 1 FROM matches WHERE game_id IS NULL "
+                "AND match_guid IS NOT NULL AND match_guid != '' "
+                "AND ended_at IS NOT NULL AND ended_at != '' "
+                f"AND playlist IN ({marks}) "
+                "AND outcome != 'abandoned' LIMIT 1",
+                tracked,
+            ).fetchone()
+        return row is not None
 
     def build_icon(self):
         from backpost import display_scale
@@ -4921,8 +4822,11 @@ class _App:
             return False
 
     def _tray_title(self) -> str:
-        """The tray tooltip: "Backpost - <state>" in the app's words ("On", "Off"), never 'watcher'."""
+        """The tray tooltip: "Backpost - <state>" in the app's words ("On", "Off"), never 'watcher'; "Updating" from
+        the engine's stop for an update to its end."""
         try:
+            if getattr(getattr(getattr(self, "api", None), "_updater", None), "applying", False):
+                return UPDATING_TITLE
             status = self.sup.status()
             api = getattr(self, "api", None)
             pill = None
@@ -5125,8 +5029,12 @@ class _App:
                 def place():
                     import ctypes
                     user32 = ctypes.WinDLL("user32")
+                    _set_window_state_normal(native)
                     if not _window_is_normal(user32, hwnd):
-                        _set_window_state_normal(native)
+                        # A form that is hidden in the tray only notes its new state: Windows would open it maximized
+                        # again. The placement gives the state to Windows, and opens the window.
+                        self._page_wake()
+                        _set_normal_placement(user32, hwnd, rect, show=True)
                     if isinstance(user32, ctypes.CDLL):
                         user32.SetWindowPos.argtypes = [
                             ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int, ctypes.c_int,
@@ -5154,28 +5062,31 @@ class _App:
                 except Exception as exc:
                     warn("app", exc, "reset app position state")
                     is_normal = False
-                if is_normal:
-                    def place_silent():
-                        import ctypes
-                        u32 = ctypes.WinDLL("user32")
-                        if isinstance(u32, ctypes.CDLL):
-                            u32.SetWindowPos.argtypes = [
-                                ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int, ctypes.c_int,
-                                ctypes.c_int, ctypes.c_int, ctypes.c_uint,
-                            ]
-                        self._placing = True
-                        try:
-                            u32.SetWindowPos(ctypes.c_void_p(hwnd), None, x, y, w, h, SWP_NOZORDER | SWP_NOACTIVATE)
-                        finally:
-                            self._placing = False
-                        u32.SetWindowPos(ctypes.c_void_p(hwnd), None, x, y, w, h, SWP_NOZORDER | SWP_NOACTIVATE)
-
+                if not is_normal:
+                    _set_normal_placement(user32, hwnd, rect)
+                    _app_log(self.sup, f"app: window position saved ({x},{y} {w}x{h}) for next open while Rocket League runs")
+                    return
+                def place_silent():
+                    import ctypes
+                    u32 = ctypes.WinDLL("user32")
+                    if isinstance(u32, ctypes.CDLL):
+                        u32.SetWindowPos.argtypes = [
+                            ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int, ctypes.c_int,
+                            ctypes.c_int, ctypes.c_int, ctypes.c_uint,
+                        ]
+                    self._placing = True
                     try:
-                        self._run_on_ui(native, place_silent)
-                    except Exception as exc:
-                        warn("app", exc, "reset app position")
-                    else:
-                        self._apply_zoom(resize=False)
+                        u32.SetWindowPos(ctypes.c_void_p(hwnd), None, x, y, w, h, SWP_NOZORDER | SWP_NOACTIVATE)
+                    finally:
+                        self._placing = False
+                    u32.SetWindowPos(ctypes.c_void_p(hwnd), None, x, y, w, h, SWP_NOZORDER | SWP_NOACTIVATE)
+
+                try:
+                    self._run_on_ui(native, place_silent)
+                except Exception as exc:
+                    warn("app", exc, "reset app position")
+                    return
+                self._apply_zoom(resize=False)
         _app_log(self.sup, f"app: window position reset to {x},{y} {w}x{h} on primary monitor")
 
     def _place_window(self) -> None:
@@ -5188,7 +5099,9 @@ class _App:
         self._placed = True
         from backpost import app_settings, display_scale, playback
         in_playback = playback.active()
-        saved = None if in_playback else app_settings.load_window_rect()
+        saved_state = None if in_playback else app_settings.load_window_state()
+        saved = saved_state[0] if saved_state is not None else None
+        was_maximized = saved_state[1] if saved_state is not None else False
         monitors = display_scale.all_monitor_work_rects() if saved is not None else []
         if saved is not None and monitors and display_scale.rect_on_monitors(saved, monitors):
             rect = saved
@@ -5201,6 +5114,7 @@ class _App:
             pct = display_scale.effective_scale(self._scale_mode(), work[2], work[3], dpi)
             rect = display_scale.default_primary_rect(work, dpi, pct)
             used_saved = False
+            was_maximized = False
             if off_screen and not in_playback:
                 app_settings.save_window_rect(rect)
         x, y, w, h = rect
@@ -5220,6 +5134,8 @@ class _App:
             finally:
                 self._placing = False
             user32.SetWindowPos(ctypes.c_void_p(hwnd), None, x, y, w, h, SWP_NOZORDER | SWP_NOACTIVATE)
+            if was_maximized:
+                _set_window_state_maximized(native)
 
         try:
             self._run_on_ui(native, move)
@@ -5229,7 +5145,7 @@ class _App:
         self._apply_zoom(resize=not used_saved)
 
     def _save_rect(self) -> None:
-        """Persist the current normal window rect to window.json (skipped in playback or non-real windows)."""
+        """Persist the current window rect and maximized state to window.json (skipped in playback or minimized)."""
         hwnd = self._window_hwnd()
         if not hwnd:
             return
@@ -5240,16 +5156,27 @@ class _App:
             import ctypes
             from ctypes import wintypes
             user32 = ctypes.WinDLL("user32")
-            if not _window_is_normal(user32, hwnd):
-                return
-            rc = wintypes.RECT()
             if isinstance(user32, ctypes.CDLL):
+                user32.IsIconic.argtypes = [ctypes.c_void_p]
+                user32.IsZoomed.argtypes = [ctypes.c_void_p]
                 user32.GetWindowRect.argtypes = [ctypes.c_void_p, ctypes.POINTER(wintypes.RECT)]
-            if not user32.GetWindowRect(ctypes.c_void_p(hwnd), ctypes.byref(rc)):
+            h_ptr = ctypes.c_void_p(hwnd)
+            if bool(user32.IsIconic(h_ptr)):
+                return
+            # After a start in the tray only the form holds "maximized", until the window opens
+            maximized = bool(user32.IsZoomed(h_ptr)) or self.maximized()
+            if maximized:
+                # Read rcNormalPosition from GetWindowPlacement so Restore never opens at screen size.
+                normal = _get_normal_rect(user32, hwnd) or app_settings.load_window_rect()
+                if normal is not None:
+                    app_settings.save_window_rect(normal, maximized=True)
+                    return
+            rc = wintypes.RECT()
+            if not user32.GetWindowRect(h_ptr, ctypes.byref(rc)):
                 return
             w, h = int(rc.right - rc.left), int(rc.bottom - rc.top)
             if w > 0 and h > 0:
-                app_settings.save_window_rect((int(rc.left), int(rc.top), w, h))
+                app_settings.save_window_rect((int(rc.left), int(rc.top), w, h), maximized=maximized)
         except Exception as exc:
             warn("app", exc, "save window rect")
 
@@ -5579,172 +5506,6 @@ class _App:
             return False
 
 
-class _TitleBar:
-    """A comctl32 window subclass on the WinForms form. WM_NCCALCSIZE keeps the side and
-    bottom frame and moves the client top up to the window top (the frame thickness when maximized, so the client
-    stays in the work area); WM_NCHITTEST answers HTCAPTION over the 32 px bar outside its three 44 px control cells
-    (native drag, double-click maximize, Snap), HTTOP on the top resize strip, HTCLIENT elsewhere;
-    DwmExtendFrameIntoClientArea keeps the DWM shadow and border. The ctypes callback lives as long as this object.
-    The top resize band (SM_CYSIZEFRAME + SM_CXPADDEDBORDER at the window's DPI) answers HTTOP, with
-    HTTOPLEFT / HTTOPRIGHT at its corners, while not maximized; the form keeps a top Padding of that band so the page
-    (and its app-region: drag bar) starts below it and the form itself gets the band's hit test."""
-
-    HTCLIENT, HTCAPTION, HTTOP, HTTOPLEFT, HTTOPRIGHT = 1, 2, 12, 13, 14
-    WM_SIZE, WM_NCCALCSIZE, WM_NCHITTEST, WM_NCDESTROY = 0x0005, 0x0083, 0x0084, 0x0082
-    WM_EXITSIZEMOVE, WM_DPICHANGED = 0x0232, 0x02E0
-    SUBCLASS_ID = 0xC184
-
-    def __init__(self, native, on_dpi_changed=None, on_exit_size_move=None, skip_suggested=None):
-        import ctypes
-        from ctypes import wintypes
-        self._ct, self._wt = ctypes, wintypes
-        self.native = native
-        self.hwnd = native.Handle.ToInt64()
-        self.zoom_factor: float = 1.0
-        self._on_dpi_changed = on_dpi_changed
-        self._on_exit_size_move = on_exit_size_move
-        self._skip_suggested = skip_suggested
-        u = self._user32 = ctypes.WinDLL("user32")  # own instances: argtypes stay local
-        c = self._comctl = ctypes.WinDLL("comctl32")
-        d = ctypes.WinDLL("dwmapi")
-        vp, sz, ss = ctypes.c_void_p, ctypes.c_size_t, ctypes.c_ssize_t
-        self.PROC = ctypes.WINFUNCTYPE(ss, vp, ctypes.c_uint, sz, ss, sz, sz)
-        c.SetWindowSubclass.argtypes = [vp, self.PROC, sz, sz]
-        c.SetWindowSubclass.restype = wintypes.BOOL
-        c.RemoveWindowSubclass.argtypes = [vp, self.PROC, sz]
-        c.DefSubclassProc.argtypes = [vp, ctypes.c_uint, sz, ss]
-        c.DefSubclassProc.restype = ss
-        u.IsZoomed.argtypes = u.GetDpiForWindow.argtypes = [vp]
-        u.ScreenToClient.argtypes = [vp, ctypes.POINTER(wintypes.POINT)]
-        u.GetClientRect.argtypes = [vp, ctypes.POINTER(wintypes.RECT)]
-        u.SetWindowPos.argtypes = [vp, vp, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_uint]
-
-        class MARGINS(ctypes.Structure):
-            _fields_ = [("l", ctypes.c_int), ("r", ctypes.c_int), ("t", ctypes.c_int), ("b", ctypes.c_int)]
-
-        self._proc = self.PROC(self._wndproc)
-        if not c.SetWindowSubclass(vp(self.hwnd), self._proc, self.SUBCLASS_ID, 0):
-            raise OSError("SetWindowSubclass failed")
-        try:
-            d.DwmExtendFrameIntoClientArea.argtypes = [vp, ctypes.POINTER(MARGINS)]
-            d.DwmExtendFrameIntoClientArea(vp(self.hwnd), ctypes.byref(MARGINS(0, 0, 1, 0)))
-        except Exception as exc:
-            warn("app", exc, "title bar frame")
-        # SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE: recalculate the frame now
-        u.SetWindowPos(vp(self.hwnd), None, 0, 0, 0, 0, 0x0020 | 0x0002 | 0x0001 | 0x0004 | 0x0010)
-        self._pad(vp(self.hwnd), not u.IsZoomed(vp(self.hwnd)))
-
-    def _pad(self, hwnd, band: bool) -> None:
-        """The top resize band stays the form's (Padding), never the page's; none when maximized."""
-        try:
-            from System.Windows.Forms import Padding
-            top = self._frame(hwnd) if band else 0
-            if self.native.Padding.Top != top:
-                self.native.Padding = Padding(0, top, 0, 0)
-        except Exception as exc:
-            warn("app", exc, "title bar padding", once="app-title-pad")
-
-    def _frame(self, hwnd) -> int:
-        """The sizing frame plus padding at this window's DPI (the maximized overhang, the top resize strip)."""
-        u = self._user32
-        dpi = u.GetDpiForWindow(hwnd) or 96
-        try:
-            return u.GetSystemMetricsForDpi(33, dpi) + u.GetSystemMetricsForDpi(92, dpi)  # SM_CYFRAME, PADDEDBORDER
-        except AttributeError:  # silent: pre-1607 Windows: system metrics at system DPI
-            return u.GetSystemMetrics(33) + u.GetSystemMetrics(92)
-
-    def _wndproc(self, hwnd, msg, wparam, lparam, _uid, _ref):
-        ct, c = self._ct, self._comctl
-        try:
-            if msg == self.WM_NCCALCSIZE and wparam:
-                rect = ct.cast(ct.c_void_p(lparam), ct.POINTER(self._wt.RECT)).contents
-                top = rect.top
-                result = c.DefSubclassProc(hwnd, msg, wparam, lparam)
-                rect.top = top + (self._frame(hwnd) if self._user32.IsZoomed(hwnd) else 0)
-                return result
-            if msg == self.WM_SIZE and wparam in (0, 2):  # SIZE_RESTORED, SIZE_MAXIMIZED (minimized: unchanged)
-                result = c.DefSubclassProc(hwnd, msg, wparam, lparam)
-                self._pad(hwnd, wparam == 0)
-                return result
-            if msg == self.WM_NCHITTEST:
-                result = c.DefSubclassProc(hwnd, msg, wparam, lparam)
-                return result if result != self.HTCLIENT else self._hit(hwnd, lparam)
-            if msg == self.WM_DPICHANGED:
-                new_dpi = int(wparam) & 0xFFFF
-                skip = getattr(self, "_skip_suggested", None)
-                if not (callable(skip) and skip()):
-                    rect = ct.cast(ct.c_void_p(lparam), ct.POINTER(self._wt.RECT)).contents
-                    self._user32.SetWindowPos(
-                        hwnd, None, rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top,
-                        SWP_NOZORDER | SWP_NOACTIVATE,
-                    )
-                self._pad(hwnd, not self._user32.IsZoomed(hwnd))
-                if self._on_dpi_changed is not None:
-                    self._on_dpi_changed(new_dpi)
-                return 0
-            if msg == self.WM_EXITSIZEMOVE:
-                if self._on_exit_size_move is not None:
-                    self._on_exit_size_move()
-            if msg == self.WM_NCDESTROY:
-                c.RemoveWindowSubclass(hwnd, self._proc, self.SUBCLASS_ID)
-        except Exception as exc:
-            warn("app", exc, "title bar hit test", once="app-title-wndproc")
-        return c.DefSubclassProc(hwnd, msg, wparam, lparam)
-
-    def _hit(self, hwnd, lparam) -> int:
-        ct, wt, u = self._ct, self._wt, self._user32
-        pt = wt.POINT(ct.c_short(lparam & 0xFFFF).value, ct.c_short((lparam >> 16) & 0xFFFF).value)
-        u.ScreenToClient(hwnd, ct.byref(pt))
-        rc = wt.RECT()
-        u.GetClientRect(hwnd, ct.byref(rc))
-        scale = ((u.GetDpiForWindow(hwnd) or 96) / 96.0) * self.zoom_factor
-        if pt.y < 0 or pt.y >= TITLE_BAR_PX * scale:
-            return self.HTCLIENT
-        band = self._frame(hwnd)
-        if not u.IsZoomed(hwnd) and pt.y < band:  # The top resize band, corners included
-            if pt.x < band:
-                return self.HTTOPLEFT
-            if pt.x >= rc.right - band:
-                return self.HTTOPRIGHT
-            return self.HTTOP
-        if pt.x >= rc.right - TITLE_CONTROLS * TITLE_CONTROL_PX * scale:
-            return self.HTCLIENT  # minimize, maximize / restore, close: the page's buttons
-        return self.HTCAPTION
-
-
-def _enable_drag_regions(native) -> None:
-    """The page covers the form, so WebView2 reports the bar's `app-region: drag` area to the host as
-    caption (CoreWebView2Settings.IsNonClientRegionSupportEnabled, WebView2 SDK 1.0.2420+). Best effort."""
-    try:
-        view = getattr(native, "webview", None)
-        if view is None:
-            return
-
-        def enable(sender=None, args=None, reload=False):
-            try:
-                core = view.CoreWebView2
-                if core is not None and not core.Settings.IsNonClientRegionSupportEnabled:
-                    core.Settings.IsNonClientRegionSupportEnabled = True
-                    if reload:
-                        core.Reload()  # the page had loaded: the setting applies from the next navigation
-            except Exception as exc:
-                warn("app", exc, "drag regions")
-
-        def run():
-            if view.CoreWebView2 is not None:
-                enable(reload=True)
-            else:  # the usual order: set at init, the first page already drags
-                view.CoreWebView2InitializationCompleted += enable
-
-        if native.InvokeRequired:
-            from System import Action
-            native.Invoke(Action(run))
-        else:
-            run()
-    except Exception as exc:
-        warn("app", exc, "drag regions")
-
-
 class IcoImage:
     """The tray image without Pillow (Pillow left the frozen build). pystray's Windows backend uses its icon only
     through image.save(file, format="ICO") into a temporary file that it then loads with LoadImage
@@ -5809,19 +5570,8 @@ def _placeholder_icon(size: int = 32) -> IcoImage:
     return IcoImage(b"\x00\x00\x01\x00" + (1).to_bytes(2, "little") + entry + image)
 
 
-def _default_backup() -> str:
-    """The backup folder the engine uses when backup_dir is empty, for the Settings
-    hint and placeholder (the legacy OneDrive folder while it exists, else the new one); "" on an error."""
-    try:
-        from backpost import backup
-        return str(backup.default_dir())
-    except Exception as exc:
-        warn("app", exc, "default backup folder")
-        return ""
-
-
 def _launch_startup_check(log) -> bool:
-    """The Start with Windows check (app_settings.ensure_startup: the stored choice, on by default) in the
+    """The Start with Windows check (app_settings.ensure_startup: the stored choice, off until chosen) in the
     background at each start. Frozen only; never under playback. In the replica sandbox only when its APPDATA
     is the sandbox's (app_settings.startup_isolated), never the user's real Startup folder. True when started."""
     from backpost import app_settings, playback
@@ -5834,12 +5584,38 @@ def _launch_startup_check(log) -> bool:
     return True
 
 
+def _start_root() -> tuple[Path, str | None]:
+    """(the data root, None), or (the default root, the text that holds the engine). One decision of the start and of
+    each Try again: frozen.chosen_root, then the restore of a missing or damaged config.yaml from its .bak. A chosen folder
+    that still has no config.yaml after it holds the engine: its settings would load as the defaults."""
+    from backpost import app_settings
+    chosen, problem = frozen.chosen_root()
+    root = chosen or frozen.default_root(REPO)
+    if problem is None:  # An unreadable settings.json restores nothing in the default folder
+        from backpost import restore
+        try:
+            restore.recover_if_needed(root)
+        except Exception as exc:  # The engine tries it again before it opens the database, and shows why it cannot
+            _say(f"restore: an interrupted restore is not ended yet ({type(exc).__name__})")
+        restored = app_settings.restore_config(root / "config.yaml")
+        if restored:
+            _say(restored)
+        if chosen is not None and not os.path.isfile(chosen / "config.yaml"):
+            return frozen.default_root(REPO), frozen.missing_root_text(chosen)
+    return root, problem
+
+
 def first_start_config(root, log) -> bool:
     """When the data root has no config.yaml, write the default one (config.write_default: never an overwrite)
-    and log one line. True when it wrote the file. Never raises: a failure is logged and the engine says the rest."""
-    from backpost import config
+    and log one line. True when it wrote the file. Never raises: a failure is logged and the engine says the rest.
+    With a config.yaml.bak that holds settings it writes nothing: the restore failed, and the next edit or start
+    tries it again."""
+    from backpost import app_settings, config
     path = Path(root) / "config.yaml"
     if path.exists():
+        return False
+    if app_settings.holds_settings(path.with_name(path.name + ".bak")):
+        log("app: first start: default config.yaml not written: config.yaml.bak is not restored yet")
         return False
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -5852,92 +5628,24 @@ def first_start_config(root, log) -> bool:
     return wrote
 
 
-class _LogBuffer:
-    """Buffers logutil lines emitted during app startup until Supervisor._log is ready.
-    Bounded to max_lines; when full, drops the oldest lines and prepends one counted line on flush.
-    On the normal path (hand_off) lines keep the flush stamp of Supervisor._log; only the early-exit
-    flush (drain) keeps the write stamp."""
-
-    def __init__(self, max_lines: int = 200) -> None:
-        self._lock = threading.Lock()
-        self._max_lines = max(1, int(max_lines))
-        self._lines: collections.deque[tuple[str, str]] | None = collections.deque()
-        self._dropped = 0
-        self._target = None
-
-    def write(self, text: str) -> None:
-        with self._lock:
-            if self._lines is not None:
-                if len(self._lines) >= self._max_lines:
-                    self._lines.popleft()
-                    self._dropped += 1
-                self._lines.append((timeutil.now_iso(), text))
-                return
-            target = self._target
-        if target is not None:
-            target(text)
-
-    def active(self) -> bool:
-        with self._lock:
-            return self._lines is not None
-
-    def _take_batch_locked(self) -> list[tuple[str, str]]:
-        batch: list[tuple[str, str]] = []
-        if self._dropped:
-            batch.append((timeutil.now_iso(),
-                          f"app: startup log buffer full; dropped {self._dropped} older line(s)"))
-            self._dropped = 0
-        if self._lines:
-            batch.extend(self._lines)
-            self._lines.clear()
-        return batch
-
-    def drain(self) -> list[tuple[str, str]]:
-        with self._lock:
-            if self._lines is None:
-                return []
-            batch = self._take_batch_locked()
-            self._lines = None
-            return batch
-
-    def hand_off(self, target) -> None:
-        while True:
-            with self._lock:
-                if self._lines is None:
-                    return
-                batch = self._take_batch_locked()
-                if not batch:
-                    self._lines = None
-                    self._target = target
-                    logutil.set_sink(target)
-                    return
-            for _stamp, line in batch:
-                target(line)
-
-
-def _flush_early_log(early_log: _LogBuffer, root: Path | None) -> None:
-    """Flush buffered startup lines to the engine log file on an early exit before Supervisor is ready."""
-    entries = early_log.drain()
-    if not entries:
-        return
+def save_found_backup_folder(root, log) -> bool:
+    """Save the backup folder that an install from before 0.2.9 uses without naming it (backup.found_settings), once:
+    from then on config.yaml names it. True when it was saved. Never raises: a fault changes nothing, is logged without
+    a path and is tried again at the next start."""
+    from backpost import app_settings, backup, config, playback
+    path = Path(root) / "config.yaml"
+    if playback.active() or not path.is_file():
+        return False
     try:
-        from backpost.app_engine import LOG_CAP_BYTES, LOG_CAP_LINE
-        log_dir = _logs_dir(frozen.data_root(REPO) if root is None else root)
-        log_dir.mkdir(parents=True, exist_ok=True)
-        path = log_dir / f"engine-{entries[0][0][:10].replace('-', '')}.txt"
-        if path.is_file() and path.stat().st_size >= LOG_CAP_BYTES:
-            with open(path, "rb") as fh:
-                fh.seek(max(0, path.stat().st_size - len(LOG_CAP_LINE) - 2))
-                capped = fh.read().rstrip(b"\r\n").endswith(LOG_CAP_LINE.encode("utf-8"))
-            if not capped:
-                with open(path, "a", encoding="utf-8") as fh:
-                    fh.write(f"{entries[0][0]} {LOG_CAP_LINE}\n")
-            return
-        with open(path, "a", encoding="utf-8") as fh:
-            for stamp, line in entries:
-                fh.write(f"{stamp} {line}\n")
+        found = backup.found_settings(config.load(path), path.parent)
+        if not found:
+            return False
+        problem = app_settings.save_text(path, app_settings.apply_form(app_settings.read_text(path), found))
     except Exception as exc:
-        warn("app", exc, "early log flush")
+        problem = type(exc).__name__
+    log("app: the backup folder in use is now saved in config.yaml" if not problem else
+        "app: the backup folder in use was not saved in config.yaml; the next start tries again")
+    return not problem
 
 
 def _lock_not_opened(folder: Path, exc: BaseException, tray_silent: bool, early_log: _LogBuffer) -> int:
@@ -5950,6 +5658,33 @@ def _lock_not_opened(folder: Path, exc: BaseException, tray_silent: bool, early_
     if not tray_silent and not rl_launch.launch_disabled():
         webview_check._default_alert(brand.NAME, f"{brand.NAME} could not start: it cannot write to {folder}.")
     return 1
+
+
+# Only the app-window methods declared on ui/src/bridge.ts Api are exposed to the pywebview page
+# (page_close belongs to the overlay window in debriefwin.py). Internal engine methods stay Python-only.
+JS_API_METHODS: tuple[str, ...] = (
+    "latest_report", "status", "matches", "match", "match_stats", "sessions", "session", "session_progress",
+    "progress", "progress_stats", "progress_trend", "checks", "run_checks", "stats_api_enable", "stats_api_undo",
+    "replays_status", "replays_sign_in", "replays_sign_in_poll", "replays_sign_in_cancel", "replays_open_page",
+    "replays_browser_sign_in", "replays_sign_in_code", "replays_clipboard_code", "replays_sign_out",
+    "replays_fetch_now", "replays_share_on", "replays_share_off", "replays_share_page", "copy_diagnostics", "settings", "save_settings", "restore_list", "restore_look_in",
+    "restore_backup", "set_target_rank", "apply_bindings", "capture_pad", "data_folder", "choose_data_folder",
+    "choose_backup_folder", "choose_replay_folder", "choose_replay_download_folder", "dismiss_setup_offer",
+    "startup", "set_startup", "update_status", "check_updates", "restart_to_update", "window_control", "restart",
+    "restart_overlay", "set_on", "open_folder", "open_issues", "open_support", "open_settings_file", "open_notices",
+    "first_run_done", "roster", "pick_account", "set_accounts", "journal_today", "journal_save",
+    "journal_add_name", "journal_rename_name", "journal_remove_name", "journal_stats", "journal_past", "live_match",
+)
+
+
+class _WindowJsApi:
+    """Thin pywebview js_api facade exposing only JS_API_METHODS to the page."""
+
+    def __init__(self, api: Api):
+        for name in JS_API_METHODS:
+            fn = getattr(api, name, None)
+            if fn is not None:
+                setattr(self, name, fn)
 
 
 def run(tray_silent: bool = False) -> int:
@@ -6006,25 +5741,34 @@ def run(tray_silent: bool = False) -> int:
         _set_app_id()
         import pystray  # only here: tests and the CLI parser never load them
         import webview
+        from backpost import webview_data
 
-        problem = frozen.settings_problem()  # Asked once, before anything writes on the root
-        root = frozen.data_root(REPO)  # settings.json's folder when valid, else the default
+        root, problem = _start_root()  # First: each write below hides a damaged config.yaml
+        from backpost import app_settings
         if problem is None:  # An unreadable settings.json never migrates the default root's token
             token_store.migrate(root / "config.yaml")  # A plaintext yaml token moves to the DPAPI store once
         supervisor = Supervisor(frozen.engine_command(), root, _logs_dir(root))  # playback logs in the sandbox
         early_log.hand_off(supervisor._log)
         if problem is None:  # A clean PC has no config.yaml; the engine then watches with no account
             first_start_config(root, supervisor._log)
+            save_found_backup_folder(root, supervisor._log)
         from backpost import live
         supervisor._log(f"app: {brand.NAME.lower()} version {live.coach_version()}")  # Version banner (after any buffered startup lines)
+        supervisor._log(f"app: runtime {live.runtime_version()}")
         api = Api(supervisor, root / "reports", root / "config.yaml")
+        api._root_problem = problem  # Before the window: no page call edits the default folder's settings
         app = _App(webview, pystray, supervisor, api)
         app.hard_exit = os._exit  # A quit that hangs ends the process; only here, never in a test
         api._app = app
         UPDATE_FEED = str(_data_dir(root) / "releases")  # <data_dir>\releases, the configured data_dir
         updater = api._updater = Updater(feed=os.environ.get("BACKPOST_UPDATE_FEED") or UPDATE_FEED, log=supervisor._log,
                                          env_feed=os.environ.get("BACKPOST_UPDATE_FEED"))  # GitHub fallback in update_feed
-        from backpost import app_settings
+        supervisor.updating = lambda: bool(getattr(updater, "applying", False))
+        # Taken at every start, also one whose settings.json cannot be read: that one checks for updates too
+        update_restart, target = take_update_marker(inst_dir)
+        updater.failed_version = failed_update(target, live.coach_version())
+        if updater.failed_version:
+            supervisor._log(f"app: warning update {target} not installed at the last try; this version runs on")
         # A --tray start shows the window at most once while the first run is not done; that start writes the
         # tray-window-shown marker so later --tray starts stay hidden, first run done or not.
         first_run = (bool(tray_silent) and app_settings.first_run_pending()
@@ -6036,7 +5780,7 @@ def run(tray_silent: bool = False) -> int:
             if tray_silent:
                 shown_why = " (first run: window shown)" if first_run else " (a click: window shown)"
                 supervisor._log("app: tray start" + (" (hidden)" if hidden else shown_why))
-            app.window = webview.create_window(brand.NAME, HTML.as_uri(), js_api=api, width=1280, height=800,
+            app.window = webview.create_window(brand.NAME, HTML.as_uri(), js_api=_WindowJsApi(api), width=1280, height=800,
                                                min_size=(1000, 700), resizable=True, on_top=False,
                                                background_color="#111111",  # The page step (Neutral dark 5, app.css), so the first paint matches
                                                hidden=hidden,  # A --tray start shows only the tray icon
@@ -6051,18 +5795,11 @@ def run(tray_silent: bool = False) -> int:
         if first_run:
             app_settings.mark_tray_window_shown()
         if problem is not None:  # An unreadable settings.json never runs the default root
-            def still_unreadable():
-                text = frozen.settings_problem()
-                if text is None:  # repaired since: the engine runs on the root settings.json names now
-                    supervisor.cwd = frozen.data_root(REPO)
-                    api._rebind_root(supervisor.cwd)  # And Api, the log and the feed with it
-                return text
-
-            supervisor.hold_config_error(problem, still_unreadable)
+            supervisor.hold_config_error(problem, api._still_held)
         else:
             # As the holder, before the engine (its tracker moves the entry); an update restart keeps it
             try:
-                journal_at_start(inst_dir, api._db_path(), supervisor._log)
+                journal_at_start(update_restart, api._db_path(), supervisor._log)
             except Exception as exc:  # the start goes on; the next start tries again
                 warn("app", exc, "journal at start")
             try:  # An Epic sign-in names the account before the engine's first start
@@ -6075,6 +5812,7 @@ def run(tray_silent: bool = False) -> int:
                 warm()
         api.run_checks()  # background thread; a result never shows or focuses the window
         _launch_startup_check(supervisor._log)  # frozen only, background
+        webview_data.launch_sweep(inst_dir, supervisor._log)
         api._updater.start()  # frozen only; dev never checks
         app.build_icon().run_detached()
         threading.Thread(target=app.watch_tooltip, name="backpost-tray-status", daemon=True).start()
@@ -6087,7 +5825,7 @@ def run(tray_silent: bool = False) -> int:
                 except Exception as exc:  # A failed start (the hook file write) is logged once; the app runs on
                     supervisor._log(f"app: replica hook not started: {type(exc).__name__}: {exc}")
             webview.settings["OPEN_EXTERNAL_LINKS_IN_BROWSER"] = False  # The page opens no window of its own
-            webview.start(gui="edgechromium")
+            webview.start(gui="edgechromium", storage_path=str(webview_data.folder(inst_dir, webview_data.APP)))
         finally:
             if replica_hook_on is not None:
                 try:

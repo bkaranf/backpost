@@ -9,6 +9,8 @@ from threading import RLock
 
 HEADER_FORMAT = "%Y-%m-%d %H-%M-%S"
 _HEADER = re.compile(r"\d{4}-\d\d-\d\d \d\d-\d\d-\d\d")
+# The hour stops at 23: a newer Python reads the ISO hour 24 as the next day, strptime refuses it.
+_PLAIN_HEADER = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2} (?:[01][0-9]|2[0-3])-[0-5][0-9]-[0-5][0-9]")
 
 
 def now_iso() -> str:
@@ -16,17 +18,27 @@ def now_iso() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
+def _plain_header(s: str) -> datetime:
+    """The UTC datetime of a text _PLAIN_HEADER matches, without strptime (a page read parses thousands).
+    Raises ValueError for an impossible day, as strptime does."""
+    return datetime.fromisoformat(f"{s[:10]}T{s[11:13]}:{s[14:16]}:{s[17:]}+00:00")
+
+
 def parse_stored(text) -> datetime | None:
     """An aware datetime for any stored stamp: offset ISO as written; naive ISO ('T' or space, the
     legacy rows) as local time; the replay header form as UTC; numeric text or a number as epoch seconds; else None."""
     if text is None or isinstance(text, bool):
         return None
-    try:
-        return datetime.fromtimestamp(float(text), timezone.utc)  # a number or numeric text: epoch seconds
-    except (TypeError, OverflowError, OSError, ValueError):  # silent: parse fallback: not epoch seconds, try text
-        pass
+    plain = type(text) is str and _PLAIN_HEADER.fullmatch(text)
+    if not plain and (type(text) is not str or ":" not in text):  # no numeric text holds a colon
+        try:
+            return datetime.fromtimestamp(float(text), timezone.utc)  # a number or numeric text: epoch seconds
+        except (TypeError, OverflowError, OSError, ValueError):  # silent: parse fallback: not epoch seconds, try text
+            pass
     s = str(text).strip()
     try:
+        if plain:
+            return _plain_header(s)
         if _HEADER.fullmatch(s):
             return datetime.strptime(s, HEADER_FORMAT).replace(tzinfo=timezone.utc)
         d = datetime.fromisoformat(s)
@@ -70,10 +82,13 @@ def local_played_at(text) -> datetime:
     """Local, timezone-aware datetime for a played_at value: header form 'YYYY-MM-DD HH-MM-SS' or ISO.
     A value without an offset is UTC. Raises ValueError when the text is neither form."""
     s = str(text or "").strip()
-    try:
-        d = datetime.strptime(s, HEADER_FORMAT)
-    except ValueError:  # silent: parse fallback: ISO text
+    if ":" in s:  # no header form holds a colon
         d = datetime.fromisoformat(s)
+    else:
+        try:
+            d = _plain_header(s) if _PLAIN_HEADER.fullmatch(s) else datetime.strptime(s, HEADER_FORMAT)
+        except ValueError:  # silent: parse fallback: ISO text
+            d = datetime.fromisoformat(s)
     if d.tzinfo is None:
         d = d.replace(tzinfo=timezone.utc)
     return d.astimezone()
@@ -110,9 +125,9 @@ def clock_text(dt, form=None) -> str:
 
 
 def span_text(start, end, form=None) -> str:
-    """'15:10 to 15:23'; one time when both are the same minute's instant."""
-    first = clock_text(start, form)
-    return first if start == end else f"{first} to {clock_text(end, form)}"
+    """'15:10 to 15:23'; one time when both print the same clock minute."""
+    first, second = clock_text(start, form), clock_text(end, form)
+    return first if first == second else f"{first} to {second}"
 
 
 def _day(dt, year: bool, form) -> str:
@@ -125,6 +140,14 @@ def _day(dt, year: bool, form) -> str:
 def day_text(dt, now, form=None) -> str:
     """'Wed 25 Nov' or 'Wed, Nov 25'; the year when it is not `now`'s year ('Tue 25 Nov 2025', 'Tue, Nov 25, 2025')."""
     return _day(dt, dt.year != now.year, form)
+
+
+def short_day_text(dt, now, form=None) -> str:
+    """The day with no weekday: '6 Dec' or 'Dec 6'; the year when it is not `now`'s year ('6 Dec 2025', 'Dec 6, 2025')."""
+    mon, year = MONTHS[dt.month - 1], dt.year != now.year
+    if _form(form).month_first:
+        return f"{mon} {dt.day}" + (f", {dt.year}" if year else "")
+    return f"{dt.day} {mon}" + (f" {dt.year}" if year else "")
 
 
 def when_text(dt, now, form=None) -> str:

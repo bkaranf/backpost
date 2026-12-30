@@ -1,5 +1,6 @@
 """Tests of the settings store: durable config, rebind, watcher settings."""
 from __future__ import annotations
+import contextlib
 import json
 import os
 import sys
@@ -40,6 +41,7 @@ GOOD_NEW = b'player_ids: ["Epic:0123456789abcdef0123456789abcdef"]\noverlay: tru
 TYPO = b'player_ids: ["Epic:0123456789abcdef0123456789abcdef"\noverlay: [\n'
 NULS = b"\x00" * 64
 BAD_UTF8 = b'player_ids: ["Epic:\xff\xfe"]\n'
+BAD_DATE = GOOD + b"note: 2026-02-30\n"  # YAML reads a date there, and no such day exists
 
 
 def _need(module, name):
@@ -97,6 +99,13 @@ def _assert_fsynced_before_replace(events, name: str, size: int) -> int:
     return at
 
 
+@pytest.fixture(autouse=True)
+def _scratch_documents(tmp_path, monkeypatch):
+    """The account list reads the newest replay of the automatic folder: never one of this PC's own replays."""
+    from backpost import paths
+    monkeypatch.setattr(paths, "documents_dir", lambda: tmp_path / "no-documents")
+
+
 @pytest.fixture
 def local(tmp_path, monkeypatch):
     """%LOCALAPPDATA% under tmp_path; returns the Backpost state folder (settings.json lives here)."""
@@ -138,6 +147,139 @@ def test_save_text_fsyncs_the_temp_before_the_load_and_the_replace(tmp_path, mon
     assert path.read_bytes() == GOOD_NEW
     assert (path.parent / "config.yaml.bak").read_bytes() == GOOD, "the .bak holds the old bytes"
     assert _names(path.parent) == ["config.yaml", "config.yaml.bak"], "no temp file left"
+
+
+@pytest.mark.parametrize("data", [b"", NULS, BAD_UTF8, None], ids=["empty", "nul-filled", "bad-utf8", "missing"])
+def test_save_text_is_refused_while_the_backup_holds_the_only_settings(tmp_path, data):
+    """The .bak is the only good copy then: this save would hide the damage and the next one would replace the .bak."""
+    path = _cfg_dir(tmp_path, data, bak=GOOD)
+    before = {p.name: p.read_bytes() for p in path.parent.iterdir()}
+    said = app_settings.save_text(path, GOOD_NEW.decode("utf-8"))
+    assert said == "Couldn't save your settings: their backup couldn't be restored. Try again."
+    assert {p.name: p.read_bytes() for p in path.parent.iterdir()} == before
+
+
+def test_save_text_keeps_damaged_bytes_apart_from_the_backup(tmp_path):
+    """With no backup that loads there is nothing to restore: the save works, and neither old file is lost."""
+    path = _cfg_dir(tmp_path, BAD_UTF8, bak=TYPO)
+    assert app_settings.save_text(path, GOOD_NEW.decode("utf-8")) is None
+    assert path.read_bytes() == GOOD_NEW
+    assert (path.parent / "config.yaml.bak").read_bytes() == TYPO
+    assert (path.parent / "config.yaml.damaged").read_bytes() == BAD_UTF8
+
+
+def test_save_text_keeps_the_backup_when_the_old_file_cannot_be_read(tmp_path, monkeypatch):
+    """Another program holds the file for a moment: bytes nobody could check never become the .bak."""
+    path = _cfg_dir(tmp_path, b"", bak=GOOD)
+    real = Path.read_bytes
+
+    def read_bytes(self):
+        if self.name == "config.yaml":
+            raise PermissionError(13, "Permission denied", str(self))
+        return real(self)
+
+    with monkeypatch.context() as mp:
+        mp.setattr(Path, "read_bytes", read_bytes)
+        error = app_settings.save_text(path, GOOD_NEW.decode("utf-8"))
+    assert error == "Couldn't save your settings: Windows refused access."
+    assert path.read_bytes() == b"" and (path.parent / "config.yaml.bak").read_bytes() == GOOD
+
+
+EDITS = {  # name: (the call, a text the saved file holds after it)
+    "account-taken": (lambda api: api._take_signed_in(restart=False), "0123456789abcdef"),  # the stored account wins
+    "account-picked": (lambda api: api.pick_account("Epic:other"), "Epic:other"),
+    "form": (lambda api: api.save_settings({"journal_reminders": False}), "journal_reminders: false"),
+    "display-scale": (lambda api: api._save_display_scale(150), "display_scale: 150"),
+    "shortcuts": (lambda api: api.apply_bindings({"toggle": "ctrl+shift+k"}), "ctrl+shift+k"),
+}
+
+
+@pytest.mark.parametrize("edit, saved", EDITS.values(), ids=EDITS)
+def test_edits_of_a_damaged_file_never_lose_the_settings(tmp_path, local, monkeypatch, edit, saved):
+    """config.yaml is emptied while the app runs. While the restore fails, two edits in a row change nothing; once it
+    works, the edit lands on the restored settings."""
+    from backpost import epic, fsutil
+    monkeypatch.setattr(epic, "account", lambda: {"account_id": "other", "display_name": "Player One"})
+    path = _cfg_dir(tmp_path, b"", bak=GOOD)
+    lines = []
+    sup = SimpleNamespace(_log=lines.append, is_off=lambda: False, stop=lambda *a, **k: None,
+                          start=lambda *a, **k: None, status=lambda: app_engine.Status(state="watching"))
+    api = rapp.Api(sup, path.parent / "reports", path, match_live=lambda: False)
+    api.run_checks = api.restart_watching = lambda *a, **k: None
+    api._roster_candidates = lambda cfg: [{"id": "Epic:other"}]
+
+    def refuse(src, dest):
+        raise PermissionError(13, "Permission denied", str(dest))
+
+    with monkeypatch.context() as mp:
+        mp.setattr(fsutil, "publish_copy", refuse)
+        edit(api)
+        edit(api)
+    assert path.read_bytes() == b"" and (path.parent / "config.yaml.bak").read_bytes() == GOOD
+    edit(api)
+    assert saved in path.read_text(encoding="utf-8")
+    assert config.load(path).overlay is False, "the setting the edit did not touch is back"
+    assert (path.parent / "config.yaml.bak").read_bytes() == GOOD
+    assert lines.count(RESTORE_LINE) == 1, lines
+
+
+def _emptied_with_other_sign_in(tmp_path, monkeypatch, bak: bytes):
+    """config.yaml is emptied while the app runs, and the Epic sign-in is another account than the one in the .bak."""
+    from backpost import epic
+    monkeypatch.setattr(epic, "account", lambda: {"account_id": "other", "display_name": "Player One"})
+    path = _cfg_dir(tmp_path, b"", bak=bak)
+    sup = SimpleNamespace(_log=lambda line: None, is_off=lambda: False)
+    api = rapp.Api(sup, path.parent / "reports", path, match_live=lambda: False)
+    api.run_checks = api.restart_watching = lambda *a, **k: None
+    return api, path
+
+
+def test_setup_offers_no_other_account_when_the_backup_holds_one(tmp_path, local, monkeypatch):
+    """The empty file reads as "no account". Setup's first answer already goes by the restored one; while the restore
+    fails it offers nobody."""
+    from backpost import fsutil
+    api, _path = _emptied_with_other_sign_in(tmp_path, monkeypatch, GOOD)
+
+    def refuse(src, dest):
+        raise PermissionError(13, "Permission denied", str(dest))
+
+    with monkeypatch.context() as mp:
+        mp.setattr(fsutil, "publish_copy", refuse)
+        waiting = api.roster()
+    first = api.roster()
+    assert (first["ok"], first["needs_account"]) == (True, False), first
+    assert [p["id"] for p in first["saved"]] == ["Epic:0123456789abcdef0123456789abcdef"], first
+    assert (waiting["ok"], waiting["players"], waiting["needs_account"]) == (False, [], False), waiting
+
+
+def test_a_pick_goes_by_the_replay_folder_of_the_restored_settings(tmp_path, local, monkeypatch):
+    """A player whose only replay is in the default folder is no player of the folder the settings name."""
+    from backpost import roster
+    chosen = tmp_path / "replays"
+    api, path = _emptied_with_other_sign_in(tmp_path, monkeypatch, GOOD + f"demos_dir: '{chosen}'\n".encode("utf-8"))
+    monkeypatch.setattr(roster, "replay_players", lambda folder, load_info=None: [] if Path(folder) == chosen else [
+        {"id": "Epic:default", "name": "Player Two", "platform": "Epic", "source": "replay"}])
+    assert api.pick_account("Epic:default")["ok"] is False
+    assert config.load(path).player_ids == ["Epic:0123456789abcdef0123456789abcdef"]
+
+
+@pytest.mark.parametrize("edit, said", [
+    (lambda api: api.save_settings({"journal_reminders": True}), lambda r: r["message"]),
+    (lambda api: api.apply_bindings({"toggle": "ctrl+shift+f8"}), lambda r: r["slots"]["toggle"]["reason"]),
+], ids=["form", "shortcuts"])
+def test_an_edit_equal_to_a_default_is_no_success_while_the_restore_fails(tmp_path, local, monkeypatch, edit, said):
+    """The damaged file reads as the defaults. An edit that equals one has nothing to write, but the player's stored
+    value is another one, still in the .bak."""
+    from backpost import fsutil
+    path = _cfg_dir(tmp_path, b"", bak=GOOD + b"journal_reminders: false\noverlay_hotkey_toggle: ctrl+shift+k\n")
+
+    def refuse(src, dest):
+        raise PermissionError(13, "Permission denied", str(dest))
+
+    monkeypatch.setattr(fsutil, "publish_copy", refuse)
+    api = rapp.Api(SimpleNamespace(_log=lambda line: None), path.parent / "reports", path)
+    reply = edit(api)
+    assert reply["ok"] is False and said(reply) == app_settings.RESTORE_WAITS, reply
 
 
 def test_save_text_refused_text_leaves_config_and_bak_as_they_were(tmp_path):
@@ -189,10 +331,10 @@ def test_restore_config_restores_a_missing_file(tmp_path):
 @pytest.mark.parametrize("data, bak", [
     # a file with no player_ids loads now (no account yet), so the refused .bak and the bad value are a bad
     # overlay switch (was live, which has no effect now)
-    (NULS, TYPO), (NULS, NULS), (NULS, b"overlay: maybe\n"), (NULS, None), (None, None), (None, TYPO),
+    (NULS, TYPO), (NULS, NULS), (NULS, b"overlay: maybe\n"), (NULS, BAD_DATE), (NULS, None), (None, None), (None, TYPO),
     (TYPO, GOOD), (b"overlay: maybe\n", GOOD), (GOOD_NEW, GOOD),
-], ids=["nul+typo-bak", "nul+nul-bak", "nul+refused-bak", "nul+no-bak", "missing+no-bak", "missing+typo-bak",
-        "typo+good-bak", "bad-value+good-bak", "valid+good-bak"])
+], ids=["nul+typo-bak", "nul+nul-bak", "nul+refused-bak", "nul+bad-date-bak", "nul+no-bak", "missing+no-bak",
+        "missing+typo-bak", "typo+good-bak", "bad-value+good-bak", "valid+good-bak"])
 def test_restore_config_changes_nothing_otherwise(tmp_path, data, bak):
     restore_config = _need(app_settings, "restore_config")
     path = _cfg_dir(tmp_path, data, bak=bak)
@@ -227,7 +369,7 @@ def test_restore_config_keeps_the_damaged_file_when_the_publish_fails(tmp_path, 
 
 # ---------------------------------------------------------------- Design 5: engine start
 def _engine_folder(tmp_path, monkeypatch) -> bytes:
-    """The engine's working folder (as tests/test_db_check_and_backup.py builds it); returns the config bytes."""
+    """The engine's working folder; returns the config bytes."""
     (tmp_path / "demos").mkdir()
     text = ('player_ids: ["Epic:0123456789abcdef0123456789abcdef"]\nplaylists: [11, 13]\n'
             f'demos_dir: "{(tmp_path / "demos").as_posix()}"\n'
@@ -258,6 +400,28 @@ def test_run_restores_a_damaged_config_and_goes_on(tmp_path, monkeypatch, capsys
     assert code == 0 and events == ["check", "watch"], (code, events, lines)
     assert (tmp_path / "config.yaml").read_bytes() == good
     assert (tmp_path / "config.yaml.damaged").read_bytes() == NULS
+
+
+@pytest.mark.parametrize("data", [b"", None], ids=["empty", "missing"])
+def test_run_copies_nothing_while_the_restore_fails(tmp_path, monkeypatch, data):
+    """The engine then runs on the defaults, and they may turn on the backup that the player turned off."""
+    import backpost.__main__ as cli
+    from backpost import fsutil, watcher
+    good = _engine_folder(tmp_path, monkeypatch)
+    if data is not None:
+        (tmp_path / "config.yaml").write_bytes(data)
+    (tmp_path / "config.yaml.bak").write_bytes(good + b"backup: false\n")
+
+    def refuse(src, dest):
+        raise PermissionError(13, "Permission denied", str(dest))
+
+    _spy_engine(monkeypatch)
+    backups = []
+    monkeypatch.setattr(watcher, "run", lambda cfg, *a, **k: backups.append(cfg.backup))
+    monkeypatch.setattr(cli, "demos_dir", lambda cfg: tmp_path / "demos", raising=False)
+    monkeypatch.setattr(fsutil, "publish_copy", refuse)
+    assert cli._run(SimpleNamespace(backfill=False, supervised=True)) == 0
+    assert backups == [False]
 
 
 def test_run_never_restores_a_hand_edit(tmp_path, monkeypatch, capsys):
@@ -355,15 +519,6 @@ def test_unreadable_settings_without_a_usable_bak_is_a_problem(tmp_path, local, 
     assert {p.name: p.read_bytes() for p in local.iterdir()} == before, "nothing is written without a usable .bak"
 
 
-def test_settings_problem_is_none_for_missing_and_ok(tmp_path, local):
-    settings_problem = _need(frozen, "settings_problem")
-    assert frozen.configured_root() is None and settings_problem() is None  # a new install shows nothing
-    (local / "settings.json").write_bytes(b"{}")
-    assert frozen.configured_root() is None and settings_problem() is None  # readable, names no root
-    (local / "settings.json").write_bytes(_settings_bytes(_root(tmp_path, "chosen")))
-    assert settings_problem() is None
-
-
 # ---------------------------------------------------------------- Design 2: save_data_root
 def test_save_data_root_is_flushed_and_keeps_the_previous_good_file(tmp_path, local, monkeypatch):
     first, second = _root(tmp_path, "first"), _root(tmp_path, "second-root-with-a-longer-name")
@@ -402,24 +557,16 @@ def test_save_data_root_never_copies_an_unusable_file_over_the_bak(tmp_path, loc
     assert _names(local) == ["settings.json", "settings.json.bak"]
 
 
-def test_save_data_root_refusal_writes_nothing(tmp_path, local):
-    first = _root(tmp_path, "first")
-    (local / "settings.json").write_bytes(_settings_bytes(first))
-    empty = tmp_path / "empty"
-    empty.mkdir()
-    assert app_settings.save_data_root(empty) == "That folder has no Backpost data."
-    assert _names(local) == ["settings.json"] and (local / "settings.json").read_bytes() == _settings_bytes(first)
-
-
 # ---------------------------------------------------------------- Design 7: app start
-def _app_start(tmp_path, monkeypatch, frozen_build: bool, during=None, real_root: bool = False, rebinds=False):
-    """backpost.app.run() with the fakes of tests/test_kb_pretool_winjob_sandbox.py (window, tray, Api, Updater) and
+def _app_start(tmp_path, monkeypatch, frozen_build: bool, during=None, real_default: bool = False, rebinds=False,
+               api=None):
+    """backpost.app.run() with fake window, tray, Api and Updater objects and
     the real Supervisor, whose runner (the thread that launches the engine) only records the folder it would run
-    in. `during(supervisor, starts)` runs while the window is up (inside webview.start), with the real
-    frozen.data_root back. `real_root` keeps the real frozen.data_root for the whole run (settings.json decides);
-    the run is refused unless that root lies under tmp_path. Returns (engine runs, the Status read when
-    webview.start is entered)."""
-    from backpost import app as rapp, app_engine, live, playback
+    in. settings.json decides the folder, as in the app; the default folder is tmp_path/default-root, or with
+    `real_default` the one of the build: the state folder's data (frozen) or the checkout (dev, tmp_path/checkout).
+    `during(supervisor, starts)` runs while the window is up (inside webview.start). `api` takes the place of the
+    fake Api. Returns (engine runs, the Status read when webview.start is entered)."""
+    from backpost import app as rapp, app_engine, app_log, live, playback
     starts, made, seen = [], [], {}
     root = tmp_path / "default-root"
 
@@ -439,14 +586,12 @@ def _app_start(tmp_path, monkeypatch, frozen_build: bool, during=None, real_root
     wv.settings = {}
     wv.create_window = lambda *a, **k: SimpleNamespace(events=SimpleNamespace(closing=Event(), shown=Event()))
 
-    real_data_root = frozen.data_root
     before = threading.enumerate()
 
     def start(*a, **k):
         _join_new_threads(before)
         seen["status"] = made[-1].status()
         if during is not None:
-            seen["mp"].setattr(frozen, "data_root", real_data_root)  # undone with the context below
             during(made[-1], starts)
 
     wv.start = start
@@ -465,13 +610,16 @@ def _app_start(tmp_path, monkeypatch, frozen_build: bool, during=None, real_root
             return SimpleNamespace(run_detached=lambda: None)
 
     class FakeApi:
-        def __init__(self, *a, **k):
-            pass
+        _config_lock, _root_problem, _still_held = threading.Lock(), None, rapp.Api._still_held
+
+        def __init__(self, supervisor, reports, config_path):
+            self._sup, self._config = supervisor, config_path
 
         def run_checks(self):
             pass
 
         def _rebind_root(self, root):  # the released hold rebinds Api to the engine's root
+            self._config, self._root_problem = Path(root) / "config.yaml", None
             seen.setdefault("rebinds", []).append(Path(root))
 
     class FakeUpdater:
@@ -482,21 +630,21 @@ def _app_start(tmp_path, monkeypatch, frozen_build: bool, during=None, real_root
             pass
 
     with monkeypatch.context() as mp:
-        seen["mp"] = mp
         mp.setitem(sys.modules, "webview", wv)
         mp.setitem(sys.modules, "pystray", types.ModuleType("pystray"))
         mp.setattr(rapp, "_inst_dir", lambda: tmp_path / "inst")
         mp.setattr(rapp, "acquire_or_signal", lambda *a, **k: "acquired")
         mp.setattr(rapp, "_set_app_id", lambda: None)
-        mp.setattr(rapp, "Api", FakeApi)
+        mp.setattr(rapp, "Api", api or FakeApi)
         mp.setattr(rapp, "_App", FakeApp)
         mp.setattr(rapp, "Updater", FakeUpdater)
         mp.setattr(rapp.frozen, "is_frozen", lambda: frozen_build)
-        if real_root:
-            answered = frozen.data_root(rapp.REPO).resolve()
-            assert answered.is_relative_to(tmp_path.resolve()), ("the data root must lie under tmp_path", answered)
-        else:
-            mp.setattr(rapp.frozen, "data_root", lambda *a, **k: root)  # the default root, under tmp_path
+        mp.setattr(rapp, "REPO", tmp_path / "checkout")
+        mp.setattr(app_log, "REPO", tmp_path / "checkout")
+        if not real_default:
+            mp.setattr(rapp.frozen, "default_root", lambda *a, **k: root)
+        for path in (frozen.settings_path(), frozen.default_root(rapp.REPO)):
+            assert path.resolve().is_relative_to(tmp_path.resolve()), ("a start on the real folders", path)
         mp.setattr(rapp.frozen, "engine_command", lambda *a, **k: ["engine"])
         mp.setattr(app_engine, "Supervisor", Sup)
         mp.setattr(playback, "active", lambda *a, **k: True)  # logs under the tmp root
@@ -570,24 +718,245 @@ def test_settings_naming_a_missing_folder_is_a_settings_problem(tmp_path, local)
     assert frozen.settings_problem() is None and frozen.missing_root() is None
 
 
+def test_a_named_folder_with_only_a_good_backup_is_no_settings_problem(tmp_path, local):
+    """config.yaml is gone (a power cut, a sync tool) and config.yaml.bak loads: the folder is the data root. The
+    questions change no file: the start restores it."""
+    chosen = tmp_path / "chosen"
+    chosen.mkdir()
+    (chosen / "config.yaml.bak").write_bytes(GOOD)
+    (local / "settings.json").write_bytes(_settings_bytes(chosen))
+    assert frozen.settings_problem() is None and frozen.missing_root() is None
+    assert frozen.configured_root() == chosen == frozen.configured_root_readonly() == frozen.data_root()
+    assert _names(chosen) == ["config.yaml.bak"]
+
+
+@pytest.mark.parametrize("bak", [b"", NULS, b"player_ids: [\n", b"overlay: maybe\n"], ids=["empty", "nuls", "typo", "bad value"])
+def test_a_named_folder_whose_backup_does_not_load_stays_a_settings_problem(tmp_path, local, capsys, bak):
+    chosen = tmp_path / "chosen"
+    chosen.mkdir()
+    (chosen / "config.yaml.bak").write_bytes(bak)
+    (local / "settings.json").write_bytes(_settings_bytes(chosen))
+    assert frozen.settings_problem() == frozen.ROOT_NO_CONFIG.format(path=chosen)
+    assert frozen.missing_root() == chosen and frozen.configured_root() is None
+    assert app_settings.save_data_root(chosen) == app_settings.NO_CONFIG
+    assert _names(chosen) == ["config.yaml.bak"] and (chosen / "config.yaml.bak").read_bytes() == bak
+    assert _names(local) == ["settings.json"] and (local / "settings.json").read_bytes() == _settings_bytes(chosen)
+    assert capsys.readouterr().out == "", "asked at each start and each page read: no line"
+
+
+def test_a_named_folder_whose_backup_cannot_be_read_stays_a_settings_problem(tmp_path, local, monkeypatch, capsys):
+    chosen = tmp_path / "chosen"
+    chosen.mkdir()
+    (chosen / "config.yaml.bak").write_bytes(GOOD)
+    (local / "settings.json").write_bytes(_settings_bytes(chosen))
+    real = Path.read_bytes
+
+    def denied(path):
+        if path.name == "config.yaml.bak":
+            raise PermissionError(13, "denied")
+        return real(path)
+
+    monkeypatch.setattr(Path, "read_bytes", denied)
+    monkeypatch.setattr(config, "_read_bytes", lambda path: denied(Path(path)))
+    assert frozen.settings_problem() == frozen.ROOT_NO_CONFIG.format(path=chosen)
+    assert capsys.readouterr().out == "", "no line for a file that another program holds"
+
+
+def test_the_question_about_a_backup_leaves_the_retired_keys_for_the_load(tmp_path, local, monkeypatch, capsys):
+    """Each retired or unknown key is named once per process. A look at config.yaml.bak names none and uses none up."""
+    monkeypatch.setattr(config, "_park_said", False)
+    monkeypatch.setattr(config, "_retired_said", set())
+    monkeypatch.setattr(config, "_unknown_said", set())
+    chosen = tmp_path / "chosen"
+    chosen.mkdir()
+    (chosen / "config.yaml.bak").write_bytes(GOOD + b"overlay_park_open: true\nlive: true\nsheet_pat: y\n")
+    (local / "settings.json").write_bytes(_settings_bytes(chosen))
+    assert frozen.configured_root_readonly() == chosen
+    assert capsys.readouterr().out == ""
+    config.load(chosen / "config.yaml.bak")
+    said = capsys.readouterr().out
+    assert "overlay_park_open" in said and "live" in said and "sheet_pat" in said, said
+
+
+@pytest.mark.parametrize("frozen_build", [True, False], ids=["frozen", "dev"])
+def test_app_start_restores_the_config_of_the_named_folder_and_runs_there(tmp_path, local, monkeypatch, frozen_build):
+    chosen = tmp_path / "chosen"
+    chosen.mkdir()
+    (chosen / "config.yaml.bak").write_bytes(GOOD_NEW)
+    (local / "settings.json").write_bytes(_settings_bytes(chosen))
+    starts, status = _app_start(tmp_path, monkeypatch, frozen_build, real_default=True)
+    assert [p.resolve() for p in starts] == [chosen.resolve()] and status.state != "config_error", (starts, status)
+    assert (chosen / "config.yaml").read_bytes() == GOOD_NEW == (chosen / "config.yaml.bak").read_bytes()
+    _assert_default_unused(tmp_path, local, frozen_build)
+
+
+def _assert_default_unused(tmp_path, local, frozen_build):
+    """The default folder of the build got no settings and no database (a held start keeps its log there)."""
+    default = local / "data" if frozen_build else tmp_path / "checkout"
+    assert not (default / "config.yaml").exists(), "a default config.yaml was written on the default folder"
+    assert not (default / brand.DB_NAME).exists()
+
+
+def test_app_start_asks_once_whether_the_backup_loads(tmp_path, local, monkeypatch):
+    """The .bak loads when the start judges the folder and a second look at it fails (another program holds it). The
+    start never moves to the default folder for that."""
+    chosen = tmp_path / "chosen"
+    chosen.mkdir()
+    (chosen / "config.yaml.bak").write_bytes(GOOD)
+    (local / "settings.json").write_bytes(_settings_bytes(chosen))
+    answers = iter([True])
+    monkeypatch.setattr(app_settings, "restorable", lambda path: next(answers, False))
+    starts, status = _app_start(tmp_path, monkeypatch, True, real_default=True)
+    assert [p.resolve() for p in starts] == [chosen.resolve()], (starts, status)
+    _assert_default_unused(tmp_path, local, True)
+
+
+@pytest.mark.parametrize("named", ["chosen", "default-root"], ids=["chosen", "the default by name"])
+def test_app_start_holds_the_engine_while_the_named_folder_cannot_get_its_config_back(tmp_path, local, monkeypatch,
+                                                                                      named):
+    """The .bak loads and its copy to config.yaml fails: no start on default settings. Retry starts the engine in the
+    named folder once the copy works."""
+    from backpost import fsutil
+    chosen = tmp_path / named
+    chosen.mkdir()
+    (chosen / "config.yaml.bak").write_bytes(GOOD)
+    (local / "settings.json").write_bytes(_settings_bytes(chosen))
+    real, refuse, seen = fsutil.publish_copy, [True], {}
+
+    def publish_copy(src, dest):
+        if refuse[0]:
+            raise PermissionError(13, "Permission denied", str(dest))
+        return real(src, dest)
+
+    monkeypatch.setattr(fsutil, "publish_copy", publish_copy)
+
+    def during(sup, starts):
+        seen["held"] = (list(starts), _names(chosen), sup.status())
+        refuse[0] = False
+        before = threading.enumerate()
+        sup.start()  # Retry
+        _join_new_threads(before)
+
+    starts, _status = _app_start(tmp_path, monkeypatch, True, during=during)
+    held_starts, names, status = seen["held"]
+    assert held_starts == [] and "config.yaml" not in names, seen
+    assert (status.state, status.last_line) == ("config_error", frozen.ROOT_NO_CONFIG.format(path=chosen)), status
+    assert [p.resolve() for p in starts] == [chosen.resolve()] and (chosen / "config.yaml").read_bytes() == GOOD
+
+
 @pytest.mark.parametrize("frozen_build", [True, False], ids=["frozen", "dev"])
 def test_app_start_holds_the_engine_when_the_data_folder_is_missing(tmp_path, local, monkeypatch, frozen_build):
     """settings.json names a folder on a drive that is missing at logon. The app opens with the problem; the
     engine does not start; no default config.yaml is written on the default folder."""
     gone = tmp_path / "drive-e" / "Backpost"
     (local / "settings.json").write_bytes(_settings_bytes(gone))
-    default = tmp_path / "default-root"
-    starts, status = _app_start(tmp_path, monkeypatch, frozen_build)
+    starts, status = _app_start(tmp_path, monkeypatch, frozen_build, real_default=True)
     assert starts == [], ("the engine started on the default folder while the chosen one is away", starts)
     assert (status.state, status.last_line) == ("config_error", frozen.ROOT_NOT_FOUND.format(path=gone)), status
-    assert not (default / "config.yaml").exists(), "a default config.yaml was written on the default folder"
-    assert not (default / brand.DB_NAME).exists() and not gone.exists()
+    _assert_default_unused(tmp_path, local, frozen_build)
+    assert not gone.exists()
 
 
 def test_app_start_on_a_clean_pc_still_writes_the_first_start_config(tmp_path, local, monkeypatch):
     starts, status = _app_start(tmp_path, monkeypatch, True)  # no settings.json
     assert len(starts) == 1 and status.state != "config_error", (starts, status)
     assert (tmp_path / "default-root" / "config.yaml").is_file()
+
+
+class _StartApi(rapp.Api):
+    """The real Api without its background reads."""
+
+    def run_checks(self):
+        pass
+
+    def warm_after_start(self, *a, **k):
+        pass
+
+
+@pytest.mark.parametrize("held", [True, False], ids=["held start", "engine error"])
+def test_a_pick_binds_the_folder_once(tmp_path, local, monkeypatch, held):
+    """The start after the pick asks the held supervisor's question, which may bind a folder too. An error of the
+    engine itself holds nothing: there only the pick binds."""
+    from backpost import epic
+    monkeypatch.setattr(epic, "account", lambda: None)
+    if held:
+        (local / "settings.json").write_bytes(NULS)
+    chosen, made, checks, seen = _root(tmp_path, "chosen"), [], [], {}
+
+    class PickApi(_StartApi):
+        def __init__(self, *a, **k):
+            super().__init__(*a, **k)
+            made.append(self)
+
+        def run_checks(self):
+            checks.append(self._data_change)
+
+    def during(sup, starts):
+        api = made[0]
+        sys.modules["webview"].FileDialog = SimpleNamespace(FOLDER=object())
+        api._app.window.create_file_dialog = lambda *a, **k: [str(chosen)]
+        if not held:  # The engine ended on its config.yaml
+            sup._active, sup._status = False, app_engine.Status(state="config_error")
+        del starts[:]
+        threads = threading.enumerate()
+        seen["answer"] = api.choose_data_folder()
+        sup.start()  # Retry
+        _join_new_threads(threads)
+        seen["starts"] = list(starts)
+
+    _app_start(tmp_path, monkeypatch, True, during=during, api=PickApi)
+    assert (seen["answer"]["ok"], seen["answer"]["data_change"]) == (True, 1), seen
+    assert [p.resolve() for p in seen["starts"]] == [chosen.resolve()], seen
+    assert checks == [0, 1], "one run at the app's start and one for the folder"
+
+
+@pytest.mark.parametrize("data", [b"", None], ids=["empty", "missing"])
+def test_app_start_restores_the_settings_before_it_writes_them(tmp_path, local, monkeypatch, data):
+    """A power cut emptied config.yaml, or it is gone, and its .bak is good. The start itself writes config.yaml (the
+    Epic sign-in's account, the first start's default text) before the engine runs, so the restore comes first."""
+    from backpost import epic
+    monkeypatch.setattr(epic, "account", lambda: {"account_id": "other", "display_name": "Player One"})
+    root = tmp_path / "default-root"
+    root.mkdir()
+    (root / "config.yaml.bak").write_bytes(GOOD)
+    if data is not None:
+        (root / "config.yaml").write_bytes(data)
+    starts, _status = _app_start(tmp_path, monkeypatch, True, api=_StartApi)
+    assert len(starts) == 1
+    assert (root / "config.yaml").read_bytes() == GOOD, "every setting is back"
+    assert (root / "config.yaml.bak").read_bytes() == GOOD
+    log = "".join(p.read_text(encoding="utf-8") for p in root.rglob("engine-*.txt"))
+    assert log.count(RESTORE_LINE) == 1, log
+
+
+def test_app_start_writes_no_default_while_the_restore_fails(tmp_path, local, monkeypatch):
+    """config.yaml is gone and the copy of its .bak fails. The start writes neither the default text nor the Epic
+    sign-in's account, so the next start still finds the .bak and restores it."""
+    from backpost import epic, fsutil
+    monkeypatch.setattr(epic, "account", lambda: {"account_id": "other", "display_name": "Player One"})
+    root = tmp_path / "default-root"
+    root.mkdir()
+    (root / "config.yaml.bak").write_bytes(GOOD)
+
+    def refuse(src, dest):
+        raise PermissionError(13, "Permission denied", str(dest))
+
+    with monkeypatch.context() as mp:
+        mp.setattr(fsutil, "publish_copy", refuse)
+        _app_start(tmp_path, monkeypatch, True, api=_StartApi)
+    assert not (root / "config.yaml").exists() and (root / "config.yaml.bak").read_bytes() == GOOD
+    _app_start(tmp_path, monkeypatch, True, api=_StartApi)
+    assert (root / "config.yaml").read_bytes() == GOOD == (root / "config.yaml.bak").read_bytes()
+
+
+@pytest.mark.parametrize("name", ["config.yaml", "config.yaml.bak"])
+def test_app_start_opens_when_the_settings_hold_a_day_that_does_not_exist(tmp_path, local, monkeypatch, name):
+    root = tmp_path / "default-root"
+    root.mkdir()
+    (root / name).write_bytes(BAD_DATE)
+    starts, _status = _app_start(tmp_path, monkeypatch, True)
+    assert len(starts) == 1, "the window came up and the engine started"
+    assert (root / name).read_bytes() == BAD_DATE
 
 
 def test_app_start_releases_on_the_chosen_folder_when_the_drive_is_back(tmp_path, local, monkeypatch):
@@ -637,12 +1006,12 @@ def _files(folder: Path) -> dict:
 @pytest.mark.parametrize("stored", [None, "an-older-stored-token"], ids=["no-store", "older-store"])
 def test_app_start_never_migrates_the_token_on_the_default_root_while_held(tmp_path, local, monkeypatch, stored):
     """With settings.json unreadable, no usable .bak, the default root's config.yaml holding a plaintext
-    ballchasing_token. app.run() asks settings_problem() before token_store.migrate and skips the migrate: the
+    ballchasing_token. app.run() decides the folder before token_store.migrate and skips the migrate: the
     token store, config.yaml and config.yaml.bak are as they were."""
     from backpost import secrets as token_store
     token_file = _token_file(tmp_path, local)
     (local / "settings.json").write_bytes(NULS)
-    default = tmp_path / "default-root"  # the folder _app_start's frozen.data_root answers
+    default = tmp_path / "default-root"  # _app_start's default folder
     default.mkdir()
     (default / "config.yaml").write_bytes(WITH_TOKEN)
     (default / "config.yaml.bak").write_bytes(BAK_WITH_TOKEN)
@@ -671,6 +1040,64 @@ def test_app_start_never_migrates_the_token_on_the_default_root_while_held(tmp_p
     assert (local / "settings.json").read_bytes() == NULS
 
 
+def test_a_held_start_refuses_every_edit_until_the_chosen_folder_is_bound(tmp_path, local, monkeypatch):
+    """settings.json cannot be read, so the page has the default folder. No edit restores or changes the settings
+    there, and the token in its old .bak never replaces the stored one. After the repair the edit lands in the
+    chosen folder."""
+    from backpost import epic, secrets as token_store
+    _token_file(tmp_path, local)
+    token_store.save_token("an-older-stored-token")
+    monkeypatch.setattr(epic, "account", lambda: {"account_id": "other", "display_name": "Player One"})
+    (local / "settings.json").write_bytes(NULS)
+    default, chosen = tmp_path / "default-root", _root(tmp_path, "chosen")
+    default.mkdir()
+    (default / "config.yaml").write_bytes(b"")
+    (default / "config.yaml.bak").write_bytes(BAK_WITH_TOKEN)
+    before, made, seen = _files(default), [], {}
+
+    class HeldApi(_StartApi):
+        def __init__(self, *a, **k):
+            super().__init__(*a, **k)
+            self._roster_candidates = lambda cfg: [{"id": "Epic:other"}]
+            made.append(self)
+
+    def during(sup, starts):
+        api = made[0]
+        api.roster()  # Setup opens: it would save the Epic sign-in's account
+        seen["held"] = [api.pick_account("Epic:other")["message"],
+                        api.save_settings({"journal_reminders": False})["message"],
+                        api._save_display_scale(150),
+                        api.apply_bindings({"toggle": "ctrl+shift+k"})["slots"]["toggle"]["reason"]]
+        seen["files"], seen["token"] = _files(default), token_store.load_token()
+        (local / "settings.json").write_bytes(_settings_bytes(chosen))
+        threads = threading.enumerate()
+        sup.start()  # Retry
+        _join_new_threads(threads)
+        seen["bound"] = api._save_display_scale(150)
+
+    _app_start(tmp_path, monkeypatch, True, during=during, api=HeldApi)
+    assert seen["held"] == [PROBLEM] * 4, seen["held"]
+    assert seen["files"] == before and seen["token"] == "an-older-stored-token"
+    assert seen["bound"] is None and "display_scale: 150" in (chosen / "config.yaml").read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("text", [f'"ballchasing_token": {TOKEN}\n', f"\ufeffballchasing_token: {TOKEN}\n"],
+                         ids=["quoted-key", "byte-order-mark"])
+def test_a_token_line_the_move_cannot_find_is_a_warning(tmp_path, local, capsys, text):
+    """YAML reads the token in these forms, but the line editor does not see the line: the token stays as plain text,
+    so the log may not say that the line is gone. The plain text also never replaces a .bak that has no token."""
+    from backpost import secrets as token_store
+    _token_file(tmp_path, local)
+    path = _cfg_dir(tmp_path, text.encode("utf-8"), bak=GOOD)
+    assert token_store.migrate(path) is False
+    assert token_store.load_token() == TOKEN
+    assert TOKEN.encode("utf-8") in path.read_bytes(), "the setup must be a form that stays"
+    assert (path.parent / "config.yaml.bak").read_bytes() == GOOD
+    said = capsys.readouterr().out.splitlines()
+    assert len(said) == 1 and said[0].startswith("warning: ") and "still in config.yaml" in said[0], said
+    assert TOKEN not in said[0]
+
+
 def test_app_start_migrates_the_token_on_the_configured_root(tmp_path, local, monkeypatch, capsys):
     """With a readable settings.json the migrate still runs, on the root it names."""
     from backpost import secrets as token_store
@@ -682,7 +1109,7 @@ def test_app_start_migrates_the_token_on_the_configured_root(tmp_path, local, mo
     assert frozen.settings_problem() is None and frozen.configured_root().resolve() == chosen.resolve()
     assert not token_file.exists()
 
-    starts, status = _app_start(tmp_path, monkeypatch, True, real_root=True)
+    starts, status = _app_start(tmp_path, monkeypatch, True, real_default=True)
 
     assert token_file.is_file() and token_store.load_token() == TOKEN, "the token must move to the store"
     saved = (chosen / "config.yaml").read_bytes()
@@ -692,7 +1119,74 @@ def test_app_start_migrates_the_token_on_the_configured_root(tmp_path, local, mo
     assert not bak.exists() or TOKEN.encode("utf-8") not in bak.read_bytes(), "the .bak keeps no plaintext token"
     assert TOKEN not in capsys.readouterr().out, "the token is never printed"
     assert [p.resolve() for p in starts] == [chosen.resolve()] and status.state != "config_error", (starts, status)
-    assert not (tmp_path / "default-root").exists() and not (local / "data").exists(), "the default root is not used"
+    assert not (local / "data").exists(), "the default root is not used"
+
+
+@pytest.mark.parametrize("target", ["store", "bak"])
+def test_two_programs_that_save_the_token_at_once_do_not_share_a_temp_file(tmp_path, local, monkeypatch, target):
+    """The app and the engine both migrate at their start. The other one saves between this save's write and its
+    replace (a second thread stands in for it)."""
+    from concurrent.futures import ThreadPoolExecutor
+    from backpost import secrets as token_store
+    path = _token_file(tmp_path, local) if target == "store" else tmp_path / "config.yaml.bak"
+    real_replace, temps = os.replace, []
+
+    def save(value):
+        token_store.save_token(value) if target == "store" else token_store._publish(path, value.encode())
+
+    def replace(src, dst):
+        temps.append(Path(src).name)
+        if len(temps) == 1:
+            with ThreadPoolExecutor(1) as other:
+                other.submit(save, "token-of-the-other").result()
+        return real_replace(src, dst)
+    monkeypatch.setattr(os, "replace", replace)
+    save("token-of-mine")
+    assert len(temps) == 2 and temps[0] != temps[1], temps
+    assert (token_store.load_token() if target == "store" else path.read_text()) == "token-of-mine"
+    assert [p.name for p in path.parent.glob("*.tmp")] == []
+
+
+@pytest.mark.parametrize("free_after", [3, None], ids=["for-a-moment", "for-good"])
+def test_a_store_that_another_program_replaces_is_not_reported_as_gone(tmp_path, local, monkeypatch, capsys,
+                                                                       free_after):
+    from backpost import logutil, secrets as token_store
+    path = _token_file(tmp_path, local)
+    token_store.save_token(TOKEN)
+    logutil.reset()
+    capsys.readouterr()
+    real_read, tries, clock = Path.read_bytes, [], [0.0]
+
+    def read(self):
+        if self == path:
+            tries.append(1)
+            if free_after is None or len(tries) <= free_after:
+                raise PermissionError(13, "in use")
+        return real_read(self)
+
+    def sleep(seconds):
+        clock[0] += seconds
+    monkeypatch.setattr(Path, "read_bytes", read)
+    monkeypatch.setattr(token_store, "time", SimpleNamespace(monotonic=lambda: clock[0], sleep=sleep))
+    got, out = token_store.load_token(), capsys.readouterr().out
+    if free_after:
+        assert got == TOKEN and out == ""
+    else:
+        assert got == "" and "token store read" in out and "PermissionError" in out and TOKEN not in out
+        assert clock[0] < 1.1
+
+
+def test_a_failed_token_save_keeps_the_old_token_and_leaves_no_temp(tmp_path, local, monkeypatch):
+    from backpost import secrets as token_store
+    path = _token_file(tmp_path, local)
+    token_store.save_token(TOKEN)
+
+    def refuse(src, dst):
+        raise OSError(112, "disk full")
+    monkeypatch.setattr(os, "replace", refuse)
+    with pytest.raises(OSError):
+        token_store.save_token("another-token")
+    assert token_store.load_token() == TOKEN and [p.name for p in path.parent.glob("*.tmp")] == []
 
 
 def _api_in_problem_state(tmp_path, monkeypatch, picked: Path):
@@ -747,24 +1241,12 @@ def test_choose_data_folder_starts_the_engine_after_a_settings_problem(tmp_path,
     assert starts[0].resolve() == chosen.resolve(), ("the engine starts on the chosen root, never the default", starts)
 
 
-def test_choose_data_folder_refused_keeps_the_engine_off(tmp_path, local, monkeypatch):
-    (local / "settings.json").write_bytes(NULS)
-    empty = tmp_path / "empty"
-    empty.mkdir()
-    api, starts = _api_in_problem_state(tmp_path, monkeypatch, empty)
-    before = threading.enumerate()
-    answer = api.choose_data_folder()
-    _join_new_threads(before)
-    assert answer == {"ok": False, "message": app_settings.NO_CONFIG}
-    assert starts == [] and (local / "settings.json").read_bytes() == NULS
-
-
 # ---------------------------------------------------------------- Design 7: Supervisor.hold_config_error (fix round)
 ENGINE_LINE = "config error: the synthetic engine ran"
 
 
 def _held_supervisor(tmp_path, monkeypatch):
-    """A real Supervisor over a synthetic engine (the child pattern of tests/test_watcher_poll_and_shell.py): each
+    """A real Supervisor over a synthetic child Python engine: each
     start appends one 'x' to engine.starts, prints ENGINE_LINE and exits 2, which is terminal (no restart).
     Returns (supervisor, launches, count); `launches` records every Supervisor._launch call."""
     from backpost import app_engine
@@ -805,6 +1287,29 @@ def test_hold_config_error_shows_the_text_and_starts_nothing(tmp_path, monkeypat
     _settled(before)
     assert len(launches) == 1 and count() == 1, (launches, count())
     sup.quit()
+
+
+def test_engine_that_exits_before_job_assignment_keeps_its_exit_code_and_starts_once(tmp_path, monkeypatch):
+    """When the engine exits before _new_job assigns it, Windows returns Access is denied; Supervisor keeps the
+    child's real exit code and does not launch a second engine."""
+    from backpost import app_engine
+    sup, launches, count = _held_supervisor(tmp_path, monkeypatch)
+    real_new_job = app_engine._new_job
+
+    def late_job(proc, errors=None):
+        proc.wait(timeout=60)
+        return real_new_job(proc, errors)
+
+    monkeypatch.setattr(app_engine, "_new_job", late_job)
+    before = threading.enumerate()
+    sup.start()
+    _settled(before)
+    try:
+        assert len(launches) == 1 and count() == 1, (launches, count())
+        assert sup.status().state == "config_error", sup.status()
+        assert not any("no job object" in line for line in sup.lines()), sup.lines()
+    finally:
+        sup.quit()
 
 
 def test_hold_config_error_holds_every_start_while_the_problem_stands(tmp_path, monkeypatch):
@@ -953,7 +1458,7 @@ def _held_api(tmp_path, monkeypatch, state="config_error"):
     wv.FileDialog = SimpleNamespace(FOLDER=object())
     monkeypatch.setitem(sys.modules, "webview", wv)
     sup = FakeSup(default, state)
-    api = rapp.Api(sup, default / "reports", default / "config.yaml", check_env=lambda: {})
+    api = rapp.Api(sup, default / "reports", default / "config.yaml", check_env=lambda: {"documents": tmp_path / "Documents"})
     api._app = SimpleNamespace(window=SimpleNamespace(create_file_dialog=lambda *a, **k: [str(chosen)]))
     api._updater = SimpleNamespace(feed=str(default / "releases"))
     api.run_checks = lambda: True  # no background checks
@@ -970,7 +1475,7 @@ def test_held_start_then_pick_then_save_lands_in_the_chosen_config(tmp_path, loc
     assert answer["ok"] is True and answer["changed"] is True, answer
     assert [p.resolve() for p in sup.starts] == [chosen.resolve()], sup.starts
 
-    saved = api.save_settings({"overlay": True})
+    saved = api.save_settings({"overlay": True}, answer["data_change"])
     assert saved["ok"] is True, saved
     assert b"overlay: true" in (chosen / "config.yaml").read_bytes(), "the save must land in the chosen root"
     assert (default / "config.yaml").read_bytes() == DEFAULT_CFG, "the default root's config.yaml is untouched"
@@ -1022,8 +1527,77 @@ def test_refused_pick_rebinds_nothing(tmp_path, local_settings_rebind, monkeypat
     api, sup, default, chosen = _held_api(tmp_path, monkeypatch)
     (chosen / "config.yaml").unlink()  # no Backpost data there: save_data_root refuses
     answer = api.choose_data_folder()
-    assert answer["ok"] is False and sup.starts == [] and api._config == default / "config.yaml"
+    assert answer == {"ok": False, "message": app_settings.NO_CONFIG}
+    assert sup.starts == [] and api._config == default / "config.yaml"
     assert (local_settings_rebind / "settings.json").read_bytes() == NULS
+
+
+def test_pick_restores_a_damaged_config_before_the_page_can_save_over_it(tmp_path, local_settings_rebind, monkeypatch):
+    """The page's roster read saves the Epic sign-in's account when config.yaml holds none, as an emptied file does."""
+    from backpost import epic
+    monkeypatch.setattr(epic, "account", lambda: {"account_id": "other", "display_name": "Player One"})
+    api, sup, default, chosen = _held_api(tmp_path, monkeypatch)
+    (chosen / "config.yaml").write_bytes(b"")
+    (chosen / "config.yaml.bak").write_bytes(GOOD)
+    assert api.choose_data_folder()["ok"] is True
+    assert (chosen / "config.yaml").read_bytes() == GOOD, "restored by the folder change, before any page call"
+    api.roster()
+    assert (chosen / "config.yaml").read_bytes() == GOOD
+    assert (chosen / "config.yaml.bak").read_bytes() == GOOD
+    assert sup.lines.count(RESTORE_LINE) == 1, sup.lines
+
+
+def test_a_held_pick_of_a_folder_with_only_a_backup_restores_it(tmp_path, local_settings_rebind, monkeypatch):
+    (local_settings_rebind / "settings.json").write_bytes(NULS)
+    api, sup, default, chosen = _held_api(tmp_path, monkeypatch)
+    (chosen / "config.yaml").unlink()
+    (chosen / "config.yaml.bak").write_bytes(GOOD)
+    answer = api.choose_data_folder()
+    assert answer["ok"] is True and answer["message"] == rapp.ROOT_APPLIED, answer
+    assert (chosen / "config.yaml").read_bytes() == GOOD
+    assert [p.resolve() for p in sup.starts] == [chosen.resolve()]
+
+
+def test_a_save_that_runs_during_a_folder_change_stays_in_its_own_folder(tmp_path, local_settings_rebind, monkeypatch):
+    """The folder changes between a save's read and its write: the old folder's text never lands in the new one."""
+    api, sup, default, chosen = _held_api(tmp_path, monkeypatch, state="watching")
+    real, switch = app_settings.read_text, threading.Thread(target=api._rebind_root, args=(chosen,), daemon=True)
+
+    def read_text(path):
+        text = real(path)
+        switch.start()
+        switch.join(0.3)  # a change that does not wait for the save is over by then
+        return text
+
+    monkeypatch.setattr(app_settings, "read_text", read_text)
+    assert api._save_display_scale(150) is None
+    switch.join(30)
+    assert not switch.is_alive() and api._config == chosen.resolve() / "config.yaml"
+    assert (chosen / "config.yaml").read_bytes() == CHOSEN_CFG
+    assert config.load(default / "config.yaml").display_scale == 150
+
+
+def test_a_pick_during_a_folder_change_never_replaces_the_new_folders_account(tmp_path, local_settings_rebind,
+                                                                             monkeypatch):
+    """The folder changes while the pick looks up the players of the old folder."""
+    api, sup, default, chosen = _held_api(tmp_path, monkeypatch, state="watching")
+    api.run_checks = api._restart_when_free = lambda *a, **k: None
+    sup.is_off = lambda: False
+    (chosen / "config.yaml").write_bytes(b"")
+    (chosen / "config.yaml.bak").write_bytes(GOOD)
+    switch = threading.Thread(target=api._rebind_root, args=(chosen,), daemon=True)
+
+    def candidates(cfg):
+        switch.start()
+        switch.join(0.3)  # a change that does not wait for the pick is over by then
+        return [{"id": "Epic:old"}]
+
+    api._roster_candidates = candidates
+    assert api.pick_account("Epic:old")["ok"] is True
+    switch.join(30)
+    assert not switch.is_alive() and api._config == chosen.resolve() / "config.yaml"
+    assert (chosen / "config.yaml").read_bytes() == GOOD
+    assert config.load(default / "config.yaml").player_ids == ["Epic:old"]
 
 
 def test_rebind_keeps_the_env_update_feed(tmp_path, local_settings_rebind, monkeypatch):
@@ -1045,14 +1619,14 @@ GB = 1024 ** 3
 
 
 def _disk_api(tmp_path, monkeypatch, free: dict):
-    """An Api on a root on drive D:; disk_usage answers from `free`
+    """An Api on a root on drive D:, with the nightly backup on; disk_usage answers from `free`
     (drive -> GB, or an exception)."""
     import shutil
     root = tmp_path / "root"
     root.mkdir()
-    (root / "config.yaml").write_bytes(DEFAULT_CFG)
+    (root / "config.yaml").write_bytes(DEFAULT_CFG + b"backup: true\nbackup_dir: backups\n")
     sup = FakeSup(root, "watching")
-    api = rapp.Api(sup, root / "reports", root / "config.yaml", check_env=lambda: {})
+    api = rapp.Api(sup, root / "reports", root / "config.yaml", check_env=lambda: {"documents": tmp_path / "Documents"})
     calls = []
 
     def usage(path):
@@ -1071,14 +1645,20 @@ def _disk_api(tmp_path, monkeypatch, free: dict):
 
 def test_disk_field_shape_when_space_is_fine(tmp_path, monkeypatch):
     api, sup, calls, clock = _disk_api(tmp_path, monkeypatch, {"D:": 120.5})
-    assert api.disk_state() == {"low": False, "free_gb": 120.5, "drive": "D:", "threshold_gb": rapp.LOW_DISK_GB}
+    assert api.disk_state() == {
+        "low": False, "free_gb": 120.5, "drive": "D:",
+        "role": "data, replays, backup", "threshold_gb": rapp.LOW_DISK_GB,
+    }
     assert sup.lines == []
 
 
 def test_disk_low_logs_once_and_is_cached(tmp_path, monkeypatch):
     free = {"D:": 4.2}
     api, sup, calls, clock = _disk_api(tmp_path, monkeypatch, free)
-    assert api.disk_state() == {"low": True, "free_gb": 4.2, "drive": "D:", "threshold_gb": rapp.LOW_DISK_GB}
+    assert api.disk_state() == {
+        "low": True, "free_gb": 4.2, "drive": "D:",
+        "role": "data, replays, backup", "threshold_gb": rapp.LOW_DISK_GB,
+    }
     n = len(calls)
     for _ in range(5):
         api.disk_state()
@@ -1106,6 +1686,31 @@ def test_disk_flip_back_needs_headroom_and_logs_once(tmp_path, monkeypatch):
         "app: low disk: 9.0 GB free on D: (below 10 GB)", "app: disk space ok again: 12.0 GB free on D:"], sup.lines
 
 
+def test_disk_low_warning_does_not_carry_to_another_drive(tmp_path, monkeypatch):
+    """Switching to a different drive starts at LOW_DISK_GB rather than inheriting the previous drive's low state."""
+    free = {"D:": 9.0, "E:": rapp.LOW_DISK_GB + 0.5, "F:": 8.5}
+    api, sup, calls, clock = _disk_api(tmp_path, monkeypatch, free)
+    drive = ["D:"]
+    monkeypatch.setattr(rapp, "_drive_of", lambda p: drive[0])
+    assert api.disk_state()["low"] is True
+    free["D:"] = rapp.LOW_DISK_GB + 0.5
+    clock[0] += rapp.DISK_CHECK_S
+    assert api.disk_state()["low"] is True, "same drive keeps hysteresis inside the margin"
+    other = tmp_path / "other"
+    other.mkdir()
+    (other / "config.yaml").write_bytes(DEFAULT_CFG)
+    drive[0] = "E:"
+    api._rebind_root(other)
+    state_e = api.disk_state()
+    assert state_e["drive"] == "E:" and state_e["low"] is False, state_e
+    assert "app: disk space ok again: 10.5 GB free on E:" in sup.lines, sup.lines
+    drive[0] = "F:"
+    clock[0] += rapp.DISK_CHECK_S
+    state_f = api.disk_state()
+    assert state_f["drive"] == "F:" and state_f["low"] is True, state_f
+    assert "app: low disk: 8.5 GB free on F: (below 10 GB)" in sup.lines, sup.lines
+
+
 def test_disk_read_failure_is_null_and_logged_once(tmp_path, monkeypatch):
     api, sup, calls, clock = _disk_api(tmp_path, monkeypatch, {"D:": OSError("no drive")})
     assert api.disk_state() is None
@@ -1117,7 +1722,10 @@ def test_disk_read_failure_is_null_and_logged_once(tmp_path, monkeypatch):
 def test_status_carries_the_disk_field(tmp_path, monkeypatch):
     api, sup, calls, clock = _disk_api(tmp_path, monkeypatch, {"D:": 50})
     monkeypatch.setattr(api, "_first_run", lambda: False)
-    assert api.status()["disk"] == {"low": False, "free_gb": 50.0, "drive": "D:", "threshold_gb": rapp.LOW_DISK_GB}
+    assert api.status()["disk"] == {
+        "low": False, "free_gb": 50.0, "drive": "D:",
+        "role": "data, replays, backup", "threshold_gb": rapp.LOW_DISK_GB,
+    }
 
 
 # Settings save path and read-only setup checks.
@@ -1131,8 +1739,9 @@ def test_status_carries_the_disk_field(tmp_path, monkeypatch):
 #       the value on each key's top-level line (trailing "# comment" kept), appends absent keys,
 #       YAML-safe quoting, player_ids as a flow list, None -> null, the text's line endings kept.
 #     save_text(config_path, text) -> str | None   None when saved (temp file in the same folder,
-#       config.load(temp), copy to <name>.bak, os.replace); else the ConfigError message and nothing
-#       on disk changes (no .bak, no temp file left behind).
+#       config.load(temp), old bytes kept as <name>.bak or <name>.damaged, os.replace); else the error
+#       message and config.yaml as it was, no temp file left. A refused text changes nothing on disk; a
+#       failed os.replace leaves the old bytes already kept.
 #     Check: .name (str), .level ("ok" | "warning" | "problem" | "off"), .text (one line).
 #     check_config(config_path) -> Check                                         name "config"
 #     find_install(manifests_dir, default_roots=()) -> Path | None   Epic "Sugar" InstallLocation,
@@ -1148,7 +1757,6 @@ def test_settings_save_and_checks(tmp_path, monkeypatch, capsys, support):
     import re
     from pathlib import Path
     from backpost import backfill, config, db, lock, pipeline, replay, watcher
-    import dataclasses
     import json
     import pytest
     import sys
@@ -1168,8 +1776,9 @@ def test_settings_save_and_checks(tmp_path, monkeypatch, capsys, support):
     form = app_settings.form_values(cfg_path)
     # + backup_dir; - overlay_park_open; - coach_voice; - the four clip keys
     # - live (its row left; the engine keeps live stats on)
-    assert set(form) == set(app_settings.FORM_KEYS) and len(form) == 5, sorted(form)
-    assert set(form) == {"player_ids", "demos_dir", "overlay", "backup_dir", "backup"}, sorted(form)
+    assert set(form) == set(app_settings.FORM_KEYS) and len(form) == 7, sorted(form)
+    assert set(form) == {"player_ids", "demos_dir", "overlay", "backup_dir", "backup",
+                         "replay_download_folder", "replay_download_dir"}, sorted(form)
     assert "coach_voice" not in form and "coach_voice" not in app_settings.FORM_KEYS, sorted(form)
     assert "overlay_park_open" not in app_settings.FORM_KEYS, app_settings.FORM_KEYS
     assert "backup_dir" in app_settings.FORM_KEYS, app_settings.FORM_KEYS
@@ -1254,7 +1863,7 @@ def test_settings_save_and_checks(tmp_path, monkeypatch, capsys, support):
     io_msg = app_settings.save_text(tmp_path / "no-such-folder" / "config.yaml", text)
     assert io_msg and io_msg.startswith("Couldn't save your settings") and io_msg.endswith(".")
     assert "config.yaml" not in io_msg and str(tmp_path) not in io_msg
-    # Start with Windows errors in player words, no shortcut/stub path (no PowerShell is run)
+    # Start with Windows errors in player words, no shortcut or target path (no PowerShell is run)
     monkeypatch.setattr(app_settings, "startup_target", lambda: tmp_path / "missing" / "Backpost.exe")
     monkeypatch.setattr(app_settings, "startup_shortcut", lambda: tmp_path / "x.lnk")
     on_msg = app_settings.set_startup(True)
@@ -1265,13 +1874,14 @@ def test_settings_save_and_checks(tmp_path, monkeypatch, capsys, support):
     assert off_msg and off_msg.startswith("Couldn't turn off Start with Windows"), off_msg
     assert str(tmp_path) not in off_msg and ".lnk" not in off_msg, off_msg
     # the first-run card's "Start Backpost with Windows
-    # (in the tray)" switch binds to the existing set_startup: the Api answer in a dev build is unchanged, and
+    # (in the tray)" switch binds to the existing set_startup: a dev build gets the note of a copy not installed, and
     # app.js calls api().set_startup( from the Settings #startup switch and from the first-run card (2 call sites)
     from types import SimpleNamespace
     from backpost import app as rapp, frozen as rfrozen
     monkeypatch.setattr(rfrozen, "is_frozen", lambda: False)
     api = rapp.Api(SimpleNamespace(), tmp_path / "reports", cfg_path)
-    assert api.set_startup(True) == {"ok": False, "message": "Installed app only", "enabled": False}
+    note = app_settings.STARTUP_PORTABLE_NOTE
+    assert api.set_startup(True) == {"ok": False, "message": note, "available": False, "enabled": False, "note": note}
     # the two switches that call set_startup are checked drawn: the first-run card (ui/smoke/home.fixtures.json
     # first-run states, tools/ui_smoke_home.mjs) and Settings' #startup (settings.fixtures.json
     # all-on-installed, tools/ui_smoke_pages.mjs); the label is in the first-run expect.
@@ -1421,11 +2031,12 @@ def test_settings_save_and_checks(tmp_path, monkeypatch, capsys, support):
         assert (c.level, c.text) == ("ok", f"On. Rocket League sends live stats {rate} times a second."), (rate, c.text)
     (ini_dir / "TAStatsAPI.ini").write_bytes(b"\xef\xbb\xbf" + sample_ini)
     assert app_settings.check_stats_api(cfg, docs, no_manifests, [no_root]).level == "ok"
-    # WebPort differs from cfg.stats_port -> Problem; the row is player words, the tooltip names WebPort.
-    c = app_settings.check_stats_api(dataclasses.replace(cfg, stats_port=49200), docs, no_manifests,
-                                     [no_root])
+    # No port number in WebPort -> Problem; the row is player words, the tooltip names WebPort.
+    (ini_dir / "TAStatsAPI.ini").write_bytes(sample_ini.replace(b"WebPort=49124", b"WebPort=0"))
+    c = app_settings.check_stats_api(cfg, docs, no_manifests, [no_root])
     assert c.level == "problem" and "WebPort" in c.title and c.text == app_settings.STATS_OFF_TEXT, (c.text, c.title)
     assert c.text == "Live match stats are off in Rocket League. Close Rocket League, then press Turn on."
+    (ini_dir / "TAStatsAPI.ini").write_bytes(sample_ini)
     # an unreadable ini is player words; no exception text or ini path in the message.
     user_ini = ini_dir / "TAStatsAPI.ini"
     real_read_bytes = Path.read_bytes
@@ -1476,9 +2087,16 @@ def test_settings_save_and_checks(tmp_path, monkeypatch, capsys, support):
     c = app_settings.check_stats_api(cfg, docs, manifests, [no_root])
     assert c.level == "ok" and hint not in c.text, c.text
     default_ini.write_bytes(install_bytes)
-    c = app_settings.check_stats_api(cfg, docs, no_manifests, [no_root])
+    # The game is there with neither file: the button makes the per-user one
+    default_ini.unlink()
+    c = app_settings.check_stats_api(cfg, docs, manifests, [no_root])
     assert c.level == "problem" and c.fix == "stats_api" and c.text == app_settings.STATS_OFF_TEXT, c.text
     assert "PacketSendRate=10" in c.title and not re.search(r"PacketSendRate=1\b", c.title), c.title
+    default_ini.write_bytes(install_bytes)
+    # No game and no file: the row says so, blames no setting and shows no button
+    c = app_settings.check_stats_api(cfg, docs, no_manifests, [no_root])
+    assert (c.level, c.fix, c.text) == (
+        "problem", "", "Rocket League was not found. Start it once, then check again."), c
 
     # Replay folder: OK with the age of the newest .replay. Empty or missing is no fault:
     # level "empty", one quiet line with no advice, the folder in the tooltip.
@@ -1507,7 +2125,7 @@ def test_settings_save_and_checks(tmp_path, monkeypatch, capsys, support):
     assert app_settings.CHECK_LABELS["config"] == "Your settings"
 
     # the capture check left with the clips; the OBS check is gone too
-    assert app_settings.CHECK_NAMES == ("config", "stats_api", "replays", "replay_source"), app_settings.CHECK_NAMES
+    assert app_settings.CHECK_NAMES == ("config", "stats_api", "backup_folder", "replays", "replay_source")
     assert not hasattr(app_settings, "check_obs") and "obs" not in app_settings.CHECK_NAMES
 
     # The Claude Code check is gone.
@@ -1537,10 +2155,8 @@ def test_settings_save_and_checks(tmp_path, monkeypatch, capsys, support):
     monkeypatch.setenv("PATH", str(empty))  # no claude on PATH: still no problem
     checks = app_settings.run_checks(all_path, docs, no_manifests, [no_root])
     names = [ch.name for ch in checks]
-    assert names == ["config", "stats_api", "replays", "replay_source"], names
-    assert "replay_source" in names and "replay_source" in app_settings.CHECK_NAMES, (names,
-                                                                                     app_settings.CHECK_NAMES)
-    assert [ch.level for ch in checks[:3]] == ["ok", "ok", "ok"], checks
+    assert names == list(app_settings.CHECK_NAMES), names
+    assert [ch.level for ch in checks if ch.name in ("config", "stats_api", "replays")] == ["ok", "ok", "ok"], checks
     assert {ch.name: ch.level for ch in checks}.get("replay_source") == "ok", checks
     assert "claude" not in names, names
     # Api.replays_status() gains `count` = the number of *.replay files in the demos folder check_replays scans
@@ -1694,50 +2310,66 @@ def test_old_license_key_ignored(tmp_path, monkeypatch, capsys):
     assert "license_key" not in save_out.out and save_out.err == ""
 
 
-# --- Start with Windows: Startup\Backpost.lnk -> <install>\Backpost.exe --tray --------------------------------------
-# A fake PowerShell (subprocess.run) creates the shortcut files; no real shortcut is made.
-class _FakeShell:
-    """subprocess.run for app_settings: `create` writes BACKPOST_LNK (or fails); `targets` records what each points at."""
+# --- Start with Windows: Startup\Backpost.lnk -> <install>\current\Backpost.exe --tray ------------------------------
+# A fake wincom.create_shortcut creates the shortcut files; no real COM call runs.
+class _FakeShortcut:
+    """wincom.create_shortcut for app_settings: writes lnk_path (or raises); records call arguments."""
 
     def __init__(self, targets, create_ok=True):
-        self.targets, self.create_ok, self.events = dict(targets), create_ok, []
+        self.targets, self.create_ok, self.events, self.calls = dict(targets), create_ok, [], []
 
-    def __call__(self, argv, env=None, **kw):
-        assert Path(argv[0]).name.lower() == "powershell.exe", argv
-        lnk = Path(env["BACKPOST_LNK"])
-        assert argv[-1] == app_settings._SHORTCUT_PS, argv
-        self.events.append(("create", lnk.name, env["BACKPOST_TARGET"]))
+    def __call__(self, lnk_path, target, *, arguments="", working_dir=None, description="",
+                 icon_path=None, icon_index=0):
+        lnk = Path(lnk_path)
+        self.events.append(("create", lnk.name, str(target)))
+        self.calls.append({
+            "lnk": lnk, "target": Path(target), "arguments": arguments,
+            "working_dir": Path(working_dir) if working_dir is not None else None,
+            "description": description, "icon_path": Path(icon_path) if icon_path is not None else None,
+            "icon_index": icon_index,
+        })
         if self.create_ok:
-            lnk.write_bytes(b"fake lnk -> " + env["BACKPOST_TARGET"].encode())
-            self.targets[lnk.name] = env["BACKPOST_TARGET"]
-            return SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
-        return SimpleNamespace(returncode=1, stdout=b"", stderr=b"refused")
+            lnk.parent.mkdir(parents=True, exist_ok=True)
+            lnk.write_bytes(b"fake lnk -> " + str(target).encode())
+            self.targets[lnk.name] = str(target)
+            return
+        raise OSError("COM shortcut refused")
 
 
 @pytest.fixture
 def startup_world(tmp_path, monkeypatch):
-    """(install, startup folder, make): LOCALAPPDATA and APPDATA in tmp_path, the root stub Backpost.exe present."""
+    """(install, startup folder, make): LOCALAPPDATA and APPDATA in tmp_path, current\\Backpost.exe present (no root start program)."""
+    from backpost import wincom
     local, roaming = tmp_path / "Local", tmp_path / "Roaming"
     install = local / brand.INSTALL_FOLDER
-    install.mkdir(parents=True)
-    (install / "Backpost.exe").write_bytes(b"MZ stub")
+    current = install / "current"
+    current.mkdir(parents=True)
+    (current / "Backpost.exe").write_bytes(b"MZ app")
     folder = roaming / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Startup"
     folder.mkdir(parents=True)
     monkeypatch.setenv("LOCALAPPDATA", str(local))
     monkeypatch.setenv("APPDATA", str(roaming))
 
     def make(targets, **kw):
-        shell = _FakeShell(targets, **kw)
-        monkeypatch.setattr(app_settings.subprocess, "run", shell)
+        shell = _FakeShortcut(targets, **kw)
+        monkeypatch.setattr(wincom, "create_shortcut", shell)
         return shell
     return install, folder, make
 
 
 def test_startup_names_and_target(startup_world):
-    install, folder, _make = startup_world
+    install, folder, make = startup_world
+    shell = make({})
+    current = install / "current"
+    assert not (install / "Backpost.exe").exists()  # works when the root start program is missing
     assert app_settings.startup_shortcut() == folder / "Backpost.lnk"
-    assert app_settings.startup_target() == install / "Backpost.exe"  # the root stub both update paths write
-    assert "$s.Description = 'Backpost'" in app_settings._SHORTCUT_PS and "'--tray'" in app_settings._SHORTCUT_PS
+    assert app_settings.startup_target() == current / "Backpost.exe"
+    assert app_settings._apply_startup(True) is None
+    assert len(shell.calls) == 1
+    call = shell.calls[0]
+    assert call["target"] == current / "Backpost.exe", call
+    assert call["description"] == brand.NAME and call["arguments"] == "--tray", call
+    assert call["working_dir"] == current and call["icon_path"] == current / "Backpost.exe" and call["icon_index"] == 0
 
 
 def test_startup_off_removes_the_shortcut_only(startup_world):
@@ -1806,16 +2438,20 @@ def test_startup_isolated_needs_a_sandbox_appdata(tmp_path, monkeypatch):
     assert app_settings.startup_isolated() is False
 
 
-def test_user_roaming_ignores_the_environment(monkeypatch, tmp_path):
-    """the real Roaming folder comes from the registry; a sandbox APPDATA or USERPROFILE does not move it (the
-    suite itself runs with APPDATA in a temp folder, conftest: the registry value is not that one)."""
-    suite_appdata = os.environ["APPDATA"]
-    before = app_settings._user_roaming()
+@pytest.mark.parametrize("env_key, kind", [("APPDATA", "roaming"), ("LOCALAPPDATA", "local")])
+def test_user_roaming_ignores_the_environment(monkeypatch, tmp_path, env_key, kind):
+    """The real Roaming and Local AppData folders come from the registry; a sandbox APPDATA, LOCALAPPDATA or
+    USERPROFILE does not move them (the suite itself runs in a temp folder, conftest: the registry value is not that one)."""
+    from backpost import epic
+    reader = app_settings._user_roaming if kind == "roaming" else epic._user_local_appdata
+    suite_dir = os.environ[env_key]
+    before = reader()
     monkeypatch.setenv("APPDATA", str(tmp_path / "Roaming"))
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "Local"))
     monkeypatch.setenv("USERPROFILE", str(tmp_path / "User"))
     assert before is not None and before.is_absolute() and before.is_dir(), before
-    assert app_settings._user_roaming() == before
-    assert os.path.normcase(str(before)) != os.path.normcase(suite_appdata), (before, suite_appdata)
+    assert reader() == before
+    assert os.path.normcase(str(before)) != os.path.normcase(suite_dir), (before, suite_dir)
 
 
 def test_replica_start_check_never_reaches_the_real_appdata(installed, monkeypatch):
@@ -1835,45 +2471,105 @@ def test_replica_start_check_never_reaches_the_real_appdata(installed, monkeypat
         return path
     monkeypatch.setattr(app_settings, "_appdata", recorded)
     monkeypatch.setenv("BACKPOST_REPLICA", "1")
-    # 1. the sandbox APPDATA (startup_world's tmp Roaming): the check runs there
+    # 1. the sandbox APPDATA (startup_world's tmp Roaming): with choice on, the check makes the shortcut there
+    assert app_settings.save_startup_choice(True) is None
     make({})
     lines = []
     assert app_settings.ensure_startup(lines.append) == "made", lines
     assert seen and not [p for p in seen if p == real or p.startswith(real + os.sep)], seen
-    # 2. APPDATA set to the real folder (a replica run that did not isolate it): nothing is read or made
+    # 2. APPDATA set to the real folder (a replica run that did not isolate it): nothing is read or made even with choice on
     seen.clear()
     monkeypatch.setenv("APPDATA", str(real_path))
 
-    def no_shell(*a, **k):
-        raise AssertionError(f"the replica check ran a shell on the real APPDATA: {a}")
-    monkeypatch.setattr(app_settings.subprocess, "run", no_shell)
+    def no_shortcut(*a, **k):
+        raise AssertionError(f"the replica check created a shortcut on the real APPDATA: {a}")
+    from backpost import wincom
+    monkeypatch.setattr(wincom, "create_shortcut", no_shortcut)
     lines = []
     assert app_settings.ensure_startup(lines.append) == "sandbox" and seen == [], (lines, seen)
     assert lines == ["startup: shortcut migration off: replica sandbox whose APPDATA is the user's own"], lines
 
 
-# --- Start with Windows on by default, the choice stored apart from the shortcut -------------------------------
+# --- Start with Windows off until chosen, the choice stored apart from the shortcut ----------------------------
 @pytest.fixture
 def installed(startup_world, monkeypatch):
     """startup_world as a frozen installed app outside the replica sandbox."""
     monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "executable", str(startup_world[0] / "current" / "Backpost.exe"))
     monkeypatch.delenv("BACKPOST_REPLICA", raising=False)
     return startup_world
 
 
-def test_first_start_with_no_choice_and_no_shortcut_makes_the_shortcut(installed):
-    """An older install left no choice and no shortcut: the first start of the update makes Backpost.lnk (on by
-    default), with one startup: line; the next start finds it and logs nothing."""
+class _StartupList:
+    """winreg for app_settings.startup_blocked: `value` is what Windows' Startup apps list holds for a name (None: no
+    entry; an exception is raised). `asked`: each (key path, value name) read."""
+    HKEY_CURRENT_USER = object()
+
+    def __init__(self, value):
+        self.value, self.asked = value, []
+
+    def OpenKey(self, root, path):
+        assert root is self.HKEY_CURRENT_USER, root
+        self.path = path
+        return contextlib.nullcontext(self)
+
+    def QueryValueEx(self, key, name):
+        self.asked.append((self.path, name))
+        if self.value is None:
+            raise FileNotFoundError(2, "no such value")
+        if isinstance(self.value, Exception):
+            raise self.value
+        return self.value, 3
+
+
+@pytest.fixture
+def startup_list(installed, monkeypatch):
+    """set(value): the installed app on the user's own APPDATA, with `value` in Windows' Startup apps list."""
+    monkeypatch.setattr(app_settings, "startup_isolated", lambda: False)
+
+    def put(value):
+        fake = _StartupList(value)
+        monkeypatch.setitem(sys.modules, "winreg", fake)
+        return fake
+    return put
+
+
+def test_first_start_with_no_choice_and_no_shortcut_writes_nothing(installed):
+    """With no stored choice and no shortcut, ensure_startup writes neither a shortcut nor startup.json;
+    only turning on the Settings switch writes both."""
     install, folder, make = installed
     shell = make({})
     lines = []
     assert app_settings.startup_choice() is None
-    assert app_settings.ensure_startup(lines.append) == "made", (lines, shell.events)
-    assert (folder / "Backpost.lnk").is_file()
-    assert [e for e in shell.events if e[0] == "create"] == [("create", "Backpost.lnk", str(install / "Backpost.exe"))]
-    assert lines == [f"startup: made {folder / 'Backpost.lnk'} (never chosen: on by default)"], lines
-    assert app_settings.startup_choice() is None  # still "never chosen": only the user writes a choice
-    assert app_settings.ensure_startup(lines.append) == "present" and len(lines) == 1
+    assert app_settings.ensure_startup(lines.append) == "unset", (lines, shell.events)
+    assert not (folder / "Backpost.lnk").exists()
+    assert not app_settings.startup_choice_path().exists()
+    assert shell.events == [] and lines == []
+    assert app_settings.startup_state() == {"available": True, "enabled": False, "note": ""}
+    assert app_settings.ensure_startup(lines.append) == "unset" and lines == []
+    assert app_settings.set_startup(True) is None
+    assert app_settings.startup_choice() == "on" and (folder / "Backpost.lnk").is_file()
+    assert [e for e in shell.events if e[0] == "create"] == [("create", "Backpost.lnk", str(install / "current" / "Backpost.exe"))]
+
+
+def test_no_choice_with_existing_shortcut_keeps_it_and_writes_nothing(installed):
+    """An update on an install that already has Backpost.lnk and no stored choice keeps the shortcut and
+    writes no choice file; if that shortcut is later removed (e.g. uninstall/reinstall), it does not come back."""
+    install, folder, make = installed
+    shell = make({})
+    lnk = folder / "Backpost.lnk"
+    lnk.write_bytes(b"existing shortcut")
+    lines = []
+    assert app_settings.startup_choice() is None
+    assert app_settings.ensure_startup(lines.append) == "present", (lines, shell.events)
+    assert lnk.read_bytes() == b"existing shortcut"
+    assert not app_settings.startup_choice_path().exists()
+    assert shell.events == [] and lines == []
+    assert app_settings.startup_state() == {"available": True, "enabled": True, "note": ""}
+    lnk.unlink()
+    assert app_settings.ensure_startup(lines.append) == "unset"
+    assert not lnk.exists() and not app_settings.startup_choice_path().exists()
+    assert shell.events == [] and lines == []
 
 
 def test_choice_off_is_kept_across_starts_updates_and_reinstall(installed, tmp_path, monkeypatch):
@@ -1910,15 +2606,21 @@ def test_choice_on_missing_shortcut_is_made_again(installed):
     assert app_settings.ensure_startup(lines.append) == "made"
     assert (folder / "Backpost.lnk").is_file()
     assert lines == [f"startup: made {folder / 'Backpost.lnk'} (the choice is on)"], lines
-    assert len([e for e in shell.events if e[0] == "create"]) == 2
+    assert [e for e in shell.events if e[0] == "create"] == [
+        ("create", "Backpost.lnk", str(install / "current" / "Backpost.exe")),
+        ("create", "Backpost.lnk", str(install / "current" / "Backpost.exe")),
+    ]
 
 
-def test_shortcut_not_made_logs_one_line_and_tries_next_start(installed):
+def test_shortcut_not_made_logs_one_line_and_tries_next_start(installed, capsys):
     install, folder, make = installed
+    assert app_settings.save_startup_choice(True) is None
     make({}, create_ok=False)
     lines = []
     assert app_settings.ensure_startup(lines.append) == "failed"
-    assert len(lines) == 1 and lines[0].startswith("startup: ") and "not made (never chosen: on by default)" in lines[0]
+    assert len(lines) == 1 and lines[0].startswith("startup: ") and "not made (the choice is on)" in lines[0]
+    assert "Couldn't turn on Start with Windows. Try again." in lines[0], lines[0]
+    assert "COM shortcut refused" in capsys.readouterr().out
     make({})
     assert app_settings.ensure_startup(lines.append) == "made" and (folder / "Backpost.lnk").is_file()
 
@@ -1948,37 +2650,101 @@ def test_dev_run_makes_no_shortcut(startup_world, monkeypatch):
     assert rapp._launch_startup_check(lines.append) is False
 
 
+def test_a_portable_copy_has_no_start_with_windows(installed, monkeypatch, tmp_path):
+    """The Portable zip runs frozen, outside the install folder: also with the installed app on the same PC it makes no
+    shortcut, says nothing at a start, and its row has a note in place of the switch."""
+    install, folder, make = installed
+    shell = make({})
+    monkeypatch.setattr(sys, "executable", str(tmp_path / "Unzipped" / "current" / "Backpost.exe"))
+    lines = []
+    assert app_settings.ensure_startup(lines.append) == "portable"
+    api = rapp.Api(SimpleNamespace(), tmp_path / "reports", tmp_path / "config.yaml")
+    row = {"available": False, "enabled": False, "note": "Only in the installed Backpost"}
+    assert api.startup() == row
+    for on in (True, False):
+        assert api.set_startup(on) == {"ok": False, "message": row["note"], **row}
+    assert lines == [] and shell.events == [] and not (folder / "Backpost.lnk").exists()
+    assert app_settings.startup_choice() is None  # the installed app's choice is not this copy's to write
+    (folder / "Backpost.lnk").write_bytes(b"the installed app's")
+    assert api.startup() == row and api.set_startup(False)["ok"] is False and (folder / "Backpost.lnk").is_file()
+
+
+@pytest.mark.parametrize("value, off", [(None, False), (b"\x02" + bytes(11), False), (b"\x06" + bytes(11), False),
+                                        (b"\x03" + bytes(11), True), (b"\x07" + bytes(11), True), (b"", False),
+                                        ("3", False), (PermissionError(13, "denied"), False)])
+def test_the_switch_reads_off_while_windows_keeps_it_off(startup_list, installed, tmp_path, value, off):
+    install, folder, make = installed
+    (folder / "Backpost.lnk").write_bytes(b"lnk")
+    registry = startup_list(value)
+    api = rapp.Api(SimpleNamespace(), tmp_path / "reports", tmp_path / "config.yaml")
+    want = {"available": True, "enabled": not off, "note": "Turned off in Windows Settings" if off else ""}
+    assert api.startup() == want
+    assert registry.asked == [(app_settings._STARTUP_APPROVED, "Backpost.lnk")]
+    lines = []
+    assert app_settings.ensure_startup(lines.append) == ("blocked" if off else "present")
+    assert lines == ([f"startup: {folder / 'Backpost.lnk'} is turned off in Windows Settings"] if off else []), lines
+
+
+def test_a_switch_turned_off_here_blames_nobody_else(startup_list, installed, tmp_path):
+    """Windows keeps its entry after the shortcut is gone: a switch the user turned off in Backpost gets no Windows
+    note. Turning it on stores the choice and makes the shortcut; Windows still keeps it off, and the row says so."""
+    install, folder, make = installed
+    make({})
+    startup_list(b"\x03" + bytes(11))
+    api = rapp.Api(SimpleNamespace(), tmp_path / "reports", tmp_path / "config.yaml")
+    assert api.startup() == {"available": True, "enabled": False, "note": ""}
+    assert api.set_startup(True) == {"ok": True, "message": "", "available": True, "enabled": False,
+                                     "note": app_settings.STARTUP_BLOCKED_NOTE}
+    assert (folder / "Backpost.lnk").is_file() and app_settings.startup_choice() == "on"
+    assert api.set_startup(False) == {"ok": True, "message": "", "available": True, "enabled": False, "note": ""}
+
+
+def test_a_sandbox_never_reads_the_users_startup_list(installed, monkeypatch, tmp_path):
+    install, folder, make = installed
+    (folder / "Backpost.lnk").write_bytes(b"lnk")
+    registry = _StartupList(b"\x03" + bytes(11))
+    monkeypatch.setattr(app_settings, "startup_isolated", lambda: True)
+    monkeypatch.setitem(sys.modules, "winreg", registry)
+    assert app_settings.startup_state() == {"available": True, "enabled": True, "note": ""} and registry.asked == []
+
+
 def test_replica_sandbox_guard(installed, monkeypatch):
     """Under BACKPOST_REPLICA=1 the check runs only on the sandbox's own APPDATA."""
     install, folder, make = installed
     monkeypatch.setenv("BACKPOST_REPLICA", "1")
     monkeypatch.setattr(app_settings, "startup_isolated", lambda: False)
 
-    def no_shell(*a, **k):
-        raise AssertionError(f"the start check ran a shell outside the sandbox: {a}")
-    monkeypatch.setattr(app_settings.subprocess, "run", no_shell)
+    def no_shortcut(*a, **k):
+        raise AssertionError(f"the start check created a shortcut outside the sandbox: {a}")
+    from backpost import wincom
+    monkeypatch.setattr(wincom, "create_shortcut", no_shortcut)
     lines = []
     assert app_settings.ensure_startup(lines.append) == "sandbox"
     assert lines == ["startup: shortcut migration off: replica sandbox whose APPDATA is the user's own"], lines
     assert not (folder / "Backpost.lnk").exists() and not app_settings.startup_choice_path().exists()
+    assert app_settings.save_startup_choice(True) is None
+    assert app_settings.ensure_startup(lines.append) == "sandbox"
+    assert not (folder / "Backpost.lnk").exists()
     monkeypatch.setattr(app_settings, "startup_isolated", lambda: True)
     make({})
     assert app_settings.ensure_startup(lines.append) == "made" and (folder / "Backpost.lnk").is_file()
 
 
 def test_api_startup_waits_for_the_start_check(installed, monkeypatch, tmp_path):
-    """The first-run card reads Api.startup right after the window opens: it shows the shortcut the background start
-    check makes (on by default), not the state before it."""
+    """Api.startup waits for a running start check (recreating a missing shortcut when the stored choice is on)
+    before reading startup_state."""
     from types import SimpleNamespace
     install, folder, make = installed
+    assert app_settings.save_startup_choice(True) is None
     shell = make({})
     gate = threading.Event()
     plain = shell.__call__
 
-    def slow(argv, env=None, **kw):
+    from backpost import wincom
+    def slow(*a, **kw):
         assert gate.wait(5)
-        return plain(argv, env=env, **kw)
-    monkeypatch.setattr(app_settings.subprocess, "run", slow)
+        return plain(*a, **kw)
+    monkeypatch.setattr(wincom, "create_shortcut", slow)
     from backpost import playback
     monkeypatch.setattr(playback, "active", lambda: False)
     lines = []
@@ -1986,17 +2752,9 @@ def test_api_startup_waits_for_the_start_check(installed, monkeypatch, tmp_path)
     assert app_settings.startup_check_wait(0.05) is False  # the check is running
     threading.Timer(0.3, gate.set).start()
     api = rapp.Api(SimpleNamespace(), tmp_path / "reports", tmp_path / "config.yaml")
-    assert api.startup() == {"available": True, "enabled": True}
+    assert api.startup() == {"available": True, "enabled": True, "note": ""}
     assert app_settings.startup_check_wait(0) is True and (folder / "Backpost.lnk").is_file()
-    assert lines == [f"startup: made {folder / 'Backpost.lnk'} (never chosen: on by default)"], lines
-
-
-def test_settings_payload_names_the_default_backup_folder(tmp_path, monkeypatch):
-    from backpost import backup
-    home = tmp_path / "home"
-    monkeypatch.setenv("USERPROFILE", str(home))
-    monkeypatch.setenv("HOME", str(home))
-    assert rapp._default_backup() == str(home / "OneDrive" / "BackpostBackup") == str(backup.default_dir())
+    assert lines == [f"startup: made {folder / 'Backpost.lnk'} (the choice is on)"], lines
 
 
 def test_a_broken_check_row_names_opening_setup_again(tmp_path, monkeypatch, capsys):
@@ -2007,11 +2765,11 @@ def test_a_broken_check_row_names_opening_setup_again(tmp_path, monkeypatch, cap
 
     row = app_settings._guard("replays", broke)
     assert (row.name, row.level) == ("replays", "problem"), row
-    assert row.text == "This check broke. Open Setup again to check again; the log has details.", row.text
+    assert row.text == "The Replay folder check didn't run. Open Setup again to check again; the log has details.", row.text
     assert "boom" in capsys.readouterr().out  # the exception goes to the log only
     (tmp_path / "reports").mkdir()
     (tmp_path / "config.yaml").write_text("player_ids: ['Epic:me']\n", encoding="utf-8")
-    api = rapp.Api(SimpleNamespace(), tmp_path / "reports", tmp_path / "config.yaml", check_env=lambda: {})
+    api = rapp.Api(SimpleNamespace(), tmp_path / "reports", tmp_path / "config.yaml", check_env=lambda: {"documents": tmp_path / "Documents"})
 
     def all_broke(*a, **k):
         raise RuntimeError("all checks")
@@ -2021,3 +2779,16 @@ def test_a_broken_check_row_names_opening_setup_again(tmp_path, monkeypatch, cap
     row = api._checks["config"]
     assert (row.level, row.text) == ("problem", "The checks broke. Open Setup again to check again; the log has details."), row
     assert api._checking is False
+
+
+@pytest.mark.parametrize("code, expected", [
+    (32, "another program is using the file"),
+    (33, "another program is using the file"),
+    (19, "the disk is read-only"),
+    (5, "Windows refused access"),
+])
+def test_io_problem_maps_file_in_use_and_read_only_before_permission_error(code, expected):
+    """Python raises PermissionError for Windows errors 32, 33 and 19; io_problem checks winerror first."""
+    exc = PermissionError(13, "Permission denied", "C:\\x\\config.yaml")
+    exc.winerror = code
+    assert app_settings.io_problem("save your settings", exc) == f"Couldn't save your settings: {expected}."

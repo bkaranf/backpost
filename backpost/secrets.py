@@ -10,11 +10,13 @@ from __future__ import annotations
 
 import os
 import sys
+import time
 from pathlib import Path
 
-from backpost import dpapi, frozen
+from backpost import dpapi, frozen, fsutil, logutil
 
 TOKEN_FILE = "ballchasing.token"
+BUSY_WAIT_S = 1.0
 _warned = False  # the undecryptable-store warning goes to the log once per process
 
 
@@ -27,26 +29,52 @@ def token_path() -> Path:
     return frozen.state_dir() / TOKEN_FILE
 
 
+def _publish(path: Path, data: bytes) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = fsutil.temp_path(path)
+    try:
+        with tmp.open("wb") as fh:
+            fh.write(data)
+            fh.flush()
+            os.fsync(fh.fileno())
+        fsutil.replace_with_retry(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def _read_store(path: Path) -> bytes:
+    """Windows refuses a read for a moment while another process replaces the file: that is not "no token"."""
+    deadline = time.monotonic() + BUSY_WAIT_S
+    while True:
+        try:
+            return path.read_bytes()
+        except PermissionError:
+            if time.monotonic() >= deadline:
+                raise
+            time.sleep(0.02)
+
+
 def save_token(value: str) -> None:
-    """Store `value` (non-empty) encrypted: temp file in the same folder, then os.replace."""
+    """Store `value` (non-empty) encrypted. The app and the engine both run migrate at their start, so the temp file is
+    this process's own (fsutil.temp_path) and a replace waits while the other process reads the store."""
     value = str(value or "").strip()
     if not value:
         raise ValueError("empty token")
     global _warned
     path = token_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_bytes(dpapi.protect(value.encode("utf-8")))
-    os.replace(tmp, path)
+    _publish(path, dpapi.protect(value.encode("utf-8")))
     _warned = False
 
 
 def load_token() -> str:
-    """The stored token, or "" when there is none or it cannot be decrypted (logged once); never raises."""
+    """The stored token, or "" when there is none or it cannot be read or decrypted (logged once); never raises."""
     global _warned
     try:
-        raw = token_path().read_bytes()
-    except OSError:  # silent: no readable token file: no token
+        raw = _read_store(token_path())
+    except FileNotFoundError:  # silent: no token file: no token
+        return ""
+    except OSError as exc:
+        logutil.warn("backpost", exc, "ballchasing token store read", once="token-store-read")
         return ""
     try:
         return dpapi.unprotect(raw).decode("utf-8").strip()
@@ -62,14 +90,14 @@ def _yaml_token(text: str) -> str:
     import yaml
     try:
         data = yaml.safe_load(text) or {}
-    except yaml.YAMLError:  # silent: no token from unreadable yaml (its text may hold the token: never logged)
+    except (yaml.YAMLError, ValueError):  # silent: the text may hold the token: never logged
         return ""
     return str(data.get("ballchasing_token") or "").strip() if isinstance(data, dict) else ""
 
 
 def _strip_bak(bak: Path, stored: str) -> None:
     """The settings writer's <config>.bak keeps the old plaintext: rewrite it without the token line, only when
-    its token is the one the store holds (verified), temp file then os.replace."""
+    its token is the one the store holds (verified)."""
     from backpost import app_settings
     try:
         if not bak.is_file() or bak.is_symlink():
@@ -83,22 +111,17 @@ def _strip_bak(bak: Path, stored: str) -> None:
     if stripped == text:
         return
     _say(f"ballchasing token line removed from {bak}")
-    tmp = bak.with_name(bak.name + ".tmp")
     try:
-        tmp.write_bytes(stripped.encode("utf-8"))
-        os.replace(tmp, bak)
+        _publish(bak, stripped.encode("utf-8"))
     except OSError as exc:
         _say(f"warning: could not rewrite {bak}: {type(exc).__name__}")
-        try:
-            tmp.unlink()
-        except OSError:  # silent: cleanup: temp file removal
-            pass
 
 
 def migrate(config_path) -> bool:
     """Once per start (app and engine): a non-empty ballchasing_token in config.yaml goes to the store; only after
     load_token() returns it, the token line is removed through the settings writer (every other line kept) and
-    the writer's .bak is stripped too. True when a token was moved; never raises."""
+    the writer's .bak is stripped too. True when a token was moved and its line is gone; a line that
+    strip_secret_lines cannot find (a quoted key, a byte-order mark before it) stays, with a warning. Never raises."""
     from backpost import app_settings
     path = Path(config_path)
     try:
@@ -117,6 +140,11 @@ def migrate(config_path) -> bool:
         _say("warning: ballchasing token store did not read back; config.yaml kept")
         return False
     stripped = app_settings.strip_secret_lines(text)
+    if _yaml_token(stripped):  # No save: it would copy the plaintext over a .bak that may be clean
+        _strip_bak(path.with_name(path.name + ".bak"), value)
+        _say("warning: ballchasing token is in the DPAPI store, but its line is still in config.yaml; "
+             "delete the ballchasing_token line from config.yaml, and from config.yaml.bak if it is there")
+        return False
     error = app_settings.save_text(path, stripped)
     if error:
         _say(f"warning: config.yaml token line not removed: {error}")

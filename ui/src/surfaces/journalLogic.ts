@@ -1,9 +1,7 @@
 // The journal's pure rules, shared by the Setup card (Journal.tsx), the stats section (JournalStats.tsx) and the
-// controller (ui/src/shell/controller.ts). No React here, so a test runs them in node (tests/test_journal_rules.py).
+// controller (ui/src/shell/journal.ts). No React here, so a test runs them in node (tests/test_journal_rules.py).
 // The engine is the judge of every value (backpost/journal.py save, add_name, rename_name); these rules only build
 // what a click sends and the words a value shows.
-
-import {dateShort} from '../format';
 
 /** The fixed, exclusive "None" pick (journal.NONE): recorded, no substance. */
 export const NONE = 'none';
@@ -79,21 +77,6 @@ export function sleepSpoken(value: number | null | undefined): string {
   return `${Number.isInteger(value) ? value : value.toFixed(1)} ${value === 1 ? 'hour' : 'hours'}`;
 }
 
-/** The card's date from the entry's local day "2026-11-27": "Fri 27 Nov" or "Fri, Nov 27" (the Windows order,
- * format.ts dateShort; never a year); "" for a value that is not a day. */
-export function dayLabel(day: string | null | undefined): string {
-  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(day || ''));
-  if (!m) return '';
-  const date = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
-  if (Number.isNaN(date.getTime())) return '';
-  return dateShort(date, date);
-}
-
-/** The head's mark and word: the warn mark while today is empty, else the ok mark. The engine sends the words. */
-export function stateTone(state: string | null | undefined): 'warn' | 'ok' {
-  return state === 'partial' || state === 'recorded' ? 'ok' : 'warn';
-}
-
 /** A name for the list, as the engine cleans it (spaces folded), or the refusal in the user's words; `taken` the names
  * in the list (the one renamed left out). The engine checks again. */
 export function nameProblem(raw: string, taken: string[]): string | null {
@@ -104,15 +87,7 @@ export function nameProblem(raw: string, taken: string[]): string | null {
   return null;
 }
 
-/** A cell's spoken value: "33%, below your average". */
-export function cellSpoken(text: string | null | undefined, look: string | null | undefined): string {
-  const value = text || '';
-  if (look === 'above') return `${value}, above your average`;
-  if (look === 'below') return `${value}, below your average`;
-  return value;
-}
-
-/** "1 game", "4 games"; "1 day", "4 days". */
+/** "1 match", "4 matches"; "1 day", "4 days". */
 export function count(n: number, one: string, many: string): string {
   return `${n} ${n === 1 ? one : many}`;
 }

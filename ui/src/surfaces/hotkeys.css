@@ -1,15 +1,17 @@
 /* The Shortcuts card (Hotkeys.tsx) in Settings' left column.
-   Under 1200 px (one page column, the card is wide): one 3-column grid (Action, Key or mouse button, Controller
-   button), minmax(0,1fr) 248px 248px, gap 40 px. From 1200 px (half the page): each action is one block, its name and
-   state on one line, the two slots side by side under it (two equal tracks, 24 px apart). A slot is its cap (filling
-   the track), a 96 px secondary button, then a line with Clear, Reset and "Was ...". A pending cap's line is the
-   accent, a refused one the error colour. Type tokens: ui/src/tokens.css; control states: ui/src/states.css. */
+   Layout follows the card's inside width (container-type: inline-size on .hk): from 842 px one 3-column grid (Action,
+   Key or mouse button, Controller button), minmax(0,1fr) 248px 248px, gap 40 px; under 842 px each action is one block
+   with its name and state on top and the two slots side by side under it (two equal tracks, 24 px apart); under 502 px
+   the two slots stack vertically with each slot's own real label. A slot is its cap (filling the track), a 96 px
+   secondary button, then a line with Clear, Undo, Reset and "Was ...". A refused cap's line is the error colour. Type
+   tokens: ui/src/tokens.css; control states: ui/src/states.css. */
 
-[data-ui-surface="settings"] .hk{display:flex;flex-direction:column;gap:var(--spacing-3);min-width:0}
+/* .st-card: a drawn report in a preview has an .hk of its own (its hint), and it lies outside the cards */
+[data-ui-surface="settings"] .st-card .hk{display:flex;flex-direction:column;gap:var(--spacing-3);min-width:0;container-type:inline-size}
 [data-ui-surface="settings"] .hk-grid{display:flex;flex-direction:column;min-width:0}
 
-/* one grid for the head line and each action. Under 1200 px (one page column, the card is wide): Action, Key or mouse
-   button, Controller button, as before. */
+/* one grid for the head line and each action. From 842 px inside the card: Action, Key or mouse button, Controller
+   button. */
 [data-ui-surface="settings"] .hk-head,
 [data-ui-surface="settings"] .hk-row{
 display:grid;
@@ -53,13 +55,11 @@ white-space:nowrap;
 overflow:hidden;
 text-overflow:ellipsis;
 }
-/* Two 18 px lines and the status fit the same height as the shortcut controls. */
-@media (width < 1200px){
+/* Two 18 px lines and the status fit the same height as the shortcut controls in the 3-column grid. */
 [data-ui-surface="settings"] [data-chord="lobby"] .hk-name{
 white-space:normal;
 text-wrap:balance;
 line-height:var(--lh-caption);
-}
 }
 [data-ui-surface="settings"] .hk-mark{
 display:inline-flex;
@@ -91,6 +91,13 @@ flex-direction:column;
 gap:6px;
 min-width:0;
 }
+[data-ui-surface="settings"] .hk-slot-label{
+display:none;
+font-size:var(--fs-caption);
+line-height:var(--lh-caption);
+font-weight:var(--font-weight-medium);
+color:var(--color-text-secondary);
+}
 [data-ui-surface="settings"] .hk-slot-ctl{
 display:flex;
 align-items:center;
@@ -118,7 +125,8 @@ white-space:nowrap;
 overflow:hidden;
 text-overflow:ellipsis;
 }
-[data-ui-surface="settings"] .hk-key[data-slot]{
+[data-ui-surface="settings"] .hk-key[data-slot],
+[data-ui-surface="settings"] .hk-key[data-recording="true"]{
 height:auto;
 min-height:34px;
 padding-top:var(--spacing-1);
@@ -133,12 +141,11 @@ background:transparent;
 font-weight:var(--font-weight-medium);
 color:var(--color-text-secondary);
 }
-[data-ui-surface="settings"] .hk-row[data-off="true"] .hk-slot:not([data-pending="true"]) .hk-key:not([data-recording="true"]),
+[data-ui-surface="settings"] .hk-row[data-off="true"] .hk-slot:not([data-changed="true"]) .hk-key:not([data-recording="true"]),
 [data-ui-surface="settings"] .hk-row[data-state="taken"] .hk-key[data-slot="key"]{
 color:var(--color-text-secondary);
 }
-/* a value that waits for Apply: the cap's line goes bright; a refused one goes red */
-[data-ui-surface="settings"] .hk-slot[data-pending="true"] .hk-key{border-color:var(--color-accent);color:var(--color-text-primary)}
+/* a refused value goes red */
 [data-ui-surface="settings"] .hk-slot[data-refused="true"] .hk-key{border-color:var(--color-error)}
 [data-ui-surface="settings"] .hk-rec{
 border-style:dashed;
@@ -159,6 +166,9 @@ line-height:var(--lh-caption);
 }
 [data-ui-surface="settings"] .hk-acts{display:inline-flex;align-items:center;gap:var(--spacing-3);flex:none}
 [data-ui-surface="settings"] .hk-act{
+display:inline-flex;
+align-items:center;
+min-height:24px;
 font-size:var(--fs-caption);
 line-height:var(--lh-caption);
 font-weight:var(--font-weight-medium);
@@ -202,7 +212,7 @@ font-weight:var(--font-weight-medium);
 [data-ui-surface="settings"] .hk-err > .hm-ico{margin-top:1px;color:var(--color-error)}
 [data-ui-surface="settings"] .hk-err > span{min-width:0}
 
-/* ---- foot: 1 px divider, the note left, "Reset all to defaults" and "Apply" right */
+/* ---- foot: 1 px divider, the note left, "Reset all to defaults" right */
 [data-ui-surface="settings"] .hk-foot{
 display:flex;
 flex-wrap:wrap;
@@ -225,9 +235,9 @@ text-wrap:pretty;
 [data-ui-surface="settings"] .hk-foot-btns{display:flex;align-items:center;gap:var(--spacing-2);flex:none}
 [data-ui-surface="settings"] .hk-foot > .hk-err{flex-basis:100%}
 
-/* from 1200 px the card is half the page: each action is one block, its name and state on one line, the two slots
-   side by side under it */
-@media (min-width:1200px){
+/* under 842 px inside the card (two-column Settings or a narrow window): each action is one block, its name and state
+   on top, the two slots side by side under it */
+@container (width < 842px){
 [data-ui-surface="settings"] .hk-head,
 [data-ui-surface="settings"] .hk-row{grid-template-columns:minmax(0,1fr) minmax(0,1fr);column-gap:var(--spacing-6)}
 [data-ui-surface="settings"] .hk-head > :first-child{display:none}
@@ -239,8 +249,27 @@ align-items:center;
 justify-content:space-between;
 gap:0 var(--spacing-3);
 }
-[data-ui-surface="settings"] .hk-name{flex:1 1 0}
+[data-ui-surface="settings"] .hk-name{
+flex:1 1 0;
+white-space:normal;
+overflow:visible;
+text-overflow:clip;
+}
+[data-ui-surface="settings"] [data-chord="lobby"] .hk-name{text-wrap:initial;line-height:var(--lh-row)}
 [data-ui-surface="settings"] .hk-off-note{flex-basis:100%}
-/* the note takes two lines here; the one-line "Applied" and the two-line notes keep one foot height */
 [data-ui-surface="settings"] .hk-note{display:flex;align-items:center;min-height:calc(2 * var(--lh-caption))}
+}
+
+/* under 502 px inside the card: the two slots stand one under the other with each slot's real label */
+@container (width < 502px){
+[data-ui-surface="settings"] .hk-head{display:none}
+[data-ui-surface="settings"] .hk-row{grid-template-columns:minmax(0,1fr)}
+[data-ui-surface="settings"] .hk-row:first-child{padding-top:0}
+/* Fixed width holds the longest status ("Not working") so a save never re-wraps the name and moves rows below. */
+[data-ui-surface="settings"] .hk-mark{width:104px;justify-content:flex-end}
+[data-ui-surface="settings"] .hk-slot-label{display:block}
+/* Match .hk-act (24 px) so adding or removing Clear on a stacked controller slot keeps row height still. */
+[data-ui-surface="settings"] .hk-slot-foot{flex-wrap:wrap;min-height:24px}
+[data-ui-surface="settings"] .hk-was{white-space:normal;overflow:visible;text-overflow:clip}
+[data-ui-surface="settings"] .hk-note{min-height:0}
 }

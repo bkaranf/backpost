@@ -137,7 +137,7 @@ def test_each_lobby_payload_names_the_key_and_the_button_that_hide_it():
     view.settings = lambda: {**lobby.DEFAULT_SETTINGS, "pad": "l3"}
     view.toggle("chord")
     view.toggle("chord")
-    assert sink[-1]["data"]["pad"] == "L3"
+    assert sink[-1]["data"]["pad"] == "Left stick press"
 
 
 # ---------------------------------------------------------------- gone before the countdown shows 1
@@ -628,7 +628,7 @@ def test_numbers_open_the_database_read_only(tmp_path):
 
 
 @pytest.mark.parametrize("folder", ["data #1", "100% data", "a%23b"])
-def test_read_only_opens_take_a_path_with_uri_characters(tmp_path, folder):
+def test_read_only_opens_take_a_path_with_uri_characters(tmp_path, monkeypatch, folder):
     """A `#` or `%` in the data folder's name (Windows allows both) is part of the path, not of the address."""
     import time
     from backpost import backup, lobby, playback
@@ -653,12 +653,15 @@ def test_read_only_opens_take_a_path_with_uri_characters(tmp_path, folder):
     finally:
         con.close()
     assert sorted(p.name for p in tmp_path.iterdir()) == sorted([folder, "out"]), "a file was made elsewhere"
+    # A real resolve of a UNC path asks Windows for that computer, and the answer can be an error (WinError 64).
+    monkeypatch.setattr(Path, "resolve", lambda self, strict=False: self)
     assert backup.readonly_uri(r"\\host\share\x #1\backpost.db").startswith("file:////host/share/x%20%231/")
 
 
 @pytest.mark.parametrize("days, text", [(0, "Today"), (1, "Yesterday"), (3, "3 days ago"), (9, "Last week"),
                                         (13, "Last week"), (14, "2 weeks ago"),
-                                        (30, "4 weeks ago"), (90, "3 months ago")])
+                                        (30, "4 weeks ago"), (59, "8 weeks ago"), (60, "2 months ago"),
+                                        (90, "3 months ago")])
 def test_last_met_in_words(days, text):
     """Fixed local dates, not the real clock: the gap is exactly `days` calendar days on any PC time zone."""
     from datetime import date, timedelta
@@ -691,14 +694,6 @@ def test_last_met_across_daylight_saving(now_day):
     day = date.fromisoformat(now_day)
     for hour in (0, 12, 23):
         assert lobby.ago(_local(day - timedelta(days=90), hour), _local(day, hour)) == "3 months ago"
-
-
-@pytest.mark.parametrize("days, text", [(59, "8 weeks ago"), (60, "2 months ago")])
-def test_last_met_weeks_to_months_edge(days, text):
-    from datetime import date, timedelta
-    from backpost import lobby
-    day = date(2026, 11, 24)
-    assert lobby.ago(_local(day - timedelta(days=days), 23), _local(day, 23)) == text
 
 
 # ---------------------------------------------------------------- settings and the shortcut
@@ -819,7 +814,7 @@ def test_settings_form_holds_lobby_records_and_refuses_bad_values(tmp_path, monk
     before = cfg.read_bytes()
     for bad_value in ("weekly", "off", "", "Session", True, False, None, 42, ["session"]):
         reply = api.save_settings({"lobby_records": bad_value})
-        assert reply["ok"] is False and reply.get("field") == "lobby_records" and "lobby_records" in reply["message"], (
+        assert reply["ok"] is False and reply.get("field") == "lobby_records" and "With and Vs records" in reply["message"], (
             bad_value, reply)
     assert cfg.read_bytes() == before, "refused lobby_records values must not touch config.yaml"
 
@@ -860,6 +855,7 @@ def _overlay(tmp_path, monkeypatch, text="player_ids: [x]\n"):
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "lad"))
     user32 = _User32()
     monkeypatch.setattr(overlay, "_u32", user32, raising=False)
+    monkeypatch.setattr(overlay, "rl_foreground", lambda: True)
     ov = overlay.Overlay(reports_dir=str(tmp_path / "reports"))
     ov.config_path = tmp_path / "config.yaml"
     ov.config_path.write_text(text, encoding="utf-8")
@@ -914,6 +910,87 @@ def test_engine_sends_the_lobby_to_the_host_and_never_starts_one(tmp_path, monke
     assert debrief_ui.encode({"op": "lobby", "open": False}).endswith("\n")
 
 
+@pytest.mark.parametrize("off", [False, True], ids=["overlay-on", "overlay-off"])
+def test_the_lobby_ends_when_rocket_league_closes_mid_match(tmp_path, monkeypatch, off):
+    """No match end comes when Rocket League closes mid-match: its close check ends the lobby, so the dead match never
+    opens over the next run's menus and the chord does nothing."""
+    from backpost import overlay
+    ov, _ = _overlay(tmp_path, monkeypatch)
+    ov.lobby.runner = lambda fn: None
+    ov._stop_debrief = lambda: None
+    lines = ov._debrief_writer_q = queue.Queue()
+    up = [True]
+    monkeypatch.setattr(overlay.opener, "rl_running", lambda: up[0])
+    monkeypatch.setattr(overlay.opener, "rl_last_unknown", lambda: False)
+    ov._check_rl_closed()
+    ov._lobby_message(("lobby", _match()))
+    assert ov.lobby.active and ov._debrief_ops["lobby"]["open"] is True
+    if off:
+        ov.controller = None
+    up[0], ov._rl_check_at = False, 0.0
+    ov._check_rl_closed()
+    assert ov.lobby.active is False and ov._idle() is True
+    assert ov._debrief_ops.get("lobby", {"open": False})["open"] is False, "nothing for the next host to show"
+    lines.queue.clear()
+    ov._lobby_message(("lobby_key", "chord"))
+    assert lines.empty()
+
+
+def test_the_same_match_joined_again_in_the_next_run_offers_the_lobby_again(tmp_path):
+    from backpost import live
+    ov = SimpleNamespace(q=queue.Queue())
+    client = live.LiveClient([OWNER], tmp_path / "backpost.db", overlay=ov)
+    client.rl_running = lambda: False
+    state, _ = _ranked_events()
+    client._tick(json.dumps({"Event": "UpdateState", "Data": state}), 1.0)
+    client.link_down()  # Rocket League closed mid-match
+    rejoin = {**state, "Game": {**state["Game"], "TimeSeconds": 120}}
+    client._tick(json.dumps({"Event": "UpdateState", "Data": rejoin}), 90.0)
+    marks = [msg[1] for msg in ov.q.queue if msg[0] == "lobby"]
+    assert [(m["event"], m.get("auto")) for m in marks] == [("match", True), ("end", None), ("match", False)], marks
+
+
+def test_the_first_lobby_or_journal_notice_goes_to_the_games_monitor(tmp_path, monkeypatch):
+    """Rocket League on the second monitor and no pill since the host started: the host learns the monitor before the
+    window shows, once per monitor."""
+    ov, _ = _overlay(tmp_path, monkeypatch)
+    ov.lobby.runner = lambda fn: None
+    lines = ov._debrief_writer_q = queue.Queue()
+
+    def sent():
+        got = [json.loads(lines.get_nowait()) for _ in range(lines.qsize())]
+        return [(op["op"], op.get("rect")) for op in got]
+    notice = {"op": "lobby", "open": True, "data": {"journal": {}}}
+    ov.controller.on_message(("monitor", (3840, 0, 2560, 1440)))
+    ov._lobby_message(("lobby", _match()))
+    ov._send_debrief(notice)
+    assert sent() == [("monitor", [3840, 0, 2560, 1440]), ("lobby", None), ("lobby", None)]
+    ov.controller.on_message(("monitor", (0, 0, 3840, 2160)))  # The game moved
+    ov._send_debrief(notice)
+    assert sent() == [("monitor", [0, 0, 3840, 2160]), ("lobby", None)]
+
+
+def test_the_first_pill_after_a_journal_notice_sends_the_monitor_once(tmp_path, monkeypatch):
+    """Both show in the tick that reads the match end. The host places every shown window again on a monitor op."""
+    from backpost import overlay
+    monkeypatch.chdir(tmp_path)  # The live report is written under the working folder
+    ov, _ = _overlay(tmp_path, monkeypatch)
+    lines = ov._debrief_writer_q = queue.Queue()
+    monkeypatch.setattr(ov, "_supervise_debrief", lambda phase: None)
+    monkeypatch.setattr(ov, "_check_rl_closed", lambda: None)
+    monkeypatch.setattr(overlay, "rl_foreground", lambda: True)
+    ov.phase_fn, ov.controller.rl_running = lambda: "ended", lambda: True
+    ov.journal = SimpleNamespace(step=lambda phase: None, notice_step=lambda phase, send, **_k: send(
+        {"op": "lobby", "open": True, "data": {"journal": {}}}))
+    ov.controller.on_message(("monitor", (3840, 0, 2560, 1440)))
+    ov.q.put(("ended", {"match_guid": "A" * 32, "playlist": 13, "mode": "3v3", "owner_team": 0, "own": 3, "opp": 2,
+                        "abandoned": False, "goals": [], "ended_at": 1000.0,
+                        "line": {"score": 300, "goals": 1, "assists": 1, "saves": 2, "shots": 3}}))
+    ov._tick_debrief()
+    sent = [json.loads(lines.get_nowait())["op"] for _ in range(lines.qsize())]
+    assert [op for op in sent if op in ("monitor", "lobby", "pill")] == ["monitor", "lobby", "pill"], sent
+
+
 def _lobby_sent(ov, guid):
     """A ranked match `guid` starts: the lobby op the engine sends to the overlay host (its data, decoded)."""
     lines = queue.Queue()
@@ -937,8 +1014,8 @@ def test_the_lobby_payload_names_the_users_key_and_button_and_follows_a_rebind(t
     main = set()
     ov._main_keys(main, True)  # Rocket League starts: the register pass
     data = _lobby_sent(ov, "G1")
-    # The default chord, named as Settings and the sheet name it (debrief.format_hotkey), and the button L3
-    assert data["keys"] == debrief.format_hotkey("ctrl+shift+l") == ["Ctrl", "Shift", "L"] and data["pad"] == "L3"
+    # The default chord, named as Settings and the sheet name it (debrief.format_hotkey), and the button
+    assert data["keys"] == debrief.format_hotkey("ctrl+shift+l") == ["Ctrl", "Shift", "L"] and data["pad"] == "Left stick press"
     ov._lobby_message(("lobby", {"event": "end", "guid": "G1"}))
     # The owner sets F9 and the button Off in Settings; the engine's check (once a second) posts the bindings to the
     # hotkey thread, which registers F9 while Rocket League runs
@@ -1099,6 +1176,7 @@ def test_the_sheet_button_follows_its_setting_and_gives_way_to_the_lobby(tmp_pat
     ov = _sheet_overlay(tmp_path, "player_ids: [x]\n")
     assert ov._sheet_button() == 0  # Default Off: the poll stays idle
     ov.config_path.write_text("player_ids: [x]\nsheet_pad: back\n", encoding="utf-8")
+    ov._pads_at = 0.0  # Simulate the 1 s pad-stat window or _check_bindings refresh
     assert ov._sheet_button() == lobby.PADS["back"][0]
     assert ov._sheet_pad_wanted() is True  # A report to show, no ranked match on
     ov.controller._blocked_phase = True  # In a match (live, countdown, goal replay) of any playlist: never
@@ -1118,6 +1196,16 @@ def test_the_sheet_button_follows_its_setting_and_gives_way_to_the_lobby(tmp_pat
     assert ov.q.get_nowait() == ("toggle",)
 
 
+@pytest.mark.parametrize("phase, read", [("menu", True), ("ended", True), ("unknown", True),
+                                         ("live", False), ("countdown", False), ("replay", False)])
+def test_the_open_in_app_button_is_not_read_in_a_match(tmp_path, monkeypatch, phase, read):
+    from backpost import overlay
+    monkeypatch.setattr(overlay, "rl_foreground", lambda: True)
+    ov = _sheet_overlay(tmp_path, "player_ids: [x]\nreport_pad: r3\n")
+    ov._rl_seen, ov.phase_fn = True, lambda: phase
+    assert ov._report_pad_wanted() is read
+
+
 def test_the_pad_polls_read_config_only_when_it_changed_and_the_look_names_the_button(tmp_path, monkeypatch):
     from backpost import config
     ov = _sheet_overlay(tmp_path, "player_ids: [x]\nsheet_pad: l3\n")
@@ -1129,6 +1217,7 @@ def test_the_pad_polls_read_config_only_when_it_changed_and_the_look_names_the_b
         ov._lobby_button()
     assert len(reads) == 1
     ov.config_path.write_text("player_ids: [x]\nsheet_pad: back\nlobby_pad: r3\n", encoding="utf-8")
+    ov._pads_at = 0.0  # Simulate the 1 s pad-stat window or _check_bindings refresh
     assert ov._sheet_button() == 0x0020 and ov._lobby_button() == 0x0080 and len(reads) == 2  # A save: read again
     ov._look_stamp, ov._look = None, {"opacity": 0.96, "pad": "", "report_pad": ""}
     assert ov._read_look()["pad"] == "View"  # The pill's keycap rides on the chords op
@@ -1143,6 +1232,8 @@ def test_a_pad_press_toggles_the_sheet_as_the_chord(tmp_path):
 
     from backpost import lobby
     ov = _sheet_overlay(tmp_path, "player_ids: [x]\nsheet_pad: r3\n")
+    ov._chord_front = None
+    ov._front_hwnd = lambda: 4242
     pressed = {"n": 0}
 
     def get_state(slot, ref):
@@ -1156,16 +1247,7 @@ def test_a_pad_press_toggles_the_sheet_as_the_chord(tmp_path):
                          get_state=get_state, name="sheet")
     for n in range(3):
         poll.step(float(n) * 0.05)
-    assert ov.q.get_nowait() == ("toggle",) and ov.q.empty()
-
-
-def test_a_pad_press_that_opens_the_sheet_notes_the_front_window_as_the_chord(tmp_path):
-    # For the pad: the sheet's close gives the noted window the focus back (fails without _toggle_front)
-    ov = _sheet_overlay(tmp_path, "player_ids: [x]\nsheet_pad: back\n")
-    ov._chord_front = None
-    ov._front_hwnd = lambda: 4242
-    ov._sheet_pad_pressed()
-    assert ov._chord_front == 4242 and ov.q.get_nowait() == ("toggle",)
+    assert ov._chord_front == 4242 and ov.q.get_nowait() == ("toggle",) and ov.q.empty()
 
 
 # ---------------------------------------------------------------- the host
@@ -1301,14 +1383,141 @@ def test_host_places_the_lobby_on_the_right_under_the_pill():
     assert place(debrief_ui.LOBBY, (0, 0, 2560, 1440)) == (2112, 176, 416, 293)
     assert place(debrief_ui.LOBBY, (0, 0, 3840, 2160)) == (3168, 264, 624, 440)
     assert place(debrief_ui.LOBBY, (1920, 0, 2560, 1440))[0] == 1920 + 2112  # A second monitor: its own origin
-    assert place(debrief_ui.LOBBY, (0, 0, 1280, 800)) == (968, 98, 312, 220)  # Scale 1 (14 px floor), on the screen
-    for monitor in ((0, 0, 1920, 1080), (0, 0, 2560, 1440), (0, 0, 3840, 2160)):
+    assert place(debrief_ui.LOBBY, (0, 0, 1280, 800)) == (950, 98, 312, 220)  # Scale 1 (14 px floor); 18 px margin
+    assert place(debrief_ui.LOBBY, (0, 0, 1920, 1200)) == (1546, 147, 347, 244)  # 27 px margin, never the screen's edge
+    for monitor in ((0, 0, 1920, 1080), (0, 0, 2560, 1440), (0, 0, 3840, 2160), (0, 0, 3440, 1440),
+                    (0, 0, 1280, 800), (-1920, 0, 1920, 1200), (0, 0, 2560, 1600)):
         pill = debrief_ui.place(debrief_ui.PILL_ANALYSING, monitor)
         x, y, w, _ = place(debrief_ui.LOBBY, monitor)
         assert x + w == pill[0] + pill[2] and y > pill[1] + pill[3], (monitor, pill)  # Right edges meet; under it
     for monitor in ((0, 0, 1280, 800), (0, 0, 5120, 2160), (0, 0, 2560, 1600), (0, 0, 1024, 768)):
         x, _, w, _ = place(debrief_ui.LOBBY, monitor)
         assert 0 <= x and x + w <= monitor[2], monitor  # Never off the screen
+
+
+def test_numbers_read_while_another_app_is_in_front_wait_for_the_return():
+    view, sink, _ = _view()
+    view.on_watch(_match())
+    view.front(False, 10.0)
+    view.front(False, 11.6)
+    assert sink[-1] == {"op": "lobby", "open": False}
+    view.on_watch({"event": "numbers", "guid": "G1", "numbers": {"players": {}, "session": {"wins": 2, "losses": 1}}})
+    assert len(sink) == 2, "no lobby over the other app"
+    view.front(True, 20.0)
+    assert sink[-1]["open"] is True and sink[-1]["data"]["state"] == "ready"
+
+
+def _desk(tmp_path, monkeypatch, settings=""):
+    """The overlay thread's own tick over a desktop: `tick(game=...)` runs one with Rocket League or another app in
+    front and gives the lobby window's ops of that tick (its state when it opens, "journal" for a notice, False when
+    it closes)."""
+    from backpost import overlay
+    ov, _ = _overlay(tmp_path, monkeypatch, "player_ids: [x]\n" + settings)
+    now, front, posted = [100.0], [True], []
+    monkeypatch.setattr(overlay, "_now", lambda: now[0])
+    monkeypatch.setattr(overlay, "rl_foreground", lambda: front[0])
+    monkeypatch.setattr(overlay.opener, "foreground_desc", lambda: "browser.exe Window")
+    monkeypatch.setattr(ov, "_supervise_debrief", lambda phase: None)
+    monkeypatch.setattr(ov, "_check_rl_closed", lambda: None)
+    monkeypatch.setattr(ov, "_host_foreground", lambda: False)
+    ov.phase_fn, ov.freeplay_fn = (lambda: "menu"), (lambda: None)
+    ov.lobby.clock, ov.lobby.runner, ov.lobby.post = (lambda: now[0]), (lambda fn: fn()), posted.append
+    ov.lobby.numbers_fn = lambda *a: {"players": {}, "session": {"wins": 2, "losses": 1}}
+    lines = ov._debrief_writer_q = queue.Queue()
+
+    def tick(*messages, game, after=0.1):
+        now[0] += after
+        front[0] = game
+        for message in messages:
+            ov.q.put(message if isinstance(message, tuple) else ("lobby", message))
+        ov._tick_debrief()
+        ops = [json.loads(lines.get_nowait()) for _ in range(lines.qsize())]
+        return [op["open"] and op["data"].get("state", "journal") for op in ops if op["op"] == "lobby"]
+    return SimpleNamespace(ov=ov, tick=tick, posted=posted, now=now)
+
+
+def test_a_match_that_starts_behind_another_app_opens_the_lobby_on_the_return(tmp_path, monkeypatch, capsys):
+    from backpost import overlay
+    desk = _desk(tmp_path, monkeypatch)
+    desk.tick(game=False)
+    seen = desk.tick(_match(), game=False)
+    seen += desk.tick(desk.posted[0], (overlay.DEVICE_MSG, "controller"), game=False)
+    for _ in range(5):
+        seen += desk.tick(game=False, after=1.0)
+    assert not any(seen), seen
+    assert "lobby: shown" not in capsys.readouterr().out
+    assert desk.tick(game=True) == ["ready"]
+    assert desk.tick(game=True) == [] and "lobby: shown (back in Rocket League)" in capsys.readouterr().out
+    assert desk.tick(game=False) == desk.tick(game=False, after=1.0) == [], "a short focus change keeps the open card"
+    assert desk.tick(game=False, after=1.0) == [False]
+    assert desk.tick(game=True) == ["ready"]
+
+
+@pytest.mark.parametrize("over_the_game", [False, True], ids=["nothing-shows", "pill-or-sheet-shows"])
+@pytest.mark.parametrize("switch", ["in the tick of the match start", "one tick before"])
+def test_a_switch_just_before_the_match_starts_holds_the_lobby(tmp_path, monkeypatch, over_the_game, switch):
+    """A pill or a sheet stays over the game for a short focus change. The lobby does not open in that time."""
+    from backpost import overlay
+    desk = _desk(tmp_path, monkeypatch)
+    desk.ov.controller = SimpleNamespace(_visible=over_the_game, step=lambda *a, **k: None)
+    desk.tick(game=True)
+    seen = desk.tick(game=False) if switch == "one tick before" else []
+    seen += desk.tick(_match(), game=False) + desk.tick(desk.posted[0], game=False)
+    for _ in range(4):
+        seen += desk.tick(game=False, after=overlay.FOREGROUND_HIDE_S / 3)
+    assert not any(seen), seen
+    assert desk.tick(game=True) == ["ready"] and desk.tick(game=True) == []
+
+
+@pytest.mark.parametrize("missed", ["countdown", "kickoff", "end"])
+def test_a_return_after_the_lobbys_time_opens_nothing(tmp_path, monkeypatch, missed):
+    desk = _desk(tmp_path, monkeypatch)
+    desk.tick(game=False)
+    desk.tick(_match(), game=False)
+    desk.tick({"event": missed, "guid": "G1", "at": desk.now[0]}, game=False)
+    assert desk.tick(game=True, after=2.0) == []
+    assert desk.tick(("lobby_key", "chord"), game=True) == ([] if missed == "end" else ["loading"])
+
+
+def test_a_return_in_play_opens_the_lobby_that_stays_at_kickoff(tmp_path, monkeypatch):
+    desk = _desk(tmp_path, monkeypatch, "lobby_hide_at_kickoff: false\n")
+    desk.tick(game=False)
+    desk.tick(_match(), game=False)
+    desk.tick({"event": "countdown", "guid": "G1", "at": desk.now[0]}, game=False)
+    desk.tick({"event": "kickoff", "guid": "G1"}, game=False, after=4.0)
+    assert desk.tick(game=True, after=5.0) == ["loading"]
+
+
+def test_only_the_newest_match_opens_on_the_return(tmp_path, monkeypatch):
+    desk = _desk(tmp_path, monkeypatch)
+    desk.tick(game=False)
+    desk.tick(_match(), game=False)
+    desk.tick(_match(auto=False, guid="G2"), game=False)  # First known at its countdown: no card by itself
+    assert desk.tick(game=True) == []
+
+
+def test_a_shortcut_press_opens_the_waiting_lobby_once(tmp_path, monkeypatch):
+    desk = _desk(tmp_path, monkeypatch)
+    desk.tick(game=False)
+    desk.tick(_match(), game=False)
+    assert desk.tick(("lobby_key", "chord"), game=True) == ["loading"]
+    assert desk.tick(("lobby_key", "chord"), game=True) == [False]
+    assert desk.tick(game=True) == []
+
+
+def test_a_journal_notice_leaves_when_a_match_starts_behind_another_app(tmp_path, monkeypatch):
+    """The notice shows in the lobby's window, and the player leaves the game one tick before the match starts."""
+    from backpost import journal
+    desk = _desk(tmp_path, monkeypatch)
+    tracker = desk.ov.journal = journal.Tracker(tmp_path / "none.db")
+    monkeypatch.setattr(journal, "time", SimpleNamespace(monotonic=lambda: desk.now[0]))
+    monkeypatch.setattr(tracker, "step", lambda phase: None)
+    monkeypatch.setattr(tracker, "_reminders_on", lambda: True)
+    monkeypatch.setattr(tracker, "is_enabled", lambda: True, raising=False)
+    tracker.due = "start"
+    assert desk.tick(game=True) == ["journal"]
+    assert desk.tick(game=False) == []
+    assert desk.tick(_match(), game=False)[-1:] == [False]
 
 
 def test_view_steps_aside_while_another_app_holds_the_front():
@@ -1325,3 +1534,36 @@ def test_view_steps_aside_while_another_app_holds_the_front():
     view.front(False, 20.0)
     view.front(False, 30.0)
     assert sink[-1] == {"op": "lobby", "open": False} and len(sink) == 4  # Hidden: nothing more
+
+
+def test_view_carries_session_mmr_including_zero_and_refreshes_on_live_update():
+    """LobbyView includes session_mmr (including 0) when present, omits it when None, and refreshes on live updates."""
+    from backpost import lobby
+    current = [None]
+    sink, posted = _Sink(), []
+    view = lobby.LobbyView(
+        sink=sink,
+        settings=lambda: dict(lobby.DEFAULT_SETTINGS),
+        post=posted.append,
+        runner=lambda fn: None,
+        numbers_fn=lambda *a: {"players": {}, "session": {"wins": 2, "losses": 1}},
+        session_mmr=lambda playlist: current[0] if playlist == 13 else None,
+    )
+    # First match (no session total yet): key omitted
+    view.on_watch(_match())
+    assert "session_mmr" not in sink[-1]["data"]
+    # Live MMR update for another playlist: ignored
+    view.on_watch({"event": "mmr", "playlist": 11, "total": 9})
+    assert "session_mmr" not in sink[-1]["data"] and len(sink) == 1
+    # Live MMR update for this playlist (including 0): refreshes open lobby
+    view.on_watch({"event": "mmr", "playlist": 13, "total": 0})
+    assert sink[-1]["data"]["session_mmr"] == 0 and len(sink) == 2
+    view.on_watch({"event": "mmr", "playlist": 13, "total": -18})
+    assert sink[-1]["data"]["session_mmr"] == -18
+    # Ending the match clears mmr_total
+    view.on_watch({"event": "end", "guid": "G1"})
+    assert view.mmr_total is None
+    # Next match reads session_mmr at start
+    current[0] = 27
+    view.on_watch(_match(guid="G2"))
+    assert sink[-1]["data"]["session_mmr"] == 27

@@ -29,28 +29,38 @@ def _ball_moves(ball: list, kickoff: int, hi: int) -> int:
     return kickoff
 
 
-def goal_seconds_remaining(frames: dict, goal_frame: int) -> tuple[float, bool]:
+class GoalClock:
+    """Precomputed per-match frame series for goal_seconds_remaining, built once per match."""
+
+    def __init__(self, frames: dict):
+        fd = frames["frame_data"]
+        meta = fd["metadata_frames"]
+        self.times = [m["time"] for m in meta]
+        self.ball = fd["ball_data"]["frames"]
+        self.in_play = in_play_mask(frames)
+        self.rem = [m.get("seconds_remaining") for m in meta]
+
+    def at(self, goal_frame: int) -> tuple[float, bool]:
+        gf = goal_frame
+        rem = self.rem
+        zero = next((i for i in range(gf + 1) if _num(rem[i]) and rem[i] <= 0), None)
+        if zero is not None:
+            restart = next((i for i in range(zero + 1, gf + 1) if self.in_play[i] and not self.in_play[i - 1]), None)
+            if restart is not None:
+                # The replicated clock (the Stats API's TimeSeconds); else counted from the kickoff touch
+                if _num(rem[gf]):
+                    return float(rem[gf]), True
+                return float(math.ceil(_in_play_s(self.times, self.in_play, _ball_moves(self.ball, restart, gf), gf))), True
+        if _num(rem[gf]):
+            return float(rem[gf]), False
+        return round(max(0.0, REGULATION_S - _in_play_s(self.times, self.in_play, 0, gf)), 2), False
+
+
+def goal_seconds_remaining(frames: dict, goal_frame: int, *, prepared: GoalClock | None = None) -> tuple[float, bool]:
     """The game clock at frame `goal_frame`: (seconds remaining in regulation, False), or (seconds since overtime
     began, True). Overtime: the clock reached 0 and a new kickoff followed; it then counts up over in-play time.
     Regulation: the replay's replicated seconds_remaining, or 300 minus the in-play seconds when the replay lacks it."""
-    fd = frames["frame_data"]
-    meta = fd["metadata_frames"]
-    times = [m["time"] for m in meta]
-    ball = fd["ball_data"]["frames"]
-    in_play = in_play_mask(frames)
-    gf = goal_frame
-    rem = [m.get("seconds_remaining") for m in meta]
-    zero = next((i for i in range(gf + 1) if _num(rem[i]) and rem[i] <= 0), None)
-    if zero is not None:
-        restart = next((i for i in range(zero + 1, gf + 1) if in_play[i] and not in_play[i - 1]), None)
-        if restart is not None:
-            # The replicated clock (the Stats API's TimeSeconds); else counted from the kickoff touch
-            if _num(rem[gf]):
-                return float(rem[gf]), True
-            return float(math.ceil(_in_play_s(times, in_play, _ball_moves(ball, restart, gf), gf))), True
-    if _num(rem[gf]):
-        return float(rem[gf]), False
-    return round(max(0.0, REGULATION_S - _in_play_s(times, in_play, 0, gf)), 2), False
+    return (prepared if prepared is not None else GoalClock(frames)).at(goal_frame)
 
 
 def goal_clock_label(data: dict | None) -> str:

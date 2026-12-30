@@ -70,14 +70,15 @@ def test_status_fields_never_wait_on_the_process_list(tmp_path, monkeypatch):
     calls = []
     release, returned = threading.Event(), threading.Event()
     now = [1000.0]
-    monkeypatch.setattr(rl_launch, "_clock", lambda: now[0])  # the cache age stays fixed: one refresh only
+    monkeypatch.setattr(opener, "_clock", lambda: now[0])  # the cache age stays fixed: one refresh only
+    monkeypatch.setattr(opener, "_open_process", lambda _pid: None)
 
     def slow():  # the process list answers only once the test lets it
         calls.append(1)
         release.wait(10)
         returned.set()
-        return True
-    monkeypatch.setattr(opener, "rl_running", slow)
+        return [(1234, 0, "rocketleague.exe")]
+    monkeypatch.setattr(opener, "_processes", slow)
     api = _api(tmp_path)
     s = api.status()
     # status() came back while the process list was still held: it did not wait on it (order, not a time bound)
@@ -90,7 +91,7 @@ def test_status_fields_never_wait_on_the_process_list(tmp_path, monkeypatch):
     while rl_launch.rl_running() is not True and time.monotonic() < end:
         threading.Event().wait(0.02)  # condition poll with a 10 s limit; returns as soon as the cache holds True
     assert api.status()["rl_running"] is True
-    assert len(calls) == 1  # one background refresh, the answer then cached for RUNNING_TTL_S
+    assert len(calls) == 1  # one background refresh, the answer then served from opener's shared cache
 
 
 def test_sugar_installs_reads_jsonl_and_warns_on_faults(tmp_path, monkeypatch):
@@ -194,7 +195,7 @@ def test_home_insights_shape_and_verdicts(tmp_path, monkeypatch):
     band = {"band": "champion", "label": "Champion", "values": {
         "percent_behind_ball": 70.0, "percent_zero_boost": 10.0, "percent_supersonic_speed": 12.0,
         "avg_speed": 1500.0, "bcpm": 380.0}}
-    monkeypatch.setattr(benchmarks, "own_reference", lambda con, pl: band)  # The one band lookup
+    monkeypatch.setattr(benchmarks, "own_reference", lambda con, pl, **_: band)  # The one band lookup
     game = dict(zip([c[1] for c in con.execute("PRAGMA table_info(games)")],
                     con.execute("SELECT * FROM games WHERE id = ?", (gid,)).fetchone()))
     got = matches.home_insights(con, game)
@@ -202,7 +203,7 @@ def test_home_insights_shape_and_verdicts(tmp_path, monkeypatch):
     assert got["ref_label"] == "Champion" and got["ref_kind"] == "band" and got["mode"] == "3v3"
     by = {s["metric"]: s for s in got["stats"]}
     # The tiles of the kept stats only (matches.TILE_KEYS)
-    assert [s["metric"] for s in got["stats"]] == ["percent_supersonic_speed", "amount_stolen"]
+    assert [s["metric"] for s in got["stats"]] == ["percent_supersonic_speed"]
     assert not {"goals", "score", "shots", "saves", "assists"} & set(by)  # results are never a stat to improve
     sonic = by["percent_supersonic_speed"]
     assert (sonic["value_text"], sonic["ref_text"], sonic["ref_label"], sonic["verdict"]) == (
@@ -252,7 +253,7 @@ const cases = [
   [{{playlist_id: 28, playlist: 'Ranked Rumble'}}, 'Ranked Rumble 3v3'],
   [{{playlist_id: 6, playlist: 'Private Match', mode: 'other'}}, 'Private Match'],
   [{{playlist_id: 6, playlist: 'Private Match', mode: '2v2'}}, 'Private Match 2v2'],
-  [{{playlist_id: 99, playlist: 'Playlist 99', mode: null}}, 'Playlist 99'],
+  [{{playlist_id: 99, playlist: 'Playlist 99', mode: null}}, 'Other'],
   [{{mode: '3v3'}}, '3v3'],
   [{{}}, ''],
 ];

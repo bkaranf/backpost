@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from backpost import app, config, db, epic, live, matches, opener, replay, replay_fetch, roster, watcher
+from backpost import app, app_signal, config, db, epic, live, matches, opener, replay, replay_fetch, roster, watcher
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 ME = "Epic:00000000000000000000000000000001"
@@ -192,7 +192,7 @@ def test_a_session_played_before_the_account_pick_shows_after_the_pick(tmp_path,
     monkeypatch.setattr(opener, "rl_up_or_unknown", lambda *a, **k: False)  # Rocket League is closed
     monkeypatch.setattr(epic, "signed_in", lambda: False)  # No Epic sign-in
     signals = []
-    monkeypatch.setattr(app, "signal_session", lambda sid, signed_in=True: signals.append(sid) or True)
+    monkeypatch.setattr(app_signal, "signal_session", lambda sid, signed_in=True: signals.append(sid) or True)
     path = tmp_path / "backpost.db"
     reports = tmp_path / "reports"
 
@@ -267,3 +267,18 @@ def test_a_failed_judge_again_leaves_the_repair_to_the_next_start(tmp_path, supp
     monkeypatch.setattr(live, "_reopen_empty_runs", reopen)
     assert live.LiveClient([support.SCRIPTED_OWNER_ID], path).repair_ledger() == 1
     assert _state(con, mine) == "analysing"
+
+
+def test_the_list_offers_eight_epic_players_and_the_diagnostics_get_every_name_of_the_replay(tmp_path):
+    from types import SimpleNamespace
+    (tmp_path / "newest.replay").write_bytes(b"read by the fake below")
+    ids = ["Steam:1", *(f"Epic:p{i}" for i in range(10)), "Epic:me"]
+    info = SimpleNamespace(players=[SimpleNamespace(remote_id=pid, name=f"N{i:02d}", team=0, is_bot=False)
+                                    for i, pid in enumerate(ids)])
+    me = {"account_id": "me", "display_name": "Me Now"}
+
+    def load(path):
+        return info
+    assert [p["name"] for p in roster.candidates(None, tmp_path, me, load_info=load)] == [
+        "Me Now", *(f"N{i:02d}" for i in range(1, 8))]
+    assert [p["name"] for p in roster.replay_players(tmp_path, load, strict=True)] == [f"N{i:02d}" for i in range(12)]

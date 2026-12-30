@@ -42,12 +42,64 @@ def _acquired(tmp_path, monkeypatch, *, on_show=None, on_open=None, on_session=N
             lock.release(handle)
 
 
+class _Answered:
+    """A caller's end of the pipe whose reads fail after 5 s; the reads of multiprocessing.connection wait without an
+    end, so an app that serves one caller at a time would hang the test."""
+
+    def __init__(self, conn):
+        self.conn, self.send_bytes = conn, conn.send_bytes
+
+    def recv_bytes(self, *most):
+        assert self.conn.poll(5.0), "the app neither answered nor closed its end within 5 s"
+        return self.conn.recv_bytes(*most)
+
+
+@contextlib.contextmanager
+def _caller(pipe, key=None):
+    """A program on the app's pipe, closed at the end; with `key` it also does the handshake, as Client does."""
+    from multiprocessing.connection import Client, answer_challenge, deliver_challenge
+    with Client(pipe, family="AF_PIPE") as conn:
+        answered = _Answered(conn)
+        if key is not None:
+            answer_challenge(answered, key)
+            deliver_challenge(answered, key)
+        yield answered
+
+
 def test_signal_quit_delivers_and_invokes_on_quit(tmp_path, monkeypatch):
     called = threading.Event()
     with _acquired(tmp_path, monkeypatch, on_quit=called.set) as pipe:
         assert app.signal_quit(dir=tmp_path, pipe=pipe) is True
         assert app.last_signal_reason == "delivered"
         assert called.wait(5.0), "on_quit was not called within 5 s"
+
+
+def test_a_silent_caller_on_the_pipe_holds_up_no_request(tmp_path, monkeypatch):
+    """A program opens the pipe and says nothing, one before the handshake and one after it: a second start, an open
+    and a quit still arrive, and the silent callers are dropped."""
+    monkeypatch.setattr(app, "PIPE_ANSWER_S", 1.0)
+    monkeypatch.setattr(app, "CLOSE_LOCK_SECONDS", 0.0)
+    shown, opened, quit_ = threading.Event(), threading.Event(), threading.Event()
+    with _acquired(tmp_path, monkeypatch, on_show=shown.set, on_open=lambda _p: opened.set(), on_quit=quit_.set) as pipe:
+        with _caller(pipe) as silent, _caller(pipe, (tmp_path / "app.key").read_bytes()) as after_key:
+            assert app.acquire_or_signal(tmp_path, lambda: None, pipe=pipe) == "signalled"
+            assert app.signal_open("123", dir=tmp_path, pipe=pipe) is True
+            assert app.signal_quit(dir=tmp_path, pipe=pipe) is True
+            assert shown.wait(5.0) and opened.wait(5.0) and quit_.wait(5.0)
+            silent.recv_bytes()  # the challenge
+            for caller in (silent, after_key):
+                with pytest.raises((EOFError, BrokenPipeError)):  # the app closed its end
+                    caller.recv_bytes()
+
+
+def test_a_caller_with_another_key_is_refused(tmp_path, monkeypatch):
+    from multiprocessing import AuthenticationError
+    asked = threading.Event()
+    with _acquired(tmp_path, monkeypatch, on_quit=asked.set) as pipe:
+        with pytest.raises((AuthenticationError, EOFError, BrokenPipeError)), _caller(pipe, b"x" * 32):
+            pass
+        assert app.signal_quit(dir=tmp_path, pipe=pipe) is True
+        assert asked.wait(5.0)
 
 
 def test_signal_quit_with_no_holder_returns_false_no_app(tmp_path):
@@ -305,7 +357,8 @@ def _fake_run(tmp_path, monkeypatch, acquire, start, on_create=None) -> dict:
     """run() with fakes for the window, the tray, the Api and the updater: what it saw (the app, each
     create_window's keywords and its form, each show, each raise, what the engine hears of the window, each quit's
     source)."""
-    seen: dict = {"windows": [], "forms": [], "shows": [], "raised": [], "engine": [], "quits": [], "logs": []}
+    seen: dict = {"windows": [], "forms": [], "shows": [], "raised": [], "engine": [], "quits": [], "logs": [],
+                  "held": []}
 
     class Sup(app_engine.Supervisor):
         def _run(self, gen):
@@ -314,6 +367,10 @@ def _fake_run(tmp_path, monkeypatch, acquire, start, on_create=None) -> dict:
         def _log(self, line):
             seen["logs"].append(line)
             super()._log(line)
+
+        def hold_config_error(self, text, still=None):
+            seen["held"].append(text)
+            super().hold_config_error(text, still)
 
         def window_shown(self, shown):
             seen["engine"].append(shown)
@@ -370,6 +427,9 @@ def _fake_run(tmp_path, monkeypatch, acquire, start, on_create=None) -> dict:
         def __init__(self, *a, **k):
             pass
 
+        def _still_held(self):
+            return None
+
         def _take_signed_in(self, restart=False):
             pass
 
@@ -392,7 +452,7 @@ def _fake_run(tmp_path, monkeypatch, acquire, start, on_create=None) -> dict:
     monkeypatch.setattr(app, "_App", FakeApp)
     monkeypatch.setattr(app, "Updater", FakeUpdater)
     monkeypatch.setattr(app.frozen, "is_frozen", lambda: False)
-    monkeypatch.setattr(app.frozen, "settings_problem", lambda: None)
+    monkeypatch.setattr(app, "_start_root", lambda: (tmp_path / "root", None))
     monkeypatch.setattr(app.frozen, "data_root", lambda *a, **k: tmp_path / "root")
     monkeypatch.setattr(app.frozen, "engine_command", lambda *a, **k: ["engine"])
     monkeypatch.setattr(app_engine, "Supervisor", Sup)
@@ -437,6 +497,39 @@ def test_run_wires_on_quit_to_holder_app(tmp_path, monkeypatch):
     source, engine_done = seen["guard"]
     assert source == "window end" and engine_done.is_set()  # set once the engine stop returned
     assert said.count("app: quit signal before the window, ignored") == 1, said
+
+
+@pytest.mark.parametrize("problem", [None, "settings.json cannot be read"])
+def test_a_start_after_a_failed_install_gives_that_version_no_automatic_try(tmp_path, monkeypatch, problem):
+    """Velopack starts the old version again after a failed install. That start reads the marker and tells the
+    Updater, also when settings.json cannot be read (it checks for updates then too)."""
+    made = []
+    seen = _fake_run(tmp_path, monkeypatch, lambda *_a, **_k: "acquired", lambda *_a, **_k: None)
+
+    class Updater(app.Updater):
+        def start(self):
+            made.append(self.failed_version)
+
+    monkeypatch.setattr(app, "Updater", Updater)
+    monkeypatch.setattr(app, "_start_root", lambda: (tmp_path / "root", problem))
+    for running, failed in (("0.1.98+abc1234", "0.1.99"), ("0.1.99+abc1234", None)):
+        monkeypatch.setattr(live, "coach_version", lambda running=running: running)
+        app.write_update_marker(tmp_path / "inst", "0.1.99")
+        assert app.run() == 0
+        assert made.pop() == failed, "known before the first check"
+        assert not (tmp_path / "inst" / app.UPDATE_MARKER).exists()
+    assert seen["held"] == ([problem] * 2 if problem else []), "the start was held"
+
+
+def test_a_damaged_update_marker_does_not_stop_the_start(tmp_path, monkeypatch):
+    """Bytes that are no text (a disk fault, a cut write) count as no marker, and it goes: each later start would read
+    it again."""
+    _fake_run(tmp_path, monkeypatch, lambda *_a, **_k: "acquired", lambda *_a, **_k: None)
+    marker = tmp_path / "inst" / app.UPDATE_MARKER
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    marker.write_bytes(b"\xff\xfe\x00\x80")
+    assert app.run() == 0
+    assert not marker.exists()
 
 
 def test_a_click_while_a_tray_start_loads_opens_the_window_once(tmp_path, monkeypatch):
@@ -579,14 +672,14 @@ def test_tray_start_marker_write_failure_shows_window_and_logs(tmp_path, monkeyp
     # 3. Reading the marker raises OSError: logged, defaults to True (show the window)
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "lad_read"))
     marker = frozen.state_dir() / app_settings.TRAY_SHOWN_MARKER
-    real_is_file = type(marker).is_file
+    real_stat = type(marker).stat
 
-    def bad_is_file(self):
+    def bad_stat(self, *args, **kwargs):
         if self == marker:
             raise PermissionError(13, "Access is denied")
-        return real_is_file(self)
+        return real_stat(self, *args, **kwargs)
 
-    monkeypatch.setattr(type(marker), "is_file", bad_is_file)
+    monkeypatch.setattr(type(marker), "stat", bad_stat)
     read_fail = _fake_run(tmp_path / "d4", monkeypatch, acquired, noop)
     assert app.run(tray_silent=True) == 0
     assert [w["hidden"] for w in read_fail["windows"]] == [False]

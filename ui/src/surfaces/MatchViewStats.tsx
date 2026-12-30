@@ -4,14 +4,15 @@
 // The numbers beside a chart sit in fixed columns. Every string from data is React text.
 // With rank numbers, Positioning's third column and Speed's sixth read "vs <rank>" (the rank of the
 // match view's "Compare with" row, d.rank.used_label) and hold the engine's difference alone (the Diff part, its side
-// from the engine; side null: white). No rank numbers (1v1, casual): no such column.
+// from the engine; side null: white). No rank numbers (casual): no such column.
 import {useCallback, useEffect, useId, useState, type ReactElement} from 'react';
-import {num as numText, withUnit} from '../format';
+import {DASH, num as numText, withUnit} from '../format';
 import {Chart, speedOption, trendOption, type Palette} from './MatchViewChart';
 import {fullBand, num, positioningChoices, str, trendKeyItems, type MvDetail, type MvTrend} from './MatchViewModel';
 import {OtherPick, Section} from './MatchViewParts';
 import {VisualKey} from '../parts/VisualKey';
 import {Diff} from '../parts/Diff';
+import {inSentence, isLobbies, theMedian} from '../parts/lobbies';
 import {sideName} from './change';
 import {bandStyle} from './Highlight';
 
@@ -25,7 +26,7 @@ function vsRank(d: MvDetail): {label: string; slug: string} | null {
 function VsHead({label}: {label: string}): ReactElement {
   return (
     <>
-      vs <span className="mv-vs-rank">{label}</span>
+      vs <span className="mv-vs-rank">{inSentence(label)}</span>
     </>
   );
 }
@@ -50,13 +51,13 @@ function Trend({t}: {t: MvTrend}): ReactElement {
     <li className="mv-trend trend">
       <p className="mv-trend-name">{t.label}</p>
       <p className="mv-trend-ref">{t.wait ? t.wait : fullBand(t.ref)}</p>
-      {t.wait ? null : <Chart className="mv-trend-chart" label={`${t.label} over the last ${numText(num(t.n), 0)} games: ${texts.join(', ')}`} build={build} facts={{points: (t.shown ?? []).length}} />}
+      {t.wait ? null : <Chart className="mv-trend-chart" label={`${t.label} over the last ${numText(num(t.n), 0)} matches: ${texts.join(', ')}`} build={build} facts={{points: (t.shown ?? []).length}} />}
     </li>
   );
 }
 
 /** A part's trends under a small "Trend" heading; none without a trend that has values. */
-function Trends({trends}: {trends: MvTrend[] | null | undefined}): ReactElement | null {
+function Trends({trends, label}: {trends: MvTrend[] | null | undefined; label: string}): ReactElement | null {
   const rows = (trends ?? []).filter(t => (t.values ?? []).length > 0);
   if (rows.length === 0) {
     return null;
@@ -64,7 +65,7 @@ function Trends({trends}: {trends: MvTrend[] | null | undefined}): ReactElement 
   return (
     <div className="mv-pos-trends">
       <h3 className="mv-pos-trends-h">Trend</h3>
-      <VisualKey label="Key: Trend" className="mv-trend-key" items={trendKeyItems(rows)} />
+      <VisualKey label="Key: Trend" className="mv-trend-key" items={trendKeyItems(rows, isLobbies(label))} />
       <TrendList rows={rows} />
     </div>
   );
@@ -140,6 +141,7 @@ function PitchMap({
   whoKey,
   ownSide,
   oppSide,
+  thirds,
 }: {
   cells: [number, number, number][];
   nx: number;
@@ -149,18 +151,23 @@ function PitchMap({
   whoKey: string;
   ownSide: '' | 'blue' | 'orange';
   oppSide: '' | 'blue' | 'orange';
+  thirds?: {defensive?: number; neutral?: number; offensive?: number} | null;
 }): ReactElement {
   const uid = useId().replace(/[^a-zA-Z0-9_-]/g, '');
   const dx = (FIELD_L * 2) / ny;
   const dy = (FIELD_W * 2) / nx;
   const leftCls = ownSide ? `mv-map-half mv-map-${ownSide}` : 'mv-map-half';
   const rightCls = oppSide ? `mv-map-half mv-map-${oppSide}` : 'mv-map-half';
+  const baseLabel = whose === 'You' ? 'Your time on the pitch, your goal on the left' : `Time on the pitch for ${whose}, your goal on the left`;
+  const thirdsText = thirds
+    ? `: ${numText(thirds.defensive, 0)}% defensive third, ${numText(thirds.neutral, 0)}% neutral third, ${numText(thirds.offensive, 0)}% offensive third`
+    : '';
   return (
     <div
       id="ps-chart"
       className="mv-chart mv-heat"
       role="img"
-      aria-label={`Time on the pitch for ${whose}, your goal on the left`}
+      aria-label={`${baseLabel}${thirdsText}`}
       data-chart=""
       data-who={whoKey}
       data-cells={String(cells.length)}
@@ -230,11 +237,28 @@ export function Positioning({d, none, gameId}: {d: MvDetail; none: string; gameI
   const vs = vsRank(d);
   const withVs = !!vs && rows.some(row => str(row.diff_text) !== '');
   const oppPick = active.side !== '' && active.side === choices.oppSide;
+  let posTitle: unknown = fullBand(p.title);
+  if (active.key !== 'you') {
+    const total = active.cells.reduce((sum, cell) => sum + num(cell[2]), 0);
+    const ownHalf = active.cells.reduce(
+      (sum, cell) => sum + ((oppPick ? num(cell[1]) >= ny / 2 : num(cell[1]) < ny / 2) ? num(cell[2]) : 0),
+      0,
+    );
+    if (total > 0) {
+      const pct = Math.round((ownHalf / total) * 100);
+      posTitle =
+        active.key === 'team:own'
+          ? `Your team spent ${pct}% of play in your own half`
+          : `${active.name} spent ${pct}% of play in their own half`;
+    } else {
+      posTitle = '';
+    }
+  }
   return (
     <Section
       title="Positioning"
       className="mv-stat mv-pos-card"
-      hint={hintOf(fullBand(p.title), 'Each area is shaded by the seconds spent there.')}
+      hint={hintOf(posTitle, 'Each area is shaded by the seconds spent there.')}
     >
       <div className="mv-pos-heat">
         <div className="mv-pos-bar">
@@ -296,6 +320,7 @@ export function Positioning({d, none, gameId}: {d: MvDetail; none: string; gameI
           whoKey={active.key}
           ownSide={choices.ownSide}
           oppSide={choices.oppSide}
+          thirds={active.thirds}
         />
         <p className="mv-pos-ends">
           <span>Your goal</span>
@@ -322,7 +347,7 @@ export function Positioning({d, none, gameId}: {d: MvDetail; none: string; gameI
                 <td className="mv-kv-v">{row.value}</td>
                 {withVs ? (
                   <td className="mv-kv-d">
-                    <Diff text={row.diff_text} side={sideName(row.side)} against={`the ${vs.label} median`} />
+                    <Diff text={row.diff_text} side={sideName(row.side)} against={theMedian(vs.label)} />
                   </td>
                 ) : null}
               </tr>
@@ -330,7 +355,7 @@ export function Positioning({d, none, gameId}: {d: MvDetail; none: string; gameI
           </tbody>
         </table>
       ) : null}
-      <Trends trends={p.trends} />
+      <Trends trends={p.trends} label={vs?.label ?? ''} />
     </Section>
   );
 }
@@ -368,16 +393,18 @@ export function Speed({d, none}: {d: MvDetail; none: string}): ReactElement {
               <span className="mv-speed-pct">{bar.pct}</span>
               {withVs ? (
                 str(bar.diff_text) ? (
-                  <Diff className="mv-speed-diff" text={bar.diff_text} side={sideName(bar.side)} against={`the ${vs.label} median`} />
+                  <Diff className="mv-speed-diff" text={bar.diff_text} side={sideName(bar.side)} against={theMedian(vs.label)} />
                 ) : (
-                  <span className="mv-speed-diff" />
+                  <span className="mv-speed-diff mv-speed-none" role="img" aria-label="No baseline to compare">
+                    {DASH}
+                  </span>
                 )
               ) : null}
             </li>
           ))}
         </ul>
       </div>
-      <Trends trends={sp.trends} />
+      <Trends trends={sp.trends} label={vs?.label ?? ''} />
     </Section>
   );
 }

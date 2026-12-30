@@ -31,3 +31,7 @@ input[type="range"]::-webkit-slider-thumb { -webkit-appearance: none; width: 20p
   background: #111111; border: 1px solid #525252; box-shadow: inset 0 0 0 4px #ffffff;
   transition: box-shadow 120ms cubic-bezier(.2,0,0,1), border-color 120ms cubic-bezier(.2,0,0,1); }
 @media (hover: hover) { input[type="range"]:hover::-webkit-slider-thumb { border-color: #9e9e9e; box-shadow: inset 0 0 0 5px #ffffff; } }
+
+/* Static boot fallback in #app: hidden during normal startup and shown only if the bundle fails to mount. */
+.app-boot-fallback { padding: 24px; color: #e7e9ed; opacity: 0; animation: app-boot-show 0s linear 3s forwards; }
+@keyframes app-boot-show { to { opacity: 1; } }

@@ -20,6 +20,7 @@ import {gameLabel} from '../gameLabel';
 import {num, SCORE_SEP, withUnit} from '../format';
 import type {OwnerStats} from '../bridge';
 import {Diff} from '../parts/Diff';
+import {targetColourStyle, targetRankKey, targetRankLabel} from '../parts/TargetRankBar';
 import {changeText, diffWords, type DiffSide} from './change';
 import {SHEET_FACES, facesLoaded, loadFaces} from './faces';  // The faces of sheet.css
 import {highlightsOf, HighlightTiles} from './Highlight';
@@ -141,6 +142,9 @@ interface MovedRow {
   usual_text?: string | null;
   change_text?: string | null;
   ssl_word?: string | null;
+  ssl_text?: string | null;
+  /** The usual lies on one side of the SSL median and this match on the other: the row names SSL, not the usual. */
+  past_ssl?: boolean | null;
   side?: string | null;
 }
 interface MovedSame {
@@ -157,12 +161,26 @@ interface SheetMoved {
   toward_label?: string | null;
   away_label?: string | null;
   same_label?: string | null;
+  also_toward_label?: string | null;
+  also_away_label?: string | null;
+  target_rank?: string | null;
+  target_label?: string | null;
   toward?: MovedRow[] | null;
   away?: MovedRow[] | null;
+  /** The stats that moved past the five drawn rows of each list, by name. */
+  also_toward?: MovedSame[] | null;
+  also_away?: MovedSame[] | null;
   rows?: MovedRow[] | null;
   same?: MovedSame[] | null;
 }
 const MOVED_MAX = 5;
+const SAME_LABEL = 'About the same as your usual';
+/** A line of stat names under the lists: its lead words and the names. */
+interface NameLine {
+  key: string;
+  lead: string;
+  names: string[];
+}
 
 function movedList<T>(value: unknown): T[] {
   return Array.isArray(value) ? value.filter((item): item is T => !!item && typeof item === 'object') : [];
@@ -171,80 +189,105 @@ function movedList<T>(value: unknown): T[] {
 function movedOf(raw: unknown): {
   state: 'thin' | 'ready';
   text: string;
+  targetKey: string;
+  targetLabel: string;
   towardLabel: string;
   awayLabel: string;
-  sameLabel: string;
   toward: MovedRow[];
   away: MovedRow[];
   neutral: MovedRow[];
-  sameNames: string[];
+  lines: NameLine[];
 } | null {
   if (!raw || typeof raw !== 'object') {
     return null;
   }
   const m = raw as SheetMoved;
+  const targetKey = targetRankKey(m.target_rank);
+  const targetLabel = targetRankLabel(targetKey, m.target_label);
   if (m.state === 'thin') {
     const need = num(Number(m.need ?? 10), 0);
     const have = num(Number(m.n ?? 0), 0);
     const mode = str(m.mode) || 'this playlist';
     return {
       state: 'thin',
-      text: str(m.text) || `Your usual needs ${need} games of ${mode}. You have ${have}.`,
-      towardLabel: str(m.toward_label) || 'Moved toward SSL',
-      awayLabel: str(m.away_label) || 'Moved away from SSL',
-      sameLabel: str(m.same_label) || 'About the same as your usual',
+      text: str(m.text) || `Your usual needs ${need} matches of ${mode}. You have ${have}.`,
+      targetKey,
+      targetLabel,
+      towardLabel: '',
+      awayLabel: '',
       toward: [],
       away: [],
       neutral: [],
-      sameNames: [],
+      lines: [],
     };
   }
   const towardAll = movedList<MovedRow>(m.toward);
   const awayAll = movedList<MovedRow>(m.away);
   const neutralAll = towardAll.length || awayAll.length ? [] : movedList<MovedRow>(m.rows);
-  const sameAll = movedList<MovedSame>(m.same);
-  if (!towardAll.length && !awayAll.length && !neutralAll.length && !sameAll.length) {
+  const namesOf = (list: MovedSame[]): string[] => list.map(item => str(item.short) || str(item.label)).filter(Boolean);
+  const lines: NameLine[] = [
+    {key: 'also-toward', lead: str(m.also_toward_label) || `Also moved toward ${targetLabel}`,
+      names: namesOf([...towardAll.slice(MOVED_MAX), ...movedList<MovedSame>(m.also_toward)])},
+    {key: 'also-away', lead: str(m.also_away_label) || `Also moved away from ${targetLabel}`,
+      names: namesOf([...awayAll.slice(MOVED_MAX), ...movedList<MovedSame>(m.also_away)])},
+    {key: 'same', lead: str(m.same_label) || SAME_LABEL,
+      names: namesOf([...movedList<MovedSame>(m.same), ...neutralAll.slice(MOVED_MAX)])},
+  ].filter(line => line.names.length > 0);
+  if (!towardAll.length && !awayAll.length && !neutralAll.length && !lines.length) {
     return null;
   }
   const toward = towardAll.slice(0, MOVED_MAX);
   const away = awayAll.slice(0, MOVED_MAX);
   const neutral = neutralAll.slice(0, MOVED_MAX);
-  const overflow: MovedSame[] = [
-    ...towardAll.slice(MOVED_MAX),
-    ...awayAll.slice(MOVED_MAX),
-    ...neutralAll.slice(MOVED_MAX),
-  ];
-  const sameNames = [...sameAll, ...overflow].map(item => str(item.short) || str(item.label)).filter(Boolean);
   return {
     state: 'ready',
     text: '',
-    towardLabel: str(m.toward_label) || 'Moved toward SSL',
-    awayLabel: str(m.away_label) || 'Moved away from SSL',
-    sameLabel: str(m.same_label) || 'About the same as your usual',
+    targetKey,
+    targetLabel,
+    towardLabel: str(m.toward_label) || `Moved the way ${targetLabel} sits`,
+    awayLabel: str(m.away_label) || `Moved away from ${targetLabel}`,
     toward,
     away,
     neutral,
-    sameNames,
+    lines,
   };
 }
 
-function MovedListRow({row, side}: {row: MovedRow; side: 'toward' | 'away' | 'neutral'}): ReactElement {
+function targetSideWord(raw: unknown, targetLabel: string): string {
+  const w = str(raw);
+  if (w === 'Higher') return `Above ${targetLabel}`;
+  if (w === 'Lower') return `Below ${targetLabel}`;
+  return '';
+}
+
+function MovedListRow({
+  row,
+  side,
+  targetLabel,
+}: {
+  row: MovedRow;
+  side: 'toward' | 'away' | 'neutral';
+  targetLabel: string;
+}): ReactElement {
   const name = str(row.short) || str(row.label);
-  const sslWord = side === 'neutral' ? '' : str(row.ssl_word);
+  const sslWord = side === 'neutral' ? '' : targetSideWord(row.ssl_word, targetLabel);
   const value = str(row.value_text);
   const usual = str(row.usual_text);
   const usualText = usual ? `usual ${usual}` : '';
+  const ssl = str(row.ssl_text);
+  const past = side !== 'neutral' && row.past_ssl === true && ssl ? `past ${targetLabel} ${ssl}` : '';
   const change = str(row.change_text);
   return (
     <div
       className="sm-row"
+      role="group"
       data-key={str(row.key) || undefined}
-      aria-label={plain([name, sslWord, value, usualText, change])}
+      aria-label={plain([name, sslWord, value, past, usualText, change])}
     >
       <span className="sm-name">{name}</span>
       <span className="sm-side">{sslWord}</span>
       <span className="sm-val num">{value}</span>
-      <span className="sm-usual">{usualText}</span>
+      <span className="sm-usual">{past || usualText}</span>
       <span className="sm-chg num">{change}</span>
     </div>
   );
@@ -330,6 +373,27 @@ function Keys({name, keys}: {name: string; keys: string[]}): ReactElement {
   );
 }
 
+/** When the match was, and how long ago it ended ("ended 2:10 ago"). The age moves on each second while the sheet is
+ *  open, in this node alone: a commit of the whole sheet makes the page measure every element again (overlay-host.ts
+ *  fit), over the running game. */
+function MatchWhen({when, ended, open, id}: {when: string; ended: unknown; open: boolean; id?: string}): ReactElement {
+  const [, tick] = useState(0);
+  const counts = open && typeof ended === 'number';
+  useEffect(() => {
+    if (!counts) {
+      return undefined;
+    }
+    const timer = setInterval(() => tick(n => n + 1), 1000);
+    return () => clearInterval(timer);
+  }, [counts]);
+  const list = [when, typeof ended === 'number' ? `ended ${ago(Date.now() / 1000 - ended)} ago` : ''].filter(Boolean);
+  return (
+    <span id={id} data-plain={plain(list)}>
+      <Parts list={list} />
+    </span>
+  );
+}
+
 const CLOSE = 'M3.4 2 8 6.6 12.6 2 14 3.4 9.4 8l4.6 4.6-1.4 1.4L8 9.4 3.4 14 2 12.6 6.6 8 2 3.4z';
 
 export function Sheet(props: SheetProps): ReactElement {
@@ -342,10 +406,8 @@ export function Sheet(props: SheetProps): ReactElement {
     report: typeof props.pads?.report === 'string' ? props.pads.report : ''};
   const closeOption = hintOption(device, ['Esc'], pads.sheet);
   const reportOption = hintOption(device, chords.report, pads.report);
-  const reportSet = reportOption.keys.length > 0 || reportOption.pad !== '';
   const [faces, setFaces] = useState(() => (inert ? true : facesLoaded(SHEET_FACES)));
   const [more, setMore] = useState(0);
-  const [age, setAge] = useState('');
   const body = useRef<HTMLDivElement>(null);
   const text = useRef<HTMLDivElement>(null);
   const wasOpen = useRef(false);
@@ -375,11 +437,12 @@ export function Sheet(props: SheetProps): ReactElement {
   const meta = p?.meta || {};
   const result = p?.result && typeof p.result === 'object' ? p.result : null;
   const abandoned = !!result?.abandoned;
+  // The app's list holds no cancelled match before its replay is read: no line then that says it opens there
+  const reportSet = !(live && abandoned) && (reportOption.keys.length > 0 || reportOption.pad !== '');
   const ownBlue = result?.owner_team === 0;
   // The game label ("Ranked 3v3")
   const metaLine = [gameLabel({playlist_id: typeof meta.playlist_id === 'number' ? meta.playlist_id : null, playlist: str(meta.playlist), mode: str(meta.mode)}), str(meta.map), str(meta.length)].filter(Boolean);
   // the team the owner played is in the score's colours; the line does not say it again
-  const whenLine = [str(p?.when), age ? `ended ${age} ago` : ''].filter(Boolean);
   // The match's fact line (the header already reads the result): the score place, the saves, a clean sheet on a
   // replay; the stat line on a live report.
   const head = live && p?.live_headline && typeof p.live_headline === 'object' ? p.live_headline : null;
@@ -387,7 +450,7 @@ export function Sheet(props: SheetProps): ReactElement {
   // The stat highlights; null (absent, an old match, a live report) draws nothing
   const highlights = live || abandoned ? null : highlightsOf(p?.highlights);
   const [session, ...sessionParts] = dots(p?.session?.line);
-  // an empty list is no rows: the plain counts stand in, never a bare "This game" heading
+  // an empty list is no rows: the plain counts stand in, never a bare "This match" heading
   const liveRows = live && Array.isArray(p?.live_metrics) && p.live_metrics.length > 0 ? p.live_metrics : null;
   const lineRows =
     !liveRows && live && p?.line && typeof p.line === 'object'
@@ -407,21 +470,6 @@ export function Sheet(props: SheetProps): ReactElement {
   const reference = liveRows
     ? [...new Set(liveRows.map(row => row.ref_label).filter(Boolean))].join(' / ')
     : '';
-
-  // The age in the match line ("ended 2:10 ago") moves on while the sheet is open.
-  useEffect(() => {
-    if (inert) {
-      return;
-    }
-    const ended = p?.meta?.ended_at_epoch;
-    const read = (): void => setAge(typeof ended === 'number' ? ago(Date.now() / 1000 - ended) : '');
-    read();
-    if (!open) {
-      return;
-    }
-    const timer = setInterval(read, 1000);
-    return () => clearInterval(timer);
-  }, [p, open, inert]);
 
   useEffect(() => {
     if (inert || faces) {
@@ -486,7 +534,7 @@ export function Sheet(props: SheetProps): ReactElement {
     }
     if (open !== wasOpen.current) {
       wasOpen.current = open;
-      // The sheet opens at the top of the body, on This game; the goals follow under it
+      // The sheet opens at the top of the body, on This match; the goals follow under it
       if (open && body.current) {
         body.current.scrollTop = 0;
       }
@@ -502,7 +550,7 @@ export function Sheet(props: SheetProps): ReactElement {
       }
     }
     countMore();
-    const mark = [seq, state, open, age, hint, more, faces].join('|');
+    const mark = [seq, state, open, hint, more, faces].join('|');
     if (faces && mark !== sent.current) {
       sent.current = mark;
       onCommit?.(seq, state);
@@ -559,9 +607,7 @@ export function Sheet(props: SheetProps): ReactElement {
           <span id={id('match-meta')} data-plain={plain(metaLine)}>
             <Parts list={metaLine} />
           </span>
-          <span id={id('match-when')} data-plain={plain(whenLine)}>
-            <Parts list={whenLine} />
-          </span>
+          <MatchWhen when={str(p?.when)} ended={inert ? null : p?.meta?.ended_at_epoch} open={open} id={id('match-when')} />
         </div>
         {/* One hint, the open-in-app action; the sheet chord shows on the pill only. The keys are
             the engine's (the chords op), so a user's own keys show here; its controller button instead when the
@@ -583,13 +629,13 @@ export function Sheet(props: SheetProps): ReactElement {
           </div>
         </div>
         <div className="body">
-          {/* Stats come first: This game (up to three stat highlight tiles, then the stat rows) comes
+          {/* Stats come first: This match (up to three stat highlight tiles, then the stat rows) comes
               before the goals */}
           <aside className="stats" id={id('this-game')}>
             {liveRows || lineRows ? (
               <>
                 <div className="sh">
-                  <span className="label">This game</span>
+                  <span className="label">This match</span>
                   <span className="lgs">
                     {/* The meter bar's key; "This match" is the bar, the tick is the reference */}
                     <span className="lg" hidden={!reference}>
@@ -616,6 +662,7 @@ export function Sheet(props: SheetProps): ReactElement {
                         return (
                           <div
                             className="row"
+                            role="group"
                             key={i}
                             aria-label={plain([`${str(row.label)} ${value}`, refText, (str(row.ref_label) ? diffWords(gapText, `the ${str(row.ref_label)}`) : '') || row.delta])}
                           >
@@ -653,10 +700,16 @@ export function Sheet(props: SheetProps): ReactElement {
               </>
             ) : (
               <>
-                <HighlightTiles list={highlights} id={id('sheet-highlights')} short />
+                <HighlightTiles list={highlights} id={id('sheet-highlights')} />
                 {moved ? (
-                  <div className="rows moved" id={id('rows')} data-moved-state={moved.state}>
-                    <h3 className="sm-h">This game and your usual</h3>
+                  <div
+                    className="rows moved"
+                    id={id('rows')}
+                    data-moved-state={moved.state}
+                    data-target={moved.targetKey}
+                    style={targetColourStyle(moved.targetKey)}
+                  >
+                    <h3 className="sm-h">This match and your usual</h3>
                     {moved.state === 'thin' ? (
                       <p className="sm-thin">{moved.text}</p>
                     ) : (
@@ -665,7 +718,7 @@ export function Sheet(props: SheetProps): ReactElement {
                           <div className="sm-list toward" data-side="toward">
                             <h4 className="sm-t toward">{moved.towardLabel}</h4>
                             {moved.toward.map((row, i) => (
-                              <MovedListRow row={row} side="toward" key={str(row.key) || i} />
+                              <MovedListRow row={row} side="toward" targetLabel={moved.targetLabel} key={str(row.key) || i} />
                             ))}
                           </div>
                         ) : null}
@@ -673,23 +726,23 @@ export function Sheet(props: SheetProps): ReactElement {
                           <div className="sm-list away" data-side="away">
                             <h4 className="sm-t away">{moved.awayLabel}</h4>
                             {moved.away.map((row, i) => (
-                              <MovedListRow row={row} side="away" key={str(row.key) || i} />
+                              <MovedListRow row={row} side="away" targetLabel={moved.targetLabel} key={str(row.key) || i} />
                             ))}
                           </div>
                         ) : null}
                         {moved.neutral.length > 0 ? (
                           <div className="sm-list neutral" data-side="neutral">
                             {moved.neutral.map((row, i) => (
-                              <MovedListRow row={row} side="neutral" key={str(row.key) || i} />
+                              <MovedListRow row={row} side="neutral" targetLabel={moved.targetLabel} key={str(row.key) || i} />
                             ))}
                           </div>
                         ) : null}
-                        {moved.sameNames.length > 0 ? (
-                          <p className="sm-same">
-                            <strong className="sm-same-lead">{`${moved.sameLabel}:`}</strong>{' '}
-                            {moved.sameNames.join(' \u00b7 ')}
+                        {moved.lines.map(line => (
+                          <p className="sm-same" data-line={line.key} key={line.key}>
+                            <strong className="sm-same-lead">{`${line.lead}:`}</strong>{' '}
+                            {line.names.join(' \u00b7 ')}
                           </p>
-                        ) : null}
+                        ))}
                       </>
                     )}
                   </div>

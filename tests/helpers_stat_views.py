@@ -5,6 +5,7 @@ stat_view_blocks.json in the current folder; run with the repo on PYTHONPATH).""
 import json
 from datetime import datetime, timedelta
 
+import helpers_band_file as band_file
 from backpost import db, rank_benchmarks, site_stats, stat_list, stats_store
 
 ME = "Epic:me"
@@ -19,22 +20,25 @@ def at(days: float = 0.0, hours: float = 0.0) -> datetime:
 def game(con, when: datetime, values: dict, playlist: int = 11, won: bool = True, score=(3, 1), n: int = 0,
          player: str = ME, source: str = site_stats.SOURCE) -> int:
     """One games row of `player` at `when` and its stat rows ({stored key: value} under `source`, site_aligned by
-    default). Returns its id."""
+    default), with a play time of 300 s, which leaves a per-five-minute stat at its stored total. Returns its id."""
     key = f"G-{playlist}-{when:%Y%m%d%H%M%S}-{n}"
     stamp = when.strftime("%Y-%m-%d %H-%M-%S")
     gid = db.insert_game(con, dict(path=f"{key}.replay", player_id=player, played_at=stamp, playlist_id=playlist,
                                    team_size=2 if playlist == 11 else 3, duration_s=300.0, won=int(won),
                                    own_score=score[0], opp_score=score[1], active_seconds=290.0, game_key=key))
     if values:
-        stats_store.write_stats(con, key, [{"player": player, "key": k, "value": float(v), "is_owner": True}
-                                           for k, v in values.items()], source, "t", played_at=stamp)
+        rows = {source: [{"player": player, "key": k, "value": float(v), "is_owner": True} for k, v in values.items()]}
+        rows.setdefault(site_stats.SOURCE, []).append(
+            {"player": stats_store.MATCH_PLAYER, "key": stat_list.PLAY, "value": 300.0})
+        for src, got in rows.items():
+            stats_store.write_stats(con, key, got, src, "t", played_at=stamp)
     con.commit()
     return gid
 
 
 def band(tmp_path, monkeypatch, cells: dict, playlist: int = 11, name: str = "champion"):
     """A baseline file holding `cells` ({site key: {median, p25, p75}}) for one playlist; the own band is `name`."""
-    monkeypatch.setattr(rank_benchmarks, "current_band", lambda con, pl, player_id=None: name)
+    band_file.own_rank(monkeypatch, name)
     path = tmp_path / "site_baseline.json"
     path.write_text(json.dumps({"playlists": {str(playlist): {name: {"n_replays": 100, "stats": {
         k: {**v, "n": 400} for k, v in cells.items()}}}}}), encoding="utf-8")
@@ -129,7 +133,7 @@ def fixture_blocks(path) -> dict:
     sets a new highest score and goals. Returns {usual, band, band_none, records, new}."""
     import random
     from backpost import stat_views
-    rank_benchmarks.current_band = lambda con, pl, player_id=None: "champion"
+    rank_benchmarks.current_rank = lambda con, playlist, player_id=None: band_file.rank_reading(playlist)
     stat_views._CACHE.clear()
     rnd = random.Random(52)
     base = stat_list.baseline_data() or {}

@@ -714,7 +714,7 @@ def test_facts_match_code_constants(doc: Node) -> None:
     )
     assert any(installer in c for c in code_texts), f"installer name {installer!r} missing from <code> blocks"
 
-    # Update check interval from backpost/app.py:3499 (UPDATE_CHECK_INTERVAL_S = 4 * 3600).
+    # Update check interval from backpost/updater.py (UPDATE_CHECK_INTERVAL_S = 4 * 3600).
     update_hours = bp_app.UPDATE_CHECK_INTERVAL_S // 3600
     assert bp_app.UPDATE_CHECK_INTERVAL_S % 3600 == 0
     assert f"every {update_hours} hours" in page_text, f"expected 'every {update_hours} hours' on page"
@@ -735,16 +735,17 @@ def test_facts_match_code_constants(doc: Node) -> None:
         f"expected {app_settings.STATS_USER_INI.name!r} in <code>"
     )
 
-    # Data folder name from backpost/brand.py:31 (STATE_FOLDER = "Backpost")
-    # and default backup folder from backpost/backup.py:29 (BACKUP_FOLDER = "BackpostBackup").
+    # Data folder name from backpost/brand.py (STATE_FOLDER) and the name of the folder that the app makes in the place
+    # the player picks from backpost/backup.py (BACKUP_FOLDER).
     state_folder = f"%LOCALAPPDATA%\\{brand.STATE_FOLDER}\\"
     assert state_folder in code_texts, f"expected {state_folder!r} in <code>"
-    backup_folder = f"OneDrive\\{backup.BACKUP_FOLDER}"
-    assert backup_folder in code_texts, f"expected {backup_folder!r} in <code>"
+    assert backup.BACKUP_FOLDER in code_texts, f"expected {backup.BACKUP_FOLDER!r} in <code>"
 
-    # The "New in 0.2" list states how many copies the backup keeps and the replay count under which a band shows it.
-    assert f"keeps its newest {backup.KEEP} copies" in page_text, f"expected 'keeps its newest {backup.KEEP} copies'"
-    assert f"under {stat_list.MARK_REPLAYS} replays" in page_text, f"expected 'under {stat_list.MARK_REPLAYS} replays'"
+    # The "New in 0.3" list states how many copies the backup keeps and the match count under which a band shows it.
+    assert f"backup keeps {backup.KEEP} copies" in page_text, f"expected 'backup keeps {backup.KEEP} copies'"
+    assert f"fewer than {stat_list.MARK_REPLAYS} matches" in page_text, (
+        f"expected 'fewer than {stat_list.MARK_REPLAYS} matches'"
+    )
 
     # Licence from LICENSE (GNU GPL v3, tests/test_licence_wording.py): the footer names it.
     footers = [el for el in doc.iter_elements() if el.tag == "footer"]

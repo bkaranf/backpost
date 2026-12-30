@@ -1,4 +1,4 @@
-"""Covers backpost app, backfill, config, db, fsutil, leaks, live, pipeline, replay, report, watcher; moved from test_watcher.py:4597-4636, test_watcher.py:4639-4980, test_watcher.py:4984-5077, test_watcher.py:5080-5724. The coach left; the report step of a game is its debrief (pipeline._debrief). The clip moves, the clip retention, the trim and the screen capture left with the clips (was tests/test_watcher_delivery_and_clips.py)."""
+"""Covers backpost app, backfill, config, db, fsutil, live, pipeline, replay, report, and watcher delivery."""
 
 
 def test_backfill_command_dedupes(tmp_path, monkeypatch, support):
@@ -19,38 +19,25 @@ def test_backfill_command_dedupes(tmp_path, monkeypatch, support):
 def test_early_report_before_media(tmp_path, monkeypatch, support):
     from backpost import pipeline
 
-    # Seams (binding): process_game(..., media_async=True) puts the game's media job
-    # (pipeline._run_media, the replay's 'game' mark) on the media queue (daemon worker, FIFO, own connection on
-    # the same database file); pipeline.drain_media(timeout=10.0) -> bool waits until the queue is empty and idle
-    # (True) or the timeout passes (False). the debrief is the report step (was write_report and the coach call).
-    import threading
-    poll_thread = threading.get_ident()
+    # The debrief runs before on_early, and the replay is marked 'game' inline on the same connection.
     order = []
-    real_media, real_write = pipeline._run_media, pipeline._debrief
-
-    def media_spy(*a, **k):
-        order.append(("media", threading.get_ident()))
-        return real_media(*a, **k)
+    real_write = pipeline._debrief
 
     def write_spy(cfg, con, game_id, *a, **k):
-        order.append(("write", threading.get_ident()))
+        order.append("write")
         return real_write(cfg, con, game_id, *a, **k)
 
-    monkeypatch.setattr(pipeline, "_run_media", media_spy)
     monkeypatch.setattr(pipeline, "_debrief", write_spy)
     w = support._FakeParserWorld(tmp_path, monkeypatch)
     a = w.replay("a.replay", "A")
     early = []
 
     def on_early(result):
-        order.append(("early",))
+        order.append("early")
         early.append(result.game_id)
 
-    result = w.process(a, outputs=True, on_early=on_early, media_async=True)
-    assert pipeline.drain_media(timeout=60.0) is True, "media queue still busy after 60 s"
-    names = [e[0] for e in order]
-    assert names == ["write", "early", "media"], order  # one debrief, on the poll thread, before on_early
-    assert order[0][1] == poll_thread and order[2][1] != poll_thread, ("the media job on the poll thread", order)
+    result = w.process(a, outputs=True, on_early=on_early)
+    assert order == ["write", "early"], order
     assert w.one("SELECT status FROM replays WHERE path = ?", str(a)) == ("game",)
     game_id = result.game_id
     # The app model of the game (the synthetic world's frames do not parse, so the
@@ -64,7 +51,7 @@ def test_early_report_before_media(tmp_path, monkeypatch, support):
     assert (owner["goals"], owner["shots"], owner["saves"], owner["assists"], owner["score"]) == (1, 2, 1, 0, 300), owner
     # the goal list comes from the replay's goal marks; the synthetic frames carry none (header only)
     assert detail["goals"] == [] and "goals_against" not in detail, detail["goals"]
-    assert detail["priority"] is None and detail["voice"] is None, (detail["priority"], detail["voice"])
+    assert "priority" not in detail and "voice" not in detail, sorted(detail)
     assert early == [result.game_id]
 
 
@@ -176,22 +163,6 @@ def test_resume_third_try_works(tmp_path, monkeypatch, capsys, support):
     assert "gave up" not in capsys.readouterr().out
     assert watcher.resume_parsed(w.cfg, w.con) == 0
     assert len(calls) == 3
-
-
-def test_media_queue_game_keeps_counter(tmp_path, monkeypatch, capsys, support):
-    from backpost import pipeline, watcher
-    w, a, calls = _parsed_world(tmp_path, monkeypatch, support, fail=lambda n: True)
-    game_id = w.one("SELECT id FROM games")[0]
-    assert watcher.resume_parsed(w.cfg, w.con) == 1
-    assert _tries(w.con, a) == 1
-    with monkeypatch.context() as m:
-        m.setattr(pipeline, "media_busy_games", lambda: {game_id})
-        for _ in range(4):  # more starts than the cap while the game's media job runs
-            assert watcher.resume_parsed(w.cfg, w.con) == 0
-    assert len(calls) == 1  # fix 5: skipped before the counter is touched
-    assert _tries(w.con, a) == 1
-    assert w.one("SELECT status, reason FROM replays WHERE path = ?", str(a))[0] == "parsed"
-    assert "gave up" not in capsys.readouterr().out
 
 
 # the count is checked before the run. A 'parsed' row whose stored resume_tries is
@@ -357,56 +328,9 @@ def test_resume_runs_gifs(tmp_path, monkeypatch, support):
     gid = db.insert_game(con, game)
     db.mark_replay(con, path, "parsed", None, gid)
     con.commit()
-    pipeline.process_game(cfg, con, path, outputs=False, media_async=True)  # the media queue
-    assert pipeline.drain_media(timeout=60.0) is True
+    pipeline.process_game(cfg, con, path, outputs=False)
     assert not list(tmp_path.rglob("*.gif")), "a GIF was rendered"
     assert db.replay_status(con, path) == "game"
-
-
-# pipeline.write_report and its game lock left with
-# the coach reviews; the debrief takes no lock.
-
-# a replay whose game is on this process's media queue is not resumed concurrently; once the job is
-# done (and the replay is somehow 'parsed' again) the next resume takes it
-def test_resume_skips_game_on_media_queue(tmp_path, monkeypatch, support):
-    from backpost import backfill, db, leaks, pipeline, replay
-    from pathlib import Path
-    from backpost import config, db, pipeline, report, watcher
-
-    # Seams (binding): process_game(..., media_async=True) puts the game's media job (pipeline._run_media,
-    # the replay's 'game' mark) on the media queue (daemon worker, FIFO, own connection on the same database
-    # file); pipeline.drain_media(timeout=10.0) -> bool waits until the queue is empty and idle (True) or the timeout
-    # passes (False). Without media_async the replay is marked inline at the end, as before.
-    import threading
-    w = support._FakeParserWorld(tmp_path, monkeypatch)
-    a = w.replay("a.replay", "A")
-    in_job, release = threading.Event(), threading.Event()
-    real_media = pipeline._run_media
-
-    def blocked_media(*args, **kw):
-        in_job.set()
-        release.wait(15)
-        return real_media(*args, **kw)
-
-    monkeypatch.setattr(pipeline, "_run_media", blocked_media)
-    resumed = []
-    monkeypatch.setattr(watcher, "_process_safely", lambda cfg, con, path, *a, **k: resumed.append(Path(path)))
-    try:
-        gid = w.process(a, media_async=True).game_id
-        assert in_job.wait(15), "the media job never started"
-        assert w.one("SELECT status FROM replays WHERE path = ?", str(a)) == ("parsed",)
-        watcher.resume_parsed(w.cfg, w.con)  # a watch restart in the same process while the job runs
-        assert Path(a) not in resumed, ("resume took a game still on the media queue", resumed)
-        assert w.one("SELECT status FROM replays WHERE path = ?", str(a)) == ("parsed",)
-    finally:
-        release.set()
-    assert pipeline.drain_media(timeout=60.0) is True, "media queue still busy"
-    assert w.one("SELECT status FROM replays WHERE path = ?", str(a)) == ("game",)
-    w.con.execute("UPDATE replays SET status = 'parsed' WHERE path = ?", (str(a),))
-    w.con.commit()
-    resumed.clear()
-    watcher.resume_parsed(w.cfg, w.con)  # the game left the busy set when its job finished
-    assert resumed == [Path(a)], ("game still marked busy after its media job", gid, resumed)
 
 
 # The report page's atomic publish went with the page (fsutil.publish_text keeps its own tests).

@@ -146,7 +146,7 @@ def test_process_game_transaction_rollback_and_link_savepoint(tmp_path, monkeypa
 
         monkeypatch.setattr(db, "link_match", broken_link)
         capsys.readouterr()
-        result = pipeline.process_game(cfg, con, r_link, outputs=False, media=False)
+        result = pipeline.process_game(cfg, con, r_link, outputs=False)
         out = capsys.readouterr().out
         assert result.qualifying is True and result.game_id is not None
         assert "ledger join failed" in out, out
@@ -204,11 +204,10 @@ def test_process_game_transaction_rollback_and_link_savepoint(tmp_path, monkeypa
             return tmp_path / "debrief.json"
 
         monkeypatch.setattr(debrief, "write", write_and_arm)
-        result = pipeline.process_game(cfg, con, r_deb, outputs=True, media_async=True)
+        result = pipeline.process_game(cfg, con, r_deb, outputs=True)
         assert result.qualifying is True and result.debrief_path == tmp_path / "debrief.json"
         assert con.in_transaction is False
         assert can_write_now(p_deb) is True
-        assert pipeline.drain_media(timeout=5.0) is True
     finally:
         con.close()
 

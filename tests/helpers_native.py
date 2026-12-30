@@ -20,6 +20,7 @@ def native_calls(module):
                 code_names(c)
 
     def visit(obj, depth=0):
+        obj = inspect.unwrap(obj) if callable(obj) and hasattr(obj, "__wrapped__") else obj
         if inspect.isfunction(obj) or inspect.ismethod(obj):
             code_names(obj.__code__)
         elif inspect.isclass(obj) and depth < 3:
@@ -37,8 +38,9 @@ def native_calls(module):
     for attr, value in vars(module).items():
         if attr in banned:
             found.add(attr)
-        if getattr(value, "__module__", module.__name__) == module.__name__:
-            visit(value)
+        target = inspect.unwrap(value) if callable(value) and hasattr(value, "__wrapped__") else value
+        if getattr(target, "__module__", module.__name__) == module.__name__:
+            visit(target)
     return found
 
 
@@ -106,6 +108,7 @@ def module_strings(*modules, names=False):
         for attr in vars(mod).values():
             if isinstance(attr, types.ModuleType):
                 continue
-            if getattr(attr, "__module__", name) in (name, None) or not callable(attr):
-                value(attr, 0)
+            target = inspect.unwrap(attr) if callable(attr) and hasattr(attr, "__wrapped__") else attr
+            if getattr(target, "__module__", name) in (name, None) or not callable(target):
+                value(target, 0)
     return found

@@ -45,9 +45,10 @@ def _api(tmp_path, monkeypatch, ids="[]", account=SIGNED):
 def test_one_signed_in_player_is_taken_and_nothing_is_asked(tmp_path, monkeypatch):
     api, sup, cfg = _api(tmp_path, monkeypatch)
     reply = api.roster()
-    assert reply["needs_account"] is False and reply["players"] == [], reply
+    assert reply["needs_account"] is False, reply
     assert reply["account"] == {"id": "Epic:me", "name": "Player One", "platform": "Epic",
                                 "source": "Signed in to Epic"}, "Setup names the account it found"
+    assert [p["id"] for p in reply["saved"]] == ["Epic:me"], reply
     assert config.load(cfg).player_ids == ["Epic:me"]
     assert "overlay: true" in cfg.read_text(encoding="utf-8"), "every other line is kept"
     assert sup.started.wait(30) and sup.calls == ["stop", "start"], "watching restarts with the account"
@@ -59,7 +60,8 @@ def test_a_stored_choice_wins_over_the_sign_in(tmp_path, monkeypatch):
     api, sup, cfg = _api(tmp_path, monkeypatch, ids='["Epic:mate"]')
     before = cfg.read_bytes()
     reply = api.roster()
-    assert reply["needs_account"] is False and reply["account"] is None, "the signed-in player is not the stored one"
+    assert reply["needs_account"] is False and reply["account"]["id"] == "Epic:mate", reply
+    assert [p["id"] for p in reply["saved"]] == ["Epic:mate"], reply
     assert cfg.read_bytes() == before and sup.calls == []
     assert api._take_signed_in() is None and cfg.read_bytes() == before
 

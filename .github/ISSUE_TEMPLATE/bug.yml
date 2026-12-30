@@ -12,7 +12,7 @@ body:
     attributes:
       label: Backpost version
       description: Settings, under Help.
-      placeholder: "0.1.0"
+      placeholder: "0.3.0"
     validations:
       required: true
   - type: dropdown
@@ -22,12 +22,22 @@ body:
       options:
         - Home, Session or Matches
         - Progress
+        - Journal
         - Setup or Settings
-        - Over the game (result box, report, lobby)
+        - Over the game (post-match pill, report, pregame overlay)
         - Install, update or uninstall
         - Other
     validations:
       required: true
+  - type: dropdown
+    id: display_mode
+    attributes:
+      label: Rocket League display mode (for overlay issues)
+      options:
+        - Borderless
+        - Windowed
+        - Fullscreen
+        - Not sure or not an overlay issue
   - type: textarea
     id: what
     attributes:
@@ -49,9 +59,10 @@ body:
     attributes:
       label: Diagnostics zip
       description: >
-        Settings, "Copy diagnostics" makes a zip of the app's logs with account ids, most player names and your
-        Windows user name taken out, and saves it to your Downloads folder. Drag the zip into this box. Look
-        inside it first if you want.
+        Settings, "Copy diagnostics" makes a zip of the app's logs and a few facts about your PC (Windows version,
+        screens, free disk space) with account ids, most player names, most folders you chose and your Windows user
+        name taken out, and saves it to your Downloads folder. Drag the zip into this box. Look inside it first if you
+        want, and always when Backpost says that some player names may still be in it.
   - type: input
     id: windows
     attributes:
